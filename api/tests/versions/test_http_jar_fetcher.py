@@ -173,3 +173,21 @@ async def test_connects_to_pinned_ip(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _install_transport(monkeypatch, handler)
     assert await HttpxJarFetcher().fetch(_URL) == body
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_host_is_download_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-ASCII host is refused by the guard, not left to fail encoding (#3329)."""
+
+    requested: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requested.append(str(request.url))
+        return httpx2.Response(200, content=b"PK\x03\x04")
+
+    _install_transport(monkeypatch, handler)
+    with pytest.raises(JarDownloadError, match="ASCII"):
+        await HttpxJarFetcher().fetch("https://bücher.example/server.jar")
+    assert requested == []
