@@ -1166,7 +1166,8 @@ install again.
 
 A Forge server installed by a worker from before this record existed has none.
 Its first start after the upgrade runs the installer once more, which needs the
-installer's download hosts to be reachable, and then records the install; it
+installer's download hosts to be reachable and the installer at `server.jar`
+(every hydrate puts it back), and then records the install; it
 never launches the tree it held without it. If that install fails, the server
 goes `crashed` as below, and its next start installs again.
 
