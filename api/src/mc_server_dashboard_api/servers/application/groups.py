@@ -46,10 +46,12 @@ paths:
   always hydrates from the store, so it applies them first;
 - an in-place restart (``RestartServer``) and the reconciler's re-dispatch onto
   the Worker that still holds the server (``redispatch_start``, typically
-  after a crash) do **not**: both relaunch the Worker's own working set, and
-  applying the change there means forcing a hydrate from the last published
-  snapshot over a scratch that may be newer. The change stays owed until the
-  next clean stop and start (decision tracked in issue #3271).
+  after a crash) relaunch the Worker's own working set, which may be newer than
+  the store. They write nothing to the store and force no hydrate: they carry the
+  owed files on the launch command (:func:`render_pending_group_files`), and the
+  Worker writes them into that working set after a restart's stop and before the
+  process starts. The marks clear once the Worker answers that the launch
+  succeeded (issue #3271);
 - a start or placement whose hydrate the Worker refuses because it already runs
   the server keeps it there and launches nothing (issue #3865). The instance's
   snapshots publish its own files over the regenerated ones, so the start owes
@@ -80,6 +82,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 
+from mc_server_dashboard_api.servers.domain.control_plane import FileEdit
 from mc_server_dashboard_api.servers.domain.errors import (
     GroupAttachmentNotFoundError,
     GroupNameAlreadyExistsError,
@@ -503,6 +506,35 @@ async def _sync_server_file(
         )
 
 
+async def render_pending_group_files(
+    uow: UnitOfWork, server_id: ServerId
+) -> tuple[list[PendingGroupSync], list[FileEdit]]:
+    """Render the files ``server_id`` is owed, and the marks they answer (#3271).
+
+    Run inside the caller's unit of work. Each file is the current union of the
+    server's attached groups of its kind; ``edits[i]`` is the file of ``marks[i]``.
+    The caller clears the marks once the file has reached the working set the
+    server launches.
+
+    The marks are read BEFORE the groups. A change that commits after that read
+    re-records its mark with a new token, so the caller's clear leaves it standing
+    whether or not this render happened to see the change; reading the groups
+    first would let a change slip in between and be cleared unapplied.
+    """
+
+    marks = await uow.groups.list_sync_pending(server_id)
+    edits = []
+    for mark in marks:
+        groups = await uow.groups.list_groups_for_server_kind(server_id, mark.kind)
+        edits.append(
+            FileEdit(
+                rel_path=mark.kind.target_file,
+                content=_render(mark.kind, merge_players(groups)),
+            )
+        )
+    return marks, edits
+
+
 async def regenerate_pending_group_files(
     uow: UnitOfWork,
     file_store: FileStore,
@@ -517,12 +549,8 @@ async def regenerate_pending_group_files(
     server: the final snapshot of the previous run has settled by then, so the
     write lands on the working set the launch will hydrate and nothing publishes
     over it afterwards. The caller clears the returned marks in the transaction
-    that commits the start.
-
-    The marks are read BEFORE the groups. A change that commits after that read
-    re-records its mark with a new token, so the caller's clear leaves it standing
-    whether or not this pass happened to see the change; reading the groups first
-    would let a change slip in between and be cleared unapplied.
+    that commits the start. The files are rendered as
+    :func:`render_pending_group_files` says.
 
     A file whose bytes are already the current union is not rewritten: an edit
     made at rest was written then, and a second identical write would advance the
@@ -532,27 +560,25 @@ async def regenerate_pending_group_files(
     fails rather than launching with a file known to be stale.
     """
 
-    pending = await uow.groups.list_sync_pending(server_id)
-    for owed in pending:
-        groups = await uow.groups.list_groups_for_server_kind(server_id, owed.kind)
-        content = _render(owed.kind, merge_players(groups))
+    pending, edits = await render_pending_group_files(uow, server_id)
+    for edit in edits:
         try:
             try:
                 current: bytes | None = await file_store.read_file(
                     community_id=community_id,
                     server_id=server_id,
-                    rel_path=owed.kind.target_file,
+                    rel_path=edit.rel_path,
                 )
             except ServerFileNotFoundError:
                 current = None
-            if current != content:
+            if current != edit.content:
                 # ops.json or whitelist.json: a fixed root name the member-name rule
                 # admits, so this write does not ask it (issue #4008).
                 await file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
-                    rel_path=owed.kind.target_file,
-                    content=content,
+                    rel_path=edit.rel_path,
+                    content=edit.content,
                 )
         except Exception as exc:
             _logger.warning(
@@ -560,7 +586,7 @@ async def regenerate_pending_group_files(
                 "the start is refused rather than launched with a stale file",
                 extra={
                     "server_id": str(server_id.value),
-                    "file": owed.kind.target_file,
+                    "file": edit.rel_path,
                 },
                 exc_info=True,
             )

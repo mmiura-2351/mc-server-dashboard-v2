@@ -1,10 +1,13 @@
-"""StartServer applies the player-group file changes a server is owed (issue #3223).
+"""Every launch applies the player-group file changes a server is owed (#3223).
 
 A group change made while a server runs cannot be written to its authoritative
 ``ops.json`` / ``whitelist.json``, so it is recorded as owed and the next start
 makes it. These tests pin that the start regenerates the owed file before it
 decides whether to hydrate, that a same-worker start therefore cannot boot the
-stale scratch, and that a start which cannot make the write does not launch.
+stale scratch, and that a start which cannot make the write does not launch. A
+relaunch on the working set the Worker holds (a restart, the reconciler's
+re-dispatch) carries the files to the Worker instead, and writes nothing to the
+store (issue #3271).
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
+from collections.abc import Sequence
 
 import pytest
 
@@ -28,6 +32,8 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    FileAccessReason,
+    FileEdit,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -239,6 +245,9 @@ async def test_start_removes_an_operator_removed_while_the_server_ran() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
+    # The store write applied it, and the hydrate delivers it: the start carries
+    # nothing for the Worker to write (issue #3271).
+    assert cp.start_edits == [()]
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
@@ -393,6 +402,7 @@ async def test_place_and_start_applies_owed_files_before_it_hydrates() -> None:
         ("hydrate", _WORKER, server.id),
         ("start", _WORKER, server.id),
     ]
+    assert cp.start_edits == [()]
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
@@ -413,19 +423,134 @@ async def test_place_and_start_does_not_place_when_the_owed_write_fails() -> Non
     ]
 
 
-# --- restart -----------------------------------------------------------------
+# --- a relaunch on the working set the Worker holds (issue #3271) ------------
 
 
-async def test_restart_stays_in_place_and_leaves_the_change_owed() -> None:
-    # An in-place restart relaunches the Worker's own working set, so it cannot
-    # apply the change; it must not consume the mark either, or the next clean
-    # start would have nothing left to apply (issue #3271).
+def _owed_ops(edits: tuple[FileEdit, ...]) -> list[object]:
+    """The operators of the one edit a launch carried: the regenerated ops.json."""
+
+    [edit] = edits
+    assert edit.rel_path == "ops.json"
+    loaded: list[object] = json.loads(edit.content)
+    return loaded
+
+
+async def _crashed_on_the_worker(uow: FakeUnitOfWork) -> Server:
+    """Desired-running on its Worker after a crash, an operator removal owed."""
+
+    server = _server(worker=_WORKER)
+    await _operator_removed_while_running(uow, server)
+    server.desired_state = DesiredState.RUNNING
+    server.observed_state = ObservedState.CRASHED
+    uow.servers.seed(server)
+    return server
+
+
+async def test_redispatch_on_the_held_scratch_has_the_worker_write_the_files() -> None:
     uow = FakeUnitOfWork()
+    server = await _crashed_on_the_worker(uow)
+    store = _VersionedFileStore()
+    # The Worker holds the crash-window scratch, at least as new as the store.
+    cp = FakeControlPlane(held={(_WORKER, server.id): _GENERATION})
+
+    await _start(uow, store, cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    # No hydrate over the newer scratch, and nothing written to the store.
+    assert cp.dispatched == [("start", _WORKER, server.id)]
+    assert store.files["ops.json"] == _STALE_OPS.encode()
+    assert store.generation == _GENERATION
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
+    assert await uow.groups.list_sync_pending(server.id) == []
+
+
+async def test_redispatch_leaves_the_files_owed_when_the_start_fails() -> None:
+    uow = FakeUnitOfWork()
+    server = await _crashed_on_the_worker(uow)
+    refused = CommandOutcome(
+        status=CommandStatus.FILE_ACCESS_DENIED,
+        file_access_reason=FileAccessReason.IS_A_DIRECTORY,
+    )
+    cp = FakeControlPlane(
+        held={(_WORKER, server.id): _GENERATION}, outcomes={"start": refused}
+    )
+
+    with pytest.raises(CommandDispatchError):
+        await _start(uow, _VersionedFileStore(), cp).redispatch_start(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+
+    assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
+        GroupKind.OP
+    ]
+
+
+class _GroupChangeDuringTheStart(FakeControlPlane):
+    """A group change commits while the start that carries the files is in flight."""
+
+    def __init__(self, uow: FakeUnitOfWork, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self._uow = uow
+
+    async def start(
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        server_type: ServerType,
+        jar_relpath: str,
+        minecraft_version: str,
+        memory_limit_bytes: int,
+        cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
+    ) -> CommandOutcome:
+        outcome = await super().start(
+            worker_id=worker_id,
+            server_id=server_id,
+            server_type=server_type,
+            jar_relpath=jar_relpath,
+            minecraft_version=minecraft_version,
+            memory_limit_bytes=memory_limit_bytes,
+            cpu_millis=cpu_millis,
+            edits=edits,
+        )
+        await self._uow.groups.mark_sync_pending([server_id], GroupKind.OP)
+        return outcome
+
+
+async def test_redispatch_keeps_a_change_made_while_its_start_ran_owed() -> None:
+    # The start carried the union as it was before the change, so clearing the
+    # change's mark would leave it unapplied: the clear is token-guarded.
+    uow = FakeUnitOfWork()
+    server = await _crashed_on_the_worker(uow)
+    cp = _GroupChangeDuringTheStart(uow, held={(_WORKER, server.id): _GENERATION})
+
+    await _start(uow, _VersionedFileStore(), cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
+        GroupKind.OP
+    ]
+
+
+async def _running_on_the_worker(uow: FakeUnitOfWork) -> Server:
     server = _server(worker=_WORKER)
     await _operator_removed_while_running(uow, server)
     server.desired_state = DesiredState.RUNNING
     server.observed_state = ObservedState.RUNNING
     uow.servers.seed(server)
+    return server
+
+
+async def test_restart_has_the_worker_write_the_files_before_the_relaunch() -> None:
+    # The restart stays one in-place command: the files ride it, and the Worker
+    # writes them between its stop and its relaunch. RestartServer has no file
+    # store to write, and hydrates nothing.
+    uow = FakeUnitOfWork()
+    server = await _running_on_the_worker(uow)
     cp = FakeControlPlane(place_to=_WORKER)
 
     await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
@@ -433,6 +558,25 @@ async def test_restart_stays_in_place_and_leaves_the_change_owed() -> None:
     )
 
     assert cp.dispatched == [("restart", _WORKER, server.id)]
+    [edits] = cp.restart_edits
+    assert _owed_ops(edits) == []
+    assert await uow.groups.list_sync_pending(server.id) == []
+
+
+async def test_a_restart_whose_write_fails_leaves_the_files_owed() -> None:
+    uow = FakeUnitOfWork()
+    server = await _running_on_the_worker(uow)
+    refused = CommandOutcome(
+        status=CommandStatus.FILE_ACCESS_DENIED,
+        file_access_reason=FileAccessReason.IS_A_DIRECTORY,
+    )
+    cp = FakeControlPlane(place_to=_WORKER, outcomes={"restart": refused})
+
+    with pytest.raises(CommandDispatchError):
+        await RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
+            community_id=_COMMUNITY, server_id=server.id
+        )
+
     assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
         GroupKind.OP
     ]

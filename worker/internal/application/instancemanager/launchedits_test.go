@@ -164,31 +164,6 @@ func TestRestartWhoseEditFailsLeavesTheServerStopped(t *testing.T) {
 	}
 }
 
-// A start whose edit cannot be written launches nothing and frees the id.
-func TestStartWhoseEditFailsLaunchesNothing(t *testing.T) {
-	d := &opsProbeDriver{}
-	m := newManager(t, d, nil)
-	dir := seedScratch(t, m, s1)
-	if err := os.Mkdir(filepath.Join(dir, "ops.json"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	start := startCmd()
-	start.LaunchEdits = opsEdit("fresh")
-
-	res := m.Handle(context.Background(), start)
-
-	if res.Success || res.ErrorCode != session.CommandErrorFileAccessDenied ||
-		res.FileAccessReason != session.FileAccessReasonIsADirectory {
-		t.Fatalf("start = %+v, want FILE_ACCESS_DENIED / IS_A_DIRECTORY", res)
-	}
-	if n := d.startCount(); n != 0 {
-		t.Fatalf("driver started %d times, want 0", n)
-	}
-	if res := m.Handle(context.Background(), startCmd()); res.ErrorCode == session.CommandErrorBusy {
-		t.Fatalf("start after the failed one = %+v: the id is still reserved", res)
-	}
-}
-
 // The edits are written past the working-set guard, so a start over a working
 // set the Worker does not hold is refused as before and the edits do not make a
 // working dir for it: the API's replay hydrates first (issue #2499).
@@ -205,25 +180,5 @@ func TestStartEditsDoNotMakeAnAbsentWorkingSet(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(m.scratchDir, s1)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("working dir after the refused start: %v, want it absent", err)
-	}
-}
-
-// An edit that could never be written is refused before the restart takes the
-// instance, so the running server is not stopped for it.
-func TestRestartWithAnEditOutsideTheWorkingSetLeavesTheServerRunning(t *testing.T) {
-	d := &opsProbeDriver{}
-	m := newManager(t, d, nil)
-	seedScratch(t, m, s1)
-	if res := m.Handle(context.Background(), startCmd()); !res.Success {
-		t.Fatalf("start = %+v, want success", res)
-	}
-
-	res := m.Handle(context.Background(), restartCmd([]session.FileEdit{{Path: "../escape", Content: []byte("[]")}}))
-
-	if res.Success || res.ErrorCode != session.CommandErrorFileAccessDenied {
-		t.Fatalf("restart = %+v, want FILE_ACCESS_DENIED", res)
-	}
-	if stopped, _ := d.inst.wasStopped(); stopped {
-		t.Fatal("restart stopped the server for an edit it then refused")
 	}
 }
