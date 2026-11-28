@@ -168,9 +168,11 @@ async def upload_resource_pack(
 ) -> ResourcePackResponse:
     """Upload a resource pack (server:update in any community, issue #1176).
 
-    The display name is stored stripped. Stripped, one that is empty, over 200
-    characters, or carries a control character, a line or paragraph separator or
-    a lone surrogate is 422 ``invalid_display_name`` (issues #3922, #3988).
+    The display name is stored stripped. Stripped, one that is empty or shows as
+    empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``, issue
+    #4002), over 200 characters, or carries a control character, a line or
+    paragraph separator or a lone surrogate is 422 ``invalid_display_name``
+    (issues #3922, #3988).
     """
 
     # The name goes into the object key, the public download URL and the GC's

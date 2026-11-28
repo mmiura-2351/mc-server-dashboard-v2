@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import threading
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -18,6 +19,7 @@ from mc_server_dashboard_api.servers.application.catalog import (
     ListPluginDependencies,
     SearchCatalog,
     UpdatePlugin,
+    capture_catalog_dependencies,
     side_from_modrinth,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
@@ -335,6 +337,8 @@ async def test_install_from_catalog_happy_path() -> None:
         pytest.param("x" * 199 + " y", "x" * 199, id="cut-then-stripped"),
         pytest.param("", "fabric-api-0.92.0", id="empty"),
         pytest.param(" \t ", "fabric-api-0.92.0", id="blank"),
+        # One that renders as empty gives way the same way (issue #4002).
+        pytest.param("\u200b\u3000\u200b", "fabric-api-0.92.0", id="renders-empty"),
     ],
 )
 async def test_install_from_catalog_fits_the_title_to_the_display_name_rule(
@@ -463,6 +467,45 @@ async def test_install_from_catalog_captures_required_catalog_deps() -> None:
             "title": "Architectury",
         }
     ]
+
+
+# A dependency project's title is shown as the dependency's label, and the user
+# did not type it, so a title the display-name rule refuses is made to fit it as
+# the installed project's is (issue #4002). A dependency has no file to fall
+# back to, so a title with nothing left to show is stored as no title, and the
+# label falls back to the slug, then the project id.
+@pytest.mark.parametrize(
+    ("title", "stored"),
+    [
+        pytest.param("Archi\ntectury", "Archi_tectury", id="c0"),
+        pytest.param("Archi\u2028tectury", "Archi_tectury", id="u+2028"),
+        pytest.param("Archi\ud800tectury", "Archi_tectury", id="lone-surrogate"),
+        pytest.param("  Architectury  ", "Architectury", id="stripped"),
+        pytest.param("x" * 250, "x" * 200, id="cut-to-200"),
+        pytest.param(" \t ", None, id="blank"),
+        pytest.param("\u200b\u3000", None, id="renders-empty"),
+    ],
+)
+async def test_capture_fits_a_dependency_title_to_the_display_name_rule(
+    title: str, stored: str | None
+) -> None:
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(
+        _project(project_id="ARCH", slug="architectury-api", title=title)
+    )
+    version = replace(
+        _version()[0],
+        dependencies=[
+            CatalogDependency(
+                version_id=None, project_id="ARCH", dependency_type="required"
+            )
+        ],
+    )
+
+    [dep] = await capture_catalog_dependencies(catalog, version)
+
+    assert dep["title"] == stored
+    assert dep["slug"] == "architectury-api"
 
 
 async def test_install_from_catalog_captures_incompatible_catalog_deps() -> None:
