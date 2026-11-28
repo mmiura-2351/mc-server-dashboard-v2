@@ -1830,6 +1830,9 @@ func (i *instance) superviseInstall(installID string) {
 	var (
 		exitCode int64
 		waitErr  error
+		// exitUnknown is set when the attempt's container was gone with its exit
+		// status lost (below).
+		exitUnknown bool
 	)
 	// One log for the whole install: emptied here, as the start's install begins,
 	// and kept across its retries (issue #3282).
@@ -1846,8 +1849,11 @@ func (i *instance) superviseInstall(installID string) {
 		// the daemon kept on the container stands in for it and the attempt is
 		// judged like any other (issue #1093). A container already gone has no
 		// record; its exit status stays unknown, the stale transport error is
-		// dropped, and the re-plan's artifact check decides (issue #895).
+		// dropped, and the re-plan's artifact check decides (issue #895). Nothing
+		// says such an install completed, so it is launched but not recorded as
+		// complete (issue #3355).
 		var recovered *ContainerInfo
+		exitUnknown = false
 		for {
 			exitCode, waitErr = i.docker.Wait(context.Background(), installID)
 			if waitErr == nil {
@@ -1857,7 +1863,7 @@ func (i *instance) superviseInstall(installID string) {
 				break
 			}
 			if exited, info, found := i.exitAfterTransportError(installID); exited {
-				exitCode, waitErr = 0, nil
+				exitCode, waitErr, exitUnknown = 0, nil, !found
 				if found {
 					exitCode, recovered = info.ExitCode, &info
 				}
@@ -2014,12 +2020,14 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install produced no args file")
 		return
 	}
-	// The install completed: record it, so the next start launches what it left
-	// instead of installing again (issue #3355). A record not written costs that
-	// next start an install and nothing else, so the launch goes ahead.
-	if err := markForgeInstalled(i.spec.WorkingDir); err != nil {
-		i.logger.Warn("forge install not recorded as complete; the next start installs again",
-			"server_id", i.spec.ServerID, "err", err)
+	// An install that exited 0 completed: record it, so the next start launches
+	// what it left instead of installing again (issue #3355). A record not written
+	// costs that next start an install and nothing else, so the launch goes ahead.
+	if !exitUnknown {
+		if err := markForgeInstalled(i.spec.WorkingDir); err != nil {
+			i.logger.Warn("forge install not recorded as complete; the next start installs again",
+				"server_id", i.spec.ServerID, "err", err)
+		}
 	}
 
 	// Create the launch container outside the lock: the create rides the Docker API
