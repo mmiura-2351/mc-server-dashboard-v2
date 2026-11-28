@@ -1440,6 +1440,10 @@ async def download_client_modpack(
     the ``GET`` opens before the headers. Nothing changes either way; removing the
     plugin and installing it again restores its jar. The probe opens no jar, so it
     answers neither.
+
+    A later jar missing or unreachable is met with the body already flowing: the
+    connection closes before the zip's final chunk, so the client sees an
+    incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
     """
 
     try:
