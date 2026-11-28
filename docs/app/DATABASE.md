@@ -788,14 +788,30 @@ file from the then-current union before it decides whether to hydrate:
   its `token` is still the one the start read, so a change committed meanwhile
   stays owed for the start after.
 
-Which launches apply owed files:
+**The rule: a group change takes effect at the server's next start or restart
+of any kind, crash recovery included** (issue #3271). An admin enforces one on a
+running server by restarting it. Which launches apply owed files, and how:
 
 | Launch | Owed files |
 |---|---|
 | Start (operator or schedule) | Applied, as above. |
 | Reconciler placement of an unassigned server | Applied before placing; this launch always hydrates from the store. |
-| Restart (operator or schedule) | **Not applied; the row stays.** The restart is dispatched in place and the Worker relaunches its own working set, where the change cannot be written. A removed operator is still in the launched file until the next clean stop and start. Tracked in issue #3271. |
-| Reconciler re-dispatch onto the Worker that still holds the server (typically after a crash) | **Not applied; the row stays.** The Worker's retained scratch may be newer than the store, and applying the change means forcing a hydrate from the last published snapshot over it. Until the next clean stop and start, a removed operator is still in the launched file. Whether to trade that world progression for the revocation is tracked in issue #3271. |
+| Restart (operator or schedule) | Applied on the Worker. The files ride the `RestartServer` command, and the Worker writes them into its own working set once the stop has confirmed and before the relaunch. |
+| Reconciler re-dispatch onto the Worker that still holds the server (typically after a crash) | Applied on the Worker. The files ride the `StartServer` command, and the Worker writes them into the working set it launches. That is its retained scratch, which may be newer than the store, or the store's working set when the Worker does not hold that one and the re-dispatch hydrates it first, as it always has. |
+
+The two launches on the Worker relaunch a working set the store does not have
+yet, so they write nothing to the store and force no hydrate; a hydrate there
+would roll the world back to the last snapshot. The Worker writes each file as a
+file edit is written ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5,
+`edits_before_launch`), under the launch's reservation, so no instance of the
+server is running while it writes. A write the Worker refuses fails the launch,
+and nothing is launched on the file it was to replace: a failed restart leaves
+the server stopped, and the reconciler's re-dispatch then carries the same
+files. The rows are cleared only once the Worker answers that the launch
+succeeded, each only if its `token` is still the one the launch read. The store
+gets the files with the working set's next snapshot. If the Worker loses that
+working set before then, the next start hydrates the store's older files, as it
+hydrates the older world, and the rows are already cleared.
 
 Pushing live changes to a running server via the Worker (EditFile + RCON reload)
 is deferred: not implemented.
