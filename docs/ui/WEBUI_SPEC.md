@@ -333,7 +333,9 @@ A create or an import whose server already exists, and an update whose row
 change has committed, answer 503 `seed_failed`, as for their other failures
 after that commit. A create or import that answers it leaves a server that
 cannot start (`creation_incomplete`), unless only an import's plugin rows
-failed. A loss found only when the operation releases the lock,
+failed, and its 503 names that server in a `server_id` member
+([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). A loss found only when
+the operation releases the lock,
 after its last write, changes nothing: the operation answers as it finished.
 
 Server response fields: `id`, `community_id`, `name`, `mc_edition`,
@@ -401,8 +403,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, or `{backup_retention}` for a write of the backup retention policy (`null` once cleared), each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: `{kind, title, detail}` (operator notice) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: `{kind, title, detail}` (operator notice) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -415,8 +417,9 @@ them): the persisted observed and desired states, the assigned Worker
 (`assigned_worker_id`, `null` when none), the last crash (`crash_reason` and
 `crash_detail`, both `null` unless the server is crashed, and
 `crash_not_restarted`), the final-snapshot refusal
-(`final_snapshot_refusal`, `null` when none) and the backup retention policy
-(`backup_retention`, `null` when none) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
+(`final_snapshot_refusal`, `null` when none), the backup retention policy
+(`backup_retention`, `null` when none) and whether the creation has yet to
+finish (`creation_incomplete`) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
 subscribed streams), every server of the community for the community stream.
 Its `ts` is the time the snapshot was read. Its `crash_reason` and `crash_detail`
 are the stored `reason` and `detail` of the crashed `status` frame. The live
@@ -488,6 +491,15 @@ policy as stored by `PUT …/{sid}/backups/retention`, or `null` from its
 it again, which is harmless: status frames are idempotent sets. A write whose
 transaction rolls back publishes nothing.
 
+The end of a server's creation publishes a `status` frame
+`{creation_incomplete: false}` too, after the write that ends it commits
+(#4068). A create or import adds its row with `creation_incomplete` set and
+ends, clearing it, once the last write of its working set has returned. The
+row's `servers` frame (below) comes first, so a client that reads the server
+list on that frame can find the flag set, and this frame clears it. A creation
+that fails or is interrupted publishes nothing and leaves the flag set until
+the server is deleted.
+
 Every change of a community's server set publishes a `servers` frame on the
 community stream, after the write that made it commits (#3308): `{change:
 "created"}` for a server created or imported, `{change: "deleted"}` for one
@@ -504,8 +516,10 @@ another tab's dashboard offers the actions of the current intent without a
 reload (#3428), gates Start and Stop on the current assignment (#3818) and
 shows a held server's notice and release by the current refusal (#4057), and
 an open Backups or Schedules tab shows the current retention policy and its
-keep-all warning (#4169). A frame that carries only `final_snapshot_refusal`,
-or only `backup_retention`, is one of these, not a malformed frame.
+keep-all warning (#4169), and the dashboard and the server's page show an
+unfinished creation, with Start held, until its end (#4068). A frame that
+carries only `final_snapshot_refusal`, only `backup_retention` or only
+`creation_incomplete` is one of these, not a malformed frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
 status transition published from then on reaches the subscriber's buffer.
@@ -798,6 +812,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    step 1 → upload form (`POST …/servers/import`). An import answering 503
    `upload_busy` (too many archive uploads being checked at once, #3912)
    created nothing; its message asks the user to try again shortly.
+   A create or import answering 503 `seed_failed` did create the server, but
+   its creation did not finish (Section 2.3, "A lost lifecycle lock"). The
+   create's message says the server was created but cannot be started, and
+   that the remedy is to delete it and create it again. The import's says the
+   server is incomplete and to delete it and import it again: an import also
+   answers it when only its plugin rows failed, which leaves the server
+   startable. The wizard then opens the server the 503's `server_id` names,
+   where the banner (6.4) shows whether its creation finished and the Settings
+   tab offers Delete (#4068).
 
 ### 6.4 Server detail — Overview
 - Header: name, state pill (+ `detail` from last status event, e.g. crash
@@ -900,6 +923,19 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   running server's Create backup stays offered: it takes the snapshot path.
   One rule in `serverState.ts`, `atRestWriteRefusal`, decides it for every
   surface.
+- A server whose creation has not finished (`creation_incomplete`, Section
+  2.3) shows a banner in the header to every reader, titled "Creation did not
+  finish" (#4068). The flag is set while a create or import is still writing
+  the working set too, and another client can read it then, so the banner says
+  the creation or import failed, was interrupted, or is still running. It says
+  the server cannot be started until it finishes, that each scheduled start of
+  it is recorded as a failure, and, if the banner does not clear shortly, to
+  delete the server and create or import it again. Start shows disabled with
+  the banner as its reason (on a dashboard card, as the button's tooltip),
+  since the API refuses it first (`409 creation_incomplete`), whatever the
+  intent and the assignment. The `{creation_incomplete: false}` status frame
+  that ends the creation, the snapshot and every server read keep it current
+  (Section 2.6), so the banner and the hold clear as the creation ends.
 - A server whose Worker refused the stop's final snapshot
   (`final_snapshot_refusal` `busy` or `unavailable`, Section 2.3 "A stopped
   server a Worker still holds") is held with no bound, until a retry of the
@@ -1581,7 +1617,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `final_snapshot_refused`, a stop of a server held by a refused final
   snapshot whose Worker refused it again (#4056), says the server stays held,
   the save is retried automatically and "Release without saving…" frees it
-  without the save (6.4).
+  without the save (6.4);
+  `creation_incomplete`, a start of a server whose creation did not finish
+  (#4068), says the server cannot be started and that the remedy is to delete
+  it and create or import it again, since no retry clears it (6.4).
   The refetch is unconditional on every lifecycle mutation regardless of the
   toast, so a moved server still shows up.
 - The release without the snapshot (6.4) names its two 409s rather than

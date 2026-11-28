@@ -664,6 +664,28 @@ describe("create error surfacing", () => {
     expect(document.querySelector(".toast")).toBeNull();
   });
 
+  // The row committed but its creation did not finish (#4068): the server
+  // exists, so the wizard says so and opens it, where it can be deleted.
+  it("opens a server created incomplete and names the remedy (503 seed_failed)", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+
+    const message = t("serverCreate.error.seed_failed");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/^The server was created, but/);
+    expect(message).toMatch(/Delete it and create it again\.$/);
+    expect(screen.queryByText(t("serverCreate.genericError"))).toBeNull();
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-partial`);
+    });
+  });
+
   it("maps a structural validation_error on name to the field", async () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, {
@@ -922,6 +944,23 @@ describe("import tab", () => {
       screen.queryByText(t("serverCreate.error.slug_taken")),
     ).not.toBeInTheDocument();
     expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+  });
+
+  // The row committed but the import did not finish (#4068): the archive's
+  // publish or its plugin rows failed, so the server exists, incomplete.
+  it("opens a server imported incomplete and names the remedy (503 seed_failed)", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(503, { reason: "seed_failed", server_id: "s-partial" }),
+    );
+    await submitImport();
+
+    const message = t("serverCreate.import.error.seed_failed");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/^The server was created, but/);
+    expect(message).toMatch(/Delete it and import it again\.$/);
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-partial`);
+    });
   });
 
   it("shows a name-field reason inline on the import name field", async () => {

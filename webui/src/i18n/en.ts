@@ -305,6 +305,10 @@ export const en = {
   // snapshot is the way out (#4057).
   "dashboard.lifecycle.finalSnapshotRefused":
     "The server's host refused the final save again, so the server stays held. The save is retried automatically. To free the server without it, use “Release without saving…” on the server's page.",
+  // 409 creation_incomplete on start (#4068): the server's creation did not
+  // finish, and no retry clears that.
+  "dashboard.lifecycle.creationIncomplete":
+    "This server's creation did not finish, so it cannot be started. Delete it and create or import it again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -505,6 +509,12 @@ export const en = {
     "The server's host is still busy with this server, so it has not taken the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
   "serverDetail.held.unavailable":
     "The server's host could not take the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
+  // A server whose creation has not finished (#4068). Another client can read
+  // the flag while the creation is still running, so the banner covers that
+  // too. The body is also Start's reason (a dashboard card's tooltip).
+  "serverDetail.creationIncomplete.title": "Creation did not finish",
+  "serverDetail.creationIncomplete.body":
+    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
   // The release of a held server without its final snapshot (#4055, #4057).
   // Its own dialog, never the force-stop one: it names what the release gives
   // up (WEBUI_SPEC.md 2.3).
@@ -1309,6 +1319,10 @@ export const en = {
     "The server.properties overrides are too large. Keep them under 64 KiB in total — shorten or remove some values.",
   "serverCreate.error.config_lone_surrogate":
     "An override key or value contains a broken character — often half of an emoji left behind by a copy-paste. Retype or remove that text.",
+  // 503 seed_failed (#4068): the row committed but its working set did not
+  // finish, so the server exists and cannot start.
+  "serverCreate.error.seed_failed":
+    "The server was created, but its creation did not finish, so it cannot be started. Delete it and create it again.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
@@ -1352,6 +1366,11 @@ export const en = {
     "Another server took this server's join address while the import was running. Nothing was created — import again to get a new one.",
   "serverCreate.import.error.upload_busy":
     "Too many archive uploads are being checked right now. Nothing was created. Please try again shortly.",
+  // 503 seed_failed (#4068): the row committed but the archive's publish or
+  // its plugin rows did not finish. The latter leaves it startable, so this
+  // claims only that it is incomplete.
+  "serverCreate.import.error.seed_failed":
+    "The server was created, but the import did not finish, so the server is incomplete. Delete it and import it again.",
   "serverCreate.import.tooLarge": "That archive is too large to import.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
