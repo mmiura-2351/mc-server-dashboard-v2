@@ -23,6 +23,7 @@ from mc_server_dashboard_api import archive_member
 from mc_server_dashboard_api.archive_member import STORAGE_HEADER_LIMITS
 from mc_server_dashboard_api.servers.application.backups import (
     MAX_BACKUP_ENTRIES,
+    UploadBackup,
     _validate_backup_archive,
 )
 from mc_server_dashboard_api.servers.application.files import MAX_DECOMPRESSED_BYTES
@@ -221,7 +222,8 @@ def test_the_upload_gate_and_both_backends_hold_backups_to_one_cap() -> None:
         == object_store._DEFAULT_MAX_RESTORE_BYTES
     )
     assert (
-        MAX_BACKUP_ENTRIES
+        UploadBackup.max_entries
+        == MAX_BACKUP_ENTRIES
         == fs._DEFAULT_MAX_BACKUP_ENTRIES
         == object_store._DEFAULT_MAX_BACKUP_ENTRIES
     )
