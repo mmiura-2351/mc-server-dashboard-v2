@@ -1486,6 +1486,7 @@ export const en = {
   "communitySettings.audit.op.server:command": "Send console command",
   "communitySettings.audit.op.server:release_without_snapshot":
     "Release server without final save",
+  "communitySettings.audit.op.snapshot:final": "Final save after a stop",
   "communitySettings.audit.op.server:export": "Export server",
   "communitySettings.audit.op.server:import": "Import server",
   "communitySettings.audit.op.backup:create": "Create backup",

@@ -4,10 +4,11 @@ import {
   type QueryFunction,
   useQuery,
 } from "@tanstack/react-query";
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, setAccessToken } from "../auth/tokenStore.ts";
+import { ToastProvider } from "../components/Toast.tsx";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { stampedQueryFn } from "./restReads.ts";
 import { serverKey } from "./serverKey.ts";
@@ -45,7 +46,9 @@ function setup() {
   // invalidation of a query emits an "invalidate" event.)
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
   );
   const view = render(<Probe />, { wrapper });
   return { queryClient, invalidateSpy, view };
@@ -524,6 +527,40 @@ describe("useServerEvents", () => {
     });
   });
 
+  // A failed final snapshot is told where the stop was asked for, as an
+  // error toast naming the server (#3977). Other notices, such as a scheduled
+  // action's, stay the dashboard's.
+  it("toasts a failed final snapshot notice naming the server (#3977)", () => {
+    const { queryClient } = setup();
+    queryClient.setQueryData(serverKey(CID, SID), {
+      id: SID,
+      name: "alpha",
+      observed_state: "stopped",
+    });
+    const detail =
+      "The Worker answered transfer_failed. Worker w1 still holds the working set.";
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        frame("notification", {
+          kind: "schedule_failed",
+          title: "Scheduled stop failed",
+          detail: "",
+        }),
+      );
+      MockWebSocket.last().message(
+        frame("notification", {
+          kind: "final_snapshot_failed",
+          title: "Final snapshot failed",
+          detail,
+        }),
+      );
+    });
+    const toast = screen.getByRole("alert");
+    expect(toast).toHaveTextContent(`alpha: Final snapshot failed — ${detail}`);
+    expect(toast.className).toContain("error");
+  });
+
   it("clears windowed metrics when a snapshot shows the server at rest", () => {
     setup();
     act(() => {
@@ -907,7 +944,9 @@ function setupDeferred({ retry = false }: { retry?: number | false } = {}) {
     defaultOptions: { queries: { retry, retryDelay: 1000 } },
   });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
   );
   render(<LiveProbe queryFn={queryFn} />, { wrapper });
   // Resolve the oldest outstanding REST read with `observed_state` (and any

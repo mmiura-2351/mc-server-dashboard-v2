@@ -36,3 +36,12 @@ class ServerNotifier(abc.ABC):
         one-liner and longer text a UI renders. Non-blocking and best-effort:
         never raises for a delivery failure and never awaits a subscriber.
         """
+
+
+class NullServerNotifier(ServerNotifier):
+    """No-op :class:`ServerNotifier` for callers that never exercise the path."""
+
+    def notify(
+        self, *, server_id: ServerId, kind: str, title: str, detail: str = ""
+    ) -> None:
+        return None

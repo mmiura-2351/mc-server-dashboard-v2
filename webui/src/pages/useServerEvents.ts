@@ -2,11 +2,13 @@
  * Live per-server events for the detail page (WEBUI_SPEC.md 6.4, 6.5, 7.2).
  *
  * Wires the framework-free {@link ServerEventsClient} into the detail page as
- * ONE socket shared by all tabs: it subscribes to status + log + metrics once,
- * accumulates a bounded log buffer and a windowed metrics buffer in React state,
- * and patches the server-detail query cache on each status frame so the header
- * pill updates live without a refetch. A `gap` frame is appended to the log
- * buffer as a marker so log views can render an inline "missed events" divider;
+ * ONE socket shared by all tabs: it subscribes to status + log + metrics +
+ * notification once, accumulates a bounded log buffer and a windowed metrics
+ * buffer in React state, and patches the server-detail query cache on each
+ * status frame so the header pill updates live without a refetch. A failed
+ * final snapshot's notice is an error toast (#3977). A `gap` frame is appended
+ * to the log buffer as a marker so log views can render an inline "missed
+ * events" divider;
  * the hook appends the same marker itself when an open socket drops, because
  * lines emitted while it is down are never replayed (#1726).
  *
@@ -39,6 +41,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { components } from "../api/schema";
+import { useToast } from "../components/Toast.tsx";
+import { useServerToast } from "../components/useServerToast.ts";
 import { stripMinecraftCodes } from "./mcFormat.ts";
 import { observeRestResponses, stamp } from "./restReads.ts";
 import {
@@ -55,6 +59,11 @@ import {
 } from "./serverState.ts";
 
 type ServerResponse = components["schemas"]["ServerResponse"];
+
+// The one operator notice the detail page shows (#3977): the stop asked for
+// here can end with it. Every other kind, such as a scheduled action's, stays
+// the dashboard's.
+const FINAL_SNAPSHOT_FAILED = "final_snapshot_failed";
 
 /**
  * A log buffer entry: a parsed line, a gap divider, or a local RCON echo.
@@ -208,6 +217,8 @@ export function useServerEvents(
   serverId: string,
 ): ServerEventsState {
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const showServerToast = useServerToast();
   // The log buffer lives in an external store (created once, never replaced)
   // so appending a line does NOT trigger a state update in this component —
   // only subscribers via useLogs re-render (#1725).
@@ -473,6 +484,23 @@ export function useServerEvents(
         logStore.appendLine(frame.line, frame.stream);
         return;
       }
+      if (frame.kind === "notification") {
+        // An error toast naming the server, worded as the dashboard words a
+        // notice: the API's own English title and detail.
+        if (frame.notificationKind === FINAL_SNAPSHOT_FAILED) {
+          const message =
+            frame.detail !== ""
+              ? `${frame.title} — ${frame.detail}`
+              : frame.title;
+          const server = queryClient.getQueryData<ServerResponse>(key);
+          if (server !== undefined) {
+            showServerToast(server, message, "error");
+          } else {
+            showToast(message, "error", serverId);
+          }
+        }
+        return;
+      }
       // gap: the stream dropped frames (slow-client overflow). Mark the log
       // buffer and refetch the detail query once — a dropped status frame is
       // never replayed (#1723).
@@ -531,7 +559,14 @@ export function useServerEvents(
       client.close();
       unobserve();
     };
-  }, [communityId, serverId, queryClient, logStore]);
+  }, [
+    communityId,
+    serverId,
+    queryClient,
+    logStore,
+    showToast,
+    showServerToast,
+  ]);
 
   return {
     logStore,

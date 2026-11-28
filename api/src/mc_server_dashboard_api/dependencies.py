@@ -234,6 +234,7 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNotifier
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
@@ -2194,6 +2195,8 @@ def get_stop_server(
         unannounced_refusals=request.app.state.unannounced_refusals,
         stop_convergence=request.app.state.stop_convergence,
         stop_intents=request.app.state.stop_intents,
+        audit=get_audit_recorder(request),
+        notifier=RealTimeEventsNotifier(request.app.state.real_time_events),
     )
 
 

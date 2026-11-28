@@ -125,6 +125,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
+from mc_server_dashboard_api.audit.domain.operations import (
+    SNAPSHOT_FINAL,
+    TARGET_SERVER,
+)
+from mc_server_dashboard_api.audit.domain.recorder import (
+    AuditRecorder,
+    NullAuditRecorder,
+)
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     FAILED_STOP_ORPHAN_REASON,
 )
@@ -200,6 +209,10 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     memory_limit_from_config,
 )
+from mc_server_dashboard_api.servers.domain.notifier import (
+    NullServerNotifier,
+    ServerNotifier,
+)
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
 )
@@ -245,6 +258,10 @@ _WORKING_SET_ABSENT_MARKER = "working dir absent"
 # "not running" on purpose — the server is down because this restart's own stop put
 # it down, and what the operator has to act on is the scratch.
 _WORKING_SET_ABSENT_REASON = "working_set_absent"
+
+# The ``kind`` of the operator notice a failed final snapshot publishes (issue
+# #3977).
+FINAL_SNAPSHOT_FAILED_NOTICE = "final_snapshot_failed"
 
 # The hydrate refusals after which an instance of the server may still run on the
 # Worker that refused, though the server's record does not name it (issue #3890).
@@ -2127,6 +2144,12 @@ class StopServer:
     # StartServer; the private default only serves the call sites that never race
     # a start, the late-snapshot sink among them (its release withdraws nothing).
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
+    # Where a final snapshot that failed is recorded for an operator (issue
+    # #3977): the audit trail and the operator notices. Every production
+    # construction site wires both; the no-op defaults only serve the call sites
+    # (unit tests) that never read them.
+    audit: AuditRecorder = NullAuditRecorder()
+    notifier: ServerNotifier = NullServerNotifier()
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -2810,6 +2833,7 @@ class StopServer:
                 raise FinalSnapshotRefusedError(detail, status=snapshot.status)
             if not snapshot.success:
                 _log_failed_final_snapshot(server_id, snapshot)
+                await self._report_failed_final_snapshot(server, worker_id, snapshot)
         except WorkerUnavailableError as exc:
             if exc.upload_may_be_live:
                 # TIMEOUT, not disconnect: the worker is still uploading. Do NOT
@@ -2839,6 +2863,45 @@ class StopServer:
                 server_id.value,
             )
         return False, answered_at
+
+    async def _report_failed_final_snapshot(
+        self, server: Server, worker_id: WorkerId, outcome: CommandOutcome
+    ) -> None:
+        """Record a failed final snapshot where an operator sees it (issue #3977).
+
+        Shared by the result read in time and the late one, as the ERROR line
+        is. That line was its only record, and the server is released next, so
+        it is also audited on the server (``snapshot:final``, ``error``) and
+        published as an operator notice. The notice names the Worker's answer by
+        its status, never by the Worker's own text, which can carry its host
+        paths, and names the Worker that still holds the working set, since the
+        release clears the assignment that would. The Worker's
+        working_set_absent refusal is not a failure (issue #1790), so it records
+        nothing.
+        """
+
+        if is_working_set_absent_refusal(outcome):
+            return
+        await self.audit.record(
+            AuditEvent(
+                operation=SNAPSHOT_FINAL,
+                outcome=Outcome.ERROR,
+                community_id=server.community_id.value,
+                target_type=TARGET_SERVER,
+                target_id=server.id.value,
+            )
+        )
+        self.notifier.notify(
+            server_id=server.id,
+            kind=FINAL_SNAPSHOT_FAILED_NOTICE,
+            title="Final snapshot failed",
+            detail=(
+                f"The Worker answered {outcome.status.value}. Worker "
+                f"{worker_id.value} still holds the working set, and the store "
+                "only the last snapshot that succeeded, so a start on another "
+                "Worker loses the progression since then."
+            ),
+        )
 
     async def _record_final_snapshot_refusal(
         self,
@@ -3574,6 +3637,7 @@ class StopServer:
                     f"(#891){found_released}"
                 ),
             )
+            await self._report_failed_final_snapshot(server, worker_id, outcome)
 
 
 @dataclass(frozen=True)

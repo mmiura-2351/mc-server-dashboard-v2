@@ -83,6 +83,12 @@ SERVER_COMMAND: Final = "server:command"
 # server:stop, so it names the operation, not a permission (free-text column, see
 # module docstring).
 SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
+# A stop's final snapshot that failed (issue #3977): the server is released while
+# the Worker still holds the working set the store missed. Recorded only as
+# ``error``, with actor ``None`` (no operator is behind the snapshot), targeting
+# the server. Names the operation, not a permission (free-text column, see module
+# docstring).
+SNAPSHOT_FINAL: Final = "snapshot:final"
 # Whole-server ZIP export / import (M2 Epic C2, issue #274). These name the
 # operation, not a permission code: export is gated by file:read (bulk file read)
 # and import by server:create; there is no server:export / server:import
