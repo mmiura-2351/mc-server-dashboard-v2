@@ -1344,7 +1344,6 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.op.server:command": "コンソールコマンド送信",
   "communitySettings.audit.op.server:release_without_snapshot":
     "最終スナップショットなしでサーバーを切り離し",
-  "communitySettings.audit.op.snapshot:final": "停止時の最終スナップショット",
   "communitySettings.audit.op.server:export": "サーバーエクスポート",
   "communitySettings.audit.op.server:import": "サーバーインポート",
   "communitySettings.audit.op.backup:create": "バックアップ作成",

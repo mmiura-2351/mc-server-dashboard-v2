@@ -1030,12 +1030,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 stop_convergence=app.state.stop_convergence,
                 unrecorded_stops=app.state.unrecorded_stops,
                 unannounced_refusals=app.state.unannounced_refusals,
-                audit=LoggingAuditRecorder(
-                    SqlAlchemyAuditWriter(
-                        create_session_factory(engine), clock=AuditSystemClock()
-                    )
-                ),
-                notifier=RealTimeEventsNotifier(real_time_events),
             )
         )
         logging.getLogger(__name__).info(
@@ -1238,13 +1232,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         unannounced_refusals=app.state.unannounced_refusals,
                         stop_convergence=app.state.stop_convergence,
                         stop_intents=app.state.stop_intents,
-                        audit=LoggingAuditRecorder(
-                            SqlAlchemyAuditWriter(
-                                create_session_factory(engine),
-                                clock=AuditSystemClock(),
-                            )
-                        ),
-                        notifier=RealTimeEventsNotifier(real_time_events),
                     ),
                     restart_server=RestartServer(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1379,12 +1366,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     unannounced_refusals=app.state.unannounced_refusals,
                     stop_convergence=app.state.stop_convergence,
                     stop_intents=app.state.stop_intents,
-                    audit=LoggingAuditRecorder(
-                        SqlAlchemyAuditWriter(
-                            create_session_factory(engine), clock=AuditSystemClock()
-                        )
-                    ),
-                    notifier=RealTimeEventsNotifier(real_time_events),
                 ),
                 control_plane=reconciler_control_plane,
                 store_generation=StorageGenerationReader(

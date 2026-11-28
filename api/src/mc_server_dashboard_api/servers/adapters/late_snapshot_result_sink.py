@@ -26,10 +26,6 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mc_server_dashboard_api.audit.domain.recorder import (
-    AuditRecorder,
-    NullAuditRecorder,
-)
 from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
     LateSnapshotResultSink,
@@ -51,10 +47,6 @@ from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     ControlPlane,
-)
-from mc_server_dashboard_api.servers.domain.notifier import (
-    NullServerNotifier,
-    ServerNotifier,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
 
@@ -95,8 +87,6 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         unrecorded_stops: UnrecordedStops,
         unannounced_refusals: UnannouncedRefusals,
         real_time_events: RealTimeEvents | None = None,
-        audit: AuditRecorder = NullAuditRecorder(),
-        notifier: ServerNotifier = NullServerNotifier(),
     ) -> None:
         # A fresh UnitOfWork is built per call so the servicer (no request UoW) never
         # shares a session across concurrent results. The control plane and clock are
@@ -120,10 +110,6 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         # The stops' process-wide record of a refusal written unannounced (issue
         # #4152): a late refusal announces it, and a late release forgets it.
         self._unannounced_refusals = unannounced_refusals
-        # Where a late final snapshot that failed is recorded for an operator, as
-        # one answered in time is (issue #3977).
-        self._audit = audit
-        self._notifier = notifier
 
     async def clear_held_assignment_on_late_snapshot(
         self,
@@ -146,8 +132,6 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
             stop_convergence=self._stop_convergence,
             unrecorded_stops=self._unrecorded_stops,
             unannounced_refusals=self._unannounced_refusals,
-            audit=self._audit,
-            notifier=self._notifier,
         )
         await stop_server.clear_assignment_after_late_snapshot(
             server_id=ServerId(parsed),

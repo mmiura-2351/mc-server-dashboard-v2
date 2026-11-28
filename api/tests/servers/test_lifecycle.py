@@ -19,8 +19,6 @@ from typing import Any
 
 import pytest
 
-from mc_server_dashboard_api.audit.domain import operations as ops
-from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
 )
@@ -97,7 +95,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
-from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     CommitAnswerLostUnitOfWork,
@@ -108,7 +105,6 @@ from tests.servers.fakes import (
     FakeControlPlane,
     FakeFileStore,
     FakeJarProvisioner,
-    FakeServerNotifier,
     FakeServerRepository,
     FakeStoreGenerationReader,
     FakeUnitOfWork,
@@ -3832,69 +3828,6 @@ async def test_stop_final_snapshot_failure_logs_error(
         if r.levelno == logging.ERROR and "final snapshot" in r.getMessage()
     )
     assert str(server_id) in record.getMessage()
-
-
-async def test_a_failed_final_snapshot_is_audited_and_notified_naming_the_reason() -> (
-    None
-):
-    # A failed final snapshot was log-only: the stop answered, the server was
-    # released, and nothing an operator sees said that the store missed what the
-    # Worker still holds (issue #3977). It is audited on the server and published
-    # as an operator notice that names the Worker's answer and that Worker, never
-    # the Worker's own text, which can carry its host paths.
-    community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
-    uow.servers.seed(
-        _server(
-            community_id=community,
-            server_id=server_id,
-            desired=DesiredState.RUNNING,
-            observed=ObservedState.RUNNING,
-            worker_id=worker,
-        )
-    )
-
-    class _SnapshotFails(FakeControlPlane):
-        async def snapshot(
-            self,
-            *,
-            worker_id: WorkerId,
-            community_id: CommunityId,
-            server_id: ServerId,
-            final: bool = False,
-        ) -> CommandOutcome:
-            return CommandOutcome(
-                status=CommandStatus.TRANSFER_FAILED,
-                message="pack: nested deeper than 128 directories at /srv/x",
-            )
-
-    audit = RecordingAuditRecorder()
-    notifier = FakeServerNotifier()
-    use_case = StopServer(
-        uow=uow,
-        control_plane=_SnapshotFails(),
-        clock=FakeClock(_NOW),
-        audit=audit,
-        notifier=notifier,
-    )
-
-    await use_case(community_id=CommunityId(community), server_id=ServerId(server_id))
-
-    assert audit.events == [
-        AuditEvent(
-            operation=ops.SNAPSHOT_FINAL,
-            outcome=Outcome.ERROR,
-            community_id=community,
-            target_type=ops.TARGET_SERVER,
-            target_id=server_id,
-        )
-    ]
-    [(notified, kind, title, detail)] = notifier.notifications
-    assert (notified, kind) == (ServerId(server_id), "final_snapshot_failed")
-    assert title == "Final snapshot failed"
-    assert "transfer_failed" in detail
-    assert f"Worker {worker} still holds the working set" in detail
-    assert "/srv/x" not in detail
 
 
 async def test_stop_final_snapshot_failure_logs_publication_as_unconfirmed(

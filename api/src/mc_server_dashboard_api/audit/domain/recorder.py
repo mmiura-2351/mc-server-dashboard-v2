@@ -22,10 +22,3 @@ class AuditRecorder(Protocol):
     async def record(self, event: AuditEvent) -> None:
         """Append ``event`` to the trail; never raise on a write failure."""
         ...
-
-
-class NullAuditRecorder(AuditRecorder):
-    """No-op :class:`AuditRecorder` for callers that never exercise the path."""
-
-    async def record(self, event: AuditEvent) -> None:
-        return None

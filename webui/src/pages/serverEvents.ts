@@ -12,7 +12,7 @@
  * status frames.
  *
  * One connection per open detail page, shared by all tabs (Overview, Console):
- * the caller subscribes to all four streams once and routes parsed frames to
+ * the caller subscribes to all three streams once and routes parsed frames to
  * each tab's consumer (WEBUI_SPEC.md 7.2).
  */
 
@@ -21,7 +21,7 @@ import { apiPath } from "../api/path.ts";
 import { EventsSocketClient, wsOrigin } from "./eventsSocket.ts";
 
 /** The subscribable streams (the GAP marker is always delivered, never asked). */
-export type Stream = "status" | "log" | "metrics" | "notification";
+export type Stream = "status" | "log" | "metrics";
 
 /** A server's backup retention policy, as the API stores it (#1841). */
 export type RetentionPolicy = Record<string, unknown>;
@@ -97,19 +97,6 @@ export interface SnapshotFrame {
   creationIncomplete?: boolean;
 }
 
-/**
- * A parsed operator notice about the server: the API's `{kind, title, detail}`
- * payload, fixed English text it wrote, such as a failed final snapshot's
- * (#3977).
- */
-export interface NotificationFrame {
-  kind: "notification";
-  /** The `payload.kind` discriminator, e.g. `final_snapshot_failed`. */
-  notificationKind: string;
-  title: string;
-  detail: string;
-}
-
 /** A gap marker: the client fell behind and missed events (best-effort). */
 export interface GapFrame {
   kind: "gap";
@@ -120,7 +107,6 @@ export type ServerFrame =
   | SnapshotFrame
   | LogFrame
   | MetricsFrame
-  | NotificationFrame
   | GapFrame;
 
 export interface ServerEventsCallbacks {
@@ -346,32 +332,11 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       playerCount: player_count,
     };
   }
-  if (stream === "notification") {
-    const { kind, title, detail } = payload as {
-      kind?: unknown;
-      title?: unknown;
-      detail?: unknown;
-    };
-    if (typeof kind !== "string" || typeof title !== "string") {
-      return null;
-    }
-    return {
-      kind: "notification",
-      notificationKind: kind,
-      title,
-      detail: typeof detail === "string" ? detail : "",
-    };
-  }
   return null;
 }
 
-/** All four subscribable streams, the page-wide subscription (one socket). */
-export const ALL_STREAMS: readonly Stream[] = [
-  "status",
-  "log",
-  "metrics",
-  "notification",
-];
+/** All three subscribable streams, the page-wide subscription (one socket). */
+export const ALL_STREAMS: readonly Stream[] = ["status", "log", "metrics"];
 
 /**
  * Owns one server events socket and its reconnect loop. Construct it, call

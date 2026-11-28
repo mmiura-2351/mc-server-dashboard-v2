@@ -46,7 +46,6 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.requests import Request
 
-from mc_server_dashboard_api.audit.adapters.recorder import LoggingAuditRecorder
 from mc_server_dashboard_api.dependencies import (
     get_set_worker_drain,
     get_snapshot_uploads,
@@ -71,7 +70,6 @@ from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as Fleet
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
 )
-from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNotifier
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
@@ -2635,9 +2633,6 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     assert stop.stop_intents is app.state.stop_intents
     # Shared with every release, which forgets it (issue #4152).
     assert stop.unannounced_refusals is app.state.unannounced_refusals
-    # A failed final snapshot is audited and published to the app's bus (#3977).
-    assert isinstance(stop.audit, LoggingAuditRecorder)
-    assert isinstance(stop.notifier, RealTimeEventsNotifier)
     assert isinstance(drain.stopper, ServersAssignedServerStopper)
     assert drain.stopper.stop_servers.stop_intents is app.state.stop_intents
 
