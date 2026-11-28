@@ -942,6 +942,16 @@ export const en = {
   "schedules.runs.outcome.unknown": "Unknown",
   "schedules.runs.unknownDetail":
     "The host did not confirm the result. The action may have run, or may still take effect.",
+  // The dashboard's notice of a scheduled action that failed, may have run,
+  // or succeeded again (WEBUI_SPEC.md 6.13).
+  "schedules.notice.failed": "Scheduled {action} failed",
+  "schedules.notice.unknown": "Scheduled {action}: outcome unknown",
+  "schedules.notice.recovered": "Scheduled {action} recovered",
+  "schedules.notice.action.command": "command",
+  "schedules.notice.action.start": "start",
+  "schedules.notice.action.stop": "stop",
+  "schedules.notice.action.restart": "restart",
+  "schedules.notice.action.backup": "backup",
 
   // Files tab (WEBUI_SPEC.md 6.6). One contiguous block to keep merge
   // conflicts with sibling tab PRs minimal.
@@ -1110,6 +1120,10 @@ export const en = {
     "Downloaded {done}/{total} file(s). {failed} failed.",
   "files.bulk.download.tooLarge":
     "The selected files total {size} which exceeds the 512 MiB download limit.",
+  "files.bulk.download.stopped":
+    "The download stopped: the selected items passed the 512 MiB download limit. Nothing was saved.",
+  "files.bulk.download.folderNote":
+    "A folder's size is not known in advance: the download stops if the total passes the 512 MiB limit.",
   "files.error.downloadTooLarge":
     "That file is too large to download in the browser ({size}). The limit is 512 MiB.",
   "files.bulk.move": "Move selected",

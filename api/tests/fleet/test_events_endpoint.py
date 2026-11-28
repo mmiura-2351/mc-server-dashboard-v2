@@ -365,7 +365,8 @@ def test_notification_stream_is_subscribable_and_delivered() -> None:
             server_id=str(server),
             event=notification_event(
                 kind="schedule_failed",
-                title="Scheduled restart failed",
+                action="restart",
+                outcome="failure",
                 detail="worker unavailable",
             ),
         )
@@ -373,7 +374,8 @@ def test_notification_stream_is_subscribable_and_delivered() -> None:
     assert frame["stream"] == "notification"
     assert frame["payload"] == {
         "kind": "schedule_failed",
-        "title": "Scheduled restart failed",
+        "action": "restart",
+        "outcome": "failure",
         "detail": "worker unavailable",
     }
     assert "ts" in frame
