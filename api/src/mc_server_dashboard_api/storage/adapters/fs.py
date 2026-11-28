@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import concurrent.futures
 import contextlib
 import contextvars
 import datetime as dt
@@ -162,6 +163,15 @@ _DEFAULT_MAX_RESTORE_BYTES = 8 * 1024 * 1024 * 1024
 # #3569).
 _LOCK_POLL_INITIAL_SECONDS = 0.005
 _LOCK_POLL_MAX_SECONDS = 0.1
+
+# How long a thread that holds the server lock waits for a fence it runs on the
+# event loop (issue #3948). A fence answers in milliseconds, and the lifecycle
+# lock's check bounds itself at about 7 s, so this bound only stops a fence the
+# loop never runs, or one with no bound of its own. A minute is far past both, and
+# short next to the minutes a large world's prune holds the lock to pack it. The
+# wait checks this often that the loop still runs: a stopped loop never answers.
+_FENCE_TIMEOUT_SECONDS = 60.0
+_FENCE_POLL_SECONDS = 0.1
 
 # The errnos every fs Port operation translates to a retryable "store unavailable"
 # outcome (issues #2555, #3316). The object backend answers a backend 5xx /
@@ -3523,12 +3533,29 @@ def _fence_from_thread[T](
     runs on the event loop while the thread waits for its answer (issues #3544,
     #3927). An error the fence raises is raised here, on the thread. Safe because
     no code acquires that lock on the event loop thread.
+
+    The wait is bounded (issue #3948): a fence with no answer after
+    ``_FENCE_TIMEOUT_SECONDS`` raises :class:`TimeoutError`, and a loop that has
+    stopped raises :class:`RuntimeError`, the fence cancelled either way. The
+    caller fails closed, as for a fence that refused, and its thread releases the
+    server's lock.
     """
 
     async def _check() -> T:
         return await fence()
 
-    return asyncio.run_coroutine_threadsafe(_check(), loop).result()
+    future = asyncio.run_coroutine_threadsafe(_check(), loop)
+    deadline = time.monotonic() + _FENCE_TIMEOUT_SECONDS
+    while not concurrent.futures.wait([future], _FENCE_POLL_SECONDS).done:
+        if not loop.is_running():
+            future.cancel()
+            raise RuntimeError("the event loop stopped before the fence answered")
+        if time.monotonic() >= deadline:
+            future.cancel()
+            raise TimeoutError(
+                f"the fence did not answer within {_FENCE_TIMEOUT_SECONDS:g} s"
+            )
+    return future.result()
 
 
 def _fsync_tree(root: Path) -> None:
