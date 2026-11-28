@@ -231,15 +231,17 @@ export function useServerEvents(
     const key = serverKey(communityId, serverId);
 
     // The live observed and desired states, assignment, final-snapshot
-    // refusal, backup retention policy, last crash and whether the reconciler
-    // leaves it alone, not yet superseded by a REST read, each stamped with
-    // when it was received (#3213). They are stamped apart, as different
-    // frames carry them (#3428, #3818, #4054, #4169, #3281).
+    // refusal, backup retention policy, whether the creation has yet to
+    // finish, last crash and whether the reconciler leaves it alone, not yet
+    // superseded by a REST read, each stamped with when it was received
+    // (#3213). They are stamped apart, as different frames carry them (#3428,
+    // #3818, #4054, #4169, #4068, #3281).
     let observed: { value: string; at: number } | null = null;
     let desired: { value: string; at: number } | null = null;
     let assigned: { value: string | null; at: number } | null = null;
     let refusal: { value: string | null; at: number } | null = null;
     let retention: { value: RetentionPolicy | null; at: number } | null = null;
+    let unfinished: { value: boolean; at: number } | null = null;
     let crash: { value: Crash; at: number } | null = null;
     let notRestarted: { value: boolean; at: number } | null = null;
 
@@ -257,6 +259,7 @@ export function useServerEvents(
           | "assigned_worker_id"
           | "final_snapshot_refusal"
           | "backup_retention"
+          | "creation_incomplete"
           | "crash_reason"
           | "crash_detail"
           | "crash_not_restarted"
@@ -294,6 +297,9 @@ export function useServerEvents(
         if (retention !== null && retention.at < readStartedAt) {
           retention = null;
         }
+        if (unfinished !== null && unfinished.at < readStartedAt) {
+          unfinished = null;
+        }
         if (crash !== null && crash.at < readStartedAt) {
           crash = null;
         }
@@ -306,6 +312,9 @@ export function useServerEvents(
           ...(assigned !== null && { assigned_worker_id: assigned.value }),
           ...(refusal !== null && { final_snapshot_refusal: refusal.value }),
           ...(retention !== null && { backup_retention: retention.value }),
+          ...(unfinished !== null && {
+            creation_incomplete: unfinished.value,
+          }),
           ...(crash !== null && crashFields(crash.value)),
           ...(notRestarted !== null && {
             crash_not_restarted: notRestarted.value,
@@ -339,6 +348,13 @@ export function useServerEvents(
     const applyRetention = (value: RetentionPolicy | null) => {
       retention = { value, at: stamp() };
       patch({ backup_retention: value });
+    };
+
+    // Whether the server's creation has yet to finish (#4068): the header's
+    // notice and Start's hold follow it.
+    const applyUnfinished = (value: boolean) => {
+      unfinished = { value, at: stamp() };
+      patch({ creation_incomplete: value });
     };
 
     // The last crash (#3281), which the crash banner explains: a crashed
@@ -392,6 +408,9 @@ export function useServerEvents(
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
         }
+        if (frame.creationIncomplete !== undefined) {
+          applyUnfinished(frame.creationIncomplete);
+        }
         if (frame.state !== undefined) {
           applyState(frame.state);
           // The API stores this report's reason and detail as the last
@@ -420,6 +439,9 @@ export function useServerEvents(
         }
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
+        }
+        if (frame.creationIncomplete !== undefined) {
+          applyUnfinished(frame.creationIncomplete);
         }
         applyState(frame.state);
         if (frame.crash !== undefined) {

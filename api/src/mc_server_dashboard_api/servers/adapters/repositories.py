@@ -96,7 +96,8 @@ class StatusEventsNotWiredError(RuntimeError):
 
     An observed-state write, a ``desired_state`` change (issue #3428), a
     change of the assignment (issue #3818), a server's creation or deletion
-    (issue #3308), or a write of its backup retention policy (issue #4169).
+    (issue #3308), a write of its backup retention policy (issue #4169), or
+    the end of its creation (issue #4068).
 
     A programming error at the composition root, not a runtime condition: the
     owner of the commit was built without the real-time event bus, so the
@@ -150,10 +151,10 @@ class SqlAlchemyServerRepository(ServerRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         # The status events of the observed-state writes, the desired-state
-        # and assignment changes and the retention writes (issue #4169) this
-        # repository has executed and its session has not committed yet, and
-        # the server-set events of its creations and deletions (issue #3308),
-        # as (server id, event).
+        # and assignment changes, the retention writes (issue #4169) and the
+        # ends of creations (issue #4068) this repository has executed and its
+        # session has not committed yet, and the server-set events of its
+        # creations and deletions (issue #3308), as (server id, event).
         # Whoever commits the session hands them to :func:`publish_status_events`
         # afterwards; a rollback hands them to nobody (issue #3212).
         self._staged_status_events: list[tuple[str, RealTimeEvent]] = []
@@ -315,7 +316,20 @@ class SqlAlchemyServerRepository(ServerRepository):
             )
             .values(creation_incomplete=False)
         )
-        await self._session.execute(stmt)
+        result = await self._session.execute(stmt)
+        # The frame that tells live subscribers the creation ended (issue
+        # #4068), published by whoever commits the session: a list read during
+        # the creation showed the flag set.
+        if cast("CursorResult[Any]", result).rowcount == 1:
+            self._staged_status_events.append(
+                (
+                    str(server_id.value),
+                    RealTimeEvent(
+                        stream=EventStream.STATUS,
+                        payload={"creation_incomplete": False},
+                    ),
+                )
+            )
 
     async def list_slugs(self) -> set[str]:
         stmt = select(ServerModel.slug).where(ServerModel.slug != "")

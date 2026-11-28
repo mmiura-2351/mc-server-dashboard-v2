@@ -374,6 +374,11 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       navigate(`${dashboardPath(communityId)}/servers/${server.id}`);
     } catch (err) {
       handleCreateError(err, showToast, setNameError, setSlugError);
+      const created = incompleteServerId(err);
+      if (created !== undefined) {
+        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        return;
+      }
       setSubmitting(false);
     }
   }
@@ -819,6 +824,11 @@ function ImportForm({ communityId }: { communityId: string }) {
         return;
       }
       handleImportError(err, showToast, setNameError);
+      const created = incompleteServerId(err);
+      if (created !== undefined) {
+        navigate(`${dashboardPath(communityId)}/servers/${created}`);
+        return;
+      }
       setSubmitting(false);
     }
   }
@@ -927,6 +937,16 @@ function handleImportError(
   } else {
     showToast(t(key), "error");
   }
+}
+
+// A create or import whose row committed but whose creation did not finish
+// (503 `seed_failed`, issue #4068) names the server it created. The wizard
+// opens it after the toast: its page says what is left, and Settings offers
+// Delete.
+function incompleteServerId(err: unknown): string | undefined {
+  return err instanceof ApiError && err.reason === "seed_failed"
+    ? err.serverId
+    : undefined;
 }
 
 // A structural validation_error on `name` carries the API's own message, so it

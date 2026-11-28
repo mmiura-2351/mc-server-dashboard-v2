@@ -261,15 +261,21 @@ export function statePill(state: ObservedState): PillSpec {
 }
 
 /** The 409 reason the API answers a start it refuses. */
-export type StartRefusal = "invalid_transition" | "transition_conflict";
+export type StartRefusal =
+  | "creation_incomplete"
+  | "invalid_transition"
+  | "transition_conflict";
 
 /**
  * Why the API would refuse a start, or `null` where it accepts one, by its
  * StartServer entry guard (`servers/application/lifecycle.py`). The guard reads
- * the intent and the assignment, never the observed state, and so does this:
- * the one rule the detail header and the dashboard rows gate Start on (issue
- * #3860).
+ * whether the creation has finished, the intent and the assignment, never the
+ * observed state, and so does this: the one rule the detail header and the
+ * dashboard rows gate Start on (issue #3860).
  *
+ * - `creation_incomplete`: the server's create seed or import has not
+ *   finished (issue #4068). The guard checks it first. Start shows disabled,
+ *   with the incomplete-creation notice as its reason.
  * - `invalid_transition`: a running intent. Start is not offered.
  * - `transition_conflict`: a stopped intent whose Worker is still assigned.
  *   The stop has not finished: a drain's grace window, a stop left half-done,
@@ -283,13 +289,15 @@ export type StartRefusal = "invalid_transition" | "transition_conflict";
  *   (issue #3740).
  *
  * `startGuard.json` lists the API's answer for every (desired, observed,
- * assigned) row; this function and the API's start route are both tested
- * against it.
+ * assigned) row of a server whose creation has finished; this function and
+ * the API's start route are both tested against it.
  */
 export function startRefusal(
   desired: string,
   assigned: boolean,
+  creationIncomplete = false,
 ): StartRefusal | null {
+  if (creationIncomplete) return "creation_incomplete";
   if (desired === "running") return "invalid_transition";
   if (assigned) return "transition_conflict";
   return null;

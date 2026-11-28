@@ -46,6 +46,9 @@ const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   // arms for those two would be dead.
   config_too_large: "serverCreate.error.config_too_large",
   config_lone_surrogate: "serverCreate.error.config_lone_surrogate",
+  // The row committed but its creation did not finish (issue #4068): the
+  // server exists and cannot start, so a retry would meet its name.
+  seed_failed: "serverCreate.error.seed_failed",
 };
 
 // Mapped reasons answered inline against the field the user typed;
@@ -89,6 +92,10 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   // the row is created, and sending it again shortly is the remedy. Without this
   // arm the 503 would fall to the generic toast.
   upload_busy: "serverCreate.import.error.upload_busy",
+  // The row committed but the import did not finish (issue #4068): its
+  // archive's publish failed, leaving it unable to start, or only its plugin
+  // rows did. Its own string, since the remedy is to import again.
+  seed_failed: "serverCreate.import.error.seed_failed",
 };
 
 /** Select where and how the new-server tab shows a failed create. */

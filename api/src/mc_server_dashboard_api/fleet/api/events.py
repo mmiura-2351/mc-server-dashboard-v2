@@ -817,12 +817,13 @@ async def _server_snapshot(
 
     ``{stream: "snapshot", ts, payload: {state, desired_state,
     assigned_worker_id, crash_reason, crash_detail, crash_not_restarted,
-    final_snapshot_refusal, backup_retention}}`` — the persisted observed and
-    desired states, the assigned Worker (or ``null``), the last crash (``null``
-    unless crashed, and whether the reconciler leaves it alone), the
-    final-snapshot refusal (or ``null``) and the backup retention policy (or
-    ``null``) the REST server read reports, read from the one row (#3428,
-    #3818, #3281, #4054, #4169). The live ``detail`` of a state other than
+    final_snapshot_refusal, backup_retention, creation_incomplete}}`` — the
+    persisted observed and desired states, the assigned Worker (or ``null``),
+    the last crash (``null`` unless crashed, and whether the reconciler leaves
+    it alone), the final-snapshot refusal (or ``null``), the backup retention
+    policy (or ``null``) and whether the creation has yet to finish, as the
+    REST server read reports them, read from the one row (#3428, #3818, #3281,
+    #4054, #4169, #4068). The live ``detail`` of a state other than
     ``crashed`` is not persisted, so it has no counterpart here.
     """
 
@@ -843,10 +844,11 @@ async def _community_snapshot(
 
     ``{stream: "snapshot", ts, payload: {servers: [{server_id, state,
     desired_state, assigned_worker_id, crash_reason, crash_detail,
-    crash_not_restarted, final_snapshot_refusal, backup_retention}]},
-    server_id: null}`` — each server's observed and desired states, assigned
-    Worker, last crash, final-snapshot refusal and backup retention policy,
-    read by the one list query (#3428, #3818, #3281, #4054, #4169) — the
+    crash_not_restarted, final_snapshot_refusal, backup_retention,
+    creation_incomplete}]}, server_id: null}`` — each server's observed and
+    desired states, assigned Worker, last crash, final-snapshot refusal,
+    backup retention policy and whether its creation has yet to finish, read
+    by the one list query (#3428, #3818, #3281, #4054, #4169, #4068) — the
     community frame shape,
     server-agnostic like the GAP marker. The
     list is the community's whole server set, exactly what the stream's
@@ -866,7 +868,8 @@ async def _community_snapshot(
 
 
 def _snapshot_states(server: Server) -> dict[str, object]:
-    """One server's snapshot fields: states, Worker, crash, refusal, retention."""
+    """One server's snapshot fields: states, Worker, crash, refusal, retention,
+    and whether its creation has yet to finish."""
 
     return {
         "state": server.observed_state.value,
@@ -887,6 +890,7 @@ def _snapshot_states(server: Server) -> dict[str, object]:
             else server.final_snapshot_refusal.value
         ),
         "backup_retention": server.backup_retention,
+        "creation_incomplete": server.creation_incomplete,
     }
 
 

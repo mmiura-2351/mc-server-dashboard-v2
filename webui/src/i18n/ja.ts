@@ -282,6 +282,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーはすでに起動中または起動処理中のため、起動する必要はありません。",
   "dashboard.lifecycle.finalSnapshotRefused":
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
+  "dashboard.lifecycle.creationIncomplete":
+    "このサーバーは作成が完了していないため、起動できません。サーバーを削除してから、作成またはインポートをやり直してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -439,6 +441,9 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.held.unavailable":
     "サーバーホストが最終スナップショットを取れませんでした。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
+  "serverDetail.creationIncomplete.title": "作成が完了していません",
+  "serverDetail.creationIncomplete.body":
+    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、ファイルが揃っていない可能性があります。完了するまでサーバーは起動できず、スケジュールによる起動は毎回失敗として記録されます。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
   "serverDetail.release.button": "保存せずに切り離す…",
   "serverDetail.release.dialogTitle":
     "最終スナップショットを取らずにこのサーバーを切り離しますか？",
@@ -1189,6 +1194,8 @@ export const ja: Record<TranslationKey, string> = {
     "server.properties の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
   "serverCreate.error.config_lone_surrogate":
     "上書きのキーまたは値に壊れた文字（途中で欠けた絵文字など）が含まれています。該当の文字を入力し直すか削除してください。",
+  "serverCreate.error.seed_failed":
+    "サーバーは作成されましたが、作成が完了しなかったため起動できません。サーバーを削除してから、もう一度作成してください。",
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
@@ -1218,6 +1225,8 @@ export const ja: Record<TranslationKey, string> = {
     "インポート中に、割り当てようとした参加アドレス名を他のサーバーが取得しました。サーバーは作成されていません。もう一度インポートすると別の名前が割り当てられます。",
   "serverCreate.import.error.upload_busy":
     "現在、確認中のアーカイブのアップロードが多すぎます。サーバーは作成されていません。しばらくしてから再度お試しください。",
+  "serverCreate.import.error.seed_failed":
+    "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
     "そのアーカイブはインポートするには大きすぎます。",
 

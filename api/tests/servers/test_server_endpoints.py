@@ -706,6 +706,8 @@ def test_create_seed_failed_is_503_and_audits_the_committed_row() -> None:
     assert resp.json()["reason"] == "seed_failed"
     assert uow.commits == 1
     [server_id] = uow.servers.by_id
+    # It names the server, which the caller can open and delete (issue #4068).
+    assert resp.json()["server_id"] == str(server_id.value)
     assert [
         (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
         for e in recorder.events

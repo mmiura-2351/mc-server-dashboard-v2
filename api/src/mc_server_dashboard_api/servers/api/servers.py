@@ -562,7 +562,7 @@ async def create_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _service_unavailable("seed_failed") from exc
+        raise _seed_failed_with_server(exc.server_id) from exc
     await _record(
         recorder, ops.SERVER_CREATE, authorized, community_id, server.id.value
     )
@@ -757,7 +757,7 @@ async def import_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _service_unavailable("seed_failed") from exc
+        raise _seed_failed_with_server(exc.server_id) from exc
     await _record(
         recorder, ops.SERVER_IMPORT, authorized, community_id, server.id.value
     )
@@ -1748,6 +1748,17 @@ def _service_unavailable(reason: str) -> ProblemException:
     # transient fleet-capacity condition, not a client-state conflict. 503 tells
     # the client to retry once the fleet has capacity again (FR-WRK-3/4).
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
+
+
+def _seed_failed_with_server(server_id: str) -> ProblemException:
+    # A create or import whose row committed (issue #4068): the 503 names the
+    # server it created, which the caller can open and delete, as its 201 would
+    # have returned it.
+    return problem(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "seed_failed",
+        extensions={"server_id": server_id},
+    )
 
 
 def _conflict(reason: str) -> ProblemException:

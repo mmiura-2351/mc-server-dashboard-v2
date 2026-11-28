@@ -1676,6 +1676,73 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
   });
 });
 
+describe("ServerDetailPage a server whose creation did not finish (#4068)", () => {
+  let restoreWs: () => void;
+
+  beforeEach(() => {
+    restoreWs = installMockWebSocket();
+  });
+  afterEach(() => {
+    restoreWs();
+  });
+
+  function unfinished() {
+    return server({
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+      creation_incomplete: true,
+    });
+  }
+
+  // The banner covers a creation still running, so it says what a scheduled
+  // start meets, and the frame that ends the creation takes it down.
+  it("shows the banner until the creation's end frame", async () => {
+    mockApi.get.mockResolvedValue(unfinished());
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.getByText(t("serverDetail.creationIncomplete.title")),
+    ).toBeInTheDocument();
+    const body = t("serverDetail.creationIncomplete.body");
+    expect(screen.getByText(body)).toBeInTheDocument();
+    expect(body).toMatch(/still running/);
+    expect(body).toMatch(/scheduled start of it is recorded as a failure/);
+    expect(t("serverDetail.creationIncomplete.title")).toBe(
+      "Creation did not finish",
+    );
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        serverFrame("status", { creation_incomplete: false }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(t("serverDetail.creationIncomplete.title")),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: t("serverDetail.start") }),
+    ).toBeEnabled();
+  });
+
+  it("holds Start with the banner as its reason", async () => {
+    mockApi.get.mockResolvedValue(unfinished());
+    renderPage();
+
+    await screen.findByText("survival");
+    const start = screen.getByRole("button", { name: t("serverDetail.start") });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(
+      t("serverDetail.creationIncomplete.body"),
+    );
+  });
+});
+
 describe("ServerDetailPage export (minted grant, #2353)", () => {
   const GRANT_PATH = `/api/communities/${CID}/servers/${SID}/export/download-grant`;
   const GRANT_URL = `/api/communities/${CID}/servers/${SID}/export?grant=jwt-1`;
