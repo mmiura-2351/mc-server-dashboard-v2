@@ -2119,6 +2119,9 @@ describe("ServerDetailPage settings", () => {
     fireEvent.change(screen.getByDisplayValue("survival"), {
       target: { value: "renamed" },
     });
+    fireEvent.change(screen.getByDisplayValue("25565"), {
+      target: { value: "25570" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     );
@@ -2128,9 +2131,28 @@ describe("ServerDetailPage settings", () => {
     expect(path).toBe(`/api/communities/${CID}/servers/${SID}`);
     expect(JSON.parse(init.body)).toEqual({
       name: "renamed",
-      game_port: 25565,
+      game_port: 25570,
       config: { motd: "hi" },
     });
+  });
+
+  it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
+    // A port in the body makes the edit one that needs the server at rest, so
+    // an unchanged port is left out, as an unchanged name is: a safe-keys-only
+    // edit of a running server then passes.
+    routeGet({ srv: { observed_state: "running", config: { motd: "hi" } } });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    const [, init] = mockApi.patch.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ config: { motd: "hi" } });
   });
 
   // A stop holds its Worker until the final snapshot settles, and the API

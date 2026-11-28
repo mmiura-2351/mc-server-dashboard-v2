@@ -1730,10 +1730,13 @@ function Settings({
             // settings, and an unchanged name does not make the edit a rename.
             ...(name !== server.name ? { name } : {}),
             // In relay mode the port is hidden and API-managed, so omit it from
-            // the PATCH; in direct mode send the edited value (#1002).
-            ...(relayEnabled
+            // the PATCH (#1002). In direct mode send it only when it changed, as
+            // the name (#4002): a port makes the edit one that needs the server
+            // at rest, so an unchanged one would refuse a safe-keys-only edit of
+            // a running server.
+            ...(relayEnabled || port === "" || Number(port) === server.game_port
               ? {}
-              : { game_port: port === "" ? null : Number(port) }),
+              : { game_port: Number(port) }),
             // Include slug rename only when the field is non-empty and differs
             // from the current value; omit otherwise so the API keeps the slug.
             ...(slug.trim() !== "" && slug.trim() !== server.slug
