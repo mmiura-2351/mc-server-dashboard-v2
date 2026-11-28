@@ -1676,6 +1676,73 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
   });
 });
 
+describe("ServerDetailPage a server whose creation did not finish (#4068)", () => {
+  let restoreWs: () => void;
+
+  beforeEach(() => {
+    restoreWs = installMockWebSocket();
+  });
+  afterEach(() => {
+    restoreWs();
+  });
+
+  function unfinished() {
+    return server({
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+      creation_incomplete: true,
+    });
+  }
+
+  // The banner covers a creation still running, so it says what a scheduled
+  // start meets, and the frame that ends the creation takes it down.
+  it("shows the banner until the creation's end frame", async () => {
+    mockApi.get.mockResolvedValue(unfinished());
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.getByText(t("serverDetail.creationIncomplete.title")),
+    ).toBeInTheDocument();
+    const body = t("serverDetail.creationIncomplete.body");
+    expect(screen.getByText(body)).toBeInTheDocument();
+    expect(body).toMatch(/still running/);
+    expect(body).toMatch(/scheduled start of it is recorded as a failure/);
+    expect(t("serverDetail.creationIncomplete.title")).toBe(
+      "Creation did not finish",
+    );
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        serverFrame("status", { creation_incomplete: false }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(t("serverDetail.creationIncomplete.title")),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("button", { name: t("serverDetail.start") }),
+    ).toBeEnabled();
+  });
+
+  it("holds Start with the banner as its reason", async () => {
+    mockApi.get.mockResolvedValue(unfinished());
+    renderPage();
+
+    await screen.findByText("survival");
+    const start = screen.getByRole("button", { name: t("serverDetail.start") });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(
+      t("serverDetail.creationIncomplete.body"),
+    );
+  });
+});
+
 describe("ServerDetailPage export (minted grant, #2353)", () => {
   const GRANT_PATH = `/api/communities/${CID}/servers/${SID}/export/download-grant`;
   const GRANT_URL = `/api/communities/${CID}/servers/${SID}/export?grant=jwt-1`;
@@ -2119,6 +2186,9 @@ describe("ServerDetailPage settings", () => {
     fireEvent.change(screen.getByDisplayValue("survival"), {
       target: { value: "renamed" },
     });
+    fireEvent.change(screen.getByDisplayValue("25565"), {
+      target: { value: "25570" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     );
@@ -2128,9 +2198,28 @@ describe("ServerDetailPage settings", () => {
     expect(path).toBe(`/api/communities/${CID}/servers/${SID}`);
     expect(JSON.parse(init.body)).toEqual({
       name: "renamed",
-      game_port: 25565,
+      game_port: 25570,
       config: { motd: "hi" },
     });
+  });
+
+  it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
+    // A port in the body makes the edit one that needs the server at rest, so
+    // an unchanged port is left out, as an unchanged name is: a safe-keys-only
+    // edit of a running server then passes.
+    routeGet({ srv: { observed_state: "running", config: { motd: "hi" } } });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    const [, init] = mockApi.patch.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ config: { motd: "hi" } });
   });
 
   // A stop holds its Worker until the final snapshot settles, and the API

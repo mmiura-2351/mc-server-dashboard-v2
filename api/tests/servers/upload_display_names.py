@@ -27,6 +27,11 @@ def refused_display_names() -> list[object]:
         pytest.param("a\u2028b".encode(), None, id="u+2028"),
         pytest.param("a\u2029b".encode(), None, id="u+2029"),
         pytest.param(b"   ", None, id="blank"),
+        # A name with no character outside the format characters (Unicode
+        # ``Cf``) and the spaces and separators (``Zs``, ``Zl``, ``Zp``) renders
+        # as empty, so it is refused as a blank one is (issue #4002).
+        pytest.param("\u200b".encode(), None, id="u+200b"),
+        pytest.param("\u200b\u3000\ufeff".encode(), None, id="cf-and-zs"),
         pytest.param(("x" * 201).encode(), None, id="201-characters"),
     ]
 
@@ -42,6 +47,13 @@ def accepted_display_names() -> list[object]:
             "\U0001f468\u200d\U0001f469 a\u202eb",
             id="zwj-and-bidi",
         ),
+        # A format character inside a name stays (issue #4002).
+        pytest.param(
+            "\U0001f468\u200d\U0001f469",
+            "\U0001f468\u200d\U0001f469",
+            id="zwj-emoji",
+        ),
+        pytest.param("\u200bMy Pack", "\u200bMy Pack", id="u+200b-and-a-letter"),
         pytest.param("x" * 200, "x" * 200, id="200-characters"),
         pytest.param("あ" * 200, "あ" * 200, id="200-multibyte-characters"),
         # The bound is on the name as stored, after the strip.

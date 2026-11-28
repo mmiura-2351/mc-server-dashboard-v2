@@ -55,15 +55,17 @@ interface ProblemDetails {
   key?: string;
   worker_state?: string;
   detail?: string;
+  server_id?: string;
 }
 
 /**
  * Pull a string-valued member out of a problem+json body. The UI branches on
  * `reason` and renders the members some reasons carry — `permission` on a 403
  * denial, `key` on a 422 `platform_managed_key` refusal, `worker_state` on a
- * lifecycle 503 `worker_unavailable` (AUTH_API.md 2) — and branches on whether
- * a held stop's 503 carries a `detail`; anything that is not a problem+json
- * object yields `undefined`.
+ * lifecycle 503 `worker_unavailable` (AUTH_API.md 2) — branches on whether
+ * a held stop's 503 carries a `detail`, and opens the server a create's or an
+ * import's 503 `seed_failed` names in `server_id`; anything that is not a
+ * problem+json object yields `undefined`.
  */
 function readProblemString(
   body: unknown,
@@ -106,6 +108,12 @@ export class ApiError extends Error {
    * that (issue #4057). Undefined when the body omits it.
    */
   readonly detail: string | undefined;
+  /**
+   * The `server_id` extension member a create or import adds to a 503
+   * `seed_failed`: the server it created, whose creation did not finish
+   * (issue #4068). Undefined on other responses.
+   */
+  readonly serverId: string | undefined;
 
   constructor(
     readonly status: number,
@@ -118,6 +126,7 @@ export class ApiError extends Error {
     this.key = readProblemString(body, "key");
     this.workerState = readProblemString(body, "worker_state");
     this.detail = readProblemString(body, "detail");
+    this.serverId = readProblemString(body, "server_id");
   }
 }
 

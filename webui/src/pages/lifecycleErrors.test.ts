@@ -59,6 +59,19 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe("serverDetail.error.unsettled");
   });
 
+  // A start of a server whose creation did not finish (issue #4068): no retry
+  // clears it, so the message names the remedy, in both locales.
+  it.each([undefined, "start"] as const)(
+    "maps a 409 creation_incomplete to the delete-and-recreate message (action %s)",
+    (action) => {
+      const error = new ApiError(409, { reason: "creation_incomplete" });
+      const key = lifecycleErrorMessage(error, action);
+      expect(key).toBe("dashboard.lifecycle.creationIncomplete");
+      expect(en[key]).toMatch(/Delete it and create or import it again\.$/);
+      expect(ja[key]).toMatch(/作成またはインポートをやり直してください。$/);
+    },
+  );
+
   // Contention, not a race: the request was refused without being applied and
   // clears on its own (issue #2400).
   it.each(["worker_busy", "server_busy"])(

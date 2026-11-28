@@ -32,10 +32,11 @@ export type RetentionPolicy = Record<string, unknown>;
  * server's intent carries `desiredState` (#3428), a placement or release
  * carries `assignedWorkerId`, `null` once released (#3818), a refusal of
  * the stop's final snapshot carries `finalSnapshotRefusal`, which a release
- * clears to `null` (#4054), and a write of the backup retention policy carries
- * `backupRetention`, `null` once cleared (#4169). `reason` names a crash the
- * Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty for
- * an unclassified crash and for every other state.
+ * clears to `null` (#4054), a write of the backup retention policy carries
+ * `backupRetention`, `null` once cleared (#4169), and the end of the server's
+ * creation carries `creationIncomplete: false` (#4068). `reason` names a crash
+ * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
+ * for an unclassified crash and for every other state.
  */
 export interface StatusFrame {
   kind: "status";
@@ -44,6 +45,7 @@ export interface StatusFrame {
   assignedWorkerId?: string | null;
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
+  creationIncomplete?: boolean;
   detail: string;
   reason: string;
 }
@@ -79,8 +81,9 @@ export interface Crash {
  * the server's persisted observed state and, when the API reports them, its
  * desired state (#3428), assigned Worker (#3818), last crash and whether the
  * reconciler leaves that crash alone (#3281), the final-snapshot refusal
- * (#4054) and the backup retention policy (#4169). The live `detail` of any
- * other state is not stored, so it has no counterpart.
+ * (#4054), the backup retention policy (#4169) and whether its creation has
+ * yet to finish (#4068). The live `detail` of any other state is not stored,
+ * so it has no counterpart.
  */
 export interface SnapshotFrame {
   kind: "snapshot";
@@ -91,6 +94,7 @@ export interface SnapshotFrame {
   crashNotRestarted?: boolean;
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
+  creationIncomplete?: boolean;
 }
 
 /** A gap marker: the client fell behind and missed events (best-effort). */
@@ -181,6 +185,20 @@ export function retentionOf(
 }
 
 /**
+ * The `creation_incomplete` a status or snapshot payload carries (#4068), or
+ * `undefined` when it does not carry it as a boolean.
+ */
+export function creationIncompleteOf(payload: object): boolean | undefined {
+  if (!("creation_incomplete" in payload)) {
+    return undefined;
+  }
+  const { creation_incomplete } = payload;
+  return typeof creation_incomplete === "boolean"
+    ? creation_incomplete
+    : undefined;
+}
+
+/**
  * The last crash a snapshot payload carries, or `undefined` when it does not
  * carry both fields as a string or `null`.
  */
@@ -227,12 +245,14 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
     const backupRetention = retentionOf(payload);
+    const creationIncomplete = creationIncompleteOf(payload);
     if (
       typeof state !== "string" &&
       typeof desired_state !== "string" &&
       assignedWorkerId === undefined &&
       finalSnapshotRefusal === undefined &&
-      backupRetention === undefined
+      backupRetention === undefined &&
+      creationIncomplete === undefined
     ) {
       return null;
     }
@@ -243,6 +263,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(assignedWorkerId !== undefined && { assignedWorkerId }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(backupRetention !== undefined && { backupRetention }),
+      ...(creationIncomplete !== undefined && { creationIncomplete }),
       detail: typeof detail === "string" ? detail : "",
       reason: typeof reason === "string" ? reason : "",
     };
@@ -258,6 +279,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
     const backupRetention = retentionOf(payload);
+    const creationIncomplete = creationIncompleteOf(payload);
     const crash = crashOf(payload);
     const { crash_not_restarted } = payload as {
       crash_not_restarted?: unknown;
@@ -273,6 +295,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(backupRetention !== undefined && { backupRetention }),
+      ...(creationIncomplete !== undefined && { creationIncomplete }),
     };
   }
   if (stream === "log") {

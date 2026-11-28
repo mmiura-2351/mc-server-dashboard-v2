@@ -1117,11 +1117,11 @@ def test_import_with_an_unsafe_plugin_entry_is_422_invalid_export_metadata() -> 
         "filename": "escape.jar",
         "display_name": "Escape",
     }
+    # A server type with a content directory, so the rel_path is what is refused.
+    archive = _export_zip(server_type="fabric", plugins=[plugin])
     resp = _client(app).post(
         f"/api/communities/{uuid.uuid4()}/servers/import",
-        files={
-            "file": ("server.zip", _export_zip(plugins=[plugin]), "application/zip")
-        },
+        files={"file": ("server.zip", archive, "application/zip")},
         data={"name": "imported"},
     )
     assert resp.status_code == 422
@@ -1388,6 +1388,8 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
     assert resp.json()["reason"] == "seed_failed"
     assert uow.commits == 1
     [server_id] = uow.servers.by_id
+    # It names the server, which the caller can open and delete (issue #4068).
+    assert resp.json()["server_id"] == str(server_id.value)
     assert [
         (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
         for e in recorder.events

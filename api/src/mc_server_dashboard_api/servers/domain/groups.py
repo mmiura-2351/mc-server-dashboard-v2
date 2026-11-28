@@ -29,6 +29,10 @@ import uuid
 from dataclasses import dataclass
 from uuid import UUID
 
+from mc_server_dashboard_api.name_characters import (
+    has_visible_character,
+    is_refused_name_character,
+)
 from mc_server_dashboard_api.servers.domain.errors import (
     InvalidGroupNameError,
     InvalidPlayerError,
@@ -75,17 +79,36 @@ class GroupId:
 class GroupName:
     """A group's name, unique within its community + kind (DATABASE.md).
 
-    Surrounding whitespace is trimmed and a blank name is rejected; uniqueness is
-    enforced by the schema's ``UNIQUE(community_id, kind, name)``.
+    It follows the server-name rule (issue #4002): surrounding whitespace is
+    trimmed, and a name that is blank or shows as empty, or that carries a
+    control character, a line or paragraph separator or a lone surrogate, is
+    rejected (:class:`~.value_objects.ServerName`). Uniqueness is enforced by the
+    schema's ``UNIQUE(community_id, kind, name)``.
+
+    A name read back from a row is built with :meth:`stored` instead, which
+    checks nothing, so a row stored before the rule keeps its name.
     """
 
     value: str
 
     def __init__(self, value: str) -> None:
         trimmed = value.strip()
-        if not trimmed:
+        if not has_visible_character(trimmed):
             raise InvalidGroupNameError("group name must not be blank")
+        if any(is_refused_name_character(c) for c in trimmed):
+            raise InvalidGroupNameError(
+                "group name must carry no control character, line separator "
+                "or lone surrogate"
+            )
         object.__setattr__(self, "value", trimmed)
+
+    @classmethod
+    def stored(cls, value: str) -> GroupName:
+        """The name a group row holds, exactly as it holds it."""
+
+        name = object.__new__(cls)
+        object.__setattr__(name, "value", value)
+        return name
 
 
 @dataclass(frozen=True)

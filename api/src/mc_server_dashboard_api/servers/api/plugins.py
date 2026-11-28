@@ -498,11 +498,12 @@ async def install_plugin(
     or a Unicode noncharacter, contains ``/`` or ``\\``, or is over 246 bytes in
     UTF-8, which leaves room for the ``.disabled`` a disabled plugin's file
     carries (issue #3988). The display name is stored stripped, under the
-    resource-pack upload's rule (issue #3957). Stripped, one that is empty, over
-    200 characters, or carries a control character, a line or paragraph
-    separator or a lone surrogate is 422 ``invalid_display_name``. Both are
-    refused before the upload is read into memory (Starlette has spooled it by
-    then, issue #3922), the filename first.
+    resource-pack upload's rule (issue #3957). Stripped, one that is empty or
+    shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
+    ``Zp``, issue #4002), over 200 characters, or carries a control character, a
+    line or paragraph separator or a lone surrogate is 422
+    ``invalid_display_name``. Both are refused before the upload is read into
+    memory (Starlette has spooled it by then, issue #3922), the filename first.
     """
 
     filename = file.filename or ""

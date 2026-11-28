@@ -386,6 +386,9 @@ function Header({
   // wait Start would show (#4057).
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const heldNoticeId = useId();
+  // The server's create seed or import has not finished (#4068): say so, to
+  // every reader, and Start names the notice as its reason.
+  const creationNoticeId = useId();
 
   return (
     <div className="page-head">
@@ -471,6 +474,19 @@ function Header({
             {t(heldNoticeKey(refusal))}
           </div>
         )}
+        {/* Another client can read the flag while the creation still runs,
+            so the notice covers that, and the frame that ends the creation
+            takes it down (Section 2.6). */}
+        {server.creation_incomplete && (
+          <div className="creation-notice">
+            <div className="creation-notice-title">
+              {t("serverDetail.creationIncomplete.title")}
+            </div>
+            <div id={creationNoticeId}>
+              {t("serverDetail.creationIncomplete.body")}
+            </div>
+          </div>
+        )}
         <div className="sub">
           <span className="badge type">
             {server.server_type} {server.mc_version}
@@ -501,6 +517,7 @@ function Header({
         communityId={communityId}
         can={can}
         heldNoticeId={heldNoticeId}
+        creationNoticeId={creationNoticeId}
       />
     </div>
   );
@@ -511,12 +528,15 @@ function Controls({
   communityId,
   can,
   heldNoticeId,
+  creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
   can: Can;
   // The header's held notice, which Start names as its reason (#4057).
   heldNoticeId: string;
+  // The header's incomplete-creation notice, Start's reason too (#4068).
+  creationNoticeId: string;
 }) {
   const { showToast } = useToast();
   const showServerToast = useServerToast();
@@ -529,10 +549,22 @@ function Controls({
   // Start follows the API's start guard, whatever the server reads (#3860).
   // While the stop still holds its Worker, show it disabled, with the reason
   // (#3818): the header's held notice when the Worker refused the final
-  // snapshot (#4057).
-  const startRefused = startRefusal(desired, assigned);
-  const startHeld = startRefused === "transition_conflict";
+  // snapshot (#4057). While the creation has not finished, the header's
+  // incomplete-creation notice is the reason (#4068).
+  const startRefused = startRefusal(
+    desired,
+    assigned,
+    server.creation_incomplete,
+  );
   const startHeldId = useId();
+  const startReasonId =
+    startRefused === "creation_incomplete"
+      ? creationNoticeId
+      : startRefused === "transition_conflict"
+        ? refusal !== null
+          ? heldNoticeId
+          : startHeldId
+        : undefined;
   // The export mint needs the server at rest and released, as the at-rest
   // writes do (409 server_unsettled / server_assigned, #3998). While a stop
   // still holds its Worker, Export gives the release reason as its tooltip,
@@ -618,7 +650,7 @@ function Controls({
     <>
       <div className="actions">
         {can("server:start", { serverId: server.id }) &&
-          startHeld &&
+          startRefused === "transition_conflict" &&
           refusal === null && (
             <span className="start-held" id={startHeldId}>
               {t("serverDetail.startAwaitsRelease")}
@@ -629,14 +661,8 @@ function Controls({
             <button
               type="button"
               className="btn success"
-              disabled={pending || startHeld}
-              aria-describedby={
-                startHeld
-                  ? refusal !== null
-                    ? heldNoticeId
-                    : startHeldId
-                  : undefined
-              }
+              disabled={pending || startRefused !== null}
+              aria-describedby={startReasonId}
               onClick={() => lifecycle.mutate({ action: "start" })}
             >
               {t(
@@ -1730,10 +1756,13 @@ function Settings({
             // settings, and an unchanged name does not make the edit a rename.
             ...(name !== server.name ? { name } : {}),
             // In relay mode the port is hidden and API-managed, so omit it from
-            // the PATCH; in direct mode send the edited value (#1002).
-            ...(relayEnabled
+            // the PATCH (#1002). In direct mode send it only when it changed, as
+            // the name (#4002): a port makes the edit one that needs the server
+            // at rest, so an unchanged one would refuse a safe-keys-only edit of
+            // a running server.
+            ...(relayEnabled || port === "" || Number(port) === server.game_port
               ? {}
-              : { game_port: port === "" ? null : Number(port) }),
+              : { game_port: Number(port) }),
             // Include slug rename only when the field is non-empty and differs
             // from the current value; omit otherwise so the API keeps the slug.
             ...(slug.trim() !== "" && slug.trim() !== server.slug

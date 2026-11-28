@@ -1090,6 +1090,52 @@ describe("DashboardPage live status", () => {
     expect(mockApi.get).toHaveBeenCalledTimes(1);
   });
 
+  // A server whose creation has not finished cannot start (409
+  // creation_incomplete): Start is disabled and says why, and the frame that
+  // ends the creation frees it without a refetch (#4068).
+  it("holds Start with the reason until the creation's end frame frees it", async () => {
+    mockApi.get.mockResolvedValue([
+      server({
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+        creation_incomplete: true,
+      }),
+    ]);
+    renderPage();
+    await screen.findByText("survival");
+
+    const start = screen.getByRole("button", { name: t("dashboard.start") });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(
+      t("serverDetail.creationIncomplete.body"),
+    );
+
+    act(() => {
+      const socket = MockWebSocket.last();
+      socket.open();
+      socket.message({
+        stream: "status",
+        ts: "t",
+        payload: { creation_incomplete: false },
+        server_id: "s1",
+      });
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("dashboard.start") }),
+      ).toBeEnabled(),
+    );
+    expect(
+      screen.getByRole("button", { name: t("dashboard.start") }),
+    ).not.toHaveAccessibleDescription(
+      t("serverDetail.creationIncomplete.body"),
+    );
+    // Patched in place: no second list fetch.
+    expect(mockApi.get).toHaveBeenCalledTimes(1);
+  });
+
   // Another member creates a server and deletes one: the dashboard follows
   // the community's server set from the stream, without a reload (#3308).
   it("shows a server created and drops one deleted elsewhere", async () => {

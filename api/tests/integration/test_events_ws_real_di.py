@@ -579,6 +579,7 @@ async def test_server_stream_carries_the_desired_state_snapshot_and_change(
                 "crash_not_restarted": False,
                 "final_snapshot_refusal": None,
                 "backup_retention": None,
+                "creation_incomplete": False,
             },
         ),
         ("status", {"desired_state": "stopped"}),
@@ -624,6 +625,7 @@ async def test_community_stream_carries_the_desired_state_snapshot_and_change(
                         "crash_not_restarted": False,
                         "final_snapshot_refusal": None,
                         "backup_retention": None,
+                        "creation_incomplete": False,
                     }
                 ]
             },
@@ -745,6 +747,8 @@ async def test_community_stream_carries_servers_another_member_creates_and_delet
         (frame["stream"], frame["server_id"], frame["payload"]) for frame in frames
     ] == [
         ("servers", created_id, {"change": "created"}),
+        # The creation ends once its seed is written (#4068).
+        ("status", created_id, {"creation_incomplete": False}),
         ("servers", doomed_id, {"change": "deleted"}),
     ]
 

@@ -35,7 +35,10 @@ from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogVersion,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
-from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
+from mc_server_dashboard_api.servers.domain.display_name import (
+    fitted_display_name,
+    fitted_label,
+)
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
@@ -110,6 +113,12 @@ async def capture_catalog_dependencies(
     WebUI can render a human label without an extra Modrinth round-trip later; a
     failed/unavailable lookup leaves them ``None`` (best-effort, never aborts the
     install). Optional/embedded edges are not stored.
+
+    The title is the label the WebUI shows, and the user did not type it, so one
+    the display-name rule refuses is made to fit it, as the installed project's
+    is (issue #4002). A dependency has no file to fall back to, so a title with
+    nothing left to show is stored as ``None``, and the label falls back to the
+    slug, then the project id.
     """
 
     captured = [
@@ -127,7 +136,7 @@ async def capture_catalog_dependencies(
             try:
                 proj = await catalog.get_project(dep.project_id)
                 slug = proj.slug
-                title = proj.title
+                title = fitted_label(proj.title)
             except (CatalogUpstreamFailedError, CatalogProjectNotFoundError):
                 pass
         kind = (

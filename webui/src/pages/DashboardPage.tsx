@@ -966,20 +966,23 @@ interface ActionProps {
 // action does not apply to the current state. Start follows the API's start
 // guard, whatever the server reads (#3860), and a Start held by the Worker a
 // stop still holds says so (#3818), naming the Worker's refusal of the final
-// snapshot when it holds the server for one (#4057).
+// snapshot when it holds the server for one (#4057). So does a Start held by
+// a creation that has not finished (#4068).
 function Action({ action, server, state, pending, can, onRun }: ActionProps) {
   if (!can(`server:${action}`, { serverId: server.id })) {
     return null;
   }
   const desired = normalizeState(server.desired_state);
   const assigned = server.assigned_worker_id !== null;
-  const refusal = action === "start" ? startRefusal(desired, assigned) : null;
+  const refusal =
+    action === "start"
+      ? startRefusal(desired, assigned, server.creation_incomplete)
+      : null;
   const applies =
     action === "start"
       ? refusal === null
       : actionApplies(action, state, desired, assigned);
   const disabled = pending || !applies;
-  const held = refusal === "transition_conflict";
   const snapshotRefusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   return (
     <button
@@ -987,13 +990,15 @@ function Action({ action, server, state, pending, can, onRun }: ActionProps) {
       className={`btn sm${action === "start" ? " success" : ""}`}
       disabled={disabled}
       title={
-        held
-          ? t(
-              snapshotRefusal === null
-                ? "serverDetail.startAwaitsRelease"
-                : heldNoticeKey(snapshotRefusal),
-            )
-          : undefined
+        refusal === "creation_incomplete"
+          ? t("serverDetail.creationIncomplete.body")
+          : refusal === "transition_conflict"
+            ? t(
+                snapshotRefusal === null
+                  ? "serverDetail.startAwaitsRelease"
+                  : heldNoticeKey(snapshotRefusal),
+              )
+            : undefined
       }
       onClick={() => onRun(action)}
     >
