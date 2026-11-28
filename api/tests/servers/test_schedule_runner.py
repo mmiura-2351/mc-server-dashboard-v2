@@ -25,9 +25,14 @@ from mc_server_dashboard_api.audit.domain.operations import (
     SCHEDULE_RUN,
     TARGET_SCHEDULE,
 )
+from mc_server_dashboard_api.fleet.adapters.real_time_events import (
+    InProcessRealTimeEvents,
+)
+from mc_server_dashboard_api.fleet.domain.real_time_events import EventStream
 from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
     CronsimNextRunCalculator,
 )
+from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNotifier
 from mc_server_dashboard_api.servers.adapters.schedule_loop import (
     drain_schedule_loop,
     run_schedule_loop,
@@ -3645,6 +3650,62 @@ async def test_an_unknown_outcome_after_a_failure_stays_silent() -> None:
         ScheduleRunOutcome.FAILURE,
     ]
     assert _titles(env) == ["Scheduled command failed"]
+
+
+async def test_the_notification_frames_carry_the_action_and_the_outcome() -> None:
+    # The frame says what ran and how it ended, not an English title, so the
+    # WebUI words it in the viewer's language (issue #3909). Through the real
+    # adapter onto the bus: an unknown then a failure notify twice (#3781), and
+    # the success recovers (#2269).
+    bus = InProcessRealTimeEvents()
+    firehose = bus.subscribe_all(streams=frozenset({EventStream.NOTIFICATION}))
+    control_plane = _TimesOut("command")
+    env = _env(control_plane=control_plane)
+    runner = replace(env.runner, notifier=RealTimeEventsNotifier(bus))
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.COMMAND,
+        command="say hi",
+        cadence=Cadence.from_interval(60),
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await runner.tick()  # unknown
+    control_plane._timing_out.clear()
+    control_plane._outcomes["command"] = CommandOutcome(status=CommandStatus.INTERNAL)
+    env.clock.set(_NOW + dt.timedelta(minutes=1))
+    await runner.tick()  # failure
+    control_plane._outcomes["command"] = CommandOutcome(status=CommandStatus.OK)
+    env.clock.set(_NOW + dt.timedelta(minutes=2))
+    await runner.tick()  # success
+
+    frames = [await asyncio.wait_for(anext(firehose), timeout=1) for _ in range(3)]
+    await firehose.aclose()
+    sid = str(server.id.value)
+    assert [(frame.server_id, frame.payload) for frame in frames] == [
+        (
+            sid,
+            {
+                "kind": "schedule_failed",
+                "action": "command",
+                "outcome": "unknown",
+                "detail": "worker timed out",
+            },
+        ),
+        (
+            sid,
+            {
+                "kind": "schedule_failed",
+                "action": "command",
+                "outcome": "failure",
+                "detail": "dispatch failed",
+            },
+        ),
+        (sid, {"kind": "schedule_recovered", "action": "command", "detail": ""}),
+    ]
 
 
 async def test_a_failing_schedule_stays_silent_across_ticks_it_is_not_due() -> None:

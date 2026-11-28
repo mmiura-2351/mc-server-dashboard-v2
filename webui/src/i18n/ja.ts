@@ -846,6 +846,15 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.runs.outcome.unknown": "不明",
   "schedules.runs.unknownDetail":
     "ホストから結果を確認できませんでした。操作は実行されたか、これから反映される可能性があります。",
+  "schedules.notice.failed": "スケジュールによる{action}に失敗しました",
+  "schedules.notice.unknown":
+    "スケジュールによる{action}の結果を確認できませんでした",
+  "schedules.notice.recovered": "スケジュールによる{action}が再び成功しました",
+  "schedules.notice.action.command": "コマンド送信",
+  "schedules.notice.action.start": "起動",
+  "schedules.notice.action.stop": "停止",
+  "schedules.notice.action.restart": "再起動",
+  "schedules.notice.action.backup": "バックアップ",
 
   // Files tab (WEBUI_SPEC.md 6.6).
   "files.denied": "このサーバーのファイルを表示する権限がありません。",
