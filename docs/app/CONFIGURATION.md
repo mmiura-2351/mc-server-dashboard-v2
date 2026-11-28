@@ -1078,9 +1078,13 @@ a wait for the region files to settle; up to 90 s). The wait may use whatever
 the RCON commands leave of the 90 s, less 5 s, so it gives up before the flush
 does: up to 85 s. A scan of the region files that takes longer than about 3 s
 can end the wait up to that scan's length past the 90 s; the stop then still
-goes on as below. A flush whose wait ends settled logs `stop flush: working set
-settled` at `INFO`, with the `save-off` and `save-all` round trips as
-`save_off_ms` and `save_all_ms`. If that flush succeeds the container is
+goes on as below. A scan that fails, other than on an entry that changed under
+it, ends the wait at once, since no later scan can settle either: for example a
+working set nested deeper than 128 directories (issue #3977). A flush whose wait
+ends settled logs `stop flush: working set settled` at `INFO`, with the
+`save-off` and `save-all` round trips as `save_off_ms` and `save_all_ms`; one
+that does not logs `stop flush: working set did not settle; stopping anyway` at
+`WARN`, with the reason as `error`. If that flush succeeds the container is
 killed outright, since the world is already on disk. Otherwise the
 Worker asks the server to stop — RCON `stop`, or SIGTERM straight away when RCON
 cannot be opened — and Minecraft runs its own shutdown save. Each wait after
@@ -1092,8 +1096,12 @@ written**, and escalates to the next step (SIGTERM, then SIGKILL) only when:
 
 The Worker checks for writes every 5 s by comparing the count, total size and
 newest modification time of the working set's `.mca` files. It reads metadata
-only, never file contents. A scan that cannot finish counts as a write, so the
-cap bounds it. A SIGTERM request that fails is treated as possibly delivered,
+only, never file contents. A scan that has not answered within one check
+counts as a write, so the cap bounds it. A scan that fails, or is incomplete
+because an entry changed under it, counts as none, and the next complete scan is
+compared with the last one, so the idle window still runs: one that fails every
+time, as on a working set nested deeper than 128 directories, would otherwise
+hold every stop to the cap (issue #3977). A SIGTERM request that fails is treated as possibly delivered,
 so the wait after it follows the same rule. None of these values is
 configurable. A hung server writes
 nothing, so it is still killed after about 30 s per step, as with the old fixed

@@ -114,11 +114,12 @@ func appendRegion(t *testing.T, path string) func() {
 	return func() { _, _ = f.WriteString("x") }
 }
 
-// settleFor runs one settle-wait over root with the given budget, logging to h.
+// settleFor runs one settle-wait over root with the given budget, logging to h,
+// and reports whether it settled.
 func settleFor(t *testing.T, root string, budget time.Duration, h *capturingSlogHandler) bool {
 	t.Helper()
 	m := newManager(t, &fakeDriver{}, nil).WithLogger(slog.New(h))
-	return m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, budget)
+	return m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, budget) == nil
 }
 
 func always(int) bool { return true }
@@ -156,6 +157,28 @@ func TestScanRegionStateIsUncertainAboutADirectorySwappedMidScan(t *testing.T) {
 				t.Fatalf("scanRegionState = %v, %v; want errSettleUncertain", state, err)
 			}
 		})
+	}
+}
+
+// A directory removed between its open and its listing makes the scan uncertain:
+// the listing then fails ENOENT, which is the tree changing, not a failed scan
+// (issue #3977).
+func TestScanRegionStateIsUncertainAboutADirectoryRemovedAfterItsOpen(t *testing.T) {
+	root := settleWorkingDir(t)
+	orig := settleOpenDirAt
+	t.Cleanup(func() { settleOpenDirAt = orig })
+	settleOpenDirAt = func(dirFd int, name string) (int, error) {
+		fd, err := orig(dirFd, name)
+		if name == "zz" {
+			if err := os.RemoveAll(filepath.Join(root, "zz")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return fd, err
+	}
+
+	if state, err := scanRegionState(root); !errors.Is(err, errSettleUncertain) {
+		t.Fatalf("scanRegionState = %v, %v; want errSettleUncertain", state, err)
 	}
 }
 
@@ -428,8 +451,8 @@ func TestSettleWorkingSetNeedsTwoCompleteScans(t *testing.T) {
 		return state, err
 	}
 
-	if !m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, 5*time.Second) {
-		t.Fatal("settleWorkingSet = false")
+	if err := m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, 5*time.Second); err != nil {
+		t.Fatalf("settleWorkingSet = %v", err)
 	}
 	if scans != 4 {
 		t.Fatalf("settled after %d scans, want 4 (an incomplete scan paired with nothing)", scans)
@@ -452,8 +475,8 @@ func TestSettleWorkingSetSettlesAfterARegionFileIsDeleted(t *testing.T) {
 		return state, err
 	}
 
-	if !m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, 5*time.Second) {
-		t.Fatal("settleWorkingSet = false after a region file was deleted once")
+	if err := m.settleWorkingSet(context.Background(), settleForSnapshot, s1, root, 5*time.Second); err != nil {
+		t.Fatalf("settleWorkingSet = %v after a region file was deleted once", err)
 	}
 	if scans != 3 {
 		t.Fatalf("scans = %d, want 3 (the deletion, then two agreeing scans)", scans)

@@ -3,6 +3,7 @@ package instancemanager
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -216,6 +217,42 @@ func TestSnapshotQuiesceRefusesASaveStillWritingAfter180Seconds(t *testing.T) {
 	}
 	if waited := clk.Now().Sub(start); waited < 180*time.Second {
 		t.Fatalf("refused after %v, want the full 180 s waited", waited)
+	}
+}
+
+// A settle scan that fails, other than on an entry changed under it, can never
+// certify the save, so the quiesce gives up at that scan and the refusal names the
+// cause, instead of polling out the 180 s cap into a bare quiesce_unavailable
+// (issue #3977).
+func TestSnapshotQuiesceRefusesAtOnceNamingAFailedSettleScan(t *testing.T) {
+	tr := &fakeTransfer{}
+	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)
+	root := seedScratch(t, m, s1)
+	settleWrite(t, filepath.Join(root, strings.Repeat("d/", settleScanMaxDepth+1), "r.0.0.mca"), "a")
+	clk := &settleClock{now: time.Now()}
+	m.clock = clk
+	scans := 0
+	m.scanRegion = func(root string) (regionState, error) {
+		if scans++; scans > 1 {
+			clk.advance(defaultSettlePollInterval)
+		}
+		return scanRegionState(root)
+	}
+	if res := m.Handle(context.Background(), startCmd()); !res.Success {
+		t.Fatalf("seed running instance: %+v", res)
+	}
+	start := clk.Now()
+
+	res := m.Handle(context.Background(), snapshotCmd())
+	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
+		!strings.Contains(res.ErrorMessage, "nested deeper than 128 directories") {
+		t.Fatalf("SnapshotTrigger = %+v, want a transfer failure naming the depth", res)
+	}
+	if waited := clk.Now().Sub(start); scans != 1 || waited != 0 {
+		t.Fatalf("refused after %d scans and %v, want the first scan and no wait", scans, waited)
+	}
+	if len(tr.packs) != 0 {
+		t.Fatalf("packs = %v, want none for a world that could not be quiesced", tr.packs)
 	}
 }
 
