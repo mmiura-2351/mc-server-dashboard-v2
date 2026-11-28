@@ -709,6 +709,23 @@ persists as a `.dir` marker throughout the working-set lifecycle rather than as 
 true directory entry. On both backends `make_dir` bumps the generation marker
 (Section 4.4), so the store generation stays in lockstep across adapters.
 
+**A directory emptied by `delete_file` (issue #3096).** An empty directory is not
+guaranteed to exist. After `delete_file` removes a directory's last member,
+whether the directory remains depends on the backend. fs keeps it: `list_dir` on
+it answers `[]` and `delete_dir` succeeds. The object backend drops it, because
+no key is left under its prefix: its parent no longer lists it, and `list_dir`
+and `delete_dir` on it raise `NotFoundError`. A caller therefore treats a later
+`NotFoundError` from `list_dir` or `delete_dir` on that directory as "already
+gone", not as a failure. The same holds when the last member leaves by
+`rename_file` or by `delete_dir` of a subdirectory. On the object backend the
+answer also depends on how the directory came to be. A directory made by
+`make_dir` keeps its `.dir` marker, so it survives being emptied and lists as
+`[]`. A directory that arrived in a snapshot, or that `write_file` created as a
+file's parent, has no marker and is gone with its last member. A snapshot also
+drops empty directories on the object backend: only the tar's file members
+become keys, so an empty directory in the Worker's working directory is gone
+after the next snapshot, where fs keeps it.
+
 **The names a door may create.** Above this Port, every door that creates a
 name refuses one the member-name rule refuses (Section 6.2, issue #3973): more
 than 128 directory levels, a component past 255 bytes or a path past 4,095
