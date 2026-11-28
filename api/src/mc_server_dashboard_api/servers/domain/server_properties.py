@@ -836,6 +836,29 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
     )
 
 
+def same_properties(first: bytes, second: bytes) -> bool:
+    """Return whether a server reads the same properties from both files (#2825).
+
+    Every value of every key, read by :func:`_parse` as ``Properties.load``
+    reads it. So two files that differ only in how they spell a line compare
+    equal: a separator, an escape, a comment, or the final newline. Minecraft
+    writes the file back in its own spelling, which escapes a ``:`` or ``=``
+    anywhere in a value where this module escapes only a leading one, so a byte
+    comparison would see a change the server does not read.
+    """
+
+    if first == second:
+        return True
+
+    def values(content: bytes) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for prop in _parse(content):
+            found.setdefault(prop.key, []).append(prop.value)
+        return found
+
+    return values(first) == values(second)
+
+
 @dataclass(frozen=True)
 class ResourcePackProperties:
     """The DB-owned resource-pack values for a server (issue #2621).

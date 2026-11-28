@@ -2219,20 +2219,23 @@ async def test_update_preserves_existing_jar_keys() -> None:
 
 
 async def test_update_no_override_change_skips_file_rewrite() -> None:
-    # When the properties overrides are unchanged, the file is not rewritten.
+    # A file that already says what the row says is not rewritten (issue #2825),
+    # even spelled otherwise than the rewrite would spell it: the server reads
+    # the same value either way.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     server.config = {"motd": "hi"}
     uow.servers.seed(server)
     file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"motd = hi"
     updated = await _updater(uow, file_store=file_store)(
         community_id=community,
         server_id=server.id,
         config={"motd": "hi"},
     )
     assert updated.config == {"motd": "hi"}
-    # No file writes at all (the overrides did not change).
+    # No file writes at all (the file already carries the overrides).
     assert file_store.writes == []
     assert uow.commits == 1
 
@@ -2448,7 +2451,7 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
     # The pre-commit check and the deferred write (#1705) read the file twice, so
     # it can disappear in between. The deferred write must refuse too rather than
     # fall back to empty and republish a port-only file (issue #2623) — this pins
-    # the raise inside _rewrite_server_port independently of the pre-commit check.
+    # the raise inside _sync_properties independently of the pre-commit check.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2487,10 +2490,12 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
 
 async def test_update_game_port_preserves_rcon_password() -> None:
     # The credential the worker reaches the server with survives a port change
-    # (issue #2623): only the server-port line moves.
+    # (issue #2623): only the server-port line moves. The server has no
+    # overrides, so the edit writes none (issue #2825).
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
+    server.config = {}
     uow.servers.seed(server)
     file_store = FakeFileStore()
     file_store.files["server.properties"] = (
