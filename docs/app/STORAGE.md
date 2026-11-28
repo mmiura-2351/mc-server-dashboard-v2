@@ -503,17 +503,20 @@ toward the same cap on its own, which for a sparse member includes the holes
 restore writes but nothing decompresses. Both backup writers count the same
 stream as they write it and write no backup past the cap (the
 `create_backup_from_current` row above).
-**Any backup the platform wrote can be uploaded again**, but for the body
-limit (issue #3932). The writers count the members they write toward the
+**Any backup the platform wrote can be uploaded again** (issue #3932), with
+two exceptions below. The writers count the members they write toward the
 backup upload gate's entry cap, 1,000,000 members, files and directories, and
 write no backup of more (the same row). The cap is the gate's alone: restore
 and the probe have none, so it bounds how many files an uploaded backup makes
 restore write and each sweep walk. The gate holds an upload to the character
-limit restore and the probe hold a backup to (below). The exception is the
-gate's 512 MiB body limit: a backup the platform wrote of more than 512 MiB
-compressed is refused at upload, `413 too_large`. World region files are
-compressed already, so a working set not much over 512 MiB can make one. The
-upload holds its body in memory (issue #3365), which is why that limit stays.
+limit restore and the probe hold a backup to (below). The first exception is
+the gate's 512 MiB body limit: a backup the platform wrote of more than
+512 MiB compressed is refused at upload, `413 too_large`. World region files
+are compressed already, so a working set not much over 512 MiB can make one.
+The upload holds its body in memory (issue #3365), which is why that limit
+stays. The second is the member-name rule (Section 6.2), which the gate holds
+every member to: a working set's names come through the snapshot ingest,
+which does not check that rule yet (issue #3975).
 All three hold the walk to header limits (`EndCheckedReader`'s
 `header_limits`): they refuse more than 1 MiB of headers before a member,
 extended headers included, since `tarfile` holds those whole, and members that
@@ -527,7 +530,8 @@ for every file of the working set (with 64-character names, about 96,000 files
 from the fs writer already pass 8 Mi, and 131,072 from the object writer), so
 restore and the probe allow 8 Mi plus 16 Ki a member (issue #3859), and so does
 the gate (issue #3932). The files upload's extract and the server import allow
-8 Mi, which their entry cap, 10,000, keeps out of a real archive's reach. A member the backup writers write holds its name twice, as the
+8 Mi, which their entry cap, 10,000, keeps out of a real archive's reach.
+A member the backup writers write holds its name twice, as the
 name and as its PAX `path` record, and a few short records (`mtime`; `size`,
 `uid`, `gid`, `uname` or `gname` when out of the ustar fields' range): under
 9 Ki characters for a 4095-byte name, Linux's `PATH_MAX`, which bounds every
