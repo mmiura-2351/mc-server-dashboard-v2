@@ -19,6 +19,10 @@ from __future__ import annotations
 
 import abc
 
+from mc_server_dashboard_api.servers.domain.schedule import (
+    ScheduleAction,
+    ScheduleRunOutcome,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 
@@ -27,12 +31,22 @@ class ServerNotifier(abc.ABC):
 
     @abc.abstractmethod
     def notify(
-        self, *, server_id: ServerId, kind: str, title: str, detail: str = ""
+        self,
+        *,
+        server_id: ServerId,
+        kind: str,
+        action: ScheduleAction,
+        outcome: ScheduleRunOutcome | None = None,
+        detail: str = "",
     ) -> None:
         """Fan a notification about ``server_id`` out to subscribed clients.
 
         ``kind`` is a stable machine-readable discriminator a client routes on
-        (e.g. ``schedule_failed``); ``title`` / ``detail`` are the human-readable
-        one-liner and longer text a UI renders. Non-blocking and best-effort:
-        never raises for a delivery failure and never awaits a subscriber.
+        (e.g. ``schedule_failed``). The notice carries fields, not text, so a
+        UI words it in its own language (issue #3909): ``action`` is the
+        scheduled action it is about, and ``outcome`` how a failed one ended
+        (``FAILURE`` or ``UNKNOWN``), ``None`` for a notice that has none.
+        ``detail`` is the API's own sanitized text, which a UI shows as it is.
+        Non-blocking and best-effort: never raises for a delivery failure and
+        never awaits a subscriber.
         """

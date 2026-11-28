@@ -1185,10 +1185,10 @@ async def test_dispatch_failure_records_failure_notifies_and_advances() -> None:
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
     # One NOTIFICATION frame, scoped to the server, with the failure discriminator.
     assert len(env.notifier.notifications) == 1
-    server_id, kind, title, _detail = env.notifier.notifications[0]
+    server_id, kind, action, outcome, _detail = env.notifier.notifications[0]
     assert server_id == server.id
     assert kind == "schedule_failed"
-    assert "command" in title
+    assert (action, outcome) == (ScheduleAction.COMMAND, ScheduleRunOutcome.FAILURE)
     # Audited as an error; next-run still advances (no tick-level retry).
     assert [e.outcome for e in env.audit.events] == [Outcome.ERROR]
     stored = env.uow.schedules.by_id[schedule.id]
@@ -1230,10 +1230,10 @@ async def test_sustained_failures_notify_once_then_recover() -> None:
     await env.runner.tick()  # recovers
 
     assert len(env.notifier.notifications) == 2
-    server_id, kind, title, _detail = env.notifier.notifications[1]
+    server_id, kind, action, outcome, _detail = env.notifier.notifications[1]
     assert server_id == server.id
     assert kind == "schedule_recovered"
-    assert "command" in title
+    assert (action, outcome) == (ScheduleAction.COMMAND, None)
 
 
 class _DiskFullBackupStore(FakeBackupArchiveStore):
@@ -1524,7 +1524,7 @@ async def test_a_failed_occurrence_whose_record_fails_records_one_failure() -> N
     ]
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.next_run_at == _NOW.replace(hour=13, minute=0, second=0)
-    assert _titles(env) == ["Scheduled backup failed"]
+    assert _notices(env) == [_FAILED]
     assert len(env.audit.events) == 1
 
 
@@ -1881,7 +1881,7 @@ async def test_an_owed_record_whose_commit_applied_is_written_and_audited_once()
         (ScheduleRunOutcome.FAILURE, "action failed", _NOW, _NOW)
     ]
     assert [event.outcome for event in env.audit.events] == [Outcome.ERROR]
-    assert _titles(env) == ["Scheduled backup failed"]
+    assert _notices(env) == [_FAILED]
     assert env.runner._owed == {}
 
 
@@ -1919,7 +1919,7 @@ async def test_a_retry_whose_record_fails_runs_once_and_is_recorded_later() -> N
         Outcome.ERROR,
         Outcome.SUCCESS,
     ]
-    assert _titles(env) == ["Scheduled backup failed", "Scheduled backup recovered"]
+    assert _notices(env) == [_FAILED, _RECOVERED]
     assert len(spy.calls) == 1
     # A retry never moves next_run_at.
     stored = env.uow.schedules.by_id[schedule.id]
@@ -1977,7 +1977,7 @@ async def test_a_retry_record_whose_commit_applied_is_written_and_audited_once()
         Outcome.ERROR,
         Outcome.SUCCESS,
     ]
-    assert _titles(env) == ["Scheduled backup failed", "Scheduled backup recovered"]
+    assert _notices(env) == [_FAILED, _RECOVERED]
     assert len(spy.calls) == 1
     assert env.runner._owed == {}
 
@@ -3082,8 +3082,8 @@ async def test_an_unknown_outcome_is_audited_as_an_error_and_not_called_failed()
 
     assert [e.outcome for e in env.audit.events] == [Outcome.ERROR]
     assert len(env.notifier.notifications) == 1
-    _server_id, _kind, title, detail = env.notifier.notifications[0]
-    assert title == "Scheduled command: outcome unknown"
+    _server_id, _kind, _action, outcome, detail = env.notifier.notifications[0]
+    assert outcome is ScheduleRunOutcome.UNKNOWN
     assert detail == "worker timed out"
 
 
@@ -3565,8 +3565,16 @@ async def test_a_refusal_other_than_a_busy_stop_still_fails(
     assert _run_details(env, schedule) == [detail]
 
 
-def _titles(env: _Env) -> list[str]:
-    return [title for _server_id, _kind, title, _detail in env.notifier.notifications]
+def _notices(env: _Env) -> list[tuple[str, ScheduleRunOutcome | None]]:
+    return [
+        (kind, outcome)
+        for _server_id, kind, _action, outcome, _detail in env.notifier.notifications
+    ]
+
+
+_FAILED = ("schedule_failed", ScheduleRunOutcome.FAILURE)
+_UNKNOWN = ("schedule_failed", ScheduleRunOutcome.UNKNOWN)
+_RECOVERED = ("schedule_recovered", None)
 
 
 async def test_a_failure_after_an_unknown_outcome_notifies_once_more() -> None:
@@ -3611,12 +3619,7 @@ async def test_a_failure_after_an_unknown_outcome_notifies_once_more() -> None:
         ScheduleRunOutcome.SUCCESS,
         ScheduleRunOutcome.FAILURE,
     ]
-    assert _titles(env) == [
-        "Scheduled command: outcome unknown",
-        "Scheduled command failed",
-        "Scheduled command recovered",
-        "Scheduled command failed",
-    ]
+    assert _notices(env) == [_UNKNOWN, _FAILED, _RECOVERED, _FAILED]
 
 
 async def test_an_unknown_outcome_after_a_failure_stays_silent() -> None:
@@ -3649,7 +3652,7 @@ async def test_an_unknown_outcome_after_a_failure_stays_silent() -> None:
         ScheduleRunOutcome.UNKNOWN,
         ScheduleRunOutcome.FAILURE,
     ]
-    assert _titles(env) == ["Scheduled command failed"]
+    assert _notices(env) == [_FAILED]
 
 
 async def test_the_notification_frames_carry_the_action_and_the_outcome() -> None:
@@ -3740,7 +3743,7 @@ async def test_a_failing_schedule_stays_silent_across_ticks_it_is_not_due() -> N
         ScheduleRunOutcome.FAILURE,
         ScheduleRunOutcome.FAILURE,
     ]
-    assert _titles(env) == ["Scheduled command failed"]
+    assert _notices(env) == [_FAILED]
 
 
 async def test_a_schedule_deleted_between_ticks_leaves_no_toast_state() -> None:

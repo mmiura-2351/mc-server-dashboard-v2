@@ -134,6 +134,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     ScheduleAction,
     ScheduleId,
     ScheduleRun,
+    ScheduleRunOutcome,
 )
 from mc_server_dashboard_api.servers.domain.schedule_repository import (
     ScheduleRef,
@@ -2021,12 +2022,20 @@ class FakeServerNotifier(ServerNotifier):
     """Records published notifications for the runner tests."""
 
     def __init__(self) -> None:
-        self.notifications: list[tuple[ServerId, str, str, str]] = []
+        self.notifications: list[
+            tuple[ServerId, str, ScheduleAction, ScheduleRunOutcome | None, str]
+        ] = []
 
     def notify(
-        self, *, server_id: ServerId, kind: str, title: str, detail: str = ""
+        self,
+        *,
+        server_id: ServerId,
+        kind: str,
+        action: ScheduleAction,
+        outcome: ScheduleRunOutcome | None = None,
+        detail: str = "",
     ) -> None:
-        self.notifications.append((server_id, kind, title, detail))
+        self.notifications.append((server_id, kind, action, outcome, detail))
 
 
 class FakeUnitOfWork(UnitOfWork):
