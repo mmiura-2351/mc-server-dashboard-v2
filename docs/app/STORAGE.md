@@ -2731,9 +2731,15 @@ release:
   the result carries no publication receipt and cannot distinguish a failed
   publish from a lost publish response ([CONTROL_PLANE.md](CONTROL_PLANE.md)
   Section 5.1). The stop already succeeded and the server is down, so the release
-  still proceeds. The deliberate exception is the Worker's
+  still proceeds. A failed result, in time or late, is also recorded where an
+  operator sees it (issue #3977): an audit row `snapshot:final`, outcome
+  `error`, no actor, on the server, and a `final_snapshot_failed` operator
+  notice that names the Worker's answer by its status and the Worker that still
+  holds the working set ([WEBUI_SPEC.md](../ui/WEBUI_SPEC.md) Section 6.4). The
+  notice is live only, and the audit row has no detail column, so the Worker's
+  own message stays in the log. The deliberate exception is the Worker's
   `working_set_absent` refusal: it holds no working set for the id, so there was
-  nothing to capture and the line is INFO, not loss.
+  nothing to capture, the line is INFO, not loss, and nothing else is recorded.
 - **The snapshot dispatch timed out, or the HTTP request was cancelled** — the
   assignment is HELD. The Worker session is healthy and the transfer is still
   uploading (the control plane has no command-cancel, so abandoning the pending
