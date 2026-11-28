@@ -158,6 +158,10 @@ _DEFAULT_VERSION_RETENTION = 10
 # of the decompressed stream counts, as at the upload gate, whose cap is the same
 # 8 GiB, and the backup writer stays under it (issue #3859).
 _DEFAULT_MAX_RESTORE_BYTES = 8 * 1024 * 1024 * 1024
+# The most members a backup the writer writes may hold, one a snapshot object:
+# the backup upload gate's entry cap, so a backup the platform writes uploads
+# again (issue #3932). Restore has no entry cap.
+_DEFAULT_MAX_BACKUP_ENTRIES = 1_000_000
 # The single pointer object naming the live snapshot prefix (Section 4.2).
 _POINTER = "current.json"
 # The single marker object holding the working-set generation AND the publishing
@@ -443,6 +447,7 @@ class ObjectStorage(Storage):
         *,
         version_retention: int = _DEFAULT_VERSION_RETENTION,
         max_restore_bytes: int = _DEFAULT_MAX_RESTORE_BYTES,
+        max_backup_entries: int = _DEFAULT_MAX_BACKUP_ENTRIES,
         failure_seam: FailureSeam | None = None,
         ownership: ObjectStoreOwnership | None = None,
     ) -> None:
@@ -450,6 +455,7 @@ class ObjectStorage(Storage):
         self._ownership = ownership
         self._version_retention = version_retention
         self._max_restore_bytes = max_restore_bytes
+        self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._leases: dict[str, int] = {}
         # Active-staging handles: the ``incoming/<transfer>/`` prefix of each
@@ -1648,7 +1654,12 @@ class ObjectStorage(Storage):
                 spool = await _create_spool(".backup.", ".tar.gz")
                 try:
                     await _write_backup_targz(
-                        client, snapshot_prefix, objs, spool, self._max_restore_bytes
+                        client,
+                        snapshot_prefix,
+                        objs,
+                        spool,
+                        self._max_restore_bytes,
+                        self._max_backup_entries,
                     )
                     await client.upload_multipart(
                         self._backup_key(community_id, server_id, key),
@@ -3211,6 +3222,7 @@ async def _write_backup_targz(
     objs: list[S3Object],
     spool: Path,
     max_bytes: int | None = None,
+    max_entries: int | None = None,
 ) -> None:
     """Write a self-contained ``tar.gz`` of the snapshot objects to ``spool``.
 
@@ -3219,11 +3231,12 @@ async def _write_backup_targz(
     non-canonical key, with a warning: the member rule refuses its name too.
 
     With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`
-    (``_CappedTarGz``, issue #3859).
+    (``_CappedTarGz``, issue #3859), and with ``max_entries``, one of more members
+    than that (issue #3932).
     """
 
     archive = await _run_spool_writer(
-        spool, _CappedTarGz, spool, max_bytes, reclaim=_close_abandoned
+        spool, _CappedTarGz, spool, max_bytes, max_entries, reclaim=_close_abandoned
     )
     jobs = _HandleJobs()
     try:

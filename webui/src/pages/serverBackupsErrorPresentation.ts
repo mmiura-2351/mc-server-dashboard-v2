@@ -53,7 +53,8 @@ export function backupErrorPresentation(
       return "backups.error.serverPropertiesUnreadable";
     case "working_set_too_large":
       // The server's files would make an archive past the 8 GiB backup cap
-      // (issue #3859): nothing was written, and a retry fails the same way
+      // (issue #3859) or of more than 1,000,000 members, files and folders
+      // (issue #3932): nothing was written, and a retry fails the same way
       // until the files are smaller, so the generic "try again" would mislead.
       return "backups.error.workingSetTooLarge";
     case "invalid_archive":

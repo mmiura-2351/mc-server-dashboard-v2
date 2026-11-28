@@ -614,7 +614,9 @@ class BackupTooLargeError(ServerError):
     restore counts every byte of an archive's decompressed stream toward its
     decompressed-size cap, as the upload gate does, so Storage writes no backup
     whose stream would be past it, which could be neither restored nor uploaded
-    again. Nothing is written. The edge maps it to 409 ``working_set_too_large``:
+    again. Nor one of more members than the upload gate's entry cap, which could
+    not be uploaded again (issue #3932). Nothing is written. The edge maps it to
+    409 ``working_set_too_large``:
     the working set's own size refuses the create, and the same request succeeds
     once it is smaller.
     """
