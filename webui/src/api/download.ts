@@ -34,8 +34,9 @@ import { ApiError, getRefresher } from "./client.ts";
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
 /**
- * Thrown when a download exceeds {@link MAX_DOWNLOAD_BYTES}. Callers show a
- * user-facing message with the reported size.
+ * Thrown when a download exceeds its byte limit ({@link MAX_DOWNLOAD_BYTES}
+ * unless the caller passes a smaller one). `size` is the declared length, or
+ * the bytes read by the time the limit was passed.
  */
 export class DownloadTooLargeError extends Error {
   readonly size: number;
