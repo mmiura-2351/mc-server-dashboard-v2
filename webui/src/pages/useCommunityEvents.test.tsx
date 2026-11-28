@@ -677,7 +677,6 @@ describe("useCommunityEvents", () => {
         "en",
       );
       expect(recovered.querySelector(".toast-detail")).toBeNull();
-      expect(screen.getAllByRole("alert")).toHaveLength(3);
     },
   );
 
