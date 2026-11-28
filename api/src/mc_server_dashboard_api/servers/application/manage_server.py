@@ -83,6 +83,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     new_rcon_password,
     new_server_properties,
+    reads_properties_as_utf8,
     remove_keys,
     same_properties,
     set_server_port,
@@ -908,8 +909,9 @@ class UpdateServer:
         config's overrides (#1209). Both are applied to the current file, and
         ``removed_overrides``, the overrides this edit dropped, are taken out
         (#1242). The file is written only when the server would read something
-        else from the result (:func:`same_properties`), as each write retains a
-        version and advances the generation.
+        else from the result (:func:`same_properties`, decoding the file as the
+        server's ``mc_version`` does), as each write retains a version and
+        advances the generation.
 
         The comparison is with the file, not with what the row held before this
         edit (issue #2825). The row commits first (#1705), so a write that fails
@@ -974,7 +976,9 @@ class UpdateServer:
             updated = remove_keys(updated, removed_overrides)
         if server.game_port is not None:
             updated = set_server_port(updated, server.game_port)
-        if current is not None and same_properties(current, updated):
+        if current is not None and same_properties(
+            current, updated, utf8=reads_properties_as_utf8(server.mc_version)
+        ):
             return
         # An in-place working-set write (issue #3927). The row is committed by
         # now, so a lost lock is the post-commit failure a failed write is: 503

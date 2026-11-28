@@ -836,7 +836,28 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
     )
 
 
-def same_properties(first: bytes, second: bytes) -> bool:
+_RELEASE_VERSION = re.compile(r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)?")
+
+
+def reads_properties_as_utf8(mc_version: str) -> bool:
+    """Return whether a server of *mc_version* reads the file as UTF-8 first.
+
+    From Minecraft 1.20 it does, falling back to latin-1 for the whole file when
+    it is not valid UTF-8; before 1.20 it reads latin-1 only (see
+    :func:`_escape_char`). A version that is not a plain release, such as a
+    snapshot, or an empty one is taken as the latest. The webui's
+    ``readsServerPropertiesAsUtf8`` (``webui/src/mcVersion.ts``) picks the file
+    editor's charset by the same rule.
+    """
+
+    match = _RELEASE_VERSION.fullmatch(mc_version)
+    if match is None:
+        return True
+    major, minor = int(match[1]), int(match[2])
+    return major > 1 or (major == 1 and minor >= 20)
+
+
+def same_properties(first: bytes, second: bytes, *, utf8: bool) -> bool:
     """Return whether a server reads the same properties from both files (#2825).
 
     Every value of every key, read by :func:`_parse` as ``Properties.load``
@@ -846,43 +867,41 @@ def same_properties(first: bytes, second: bytes) -> bool:
     anywhere in a value where this module escapes only a leading one, so a byte
     comparison would see a change the server does not read.
 
-    A file that is valid UTF-8 is read that way too, as a server from 1.20 reads
-    it (see :func:`_escape_char`), so a raw UTF-8 value equals the escape this
-    module writes for it. Files compare equal when any reading of one gives
-    what a reading of the other gives. A value the server itself rewrites, such
-    as ``True`` written back as ``true``, still compares as changed.
+    *utf8* is how the server decodes the file
+    (:func:`reads_properties_as_utf8`). With it, a file that is valid UTF-8 is
+    read as UTF-8, so a raw UTF-8 value equals the escape this module writes
+    for it. Without it, or for a file that is not valid UTF-8, the file is read
+    as latin-1, and the raw bytes of a non-ASCII character read as other
+    characters than its escape. A value the server itself rewrites, such as
+    ``True`` written back as ``true``, still compares as changed.
     """
 
     if first == second:
         return True
-    return any(a == b for a in _readings(first) for b in _readings(second))
+    return _reading(first, utf8=utf8) == _reading(second, utf8=utf8)
 
 
-def _readings(content: bytes) -> list[dict[str, list[str]]]:
-    """Every value of every key in *content*, as latin-1 and, if valid, UTF-8.
+def _reading(content: bytes, *, utf8: bool) -> dict[str, list[str]]:
+    """Every value of every key in *content*, decoded as the server decodes it.
 
     The UTF-8 reading spells each non-ASCII character as the ``\\u`` escape
-    :func:`_escape_char` writes for it, so the one latin-1 parse reads the
+    :func:`_escape_char` writes for it, so the latin-1 parse reads the
     character the escape stands for.
     """
 
-    texts = [content]
-    try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError:
-        text = ""
-    if not text.isascii():
-        respelled = "".join(
-            char if char.isascii() else _escape_char(char) for char in text
-        )
-        texts.append(respelled.encode("ascii"))
-    readings = []
-    for each in texts:
-        found: dict[str, list[str]] = {}
-        for prop in _parse(each):
-            found.setdefault(prop.key, []).append(prop.value)
-        readings.append(found)
-    return readings
+    if utf8:
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        else:
+            content = "".join(
+                char if char.isascii() else _escape_char(char) for char in text
+            ).encode("ascii")
+    found: dict[str, list[str]] = {}
+    for prop in _parse(content):
+        found.setdefault(prop.key, []).append(prop.value)
+    return found
 
 
 @dataclass(frozen=True)

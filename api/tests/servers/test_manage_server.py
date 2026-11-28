@@ -2248,6 +2248,27 @@ async def test_update_no_override_change_skips_file_rewrite(
     assert uow.commits == 1
 
 
+async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20() -> (
+    None
+):
+    # A server before 1.20 reads server.properties as latin-1 only (#2820), so
+    # the raw UTF-8 bytes of "é" reach it as two other characters: the file does
+    # not say what the row now says, and the escape every version reads as "é"
+    # is written (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.mc_version = "1.19.4"
+    server.config = {"motd": "X"}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = "motd=é\n".encode()
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, config={"motd": "é"}
+    )
+    assert file_store.files["server.properties"] == b"motd=\\u00E9\n"
+
+
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
     # A server with no server.properties gets one carrying the FULL platform half
     # (issue #2810), not an overrides-only file: an overrides-only file has no
