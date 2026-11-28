@@ -2800,10 +2800,12 @@ const (
 // escalates on its own a stalled probe must not hold the stop: every scan runs off
 // the wait's goroutine (runScan), the wait gives it at most stopScanTimeout while
 // still watching for the exit and ctx, and a scan that has not answered is
-// "unknown", counted as a write. A scan that answers with an error saw nothing
-// written, so it is no write (issue #3977): one that fails every time, as a scan
-// refused for the working set's depth does, would otherwise hold every stop to
-// the cap. A second scan is never started while one is outstanding. So the cap
+// "unknown", counted as a write. A scan that answers with an error, failed or
+// incomplete (an entry changed under it), is no write (issue #3977), and the next
+// complete scan is compared with the last complete one, so a write made meanwhile
+// still shows: one that fails every time, as a scan refused for the working set's
+// depth does, would otherwise hold every stop to the cap. A second scan is never
+// started while one is outstanding. So the cap
 // and the stop deadline fire whatever the probe does, at most one scan timeout
 // late, and a stop leaks at most one stalled scan.
 type stopWatch struct {
@@ -2816,11 +2818,11 @@ type stopWatch struct {
 	// start is the cap's origin, idleFrom the idle window's (the last poll that
 	// counted as progress or the last escalation step), and lastWrite the newest
 	// mtime of the last scan that changed (zero if none): when the world was last
-	// seen written. An unanswered scan keeps the wait alive but is no write, a
-	// failed one is neither (issue #3977), and a changed scan with no mtime (no
-	// region files) has no write time, so all three leave lastWrite alone (issue
-	// #3515). An mtime ahead of the clock cannot be aged, so the poll that saw it
-	// stands in, with lastWriteFuture set.
+	// seen written. An unanswered scan keeps the wait alive but is no write, one
+	// that answers with an error is neither (issue #3977), and a changed scan with
+	// no mtime (no region files) has no write time, so all three leave lastWrite
+	// alone (issue #3515). An mtime ahead of the clock cannot be aged, so the poll
+	// that saw it stands in, with lastWriteFuture set.
 	start           time.Time
 	idleFrom        time.Time
 	lastWrite       time.Time
@@ -2931,8 +2933,9 @@ func (w *stopWatch) observe(ctx context.Context) (written, ended bool, reason st
 
 // take consumes the outstanding scan's result and reports whether the world
 // changed since the previous one, recording a change's newest mtime as lastWrite.
-// The first result is the baseline (no change); a failed scan saw no write, so it
-// counts as none and leaves the previous result to compare the next one with.
+// The first result is the baseline (no change); a scan that answers with an
+// error, failed or incomplete, counts as no write and leaves the previous result
+// to compare the next one with.
 func (w *stopWatch) take(r stopScan) bool {
 	w.scan = nil
 	if !w.baselined {

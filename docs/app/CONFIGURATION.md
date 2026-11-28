@@ -1097,10 +1097,11 @@ written**, and escalates to the next step (SIGTERM, then SIGKILL) only when:
 The Worker checks for writes every 5 s by comparing the count, total size and
 newest modification time of the working set's `.mca` files. It reads metadata
 only, never file contents. A scan that has not answered within one check
-counts as a write, so the cap bounds it. A scan that fails counts as none, so
-the idle window still runs: one that fails every time, as on a working set
-nested deeper than 128 directories, would otherwise hold every stop to the cap
-(issue #3977). A SIGTERM request that fails is treated as possibly delivered,
+counts as a write, so the cap bounds it. A scan that fails, or is incomplete
+because an entry changed under it, counts as none, and the next complete scan is
+compared with the last one, so the idle window still runs: one that fails every
+time, as on a working set nested deeper than 128 directories, would otherwise
+hold every stop to the cap (issue #3977). A SIGTERM request that fails is treated as possibly delivered,
 so the wait after it follows the same rule. None of these values is
 configurable. A hung server writes
 nothing, so it is still killed after about 30 s per step, as with the old fixed
