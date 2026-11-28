@@ -1117,11 +1117,11 @@ def test_import_with_an_unsafe_plugin_entry_is_422_invalid_export_metadata() -> 
         "filename": "escape.jar",
         "display_name": "Escape",
     }
+    # A server type with a content directory, so the rel_path is what is refused.
+    archive = _export_zip(server_type="fabric", plugins=[plugin])
     resp = _client(app).post(
         f"/api/communities/{uuid.uuid4()}/servers/import",
-        files={
-            "file": ("server.zip", _export_zip(plugins=[plugin]), "application/zip")
-        },
+        files={"file": ("server.zip", archive, "application/zip")},
         data={"name": "imported"},
     )
     assert resp.status_code == 422
