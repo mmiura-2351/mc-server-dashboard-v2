@@ -322,8 +322,8 @@ class _Counted(AsyncIterator[bytes]):
         # counts are logged however the exception travels on (issue #2385).
         # Without AbortFailedBodyMiddleware in front, the terminal empty-body
         # message reaches h11, which raises its own generic protocol error in
-        # place of this exception. The closing response's failure line leaves
-        # this error to this one.
+        # place of this exception. The closing response logs no line of its own
+        # for this error.
         _logger.error(
             "streaming response body short: streamed %d bytes, "
             "declared Content-Length %d",
