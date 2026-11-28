@@ -1110,6 +1110,10 @@ export const en = {
     "Downloaded {done}/{total} file(s). {failed} failed.",
   "files.bulk.download.tooLarge":
     "The selected files total {size} which exceeds the 512 MiB download limit.",
+  "files.bulk.download.stopped":
+    "The download stopped: the selected items passed the 512 MiB download limit. Nothing was saved.",
+  "files.bulk.download.folderNote":
+    "A folder's size is not known in advance: the download stops if the total passes the 512 MiB limit.",
   "files.error.downloadTooLarge":
     "That file is too large to download in the browser ({size}). The limit is 512 MiB.",
   "files.bulk.move": "Move selected",

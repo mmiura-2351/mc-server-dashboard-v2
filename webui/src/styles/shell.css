@@ -1969,7 +1969,8 @@ table.data.schedules-runs td {
   border-color: var(--accent);
   opacity: 1;
 }
-.files-selected-count {
+.files-selected-count,
+.files-bulk-note {
   font-size: 13px;
   color: var(--text-dim);
 }

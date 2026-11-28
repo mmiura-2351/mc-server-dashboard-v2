@@ -84,11 +84,14 @@ export function isAbortError(error: unknown): boolean {
  * Fetch a file as a {@link Blob} with auth + transparent 401 refresh.
  * Used by {@link downloadFile} for single-file saves and by the bulk-download
  * ZIP builder in `ServerFilesTab`. An aborted `signal` rejects with the
- * fetch `AbortError` (see {@link isAbortError}).
+ * fetch `AbortError` (see {@link isAbortError}). A body over `maxBytes` throws
+ * {@link DownloadTooLargeError}; the bulk ZIP passes what remains of its
+ * aggregate cap, so the item that passes it stops mid-read (#3757).
  */
 export async function fetchFileBlob(
   path: string,
   signal?: AbortSignal,
+  maxBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<Blob> {
   const epoch = getAuthEpoch();
   let response = await fetchDownload(path, signal);
@@ -115,18 +118,18 @@ export async function fetchFileBlob(
   const cl = response.headers.get("content-length");
   if (cl !== null) {
     const size = Number(cl);
-    if (size > MAX_DOWNLOAD_BYTES) {
+    if (size > maxBytes) {
       // Discard the body so the connection can be reused.
       await response.body?.cancel();
       throw new DownloadTooLargeError(size);
     }
   }
 
-  return readCappedBlob(response);
+  return readCappedBlob(response, maxBytes);
 }
 
 /**
- * Buffer `response`'s body as a Blob, aborting past {@link MAX_DOWNLOAD_BYTES}.
+ * Buffer `response`'s body as a Blob, aborting past `maxBytes`.
  *
  * The header check above cannot stand alone: a chunked response declares no
  * length, so it would otherwise buffer unbounded. That is not a corner case —
@@ -136,7 +139,10 @@ export async function fetchFileBlob(
  * caps every response, whatever it declares, at the cost of one extra copy
  * (the chunk list) over `response.blob()`.
  */
-async function readCappedBlob(response: Response): Promise<Blob> {
+async function readCappedBlob(
+  response: Response,
+  maxBytes: number,
+): Promise<Blob> {
   if (response.body === null) return response.blob();
 
   const reader = response.body.getReader();
@@ -146,7 +152,7 @@ async function readCappedBlob(response: Response): Promise<Blob> {
     const { done, value } = await reader.read();
     if (done) break;
     received += value.byteLength;
-    if (received > MAX_DOWNLOAD_BYTES) {
+    if (received > maxBytes) {
       // Stop pulling and release the connection: the bytes already read are
       // dropped with `chunks`, and the rest is never transferred.
       await reader.cancel();
