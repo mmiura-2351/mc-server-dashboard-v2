@@ -1991,6 +1991,7 @@ ARCHITECTURE.md Section 6 (e.g. `FsStorage`, `ObjectStorage`).
 | Atomic publish | `current` symlink flip via same-directory `rename(2)` (Section 4.2). |
 | Single-file write | temp-write + fsync + atomic rename (Section 4.4). |
 | Path-traversal | canonicalize + root-containment check (Section 6). |
+| Caller fences | The per-server lock is a thread lock, so a commit, a restore or a prune runs its caller's fence (Section 3) on the event loop while the thread that holds the lock waits for the answer. The wait is bounded (issue #3948): a fence with no answer within a minute, or whose event loop has stopped, fails the call with nothing written past the fence, and the lock is released. |
 | Best for | A single-host deployment where the API and its store share one disk — the simplest deployment. |
 | Caveat | `<root>` must be a single filesystem so the snapshot move and the symlink rename stay atomic; staging, snapshots, and the symlink must not straddle a mount boundary (a cross-device rename is not atomic). |
 
