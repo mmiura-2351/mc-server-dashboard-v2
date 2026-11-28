@@ -990,12 +990,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   already over the limit is refused with its total. A folder has no size in
   the listing and no API estimates one (#3309), so a selection that holds one
   cannot be priced in advance: while two or more items are selected and one
-  is a folder, the toolbar says "A folder's size is not known in advance: the
-  download stops if the total passes the 512 MiB limit." Each fetch may read
-  only what remains of the limit, so the item that passes it is cancelled
-  mid-read rather than transferred to its end, and the download stops with a
-  toast that names no total. Nothing is saved, not even a partial ZIP
-  (#2063, #3757).
+  is a folder, a line under the toolbar says "A folder's size is not known in
+  advance: the download stops if the total passes the 512 MiB limit." Each
+  fetch may read only what remains of the limit, so the item that passes it
+  is cancelled mid-read rather than transferred to its end, and the download
+  stops with a toast that names no total. Nothing is saved, not even a
+  partial ZIP (#2063, #3757).
 - History drawer per file: version list → rollback with confirm. A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with

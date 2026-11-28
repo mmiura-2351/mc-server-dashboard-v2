@@ -1969,8 +1969,14 @@ table.data.schedules-runs td {
   border-color: var(--accent);
   opacity: 1;
 }
-.files-selected-count,
+.files-selected-count {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+/* Its own line under the toolbar: beside the buttons the row has no room
+ * for a sentence at tablet widths. */
 .files-bulk-note {
+  margin: 0 0 10px;
   font-size: 13px;
   color: var(--text-dim);
 }

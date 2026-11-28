@@ -3157,14 +3157,12 @@ function Toolbar({
             {bulkProgress !== null && (
               <span className="bulk-progress">{bulkProgress}</span>
             )}
-            {folderInZip && (
-              <span className="files-bulk-note">
-                {t("files.bulk.download.folderNote")}
-              </span>
-            )}
           </>
         )}
       </div>
+      {folderInZip && (
+        <p className="files-bulk-note">{t("files.bulk.download.folderNote")}</p>
+      )}
       <SimpleConfirmDialog
         open={bulkDeleteOpen}
         title={t("files.bulk.delete.dialogTitle")}
