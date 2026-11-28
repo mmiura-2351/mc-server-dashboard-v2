@@ -23,6 +23,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx2
 import pytest
@@ -145,67 +146,49 @@ _SERVER_PATH = f"/api/communities/{uuid.uuid4()}/servers/{_SERVER}"
 
 @dataclass(frozen=True)
 class _Case:
-    route: str
     url: str
     dependency: Callable[..., object]
     use_case: object
     # The route's ``Content-Length``; ``None`` for a chunked body.
     declared: int | None
-    # The path parameter that names what was being downloaded.
-    subject: str
 
 
 _CASES = {
     "dir-zip": _Case(
-        route="/api/communities/{community_id}/servers/{server_id}/files/download",
         url=f"{_SERVER_PATH}/files/download?path=world",
         dependency=get_download_file,
         use_case=_DirZip(),
         declared=None,
-        subject=f"server_id={_SERVER}",
     ),
     "client-mods": _Case(
-        route="/api/communities/{community_id}/servers/{server_id}/client-mods/download",
         url=f"{_SERVER_PATH}/client-mods/download",
         dependency=get_download_client_modpack,
         use_case=_ClientModpack(),
         declared=None,
-        subject=f"server_id={_SERVER}",
     ),
     "export": _Case(
-        route="/api/communities/{community_id}/servers/{server_id}/export",
         url=f"{_SERVER_PATH}/export",
         dependency=get_export_server,
         use_case=_Export(),
         declared=None,
-        subject=f"server_id={_SERVER}",
     ),
     "backup": _Case(
-        route=(
-            "/api/communities/{community_id}/servers/{server_id}"
-            "/backups/{backup_id}/download"
-        ),
         url=f"{_SERVER_PATH}/backups/{uuid.uuid4()}/download",
         dependency=get_download_backup,
         use_case=_Backup(),
         declared=_SIZE,
-        subject=f"server_id={_SERVER}",
     ),
     "resource-pack": _Case(
-        route="/api/resource-packs/{resource_pack_id}/download",
         url=f"/api/resource-packs/{_PACK.id.value}/download",
         dependency=get_download_resource_pack,
         use_case=_ResourcePack(),
         declared=_SIZE,
-        subject=f"resource_pack_id={_PACK.id.value}",
     ),
     "public-resource-pack": _Case(
-        route="/api/public/resource-packs/{resource_pack_id}/{filename:rest_of_path}",
         url=f"/api/public/resource-packs/{_PACK.id.value}/{_PACK.filename}",
         dependency=get_download_resource_pack,
         use_case=_ResourcePack(),
         declared=_SIZE,
-        subject=f"resource_pack_id={_PACK.id.value}",
     ),
 }
 
@@ -330,6 +313,5 @@ async def test_a_store_failure_mid_body_is_logged_once_naming_the_download(
         if r.name == _STREAMING_LOGGER and r.levelno == logging.ERROR
     ]
     assert len(records) == 1, [r.getMessage() for r in records]
-    message = records[0].getMessage()
-    assert case.route in message
-    assert case.subject in message
+    # The request's own path, which names the server (or the resource pack).
+    assert f"GET {urlsplit(case.url).path}:" in records[0].getMessage()

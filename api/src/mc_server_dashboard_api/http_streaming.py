@@ -45,15 +45,27 @@ its bytes from a separate ``GET``, so a store serving fewer bytes than it
 reported ends the body cleanly short, with no exception to notice it by. The
 resource pack blob store is object storage only, so on those two routes that is
 the whole of what remains to guard.
+
+A body that fails once it is flowing must also reach the client as an
+incomplete transfer (issue #3321). A response without a ``Content-Length`` is
+chunked, and every ``BaseHTTPMiddleware`` layer of the app ends the body it
+relays with the final, empty body message when the app under it stops, whether
+it returned or raised. The server then writes the chunked terminator
+``0\\r\\n\\r\\n``, and the client saves a truncated archive as a complete one. So
+:class:`ClosingStreamingResponse` marks a body that failed, and
+:class:`AbortFailedBodyMiddleware`, outside every ``BaseHTTPMiddleware`` layer,
+holds back the final message of a marked response. The exception reaches the
+server, which closes the connection with the body unfinished.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator
 
 from fastapi.responses import StreamingResponse
-from starlette.types import Receive, Scope, Send
+from starlette.responses import Content
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 
@@ -161,13 +173,104 @@ class ClosingStreamingResponse(StreamingResponse):
     into the read, the generators unwind right there, and nothing is left for
     this close to do. What they release on that path is made cancellation-safe
     where it is released (the seams' and the store's shielded cleanup), not here.
+
+    A body that raises once the headers are sent has no status left to choose
+    (issue #3321). The response logs it once at ERROR, naming the request, and
+    marks it for :class:`AbortFailedBodyMiddleware`, so the client sees the
+    transfer end incomplete instead of as a well-formed body. The exception
+    still propagates.
     """
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.body_iterator = _FailureMarking(self.body_iterator, scope)
         try:
             await super().__call__(scope, receive, send)
         finally:
             await aclose_stream(self.body_iterator)
+
+
+# Where :class:`AbortFailedBodyMiddleware` hands a response the marker it reads.
+_BODY_FAILURE_KEY = "mc_server_dashboard_api.body_failure"
+
+
+class _BodyFailure:
+    """Whether the response body of one request failed after its headers."""
+
+    failed = False
+
+
+class _FailureMarking(AsyncIterator[Content]):
+    """A response body that marks and logs its own failure (issue #3321).
+
+    A class that forwards :meth:`aclose`, for the reason :class:`_Replaying` is
+    one: a generator closed before its first iteration would not close the
+    source. The body is iterated only after Starlette has sent the headers, so
+    any failure here is one the status can no longer report.
+    """
+
+    def __init__(self, source: AsyncIterable[Content], scope: Scope) -> None:
+        self._source = source
+        self._iterator = aiter(source)
+        self._scope = scope
+
+    def __aiter__(self) -> AsyncIterator[Content]:
+        return self
+
+    async def __anext__(self) -> Content:
+        try:
+            return await anext(self._iterator)
+        except StopAsyncIteration:
+            raise
+        except Exception as exc:
+            failure = self._scope.get(_BODY_FAILURE_KEY)
+            if isinstance(failure, _BodyFailure):
+                failure.failed = True
+            # :class:`_Counted` already logs its short body, with both numbers.
+            if not isinstance(exc, ShortResponseBodyError):
+                _logger.error(
+                    "%s %s: the response body failed after its headers were "
+                    "sent (%r); the connection is closed with the body "
+                    "unfinished, so the client sees an incomplete transfer",
+                    self._scope.get("method"),
+                    self._scope.get("path"),
+                    exc,
+                )
+            raise
+
+    async def aclose(self) -> None:
+        await aclose_stream(self._source)
+
+
+class AbortFailedBodyMiddleware:
+    """Hold back the final body message of a response whose body failed (#3321).
+
+    Must sit outside every ``BaseHTTPMiddleware`` layer: each of them sends that
+    message when the app under it stops, even when it stopped by raising. With
+    the message held back the chunked body never gets its terminator, and the
+    exception that follows makes the server close the connection. A response
+    whose body did not fail passes through unchanged.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        failure = _BodyFailure()
+        scope[_BODY_FAILURE_KEY] = failure
+
+        async def send_unless_failed(message: Message) -> None:
+            if (
+                failure.failed
+                and message["type"] == "http.response.body"
+                and not message.get("more_body", False)
+            ):
+                return
+            await send(message)
+
+        await self.app(scope, receive, send_unless_failed)
 
 
 def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[bytes]:
@@ -215,12 +318,12 @@ class _Counted(AsyncIterator[bytes]):
         else:
             self._total += len(chunk)
             return chunk
-        # Starlette's BaseHTTPMiddleware captures this exception into app_exc and
-        # then sends the terminal empty-body message, on which h11 raises its own
-        # generic protocol error before ``raise app_exc`` is reached — so the
-        # exception is discarded and never reaches a log handler. Emit the
-        # attributable diagnosis here, at the point of failure, so both byte
-        # counts survive regardless of that propagation (issue #2385).
+        # The attributable diagnosis, at the point of failure, so both byte
+        # counts are logged however the exception travels on (issue #2385).
+        # Without AbortFailedBodyMiddleware in front, the terminal empty-body
+        # message reaches h11, which raises its own generic protocol error in
+        # place of this exception. The closing response's failure line leaves
+        # this error to this one.
         _logger.error(
             "streaming response body short: streamed %d bytes, "
             "declared Content-Length %d",
