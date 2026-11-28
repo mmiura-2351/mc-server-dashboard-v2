@@ -592,8 +592,11 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 		out.MinecraftVersion = c.Start.GetMinecraftVersion()
 		out.MemoryLimitBytes = c.Start.GetMemoryLimitBytes()
 		out.CPUMillis = c.Start.GetCpuMillis()
+		out.LaunchEdits = toFileEdits(c.Start.GetEditsBeforeLaunch())
 	case *controlplanev1.ApiCommand_Stop:
 		out.Force = c.Stop.GetForce()
+	case *controlplanev1.ApiCommand_Restart:
+		out.LaunchEdits = toFileEdits(c.Restart.GetEditsBeforeLaunch())
 	case *controlplanev1.ApiCommand_ServerCommand:
 		out.Line = c.ServerCommand.GetLine()
 	case *controlplanev1.ApiCommand_Hydrate:
@@ -619,6 +622,18 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 		out.BedrockPort = c.OpenBedrockTunnel.GetBedrockPort()
 		out.BedrockToken = c.OpenBedrockTunnel.GetToken()
 		out.BedrockCAPEM = c.OpenBedrockTunnel.GetTlsCaPem()
+	}
+	return out
+}
+
+// toFileEdits maps a launch's wire edits onto the domain ones (issue #3271).
+func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
+	if len(edits) == 0 {
+		return nil
+	}
+	out := make([]session.FileEdit, 0, len(edits))
+	for _, e := range edits {
+		out = append(out, session.FileEdit{Path: e.GetPath(), Content: e.GetContent()})
 	}
 	return out
 }

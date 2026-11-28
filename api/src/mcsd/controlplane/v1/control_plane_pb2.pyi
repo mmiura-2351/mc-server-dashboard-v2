@@ -958,6 +958,7 @@ class StartServer(_message.Message):
     LAUNCH_MODE_FIELD_NUMBER: _builtins.int
     MEMORY_LIMIT_BYTES_FIELD_NUMBER: _builtins.int
     CPU_MILLIS_FIELD_NUMBER: _builtins.int
+    EDITS_BEFORE_LAUNCH_FIELD_NUMBER: _builtins.int
     driver: Global___ExecutionDriverKind.ValueType
     """driver is the execution backend to use; it MUST be one the Worker
     advertised (FR-EXE-3 fixes it per server).
@@ -1003,6 +1004,19 @@ class StartServer(_message.Message):
     driver's default weight", so a command from an API that does not set the
     field is unchanged.
     """
+    @_builtins.property
+    def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
+        """edits_before_launch are files the Worker writes into the server's working
+        set right before the launch (issue #3271): the player-group files
+        (ops.json, whitelist.json) the API regenerated for a change made while the
+        server ran, sent on a start that reuses the working set the Worker holds.
+        The Worker writes them under the launch's reservation, after the
+        working-set guard and before the driver starts the process, so no instance
+        of the server is running while they are written. Each one is written as an
+        EditFile is. A write that fails fails the start, and nothing is launched.
+        Empty means nothing is written.
+        """
+
     def __init__(
         self,
         *,
@@ -1012,10 +1026,11 @@ class StartServer(_message.Message):
         launch_mode: Global___LaunchMode.ValueType = ...,
         memory_limit_bytes: _builtins.int = ...,
         cpu_millis: _builtins.int = ...,
+        edits_before_launch: _abc.Iterable[Global___EditFile] | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "driver", b"driver", "jar_relpath", b"jar_relpath", "launch_mode", b"launch_mode", "memory_limit_bytes", b"memory_limit_bytes", "minecraft_version", b"minecraft_version"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "driver", b"driver", "edits_before_launch", b"edits_before_launch", "jar_relpath", b"jar_relpath", "launch_mode", b"launch_mode", "memory_limit_bytes", b"memory_limit_bytes", "minecraft_version", b"minecraft_version"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -1050,12 +1065,24 @@ class RestartServer(_message.Message):
 
     DESCRIPTOR: _descriptor.Descriptor
 
+    EDITS_BEFORE_LAUNCH_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
+        """edits_before_launch are files the Worker writes into the server's working
+        set after the stop has confirmed and before the relaunch (issue #3271), as
+        StartServer.edits_before_launch says. A write that fails fails the
+        restart, and the server is left stopped rather than relaunched on the
+        files the edits were to replace.
+        """
+
     def __init__(
         self,
+        *,
+        edits_before_launch: _abc.Iterable[Global___EditFile] | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["edits_before_launch", b"edits_before_launch"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
