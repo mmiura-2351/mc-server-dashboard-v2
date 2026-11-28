@@ -8,9 +8,8 @@
  * status frame so the header pill updates live without a refetch. A failed
  * final snapshot's notice is an error toast (#3977). A `gap` frame is appended
  * to the log buffer as a marker so log views can render an inline "missed
- * events" divider;
- * the hook appends the same marker itself when an open socket drops, because
- * lines emitted while it is down are never replayed (#1726).
+ * events" divider; the hook appends the same marker itself when an open socket
+ * drops, because lines emitted while it is down are never replayed (#1726).
  *
  * Degraded handling follows SPEC 7.2: on socket loss the client reconnects with
  * backoff and the hook refetches the detail query once (status-only REST
