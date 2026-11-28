@@ -2218,23 +2218,31 @@ async def test_update_preserves_existing_jar_keys() -> None:
     assert uow.commits == 1
 
 
-async def test_update_no_override_change_skips_file_rewrite() -> None:
+@pytest.mark.parametrize(
+    ("motd", "properties"),
+    [("hi", b"motd = hi"), ("こんにちは", "motd=こんにちは\n".encode())],
+    ids=["respelled", "raw-utf-8"],
+)
+async def test_update_no_override_change_skips_file_rewrite(
+    motd: str, properties: bytes
+) -> None:
     # A file that already says what the row says is not rewritten (issue #2825),
     # even spelled otherwise than the rewrite would spell it: the server reads
-    # the same value either way.
+    # the same value either way. A 1.20+ server reads raw UTF-8 as the text it
+    # spells, where the rewrite writes a \u escape.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
-    server.config = {"motd": "hi"}
+    server.config = {"motd": motd}
     uow.servers.seed(server)
     file_store = FakeFileStore()
-    file_store.files["server.properties"] = b"motd = hi"
+    file_store.files["server.properties"] = properties
     updated = await _updater(uow, file_store=file_store)(
         community_id=community,
         server_id=server.id,
-        config={"motd": "hi"},
+        config={"motd": motd},
     )
-    assert updated.config == {"motd": "hi"}
+    assert updated.config == {"motd": motd}
     # No file writes at all (the file already carries the overrides).
     assert file_store.writes == []
     assert uow.commits == 1

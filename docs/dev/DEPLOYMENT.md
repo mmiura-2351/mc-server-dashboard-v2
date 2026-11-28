@@ -1259,10 +1259,11 @@ keys a create seeds; if that rewrite fails, the restore answers 503
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
   The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
-  that carries `game_port` or `config` while the server is at rest, or a
-  restore, overwrites it. That `PATCH` also writes each config override back
-  over a different value the file holds for its key, an edit made through the
-  file editor included.
+  that carries `game_port` or `config` while the server is at rest and no
+  Worker holds it, or a restore, overwrites it. That `PATCH` also writes each
+  config override back over a different value the file holds for its key, an
+  edit made through the file editor included.
+
 - The `PATCH`'s file write and DB commit are not atomic. The file is
   rewritten *after* the commit, so the drift is one-way: a failure in that
   rewrite (response 503 `seed_failed`) leaves the row on the new port or
@@ -1277,9 +1278,12 @@ that carries `game_port` or `config`, to a server at rest that no Worker holds,
 rewrites `server.properties` to the row's port and overrides wherever the file
 says otherwise, whether or not the request changes the row (issue #2825). So
 the request that answered 503 `seed_failed` repairs what it left when it is sent
-again, and so does a Settings save while the server is stopped, as Settings
-always sends `config`. Sent while the server runs, or while a stop still holds
-its Worker, the same request changes nothing in the file. One thing a repeated
+again, and so does a Settings save once the server has stopped, as Settings
+always sends `config`. While the server runs, or while a stop still holds its
+Worker, a request carrying `game_port` is refused (409 `server_not_stopped` or
+`server_assigned`), and one carrying only an unchanged `config` succeeds
+without touching the file; send it again once the stop has released the
+server. One thing a repeated
 request cannot do: remove an override that the failed request removed. The row
 no longer names that key, so its line stays in `server.properties`. Delete the
 line in the file editor; an override's key is not platform-managed, so the

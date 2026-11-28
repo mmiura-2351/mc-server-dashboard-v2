@@ -933,16 +933,25 @@ class UpdateServer:
         before it commits, so reaching that raise means the file went away in
         between. Any other edit leaves an absent file alone.
 
-        A lifecycle lock found lost before the write, or a storage failure of the
-        write, is :class:`WorkingSetSeedFailedError` (mapped to 503): the row is
-        committed by then, so the edit stands and only the file is behind it.
+        A storage failure of the read or the write, or a lifecycle lock found lost
+        before the write, is :class:`WorkingSetSeedFailedError` (mapped to 503):
+        the row is committed by then, so the edit stands and only the file may be
+        behind it.
         """
 
         community_id, server_id = server.community_id, server.id
         overrides = _properties_overrides(server.config)
-        current = await read_properties(
-            self.file_store, community_id=community_id, server_id=server_id
-        )
+        try:
+            current = await read_properties(
+                self.file_store, community_id=community_id, server_id=server_id
+            )
+        except Exception as exc:
+            _logger.warning(
+                "reading server.properties for a server update failed; the "
+                "update is committed and the file may be behind it",
+                extra={"server_id": str(server_id.value)},
+            )
+            raise WorkingSetSeedFailedError(str(server_id.value)) from exc
         if current is not None:
             base = current
         elif seed_absent and (overrides or removed_overrides):

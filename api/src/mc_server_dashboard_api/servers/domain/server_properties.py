@@ -845,18 +845,44 @@ def same_properties(first: bytes, second: bytes) -> bool:
     writes the file back in its own spelling, which escapes a ``:`` or ``=``
     anywhere in a value where this module escapes only a leading one, so a byte
     comparison would see a change the server does not read.
+
+    A file that is valid UTF-8 is read that way too, as a server from 1.20 reads
+    it (see :func:`_escape_char`), so a raw UTF-8 value equals the escape this
+    module writes for it. Files compare equal when any reading of one gives
+    what a reading of the other gives. A value the server itself rewrites, such
+    as ``True`` written back as ``true``, still compares as changed.
     """
 
     if first == second:
         return True
+    return any(a == b for a in _readings(first) for b in _readings(second))
 
-    def values(content: bytes) -> dict[str, list[str]]:
+
+def _readings(content: bytes) -> list[dict[str, list[str]]]:
+    """Every value of every key in *content*, as latin-1 and, if valid, UTF-8.
+
+    The UTF-8 reading spells each non-ASCII character as the ``\\u`` escape
+    :func:`_escape_char` writes for it, so the one latin-1 parse reads the
+    character the escape stands for.
+    """
+
+    texts = [content]
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    if not text.isascii():
+        respelled = "".join(
+            char if char.isascii() else _escape_char(char) for char in text
+        )
+        texts.append(respelled.encode("ascii"))
+    readings = []
+    for each in texts:
         found: dict[str, list[str]] = {}
-        for prop in _parse(content):
+        for prop in _parse(each):
             found.setdefault(prop.key, []).append(prop.value)
-        return found
-
-    return values(first) == values(second)
+        readings.append(found)
+    return readings
 
 
 @dataclass(frozen=True)
