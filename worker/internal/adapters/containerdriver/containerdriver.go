@@ -436,12 +436,22 @@ func (d *Driver) networkHost(serverID string) string {
 // entered against the still-present install container. It emits starting then
 // running (or crashed if the install fails); a successful return means the install
 // or launch container was started.
+//
+// A Forge plan reads the working set, so it comes after the leftover/quiescence
+// gate (issue #3355): a container of the server still running, such as an
+// installer an unanswered start left, is ended first, and the plan reads what it
+// left. A JAR plan reads nothing there, and its create's gate is the first.
 func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execution.Instance, error) {
 	image, err := d.images.Select(spec.MinecraftVersion)
 	if err != nil {
 		return nil, fmt.Errorf("containerdriver: select image: %w", err)
 	}
 
+	if spec.LaunchMode == execution.LaunchModeForgeArgsfile {
+		if err := d.gateWorkingSet(ctx, spec); err != nil {
+			return nil, fmt.Errorf("containerdriver: not planning the launch: %w", err)
+		}
+	}
 	plan, err := execution.BuildLaunchPlan(spec, containerPathResolver(spec.WorkingDir, d.logger.With("server_id", spec.ServerID)))
 	if err != nil {
 		return nil, fmt.Errorf("containerdriver: plan launch: %w", err)
@@ -455,6 +465,7 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 		gameBindIP:             d.gameBindIP,
 		labels:                 d.labels(spec.ServerID, spec.MinecraftVersion),
 		createFn:               d.createServerContainer,
+		installArgs:            plan.InstallArgs,
 		cleanBeforeInstallFn:   d.cleanBeforeInstall,
 		openControl:            d.openControl,
 		rconHost:               d.RconHost(spec.ServerID),
@@ -476,7 +487,7 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 	inst.emit(execution.StateStarting, "")
 
 	if plan.NeedsInstall {
-		if err := d.cleanBeforeInstall(ctx, spec); err != nil {
+		if err := d.clearForgeInstall(spec); err != nil {
 			return nil, fmt.Errorf("containerdriver: start install container: %w", err)
 		}
 		id, err := d.runInstallContainer(ctx, spec, image, plan)
@@ -877,11 +888,12 @@ func (d *Driver) removeLeftover(ctx context.Context, spec execution.InstanceSpec
 	return false, err
 }
 
-// gateWorkingSet is the leftover/quiescence gate every write the driver makes to
-// a server's working set on the start path comes after: it removes the
-// containers failed starts of the server left behind (removeUnremoved), then
-// waits until no container of the server runs (awaitQuiescent). An error means
-// one may still be running against the working set.
+// gateWorkingSet is the leftover/quiescence gate every read the launch planning
+// and every write the driver makes to a server's working set on the start path
+// come after: it removes the containers failed starts of the server left behind
+// (removeUnremoved), then waits until no container of the server runs
+// (awaitQuiescent). An error means one may still be running against the working
+// set.
 func (d *Driver) gateWorkingSet(ctx context.Context, spec execution.InstanceSpec) error {
 	if err := d.removeUnremoved(ctx, spec); err != nil {
 		return err
@@ -889,21 +901,33 @@ func (d *Driver) gateWorkingSet(ctx context.Context, spec execution.InstanceSpec
 	return d.awaitQuiescent(ctx, spec.ServerID)
 }
 
-// cleanBeforeInstall removes stale Forge install artifacts (args files, legacy
-// jars) so an install, first attempt or retry, starts from a clean slate and
-// never hits ambiguous-match errors (issue #1127). A cleanup failure is logged
-// but does not block the install.
+// cleanBeforeInstall is clearForgeInstall for an install retry, once the gate
+// (gateWorkingSet) passed; a refused gate clears nothing (issue #3680). Start
+// passed the gate already, before its plan, and clears without it.
 //
-// The cleanup unlinks what a container of the server may still be writing, such
-// as an installer an unanswered start left running (issue #3645), so it runs
-// only once the gate (gateWorkingSet) passed, and a refused gate cleans nothing
-// (issue #3680). The create that follows passes the gate again before its
-// hand-over (createServerContainer), which every create goes through. Right
-// after this one passed, that is one List, plus one inspect and remove of a
-// record kept for a removal in progress.
+// The clearing unlinks what a container of the server may still be writing, such
+// as an installer an unanswered start left running (issue #3645), hence the
+// gate. The create that follows passes the gate again before its hand-over
+// (createServerContainer), which every create goes through. Right after this one
+// passed, that is one List, plus one inspect and remove of a record kept for a
+// removal in progress.
 func (d *Driver) cleanBeforeInstall(ctx context.Context, spec execution.InstanceSpec) error {
 	if err := d.gateWorkingSet(ctx, spec); err != nil {
 		return fmt.Errorf("containerdriver: not cleaning stale Forge install artifacts: %w", err)
+	}
+	return d.clearForgeInstall(spec)
+}
+
+// clearForgeInstall readies a gated working set for an install, first attempt or
+// retry. It first removes the record of a completed install, so an install that
+// does not complete leaves none (issue #3355); a record it cannot remove refuses
+// the install. It then removes stale Forge install artifacts (args files, legacy
+// jars), so the install starts from a clean slate and never hits ambiguous-match
+// errors (issue #1127); a failure there is logged but does not block the
+// install, since a stale artifact without the record reads as not installed.
+func (d *Driver) clearForgeInstall(spec execution.InstanceSpec) error {
+	if err := removeForgeInstalledMarker(spec.WorkingDir); err != nil {
+		return fmt.Errorf("containerdriver: remove the record of a completed Forge install: %w", err)
 	}
 	if err := cleanForgeInstallArtifacts(spec.WorkingDir, d.logger.With("server_id", spec.ServerID)); err != nil {
 		d.logger.Warn("failed to clean stale Forge artifacts before install",
@@ -1566,8 +1590,11 @@ type instance struct {
 	createFn    func(ctx context.Context, spec execution.InstanceSpec, create CreateSpec) (string, error)
 	openControl controlFunc
 
+	// installArgs is the installer step of the start's plan, which every install
+	// attempt runs.
+	installArgs []string
 	// cleanBeforeInstallFn is Driver.cleanBeforeInstall, which an install retry
-	// runs before its re-plan.
+	// runs before its container is created.
 	cleanBeforeInstallFn func(ctx context.Context, spec execution.InstanceSpec) error
 
 	// installCtx is what superviseInstall creates its containers under — the
@@ -1976,27 +2003,23 @@ func (i *instance) superviseInstall(installID string) {
 	}
 
 	paths := containerPathResolver(i.spec.WorkingDir, i.logger.With("server_id", i.spec.ServerID))
-	plan, err := execution.BuildLaunchPlan(i.spec, paths)
+	launchArgs, found, err := execution.ForgeInstalledLaunch(i.spec, paths)
 	if err != nil {
 		i.removeContainer(installID)
 		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge re-plan after install failed: "+err.Error())
 		return
 	}
-	if plan.NeedsInstall {
-		// No args file: try legacy Forge jar fallback (MC <=1.16.x installers
-		// produce forge-<version>.jar instead of unix_args.txt).
-		rel, found, legacyErr := execution.ResolveLegacyForgeJar(paths)
-		if legacyErr != nil || !found {
-			i.removeContainer(installID)
-			detail := "forge install produced no args file"
-			if legacyErr != nil {
-				detail = "forge legacy jar resolve failed: " + legacyErr.Error()
-			}
-			i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, detail)
-			return
-		}
-		jarPath := containerWorkDir + "/" + rel
-		plan = execution.LaunchPlan{LaunchArgs: execution.JarLaunchArgs(i.spec, jarPath)}
+	if !found {
+		i.removeContainer(installID)
+		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install produced no args file")
+		return
+	}
+	// The install completed: record it, so the next start launches what it left
+	// instead of installing again (issue #3355). A record not written costs that
+	// next start an install and nothing else, so the launch goes ahead.
+	if err := markForgeInstalled(i.spec.WorkingDir); err != nil {
+		i.logger.Warn("forge install not recorded as complete; the next start installs again",
+			"server_id", i.spec.ServerID, "err", err)
 	}
 
 	// Create the launch container outside the lock: the create rides the Docker API
@@ -2006,7 +2029,7 @@ func (i *instance) superviseInstall(installID string) {
 	// container is removed only after the launch decision, so until then it remains
 	// the current container and a concurrent Stop has a valid target (issue #306).
 	// The created launch container is not started yet.
-	id, err := i.createLaunchContainer(plan.LaunchArgs)
+	id, err := i.createLaunchContainer(launchArgs)
 	if err != nil {
 		i.removeContainer(installID)
 		if i.stopWasRequested() {
@@ -2130,26 +2153,18 @@ func (i *instance) installBackoffOrStopping(d time.Duration) bool {
 // latch-guarded critical section so a Stop can abort the retry before it starts
 // (issue #1987). It mirrors Driver.runInstallContainer's create but omits Start,
 // like createLaunchContainer for the install→launch handoff (issue #306).
+//
+// The retry runs the start's installer step again whatever the failed attempt
+// left: with the record of a completed install removed, nothing in the working
+// set reads as installed (issue #3355).
 func (i *instance) createInstallRetryContainer() (string, error) {
 	if err := i.cleanBeforeInstallFn(i.installCtx, i.spec); err != nil {
-		return "", err
-	}
-	plan, err := execution.BuildLaunchPlan(i.spec, containerPathResolver(i.spec.WorkingDir, i.logger.With("server_id", i.spec.ServerID)))
-	if err != nil {
-		return "", err
-	}
-	if !plan.NeedsInstall {
-		// The cleanup before this re-plan removes every args file, so one is here
-		// only if it could not be removed. The plan then carries no installer
-		// command, and a container created from it would run a bare `java`.
-		err := errors.New("no installer command: the working set still holds a Forge args file after the failed attempt")
-		i.logger.Warn("forge install retry not started", "server_id", i.spec.ServerID, "err", err)
 		return "", err
 	}
 	create := CreateSpec{
 		Name:             installContainerName(i.spec.ServerID),
 		Image:            i.image,
-		Cmd:              containerCmd(plan.InstallArgs),
+		Cmd:              containerCmd(i.installArgs),
 		WorkingDir:       containerWorkDir,
 		Binds:            []string{i.spec.WorkingDir + ":" + containerWorkDir},
 		Labels:           i.labels,

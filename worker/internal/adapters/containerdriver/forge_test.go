@@ -397,12 +397,12 @@ func writeArgsfile(t *testing.T, dir string) {
 	}
 }
 
-// A Forge start with the args file already present launches one container (the
+// A Forge start with the install already completed launches one container (the
 // launch container, deterministic name), reaching running, with no install
 // container created (issue #305).
 func TestForgeContainerArgsfilePresentLaunches(t *testing.T) {
 	dir := t.TempDir()
-	writeArgsfile(t, dir)
+	writeInstalled(t, dir)
 	docker := newForgeFakeDocker()
 	d := forgeDriver(docker)
 

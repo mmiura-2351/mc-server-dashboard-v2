@@ -194,9 +194,10 @@ func TestContainerForgeInstallThenLaunch(t *testing.T) {
 }
 
 // TestContainerForgeInstalledSkipsInstall is the cheap companion assertion: a
-// Forge args-file StartServer whose working set ALREADY has the args file must
-// launch directly, never running an install container. It seeds the args file up
-// front, so the launch plan finds it and skips the install step; the launch
+// Forge args-file StartServer whose working set ALREADY holds a completed install
+// must launch directly, never running an install container. It seeds the args
+// file and the record of the install up front, so the launch plan finds them and
+// skips the install step; the launch
 // container reaching running while the install name was never created proves the
 // re-plan short-circuit (the path a restart of an installed server takes).
 func TestContainerForgeInstalledSkipsInstall(t *testing.T) {
@@ -247,12 +248,13 @@ func TestContainerForgeInstalledSkipsInstall(t *testing.T) {
 	launchName := "mcsd-" + serverID
 	installName := launchName + "-install"
 
-	// Seed the working dir WITH the args file already present, so the launch plan
-	// skips the install step.
+	// Seed the working dir WITH a completed install — the args file and the record
+	// of the install (issue #3355) — so the launch plan skips the install step.
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
-		"server.properties": "server-port=" + game + "\nrcon.port=" + rcon + "\n",
-		forgeArgsfileRel:    "stub forge args file\n",
+		"server.properties":            "server-port=" + game + "\nrcon.port=" + rcon + "\n",
+		forgeArgsfileRel:               "stub forge args file\n",
+		execution.ForgeInstalledMarker: "",
 	})
 
 	t.Cleanup(func() {
