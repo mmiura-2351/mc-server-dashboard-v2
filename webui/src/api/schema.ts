@@ -696,7 +696,14 @@ export interface paths {
          *     port change, which is audited as a success (issue #3448). A storage failure
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
          *     after the commit (#1705), so the row carries the new port while the file does
-         *     not, and the retry direction is to re-issue the rewrite.
+         *     not.
+         *
+         *     **Repair (issue #2825).** An edit that carries ``config`` or ``game_port``,
+         *     on a server at rest that no Worker holds, rewrites ``server.properties`` to
+         *     what the row says (the port and the config overrides) whenever the file says
+         *     otherwise, changed or not. So re-sending the request that answered 503
+         *     ``seed_failed`` writes what it did not. An override that request removed is
+         *     the exception: its line stays in the file, where the files API can remove it.
          */
         patch: operations["update_server_api_communities__community_id__servers__server_id__patch"];
         trace?: never;
