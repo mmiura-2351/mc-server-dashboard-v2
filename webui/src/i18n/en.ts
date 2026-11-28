@@ -942,6 +942,16 @@ export const en = {
   "schedules.runs.outcome.unknown": "Unknown",
   "schedules.runs.unknownDetail":
     "The host did not confirm the result. The action may have run, or may still take effect.",
+  // The dashboard's notice of a scheduled action that failed, may have run,
+  // or succeeded again (WEBUI_SPEC.md 6.13).
+  "schedules.notice.failed": "Scheduled {action} failed",
+  "schedules.notice.unknown": "Scheduled {action}: outcome unknown",
+  "schedules.notice.recovered": "Scheduled {action} recovered",
+  "schedules.notice.action.command": "command",
+  "schedules.notice.action.start": "start",
+  "schedules.notice.action.stop": "stop",
+  "schedules.notice.action.restart": "restart",
+  "schedules.notice.action.backup": "backup",
 
   // Files tab (WEBUI_SPEC.md 6.6). One contiguous block to keep merge
   // conflicts with sibling tab PRs minimal.

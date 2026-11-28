@@ -16,6 +16,7 @@
  * patch the query cache without entangling this client.
  */
 
+import type { components } from "../api/schema";
 import { fetchCapabilities } from "../permissions/capabilities.ts";
 import { resolvePermission } from "../permissions/resolve.ts";
 import {
@@ -33,6 +34,8 @@ import {
 
 // Re-exported for the existing tests / callers that import it from here.
 export { backoffDelayMs };
+
+type ScheduleAction = components["schemas"]["ScheduleAction"];
 
 /**
  * A STATUS frame from the community stream (`_community_frame` in events.py).
@@ -78,16 +81,32 @@ export interface SnapshotEntry {
 
 /**
  * A NOTIFICATION frame from the community stream (`EventStream.NOTIFICATION`,
- * issue #1836). Its payload is the canonical `{kind, title, detail}` operator
- * notice; `server_id` rides the community frame (null for a server-agnostic
- * notice). Today the only kind is `schedule_failed` (#1838).
+ * issue #1836): an operator notice about a scheduled action (#1838), as the
+ * fields a UI words it from (#3909); `server_id` rides the community frame
+ * (null for a server-agnostic notice). A `schedule_failed` notice carries how
+ * the action ended, `failure`, or `unknown` when it may have run (#3660); a
+ * `schedule_recovered` one ends a run of them (#2269). `detail` is the API's
+ * own English text, `""` when it has none.
  */
-export interface NotificationEvent {
+export type NotificationEvent = {
   serverId: string | null;
-  /** The `payload.kind` discriminator, e.g. `schedule_failed`. */
-  notificationKind: string;
-  title: string;
+  action: ScheduleAction;
   detail: string;
+} & (
+  | { notificationKind: "schedule_failed"; outcome: "failure" | "unknown" }
+  | { notificationKind: "schedule_recovered" }
+);
+
+const SCHEDULE_ACTIONS: ReadonlySet<string> = new Set<ScheduleAction>([
+  "command",
+  "start",
+  "stop",
+  "restart",
+  "backup",
+]);
+
+function isScheduleAction(value: unknown): value is ScheduleAction {
+  return typeof value === "string" && SCHEDULE_ACTIONS.has(value);
 }
 
 /**
@@ -213,8 +232,9 @@ export function parseCommunityFrame(raw: string): CommunityFrame | null {
 
 /**
  * Parse a NOTIFICATION frame. `server_id` may be null (a server-agnostic
- * notice); the payload must carry a string `kind` and `title`. `detail` is
- * optional and defaults to the empty string.
+ * notice); the payload must carry a known `kind` and `action`, and a
+ * `schedule_failed` one a known `outcome`, since the UI words the notice from
+ * them. `detail` is optional and defaults to the empty string.
  */
 function parseNotification(
   serverId: unknown,
@@ -226,21 +246,31 @@ function parseNotification(
   if (typeof payload !== "object" || payload === null) {
     return null;
   }
-  const { kind, title, detail } = payload as {
+  const { kind, action, outcome, detail } = payload as {
     kind?: unknown;
-    title?: unknown;
+    action?: unknown;
+    outcome?: unknown;
     detail?: unknown;
   };
-  if (typeof kind !== "string" || typeof title !== "string") {
+  if (!isScheduleAction(action)) {
     return null;
   }
-  return {
+  const fields = {
     kind: "notification",
     serverId,
-    notificationKind: kind,
-    title,
+    action,
     detail: typeof detail === "string" ? detail : "",
-  };
+  } as const;
+  if (
+    kind === "schedule_failed" &&
+    (outcome === "failure" || outcome === "unknown")
+  ) {
+    return { ...fields, notificationKind: kind, outcome };
+  }
+  if (kind === "schedule_recovered") {
+    return { ...fields, notificationKind: kind };
+  }
+  return null;
 }
 
 /**
@@ -348,12 +378,8 @@ export class CommunityEventsClient {
             return;
           }
           if (frame.kind === "notification") {
-            callbacks.onNotification({
-              serverId: frame.serverId,
-              notificationKind: frame.notificationKind,
-              title: frame.title,
-              detail: frame.detail,
-            });
+            const { kind: _kind, ...event } = frame;
+            callbacks.onNotification(event);
             return;
           }
           const { kind: _kind, ...event } = frame;

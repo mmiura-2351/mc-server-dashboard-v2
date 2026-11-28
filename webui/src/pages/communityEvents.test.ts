@@ -81,16 +81,11 @@ function snapshotFrame(
   });
 }
 
-function notificationFrame(
-  serverId: string | null,
-  kind: string,
-  title: string,
-  detail: string,
-) {
+function notificationFrame(serverId: string | null, payload: object) {
   return JSON.stringify({
     stream: "notification",
     ts: "2026-06-06T00:00:00Z",
-    payload: { kind, title, detail },
+    payload,
     server_id: serverId,
   });
 }
@@ -356,36 +351,51 @@ describe("parseCommunityFrame", () => {
     expect(parseCommunityFrame(gapFrame())).toEqual({ kind: "gap" });
   });
 
-  it("parses a notification frame to {kind, serverId, notificationKind, title, detail}", () => {
+  it("parses a schedule notice to its action, outcome and detail (#3909)", () => {
     expect(
       parseCommunityFrame(
-        notificationFrame(
-          "s1",
-          "schedule_failed",
-          "Scheduled stop failed",
-          "worker_unavailable",
-        ),
+        notificationFrame("s1", {
+          kind: "schedule_failed",
+          action: "stop",
+          outcome: "unknown",
+          detail: "worker timed out",
+        }),
       ),
     ).toEqual({
       kind: "notification",
       serverId: "s1",
       notificationKind: "schedule_failed",
-      title: "Scheduled stop failed",
-      detail: "worker_unavailable",
+      action: "stop",
+      outcome: "unknown",
+      detail: "worker timed out",
+    });
+    expect(
+      parseCommunityFrame(
+        notificationFrame("s1", {
+          kind: "schedule_recovered",
+          action: "backup",
+          detail: "",
+        }),
+      ),
+    ).toEqual({
+      kind: "notification",
+      serverId: "s1",
+      notificationKind: "schedule_recovered",
+      action: "backup",
+      detail: "",
     });
   });
 
-  it("drops a notification frame missing a payload title", () => {
-    expect(
-      parseCommunityFrame(
-        JSON.stringify({
-          stream: "notification",
-          ts: "t",
-          payload: { kind: "schedule_failed" },
-          server_id: "s1",
-        }),
-      ),
-    ).toBeNull();
+  // The toast is worded from these fields, so a notice it cannot word is
+  // dropped.
+  it.each([
+    { kind: "schedule_failed", action: "stop" },
+    { kind: "schedule_failed", action: "stop", outcome: "skipped" },
+    { kind: "schedule_failed", action: "reboot", outcome: "failure" },
+    { kind: "schedule_recovered" },
+    { kind: "backup_failed", action: "backup", outcome: "failure" },
+  ])("drops a notification frame it cannot word: %o", (payload) => {
+    expect(parseCommunityFrame(notificationFrame("s1", payload))).toBeNull();
   });
 
   it("drops a non-status/non-notification stream and malformed input", () => {
@@ -561,22 +571,19 @@ describe("CommunityEventsClient", () => {
     MockWebSocket.last().open();
 
     MockWebSocket.last().message(
-      JSON.stringify({
-        stream: "notification",
-        ts: "t",
-        payload: {
-          kind: "schedule_failed",
-          title: "Scheduled restart failed",
-          detail: "worker_unavailable",
-        },
-        server_id: "s1",
+      notificationFrame("s1", {
+        kind: "schedule_failed",
+        action: "restart",
+        outcome: "failure",
+        detail: "worker unavailable",
       }),
     );
     expect(onNotification).toHaveBeenCalledWith({
       serverId: "s1",
       notificationKind: "schedule_failed",
-      title: "Scheduled restart failed",
-      detail: "worker_unavailable",
+      action: "restart",
+      outcome: "failure",
+      detail: "worker unavailable",
     });
     expect(onStatus).not.toHaveBeenCalled();
     client.close();

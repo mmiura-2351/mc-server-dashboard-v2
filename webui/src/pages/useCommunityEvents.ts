@@ -34,6 +34,7 @@ import { useEffect, useState } from "react";
 import type { components } from "../api/schema";
 import { useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import {
   CommunityEventsClient,
   type NotificationEvent,
@@ -66,6 +67,32 @@ type Fields = Partial<
 
 /** Poll interval while degraded (WEBUI_SPEC.md 6.2: 10s status-only polling). */
 const POLL_INTERVAL_MS = 10000;
+
+/** How a schedule notice names its action (WEBUI_SPEC.md 6.13, #3909). */
+const NOTICE_ACTION: Record<NotificationEvent["action"], TranslationKey> = {
+  command: "schedules.notice.action.command",
+  start: "schedules.notice.action.start",
+  stop: "schedules.notice.action.stop",
+  restart: "schedules.notice.action.restart",
+  backup: "schedules.notice.action.backup",
+};
+
+/**
+ * The words of a schedule notice: the action, and how it ended. An unknown
+ * outcome is not called a failure, since the action may have run (#3660).
+ */
+function noticeMessage(event: NotificationEvent): string {
+  const action = t(NOTICE_ACTION[event.action]);
+  if (event.notificationKind === "schedule_recovered") {
+    return t("schedules.notice.recovered", { action });
+  }
+  return t(
+    event.outcome === "unknown"
+      ? "schedules.notice.unknown"
+      : "schedules.notice.failed",
+    { action },
+  );
+}
 
 /** The community-scoped servers-list query key (shared with DashboardPage). */
 export function serversKey(communityId: string) {
@@ -347,22 +374,22 @@ export function useCommunityEvents(communityId: string): boolean {
     // The pristine first open needs no refetch: the mount fetch covers it.
     let pristine = true;
 
-    // An operator notice (today only `schedule_failed`, #1838) is a failure
-    // toast: the payload's title/detail are the human-readable message the API
-    // already localized to English, surfaced verbatim like an API error string.
-    // A notice about a server names it and collapses only with the same notice
-    // about that server, as a lifecycle toast does (#3862). For a server the
-    // list does not hold yet, it shows unnamed, still kept apart by the id.
+    // An operator notice about a scheduled action (#1838) is a failure toast,
+    // worded from the frame's fields in the viewer's language (#3909); the
+    // API's detail, its own English text, is the line under it. A notice
+    // about a server names it and collapses only with the same notice about
+    // that server, as a lifecycle toast does (#3862). For a server the list
+    // does not hold yet, it shows unnamed, still kept apart by the id.
     const notify = (event: NotificationEvent) => {
-      const message =
-        event.detail !== "" ? `${event.title} — ${event.detail}` : event.title;
+      const message = noticeMessage(event);
+      const detail = event.detail !== "" ? event.detail : undefined;
       const server = queryClient
         .getQueryData<ServerResponse[]>(key)
         ?.find((s) => s.id === event.serverId);
       if (server !== undefined) {
-        showServerToast(server, message, "error");
+        showServerToast(server, message, "error", detail);
       } else {
-        showToast(message, "error", event.serverId ?? undefined);
+        showToast(message, "error", event.serverId ?? undefined, detail);
       }
     };
 
