@@ -3419,12 +3419,11 @@ async def test_child_ring_does_not_count_against_parent_retention(
     )
 
     # Remove the child file and its parent directory from the live tree so
-    # ``config`` can be written as a file (the versions persist).
+    # ``config`` can be written as a file (the versions persist). Only fs keeps
+    # the emptied directory (STORAGE.md Section 3.4, issue #3096).
     await harness.storage.delete_file(community, server, RelPath("config/paper.yml"))
-    try:
+    if backend == "fs":
         await harness.storage.delete_dir(community, server, RelPath("config"))
-    except NotFoundError:
-        pass  # object backend: dir prefix already gone after file delete
 
     # Now create the parent file and write it multiple times.
     await harness.storage.write_file(community, server, RelPath("config"), b"p1")
@@ -3475,11 +3474,10 @@ async def test_retain_dedup_ignores_child_ring_versions(
     # Child ring now has one version with content b"shared".
 
     # Remove the child from the live tree so the parent can be written as a file.
+    # Only fs keeps the emptied directory (STORAGE.md Section 3.4, issue #3096).
     await harness.storage.delete_file(community, server, RelPath("config/paper.yml"))
-    try:
+    if backend == "fs":
         await harness.storage.delete_dir(community, server, RelPath("config"))
-    except NotFoundError:
-        pass  # object backend: dir prefix already gone after file delete
 
     # Create parent file with the same content and retain.
     await harness.storage.write_file(community, server, RelPath("config"), b"shared")
@@ -3533,6 +3531,38 @@ async def test_delete_missing_file_is_not_found(harness: StorageHarness) -> None
     await harness.publish(community, server, {"f": b"x"})
     with pytest.raises(NotFoundError):
         await harness.storage.delete_file(community, server, RelPath("missing"))
+
+
+# 16 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(16 * 10 + 30)
+async def test_a_directory_emptied_by_delete_file_remains_only_on_fs(
+    harness: StorageHarness, backend: str
+) -> None:
+    """Whether a directory outlives its last file is the backend's answer (#3096).
+
+    fs keeps the emptied directory. The object backend has no directories, only
+    key prefixes (Section 7.3), so a directory that arrived in a snapshot is gone
+    with its last file, and a caller reads its ``NotFoundError`` as "already
+    gone" (STORAGE.md Section 3.4). Each backend's answer is pinned here.
+    """
+
+    community, server = new_scope()
+    await harness.publish(
+        community, server, {"config/paper.yml": b"x", "server.properties": b"keep"}
+    )
+
+    await harness.storage.delete_file(community, server, RelPath("config/paper.yml"))
+
+    if backend == "fs":
+        assert (
+            await harness.storage.list_dir(community, server, RelPath("config")) == []
+        )
+        await harness.storage.delete_dir(community, server, RelPath("config"))
+    else:
+        with pytest.raises(NotFoundError):
+            await harness.storage.list_dir(community, server, RelPath("config"))
+        with pytest.raises(NotFoundError):
+            await harness.storage.delete_dir(community, server, RelPath("config"))
 
 
 # 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
