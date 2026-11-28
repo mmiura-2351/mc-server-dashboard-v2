@@ -1827,31 +1827,32 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		// reservation item 4 declined, so that decision still stands.
 		var quiesced bool
 		var rawRestore func()
-		var openErr error
-		quiesced, rawRestore, openErr = m.quiesceRunning(cmdCtx, cmd.ServerID, workingDir, att, trips)
+		var cause error
+		quiesced, rawRestore, cause = m.quiesceRunning(cmdCtx, cmd.ServerID, workingDir, att, trips)
 		var once sync.Once
 		restore = func() { once.Do(rawRestore) }
 		defer restore()
 		if !quiesced {
-			// The world could not be quiesced (RCON down, save-off/save-all failed, or the
-			// async save never settled within the budget): packing it live is what produced
-			// the #907 35/35 false positives, a wasted tar+upload the API gate rejects.
-			// Refuse this PERIODIC snapshot with a distinct classification so operators can
-			// tell "could not quiesce" from "world is corrupt"; the next tick retries. The
-			// post-stop FINAL snapshot still covers a permanently-RCON-broken server (the
-			// stopped-id path needs no RCON).
+			// The world could not be quiesced (RCON down, save-off/save-all failed, the
+			// settle scan failed, or the async save never settled within the budget):
+			// packing it live is what produced the #907 35/35 false positives, a wasted
+			// tar+upload the API gate rejects. Refuse this PERIODIC snapshot with a
+			// distinct classification so operators can tell "could not quiesce" from
+			// "world is corrupt", naming the cause (issue #3977); the next tick retries.
+			// The post-stop FINAL snapshot still covers a permanently-RCON-broken server
+			// (the stopped-id path needs no RCON).
 			m.logger.Warn("snapshot refused: could not quiesce running world",
-				"server_id", cmd.ServerID, "reason", "quiesce_unavailable", trips.attr())
-			if errors.Is(openErr, execution.ErrServerPropertiesUnreadable) {
+				"server_id", cmd.ServerID, "reason", "quiesce_unavailable", "error", cause, trips.attr())
+			if errors.Is(cause, execution.ErrServerPropertiesUnreadable) {
 				// RCON could not be opened because server.properties is refused: a
 				// cause the user can fix, so it is named rather than retried in
 				// silence. A manual backup of the running server reports it (issue
 				// #3347).
 				return fail(cmd.CommandID, session.CommandErrorServerPropertiesUnreadable,
-					fmt.Sprintf("instancemanager: snapshot refused: could not quiesce running world: %v", openErr))
+					fmt.Sprintf("instancemanager: snapshot refused: could not quiesce running world: %v", cause))
 			}
 			return fail(cmd.CommandID, session.CommandErrorTransferFailed,
-				"instancemanager: snapshot refused: quiesce_unavailable (could not quiesce running world)")
+				fmt.Sprintf("instancemanager: snapshot refused: quiesce_unavailable (could not quiesce running world: %v)", cause))
 		}
 	}
 
@@ -2150,12 +2151,13 @@ func (m *Manager) checkWorkingSet(ctx context.Context, serverID, workingDir stri
 // (save-off), issues a plain non-blocking save-all, then waits for the
 // asynchronous save to settle (settleWorkingSet: the region files' (mtime, size)
 // stop changing across a quiet window) so the fsck/copy reads a fully-written
-// world. It returns (quiesced, restore, openErr). quiesced is true only when the
+// world. It returns (quiesced, restore, cause). quiesced is true only when the
 // on-disk state is actually quiesced — RCON opened AND save-off AND save-all
 // succeeded AND the save settled within the budget; the caller refuses the
-// periodic snapshot otherwise rather than packing a live world (#907). openErr is
-// the RCON open failure when that is why it is not quiesced, so the caller can
-// name a refused server.properties (issue #3347). Each command's round trip,
+// periodic snapshot otherwise rather than packing a live world (#907). cause is
+// why it is not quiesced, which the refusal names: the RCON open failure, so the
+// caller can name a refused server.properties (issue #3347), the failed command,
+// or why the settle-wait gave up (issue #3977). Each command's round trip,
 // the restore's save-on included, is recorded in trips for the caller's log
 // lines as well as this bracket's own (issue #4038).
 //
@@ -2208,23 +2210,23 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 	}
 
 	saveOff := true
-	quiesced := true
+	var cause error
 	att.saveOffSent(dial)
 	if _, err := ctrl.Execute(ctx, "save-off"); err != nil {
 		m.logger.Warn("snapshot save-off failed; snapshot will not be quiesced",
 			"server_id", serverID, "error", err, trips.attr())
 		saveOff = false
-		quiesced = false
+		cause = fmt.Errorf("save-off: %w", err)
 	} else {
 		if _, err := ctrl.Execute(ctx, "save-all"); err != nil {
 			m.logger.Warn("snapshot save-all failed", "server_id", serverID, "error", err, trips.attr())
-			quiesced = false
-		} else if !m.settleWorkingSet(ctx, settleForSnapshot, serverID, workingDir, m.settleBudget) {
-			quiesced = false
+			cause = fmt.Errorf("save-all: %w", err)
+		} else {
+			cause = m.settleWorkingSet(ctx, settleForSnapshot, serverID, workingDir, m.settleBudget)
 		}
 	}
 
-	return quiesced, func() {
+	return cause == nil, func() {
 		defer func() { _ = ctrl.Close() }()
 		if !saveOff {
 			return
@@ -2232,7 +2234,7 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 		if m.restoreSaveOn(ctx, serverID, ctrl, dial, trips) {
 			att.saveOnRestored()
 		}
-	}, nil
+	}, cause
 }
 
 // flushBeforeStopWithDriver drives the live world's dirty chunks to disk before
@@ -2251,13 +2253,13 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 // (controlTargetFor would return empty after eviction).
 //
 // It is best-effort and bounded: any failure — RCON cannot be opened, save-off or
-// save-all errors, or the save never settles within the budget — is logged and the
-// stop proceeds anyway. Wedging a stop on a save failure would be strictly worse
-// than the pre-fix behavior; the common path completes the flush. The settle may
-// use what ctx has left once save-all has answered, less flushSettleMargin (issue
-// #3503): the driver bounds the whole flush with ctx (defaultFlushTimeout, 90 s),
-// so the settle stays inside the stop budget sized from it, and gives up before
-// ctx ends under it. A ctx with no deadline (the driver always sets one) leaves
+// save-all errors, the settle scan fails, or the save never settles within the
+// budget — is logged with its cause and the stop proceeds anyway. Wedging a stop
+// on a save failure would be strictly worse than the pre-fix behavior; the common
+// path completes the flush. The settle may use what ctx has left once save-all has
+// answered, less flushSettleMargin (issue #3503): the driver bounds the whole
+// flush with ctx (defaultFlushTimeout, 90 s), so the settle stays inside the stop
+// budget sized from it, and gives up before ctx ends under it. A ctx with no deadline (the driver always sets one) leaves
 // the settle m.settleBudget.
 //
 // save-off is issued first to disable MC's auto-save disk writes (#1038): without
@@ -2362,9 +2364,9 @@ func (m *Manager) flushBeforeStopWithDriver(ctx context.Context, serverID, drive
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = max(deadline.Sub(m.clock.Now())-flushSettleMargin, 0)
 	}
-	if !m.settleWorkingSet(ctx, settleForStop, serverID, filepath.Join(m.scratchDir, serverID), budget) {
-		m.logger.Warn("stop flush: working set did not settle within budget; stopping anyway",
-			"server_id", serverID, trips.attr())
+	if err := m.settleWorkingSet(ctx, settleForStop, serverID, filepath.Join(m.scratchDir, serverID), budget); err != nil {
+		m.logger.Warn("stop flush: working set did not settle; stopping anyway",
+			"server_id", serverID, "error", err, trips.attr())
 		return false
 	}
 	// The one line a clean flush writes, so its round trips are logged as well as a
@@ -2677,45 +2679,63 @@ func (m *Manager) drainPendingSaveOn(seal bool) map[string]saveOnTarget {
 // settleWorkingSet waits for an asynchronous save-all to finish writing the
 // working set's region files before the fsck/copy reads them (#907). It snapshots
 // the (mtime, size) of every .mca under workingDir, re-scans every settlePollInterval,
-// and reports settled (true) once two consecutive scans are identical — the save's
-// region writes have stopped. It gives up (false) once budget has passed on the
-// manager's clock, so a world that never settles refuses the periodic snapshot
-// (quiesce_unavailable) instead of waiting unbounded, and returns false on ctx
-// cancellation. A scan I/O error is treated as "not yet settled" and retried
-// within the budget rather than aborting, and so is a scan that met an entry
-// swapped under it (errSettleUncertain): only two consecutive complete scans
-// can settle. The budget-exhausted WARN counts the uncertain scans, so a refusal
-// caused by entries changing under the scan says so, and it is prefixed with
-// caller, the operation that ran the wait (issue #3445).
-func (m *Manager) settleWorkingSet(ctx context.Context, caller, serverID, workingDir string, budget time.Duration) bool {
+// and returns nil once two consecutive scans are identical — the save's region
+// writes have stopped. Otherwise it returns why the world did not settle: once
+// budget has passed on the manager's clock it gives up with errSettleBudget, so a
+// world that never settles refuses the periodic snapshot (quiesce_unavailable)
+// instead of waiting unbounded, and on ctx cancellation it returns ctx's error. A
+// scan that met an entry swapped under it (errSettleUncertain) is "not yet
+// settled" and retried within the budget: only two consecutive complete scans can
+// settle. Any other scan error ends the wait at once and is returned (issue
+// #3977): the scan cannot run, so no later one can settle either, and waiting out
+// the budget would only hide the cause, such as a working set nested deeper than
+// settleScanMaxDepth. The budget-exhausted WARN counts the uncertain scans, so a
+// refusal caused by entries changing under the scan says so, and it is prefixed
+// with caller, the operation that ran the wait (issue #3445).
+func (m *Manager) settleWorkingSet(ctx context.Context, caller, serverID, workingDir string, budget time.Duration) error {
 	deadline := m.clock.Now().Add(budget)
 	uncertain := 0
-	scan := func() (regionState, error) {
+	// scan reports whether the scan was complete, and returns a failed one's error.
+	scan := func() (regionState, bool, error) {
 		state, err := m.scanRegion(workingDir)
 		if errors.Is(err, errSettleUncertain) {
 			uncertain++
+			return nil, false, nil
 		}
-		return state, err
+		if err != nil {
+			return nil, false, fmt.Errorf("settle scan: %w", err)
+		}
+		return state, true, nil
 	}
-	prev, err := scan()
+	prev, complete, err := scan()
+	if err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
-			return false
+			return ctx.Err()
 		case <-time.After(m.settlePollInterval):
 		}
-		cur, curErr := scan()
-		if err == nil && curErr == nil && regionStateEqual(prev, cur) {
-			return true
+		cur, curComplete, err := scan()
+		if err != nil {
+			return err
+		}
+		if complete && curComplete && regionStateEqual(prev, cur) {
+			return nil
 		}
 		if m.clock.Now().After(deadline) {
 			m.logger.Warn(caller+": working set did not settle within budget",
 				"server_id", serverID, "budget", budget, "uncertain_scans", uncertain)
-			return false
+			return errSettleBudget
 		}
-		prev, err = cur, curErr
+		prev, complete = cur, curComplete
 	}
 }
+
+// errSettleBudget is a settle-wait whose budget passed before two consecutive
+// complete scans agreed.
+var errSettleBudget = errors.New("instancemanager: working set did not settle within budget")
 
 // The operations that run settleWorkingSet, which its timeout WARN names.
 const (
@@ -2727,7 +2747,7 @@ const (
 // InstanceSpec.WorldProgress): the count, total size and newest mtime of the
 // working set's .mca files. It comes from the settle-wait's own scan, so it reads
 // metadata alone and walks a running server's tree the way that scan does, and an
-// incomplete or failed scan is an error the driver counts as progress.
+// incomplete or failed scan is an error the driver counts as no write.
 func (m *Manager) worldProgress(root string) func() (execution.WorldProgress, error) {
 	return worldProgressOf(m.scanRegion, root)
 }
@@ -2776,8 +2796,9 @@ type regionState map[string]struct {
 // lstat relative to its directory's descriptor. A directory swapped for a link
 // between the listing and the open is not followed out of the working set.
 //
-// A directory gone or of another kind by the time the scan opens it, or a region
-// file gone by the time the scan lstats it, ends the scan with errSettleUncertain:
+// A directory gone or of another kind by the time the scan opens it, one removed
+// between its open and its listing, or a region file gone by the time the scan
+// lstats it, ends the scan with errSettleUncertain:
 // the scan is incomplete, and an incomplete scan must never be one of the two that
 // certify a settled save — a skipped directory may be a region directory still
 // being written. So server code that keeps swapping names under the scan keeps its
@@ -2837,6 +2858,10 @@ func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 	dir := os.NewFile(uintptr(dirFd), path)
 	defer func() { _ = dir.Close() }()
 	entries, err := dir.ReadDir(-1)
+	if errors.Is(err, unix.ENOENT) {
+		// Removed since its open.
+		return errSettleUncertain
+	}
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: path, Err: err}
 	}

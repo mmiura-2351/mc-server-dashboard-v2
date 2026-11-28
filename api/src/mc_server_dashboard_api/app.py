@@ -91,6 +91,7 @@ from mc_server_dashboard_api.http_problem import (
     problem_response,
     unhandled_exception_middleware,
 )
+from mc_server_dashboard_api.http_streaming import AbortFailedBodyMiddleware
 from mc_server_dashboard_api.identity.adapters.clock import (
     SystemClock as IdentitySystemClock,
 )
@@ -1642,9 +1643,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # correlation-ID middleware so it wraps it (outermost-last ordering).
     app.middleware("http")(security_headers_middleware)
     # Strip the spurious Content-Type/Content-Length the default JSONResponse
-    # stamps onto a 204 No Content (issue #633). Registered last so it is the
-    # outermost wrapper and sees the final response of every route.
+    # stamps onto a 204 No Content (issue #633). Registered last of the ``http``
+    # middlewares so it is their outermost wrapper and sees the final response of
+    # every route.
     app.middleware("http")(strip_no_content_body_headers_middleware)
+    # End a download whose body failed after its headers as an incomplete
+    # transfer (issue #3321). Each ``http`` middleware above ends a body it relays
+    # with the final message even when the app under it raised, so this one is
+    # registered after all of them, to wrap them all.
+    app.add_middleware(AbortFailedBodyMiddleware)
     # One ``/api`` prefix carried by a parent router that includes every other
     # router, so the prefix lives in one place and the generated openapi.json
     # paths are honest (issue #498). Sub-router order is preserved (e.g. the

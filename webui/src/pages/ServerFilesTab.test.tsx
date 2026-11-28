@@ -2491,10 +2491,12 @@ describe("ServerFilesTab bulk operations", () => {
     expect(mockDownload.fetchFileBlob).toHaveBeenCalledWith(
       `${FILES_BASE}/download?path=a.txt`,
       expect.any(AbortSignal),
+      expect.any(Number),
     );
     expect(mockDownload.fetchFileBlob).toHaveBeenCalledWith(
       `${FILES_BASE}/download?path=b.txt`,
       expect.any(AbortSignal),
+      expect.any(Number),
     );
     // downloadFile should NOT have been called (ZIP handles both files).
     expect(mockDownload.downloadFile).not.toHaveBeenCalled();
@@ -2512,44 +2514,107 @@ describe("ServerFilesTab bulk operations", () => {
     revokeObjectURL.mockRestore();
   });
 
-  it("aborts the bulk ZIP once the running byte total passes the aggregate cap (#2063)", async () => {
+  it("stops reading the item that passes the aggregate cap mid-stream (#2063, #3757)", async () => {
     routeGet({
       detail: server(),
       list: listing([
+        { name: "a.bin", kind: "file", size: 8 },
         { name: "world", kind: "directory" },
         { name: "world_nether", kind: "directory" },
-        { name: "world_the_end", kind: "directory" },
       ]),
     });
-    // Each directory response is individually under the per-fetch cap (#2027),
-    // and the pre-check prices directories at 0 — so only the running total in
-    // the loop can catch the sum. Feed a fixed 8-byte blob per fetch and inject
-    // a 10-byte cap: the total crosses on the second fetch (16 > 10) without
-    // allocating anything near 512 MiB.
-    mockDownload.fetchFileBlob.mockResolvedValue(new Blob(["12345678"]));
+    // The real reader, so the bytes it pulls are the ones counted.
+    const { fetchFileBlob } =
+      await vi.importActual<typeof import("../api/download.ts")>(
+        "../api/download.ts",
+      );
+    mockDownload.fetchFileBlob.mockImplementation(fetchFileBlob);
+    // Every item streams 8 one-byte chunks with no Content-Length, the shape
+    // a directory ZIP arrives in. The pre-check prices the directories at 0,
+    // so with a 10-byte cap only the running total can catch the second item
+    // (8 + 8 > 10).
+    const ITEM_BYTES = 8;
+    const streams: Record<string, { read: number; finished: boolean }> = {};
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input) => {
+        const name =
+          new URLSearchParams(String(input).split("?")[1]).get("path") ?? "";
+        const state = { read: 0, finished: false };
+        streams[name] = state;
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (state.read === ITEM_BYTES) {
+                state.finished = true;
+                controller.close();
+                return;
+              }
+              state.read += 1;
+              controller.enqueue(new Uint8Array([0x41]));
+            },
+            cancel() {
+              state.finished = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return Promise.resolve(new Response(body, { status: 200 }));
+      });
     const createObjectURL = vi.spyOn(URL, "createObjectURL");
     renderFilesTab({ maxBulkDownloadBytes: 10 });
     await screen.findByText(/world_nether/);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "world" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "world_nether" }), {
+    fireEvent.click(screen.getByRole("checkbox", { name: "a.bin" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "world" }), {
       ctrlKey: true,
     });
-    fireEvent.click(screen.getByRole("checkbox", { name: "world_the_end" }), {
+    fireEvent.click(screen.getByRole("checkbox", { name: "world_nether" }), {
       ctrlKey: true,
     });
     fireEvent.click(
       screen.getByRole("button", { name: t("files.bulk.download") }),
     );
 
-    // The guard surfaces the size-bearing too-large toast and stops.
-    await screen.findByText(
-      t("files.bulk.download.tooLarge", { size: humanizeBytes(16) }),
-    );
-    // It aborts before the third fetch and never builds/saves a ZIP.
-    expect(mockDownload.fetchFileBlob).toHaveBeenCalledTimes(2);
+    // The first item is read whole; the second is cancelled once it passes
+    // the 2 bytes that remain, before its end.
+    await waitFor(() => expect(streams.world?.finished).toBe(true));
+    expect(streams["a.bin"].read).toBe(ITEM_BYTES);
+    expect(streams.world.read).toBeLessThan(ITEM_BYTES);
+    await screen.findByText(t("files.bulk.download.stopped"));
+    // The third item is never fetched, and no partial ZIP is saved.
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(createObjectURL).not.toHaveBeenCalled();
-    createObjectURL.mockRestore();
+  });
+
+  it("says a folder in a multi-item selection cannot be sized in advance (#3757)", async () => {
+    routeGet({
+      detail: server(),
+      list: listing([
+        { name: "world", kind: "directory" },
+        { name: "a.txt", kind: "file", size: 4 },
+      ]),
+    });
+    renderPage();
+    await openFiles();
+    await screen.findByText(/a\.txt/);
+    const note = t("files.bulk.download.folderNote");
+
+    // A lone folder streams through a download grant with no cap.
+    fireEvent.click(screen.getByRole("checkbox", { name: "world" }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+
+    // With another item it joins the capped ZIP, which cannot price it.
+    fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }), {
+      ctrlKey: true,
+    });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(en["files.bulk.download.folderNote"]).toBe(
+      "A folder's size is not known in advance: the download stops if the total passes the 512 MiB limit.",
+    );
+    expect(ja["files.bulk.download.folderNote"]).toBe(
+      "フォルダのサイズは事前にわかりません。合計が 512 MiB の上限を超えた時点でダウンロードを中止します。",
+    );
   });
 
   it("aborts the bulk ZIP download when the tab unmounts mid-fetch (#1728)", async () => {

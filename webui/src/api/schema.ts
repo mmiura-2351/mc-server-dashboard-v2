@@ -1131,6 +1131,10 @@ export interface paths {
          *     the ``GET`` opens before the headers. Nothing changes either way; removing the
          *     plugin and installing it again restores its jar. The probe opens no jar, so it
          *     answers neither.
+         *
+         *     A later jar missing or unreachable is met with the body already flowing: the
+         *     connection closes before the zip's final chunk, so the client sees an
+         *     incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
          */
         get: operations["download_client_modpack_api_communities__community_id__servers__server_id__client_mods_download_get"];
         put?: never;
@@ -1154,6 +1158,10 @@ export interface paths {
          *     the ``GET`` opens before the headers. Nothing changes either way; removing the
          *     plugin and installing it again restores its jar. The probe opens no jar, so it
          *     answers neither.
+         *
+         *     A later jar missing or unreachable is met with the body already flowing: the
+         *     connection closes before the zip's final chunk, so the client sees an
+         *     incomplete transfer rather than a complete ``mods.zip`` (issue #3321).
          */
         head: operations["download_client_modpack_api_communities__community_id__servers__server_id__client_mods_download_head"];
         patch?: never;
@@ -1443,8 +1451,9 @@ export interface paths {
          *     **Status before bytes** (issue #3234): the ``GET`` begins its stream before
          *     the response headers are written, so a path that went away after the
          *     file/directory dispatch is a 404 and a storage outage a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. Only a failure
-         *     once the body is flowing still aborts the transfer.
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished, so the
+         *     client sees an incomplete transfer, never a complete file (issue #3321).
          */
         get: operations["download_file_api_communities__community_id__servers__server_id__files_download_get"];
         put?: never;
@@ -1477,8 +1486,9 @@ export interface paths {
          *     **Status before bytes** (issue #3234): the ``GET`` begins its stream before
          *     the response headers are written, so a path that went away after the
          *     file/directory dispatch is a 404 and a storage outage a 503
-         *     ``storage_unavailable``, not a 200 whose body never arrives. Only a failure
-         *     once the body is flowing still aborts the transfer.
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished, so the
+         *     client sees an incomplete transfer, never a complete file (issue #3321).
          */
         head: operations["download_file_api_communities__community_id__servers__server_id__files_download_head"];
         patch?: never;

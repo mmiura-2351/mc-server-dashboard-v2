@@ -1003,6 +1003,10 @@ export const ja: Record<TranslationKey, string> = {
     "{done}/{total} 件をダウンロードしました。{failed} 件失敗しました。",
   "files.bulk.download.tooLarge":
     "選択ファイルの合計サイズ ({size}) が 512 MiB のダウンロード上限を超えています。",
+  "files.bulk.download.stopped":
+    "選択項目の合計が 512 MiB のダウンロード上限を超えたため、ダウンロードを中止しました。何も保存されていません。",
+  "files.bulk.download.folderNote":
+    "フォルダのサイズは事前にわかりません。合計が 512 MiB の上限を超えた時点でダウンロードを中止します。",
   "files.error.downloadTooLarge":
     "ファイルサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "files.bulk.move": "選択項目を移動",
