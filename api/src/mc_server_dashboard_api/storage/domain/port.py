@@ -595,7 +595,8 @@ class BackupStore(abc.ABC):
         Raises :class:`~.errors.NotFoundError` if nothing is published, and
         :class:`~.errors.ArchiveTooLargeError`, with no backup written, if the
         archive's decompressed stream would be past the decompressed-size cap
-        restore holds it to (issue #3859).
+        restore holds it to (issue #3859), or the archive would hold more members
+        than the backup upload gate's entry cap (issue #3932).
         """
 
     @abc.abstractmethod

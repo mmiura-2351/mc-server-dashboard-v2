@@ -133,6 +133,8 @@ from mc_server_dashboard_api.storage.integrity.region import (
 )
 
 if TYPE_CHECKING:
+    from _typeshed import SupportsRead
+
     from mc_server_dashboard_api.storage.adapters.ownership import FsStoreOwnership
 
 # Read/stream chunk size for hydrate / JAR egress.
@@ -158,6 +160,11 @@ _SPOOL_SWEEP_MIN_AGE_S = 3600
 # decompressed stream counts, as at the upload gate, whose cap is the same 8 GiB,
 # and the backup writer stays under it (issue #3859).
 _DEFAULT_MAX_RESTORE_BYTES = 8 * 1024 * 1024 * 1024
+
+# The most members a backup the writer writes may hold, files and directories:
+# the backup upload gate's entry cap, so a backup the platform writes uploads
+# again (issue #3932). Restore has no entry cap.
+_DEFAULT_MAX_BACKUP_ENTRIES = 1_000_000
 
 # The backoff of ``_under_server_lock``'s wait for the server lock (issues #3552,
 # #3569).
@@ -825,6 +832,7 @@ class FsStorage(Storage):
         *,
         version_retention: int = _DEFAULT_VERSION_RETENTION,
         max_restore_bytes: int = _DEFAULT_MAX_RESTORE_BYTES,
+        max_backup_entries: int = _DEFAULT_MAX_BACKUP_ENTRIES,
         failure_seam: FailureSeam | None = None,
         tar_member_hook: Callable[[Path], None] | None = None,
         ownership: FsStoreOwnership | None = None,
@@ -833,6 +841,7 @@ class FsStorage(Storage):
         self._ownership = ownership
         self._version_retention = version_retention
         self._max_restore_bytes = max_restore_bytes
+        self._max_backup_entries = max_backup_entries
         self._seam = failure_seam or FailureSeam()
         self._tar_member_hook = tar_member_hook
         # Active-reader leases: a snapshot directory an open hydrate stream is
@@ -2214,13 +2223,16 @@ class FsStorage(Storage):
                 current,
                 archive,
                 self._max_restore_bytes,
+                self._max_backup_entries,
             )
             return key
         finally:
             release()
 
     @staticmethod
-    def _write_backup_archive(source: Path, archive: Path, max_bytes: int) -> None:
+    def _write_backup_archive(
+        source: Path, archive: Path, max_bytes: int, max_entries: int
+    ) -> None:
         # Single-file write discipline (STORAGE.md Section 4.4): pack ``source`` into a
         # temp sibling in the same directory, fsync the tar's data blocks, atomically
         # rename it into place, then fsync the directory. A power cut mid-pack leaves
@@ -2233,7 +2245,7 @@ class FsStorage(Storage):
         os.close(fd)
         tmp = Path(tmp_name)
         try:
-            _write_tar_gz(source, tmp, max_bytes)
+            _write_tar_gz(source, tmp, max_bytes, max_entries)
             tmp_fd = os.open(tmp, os.O_RDONLY)
             try:
                 os.fsync(tmp_fd)
@@ -4361,20 +4373,26 @@ def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
             pending.extend(f"{arcname}/{name}" for name in names)
 
 
-def _write_tar_gz(directory: Path, archive: Path, max_bytes: int | None = None) -> None:
+def _write_tar_gz(
+    directory: Path,
+    archive: Path,
+    max_bytes: int | None = None,
+    max_entries: int | None = None,
+) -> None:
     """Write a self-contained gzip-compressed tar of ``directory`` to ``archive``.
 
-    With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`
-    (:class:`_CappedTarGz`).
+    With ``max_bytes``, a tar longer than that is :class:`ArchiveTooLargeError`,
+    and with ``max_entries``, one of more members than that (:class:`_CappedTarGz`).
     """
 
-    with _CappedTarGz(archive, max_bytes) as tar:
+    with _CappedTarGz(archive, max_bytes, max_entries) as tar:
         for child in sorted(directory.iterdir(), key=lambda p: p.name):
             _add_plain(tar, directory, child)
 
 
 class _CappedTarGz:
-    """A tar written gzip-compressed to ``path``, at most ``max_bytes`` long (#3859).
+    """A tar written gzip-compressed to ``path``, at most ``max_bytes`` long (#3859)
+    and of at most ``max_entries`` members (#3932).
 
     Restore and the health check count every byte of a backup's tar toward
     their decompressed-size cap, and so does the upload gate toward the same
@@ -4382,7 +4400,9 @@ class _CappedTarGz:
     uploaded again. Each byte :attr:`tar` writes is counted as it is handed to
     gzip, headers, padding and the end-of-archive marker included, and the write
     that would take the tar past ``max_bytes`` is :class:`ArchiveTooLargeError`
-    instead. ``None`` writes without a cap.
+    instead. The upload gate counts the members it walks toward its entry cap,
+    so :attr:`tar` counts the members it adds, and the one past ``max_entries``
+    is :class:`ArchiveTooLargeError` too. ``None`` writes without that cap.
 
     Use it as ``with _CappedTarGz(path, max_bytes) as tar``, or close
     :attr:`tar`, which writes the end-of-archive marker, and then call
@@ -4390,12 +4410,15 @@ class _CappedTarGz:
     closes it.
     """
 
-    def __init__(self, path: Path, max_bytes: int | None) -> None:
+    def __init__(
+        self, path: Path, max_bytes: int | None, max_entries: int | None = None
+    ) -> None:
         self._gz = gzip.GzipFile(path, "wb")
         try:
-            self.tar = tarfile.open(
+            self.tar = _CountedMembers.open(
                 fileobj=_CountedWrites(self._gz, max_bytes), mode="w"
             )
+            self.tar.max_entries = max_entries
         except BaseException:
             self._gz.close()
             raise
@@ -4424,6 +4447,27 @@ class _CappedTarGz:
                 self.tar.close()
         finally:
             self.close()
+
+
+class _CountedMembers(tarfile.TarFile):
+    """A ``TarFile`` that counts the members it adds (issue #3932).
+
+    The one past :attr:`max_entries` is :class:`ArchiveTooLargeError`, refused
+    before it is written. ``None`` counts without a cap.
+    """
+
+    max_entries: int | None = None
+    _added = 0
+
+    def addfile(
+        self, tarinfo: tarfile.TarInfo, fileobj: SupportsRead[bytes] | None = None
+    ) -> None:
+        if self.max_entries is not None and self._added >= self.max_entries:
+            raise ArchiveTooLargeError(
+                f"backup archive exceeds {self.max_entries} members"
+            )
+        self._added += 1
+        super().addfile(tarinfo, fileobj)
 
 
 class _CountedWrites(io.RawIOBase):

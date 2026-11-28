@@ -1,11 +1,13 @@
-"""A backup the platform writes at the decompressed-size cap round-trips (#3859).
+"""A backup the platform writes at a limit of the upload gate round-trips.
 
 Restore, the health check and the upload gate count the same quantity toward
-the same cap: every byte of the archive's decompressed stream. The backup
-writers count it too, as they write, and write no backup past it. So a backup
-written at the cap restores, is healthy and uploads again, and one byte less is
-refused by all four. Each test runs on both backends, under a cap taken from
-the stream the writer writes for a small working set.
+the same cap: every byte of the archive's decompressed stream (#3859). The
+backup writers count it too, as they write, and write no backup past it. So a
+backup written at the cap restores, is healthy and uploads again, and one byte
+less is refused by all four. The writers count their members toward the gate's
+entry cap the same way, and the gate holds a backup to the character limits
+restore does (#3932). Each test runs on both backends, under a cap taken from
+the archive the writer writes for a small working set.
 """
 
 from __future__ import annotations
@@ -14,19 +16,16 @@ import gzip
 import io
 import tarfile
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from mc_server_dashboard_api import archive_member
 from mc_server_dashboard_api.archive_member import STORAGE_HEADER_LIMITS
 from mc_server_dashboard_api.servers.application.backups import (
+    MAX_BACKUP_ENTRIES,
     _validate_backup_archive,
 )
-from mc_server_dashboard_api.servers.application.files import (
-    MAX_ARCHIVE_ENTRIES,
-    MAX_DECOMPRESSED_BYTES,
-)
+from mc_server_dashboard_api.servers.application.files import MAX_DECOMPRESSED_BYTES
 from mc_server_dashboard_api.servers.domain.errors import InvalidBackupArchiveError
 from mc_server_dashboard_api.storage.adapters import fs, object_store
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
@@ -55,13 +54,16 @@ class _Store:
         self._root = root
         self._s3 = FakeS3Store()
 
-    def under(self, cap: int, *, entries: int | None = None) -> Storage:
-        caps: dict[str, Any] = {"max_restore_bytes": cap}
-        if entries is not None:
-            caps["max_backup_entries"] = entries
+    def under(self, cap: int, *, entries: int = MAX_BACKUP_ENTRIES) -> Storage:
         if self._backend == "fs":
-            return FsStorage(self._root, **caps)
-        return ObjectStorage(fake_s3_factory(self._s3), **caps)
+            return FsStorage(
+                self._root, max_restore_bytes=cap, max_backup_entries=entries
+            )
+        return ObjectStorage(
+            fake_s3_factory(self._s3),
+            max_restore_bytes=cap,
+            max_backup_entries=entries,
+        )
 
 
 @pytest.fixture(params=["fs", "object"])
@@ -101,7 +103,7 @@ async def test_a_backup_written_at_the_cap_restores_and_uploads_again(
         _FILES
     )
     _validate_backup_archive(
-        archive, max_entries=MAX_ARCHIVE_ENTRIES, max_decompressed_bytes=cap
+        archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap
     )
 
 
@@ -120,7 +122,7 @@ async def test_one_byte_under_the_cap_refuses_it_everywhere(store: _Store) -> No
         await storage.check_backup_health(community, server, key)
     with pytest.raises(InvalidBackupArchiveError, match="decompressed size"):
         _validate_backup_archive(
-            archive, max_entries=MAX_ARCHIVE_ENTRIES, max_decompressed_bytes=cap - 1
+            archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap - 1
         )
 
 
@@ -212,9 +214,14 @@ async def test_the_gate_holds_a_backup_to_the_character_limits_restore_does(
 
 def test_the_upload_gate_and_both_backends_hold_backups_to_one_cap() -> None:
     # What the tests above show under an injected cap holds in production only
-    # while the gate's cap is the one both backends restore and write under.
+    # while the gate's caps are the ones both backends restore and write under.
     assert (
         MAX_DECOMPRESSED_BYTES
         == fs._DEFAULT_MAX_RESTORE_BYTES
         == object_store._DEFAULT_MAX_RESTORE_BYTES
+    )
+    assert (
+        MAX_BACKUP_ENTRIES
+        == fs._DEFAULT_MAX_BACKUP_ENTRIES
+        == object_store._DEFAULT_MAX_BACKUP_ENTRIES
     )
