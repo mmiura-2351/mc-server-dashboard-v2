@@ -874,7 +874,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   the server reads running: the stopped intent would keep reading running with
   no Worker to report otherwise, which nothing converges. Start follows the
   API's start guard exactly, which reads the intent and the assignment and
-  never the observed state. It is hidden under a running intent
+  never the observed state, once the server's creation has finished (before
+  that, see the incomplete-creation banner below). It is hidden under a
+  running intent
   (`409 invalid_transition`), and offered under a stopped intent with no Worker
   assigned whatever the server reads. A server that reads starting, running,
   stopping or restarting there is one no Worker reports on any more and nothing
