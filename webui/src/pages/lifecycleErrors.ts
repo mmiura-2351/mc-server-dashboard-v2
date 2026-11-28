@@ -14,8 +14,10 @@
  * a `server.properties` the Worker refuses to read (issue #3347) —
  * `command_expired`, a command the busy Worker did not get to in time (issue
  * #3305) — `final_snapshot_refused`, a held server's final snapshot that
- * its Worker refused again (issue #4056) — and `server_assigned`, the export
- * mint of a server a stop still holds (issue #4146).
+ * its Worker refused again (issue #4056) — `server_assigned`, the export
+ * mint of a server a stop still holds (issue #4146) — and
+ * `creation_incomplete`, a start of a server whose creation did not finish
+ * (issue #4068).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -152,6 +154,12 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // race, so it takes the release reason the held controls show (issue #4146).
 // No lifecycle verb answers it.
 //
+// `creation_incomplete` is a start of a server whose create seed or import did
+// not finish (servers/application/lifecycle.py, issue #4065). Start is held
+// while the cache shows the flag, so this is a cache that showed the creation
+// ended. No retry clears it, so the message names the remedy, deleting the
+// server and creating or importing it again (issue #4068).
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -170,6 +178,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   command_expired: "dashboard.lifecycle.commandExpired",
   final_snapshot_refused: "dashboard.lifecycle.finalSnapshotRefused",
   server_assigned: "common.serverAssigned",
+  creation_incomplete: "dashboard.lifecycle.creationIncomplete",
 };
 
 // Reasons whose honest message depends on the verb, consulted before

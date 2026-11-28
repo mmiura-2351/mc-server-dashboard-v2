@@ -120,6 +120,7 @@ class _FakeServer:
     not_restarted: bool = False
     final_snapshot_refusal: FinalSnapshotRefusal | None = None
     backup_retention: dict[str, int] | None = None
+    creation_incomplete: bool = False
 
     def crash_not_restarted(self) -> bool:
         return self.not_restarted
@@ -470,10 +471,11 @@ def test_community_frame_wire_text_is_the_exact_compact_json() -> None:
 
 def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
     # Each entry carries the desired state (#3428), the assigned Worker
-    # (#3818), the last crash (#3281), the final-snapshot refusal (#4054) and
-    # the backup retention policy (#4169) beside the observed state, so a
-    # client that missed an intent change, a release, a crash, a refusal or a
-    # policy converges on it too.
+    # (#3818), the last crash (#3281), the final-snapshot refusal (#4054), the
+    # backup retention policy (#4169) and whether the creation has yet to
+    # finish (#4068) beside the observed state, so a client that missed an
+    # intent change, a release, a crash, a refusal, a policy or a creation's
+    # end converges on it too.
     bus = InProcessRealTimeEvents()
     community = uuid.uuid4()
     server_a, server_b, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -490,6 +492,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 not_restarted=True,
                 final_snapshot_refusal=FinalSnapshotRefusal.BUSY,
                 backup_retention={"keep_last": 7},
+                creation_incomplete=True,
             ),
         ]
     )
@@ -511,6 +514,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "crash_not_restarted": False,
                 "final_snapshot_refusal": None,
                 "backup_retention": None,
+                "creation_incomplete": False,
             },
             {
                 "server_id": str(server_b),
@@ -522,6 +526,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "crash_not_restarted": True,
                 "final_snapshot_refusal": "busy",
                 "backup_retention": {"keep_last": 7},
+                "creation_incomplete": True,
             },
         ]
     }
@@ -544,7 +549,8 @@ def test_snapshot_wire_text_is_the_compact_community_frame_shape() -> None:
         f'"payload":{{"servers":[{{"server_id":"{server}","state":"running",'
         '"desired_state":"running","assigned_worker_id":null,'
         '"crash_reason":null,"crash_detail":null,"crash_not_restarted":false,'
-        '"final_snapshot_refusal":null,"backup_retention":null}]},'
+        '"final_snapshot_refusal":null,"backup_retention":null,'
+        '"creation_incomplete":false}]},'
         '"server_id":null}'
     )
 
@@ -596,6 +602,7 @@ def test_gap_is_followed_by_a_fresh_snapshot() -> None:
                 "crash_not_restarted": False,
                 "final_snapshot_refusal": None,
                 "backup_retention": None,
+                "creation_incomplete": False,
             }
         ]
     }

@@ -25,6 +25,7 @@ import {
 } from "./eventsSocket.ts";
 import {
   assignmentOf,
+  creationIncompleteOf,
   type RetentionPolicy,
   refusalOf,
   retentionOf,
@@ -41,9 +42,10 @@ export { backoffDelayMs };
  * (#3818), a refusal of the stop's final snapshot carries
  * `finalSnapshotRefusal`, which a release clears to `null` (#4054), and a
  * write of the backup retention policy carries `backupRetention`, `null` once
- * cleared (#4169). A `crashed` transition also carries the crash reason the
- * Worker classified, `""` when none, which decides whether the reconciler
- * leaves the crash alone (#3281).
+ * cleared (#4169), and the end of the server's creation carries
+ * `creationIncomplete: false` (#4068). A `crashed` transition also carries the
+ * crash reason the Worker classified, `""` when none, which decides whether
+ * the reconciler leaves the crash alone (#3281).
  */
 export interface StatusEvent {
   serverId: string;
@@ -52,6 +54,7 @@ export interface StatusEvent {
   assignedWorkerId?: string | null;
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
+  creationIncomplete?: boolean;
   crashReason?: string;
 }
 
@@ -59,7 +62,8 @@ export interface StatusEvent {
  * One server of the status snapshot: its observed state and, when the API
  * reports them, its desired state (#3428), assigned Worker (#3818), whether
  * the reconciler leaves its crash alone (#3281), the final-snapshot refusal
- * (#4054) and the backup retention policy (#4169).
+ * (#4054), the backup retention policy (#4169) and whether its creation has
+ * yet to finish (#4068).
  */
 export interface SnapshotEntry {
   serverId: string;
@@ -69,6 +73,7 @@ export interface SnapshotEntry {
   crashNotRestarted?: boolean;
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
+  creationIncomplete?: boolean;
 }
 
 /**
@@ -180,12 +185,14 @@ export function parseCommunityFrame(raw: string): CommunityFrame | null {
   const assignedWorkerId = assignmentOf(payload);
   const finalSnapshotRefusal = refusalOf(payload);
   const backupRetention = retentionOf(payload);
+  const creationIncomplete = creationIncompleteOf(payload);
   if (
     typeof state !== "string" &&
     typeof desired_state !== "string" &&
     assignedWorkerId === undefined &&
     finalSnapshotRefusal === undefined &&
-    backupRetention === undefined
+    backupRetention === undefined &&
+    creationIncomplete === undefined
   ) {
     return null;
   }
@@ -197,6 +204,7 @@ export function parseCommunityFrame(raw: string): CommunityFrame | null {
     ...(assignedWorkerId !== undefined && { assignedWorkerId }),
     ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
     ...(backupRetention !== undefined && { backupRetention }),
+    ...(creationIncomplete !== undefined && { creationIncomplete }),
     ...(state === "crashed" && {
       crashReason: typeof reason === "string" ? reason : "",
     }),
@@ -259,7 +267,7 @@ function parseServerSet(
 /**
  * Parse a SNAPSHOT frame's `{servers: [{server_id, state, desired_state,
  * assigned_worker_id, crash_not_restarted, final_snapshot_refusal,
- * backup_retention}]}` payload. A malformed entry
+ * backup_retention, creation_incomplete}]}` payload. A malformed entry
  * rejects the whole frame: a partial snapshot would misreport the community's
  * server set.
  */
@@ -286,6 +294,7 @@ function parseSnapshot(payload: unknown): CommunityFrame | null {
     const assignedWorkerId = assignmentOf(entry as object);
     const finalSnapshotRefusal = refusalOf(entry as object);
     const backupRetention = retentionOf(entry as object);
+    const creationIncomplete = creationIncompleteOf(entry as object);
     parsed.push({
       serverId: server_id,
       state,
@@ -296,6 +305,7 @@ function parseSnapshot(payload: unknown): CommunityFrame | null {
       }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(backupRetention !== undefined && { backupRetention }),
+      ...(creationIncomplete !== undefined && { creationIncomplete }),
     });
   }
   return { kind: "snapshot", servers: parsed };
