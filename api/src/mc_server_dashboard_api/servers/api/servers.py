@@ -76,6 +76,7 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
@@ -984,7 +985,10 @@ async def export_server(
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
     await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
-    return StreamingResponse(
+    # The closing response closes the zip stream on every way out, so a client
+    # that goes away mid-export does not leave the snapshot's reader lease and
+    # the open member's client to the garbage collector (issue #3318).
+    return ClosingStreamingResponse(
         export.stream,
         media_type=_EXPORT_MEDIA_TYPE,
         headers=headers,

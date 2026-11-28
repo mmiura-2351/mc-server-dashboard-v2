@@ -32,8 +32,6 @@ import logging
 import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
 
-import anyio
-
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     InvalidFilePathError,
@@ -51,6 +49,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.domain.errors import (
     NameTooLongError,
     NotFoundError,
@@ -115,12 +114,14 @@ async def _aclose(stream: AsyncIterator[object]) -> None:
 
     Shielded, because that ``finally`` also runs when a download is cancelled
     mid-read: inside an already-cancelled scope every further ``await`` is
-    cancelled again, and a close abandoned halfway releases nothing.
+    cancelled again, and a close abandoned halfway releases nothing. The shield
+    has a budget, so a close that never completes cannot hold the download's
+    task for good (issue #3318).
     """
 
     aclose = getattr(stream, "aclose", None)
     if aclose is not None:
-        with anyio.CancelScope(shield=True):
+        with shielded_cleanup(f"closing {stream!r}"):
             await aclose()
 
 

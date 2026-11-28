@@ -63,7 +63,11 @@ from mc_server_dashboard_api.http_range import (
     RangeNotSatisfiableError,
     parse_byte_range,
 )
-from mc_server_dashboard_api.http_streaming import counted, started
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    counted,
+    started,
+)
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
@@ -978,7 +982,11 @@ async def download_backup(
     # (issue #2415). Counting names any remaining mismatch with both numbers,
     # rather than leaving it to whichever HTTP layer is underneath. A partial
     # response is guarded the same way, against the range's length.
-    return StreamingResponse(
+    #
+    # The closing response closes the stream, and the client or descriptor it
+    # holds, on every way out, a client that goes away mid-download included
+    # (issue #3318).
+    return ClosingStreamingResponse(
         counted(stream, declared),
         status_code=(
             status.HTTP_200_OK if served is None else status.HTTP_206_PARTIAL_CONTENT
