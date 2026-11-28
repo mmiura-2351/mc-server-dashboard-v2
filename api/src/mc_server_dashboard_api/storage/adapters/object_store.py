@@ -62,8 +62,6 @@ from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
-import anyio
-
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
     CappedReader,
@@ -73,6 +71,7 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
+from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
     PublishPhase,
@@ -363,7 +362,9 @@ class shielded_exit(AbstractAsyncContextManager[S3Client]):  # noqa: N801
     cancelled scope, where every further ``await`` is cancelled again. Releasing
     an S3 client awaits, so unshielded it would be abandoned halfway: the
     connection is never returned. Shielding only the exit keeps the read itself
-    cancellable.
+    cancellable. The shield has a budget: an exit that never completes is
+    abandoned, with a warning, rather than holding the response task for good
+    (issue #3318).
     """
 
     def __init__(self, client: AbstractAsyncContextManager[S3Client]) -> None:
@@ -379,7 +380,7 @@ class shielded_exit(AbstractAsyncContextManager[S3Client]):  # noqa: N801
         exc_tb: TracebackType | None,
     ) -> bool | None:
         suppress: bool | None = None
-        with anyio.CancelScope(shield=True):
+        with shielded_cleanup("S3 client exit"):
             suppress = await self._client.__aexit__(exc_type, exc_val, exc_tb)
         return suppress
 
@@ -2045,7 +2046,9 @@ class ObjectStorage(Storage):
         byte_range: tuple[int, int] | None,
     ) -> AsyncIterator[bytes]:
         backup_key = self._backup_key(community_id, server_id, key)
-        async with self._client_factory() as client:
+        # The exit is shielded: a download disconnected while a read is pending
+        # unwinds through it inside a cancelled scope (issue #3318).
+        async with shielded_exit(self._client_factory()) as client:
             # Stream the stored archive object verbatim (no recompression): the
             # object is already a self-contained tar.gz (issue #281). A byte_range
             # becomes a ranged GET, so the tail of a multi-GB archive never pulls

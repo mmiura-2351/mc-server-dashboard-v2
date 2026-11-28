@@ -38,6 +38,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+from mc_server_dashboard_api.http_streaming import aclose_stream
 from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
     SnapshotScan,
@@ -313,6 +314,10 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         key: BackupKey,
         byte_range: tuple[int, int] | None,
     ) -> AsyncIterator[bytes]:
+        # ``async for`` does not forward a close to the stream it drives, so the
+        # Storage stream, and the client or descriptor it holds, is closed here
+        # on every way out, a close of this one included (issue #3318).
+        stream: AsyncIterator[bytes] | None = None
         try:
             stream = self._storage.open_backup(
                 community, server, key, byte_range=byte_range
@@ -329,6 +334,9 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             # the same way and still aborts the response — the status is committed
             # by then (issue #2318).
             raise BackupStorageUnavailableError(str(server.value)) from exc
+        finally:
+            if stream is not None:
+                await aclose_stream(stream)
 
     async def store(
         self,

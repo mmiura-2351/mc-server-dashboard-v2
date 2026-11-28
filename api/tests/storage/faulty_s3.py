@@ -47,6 +47,11 @@ class Faults:
         # disconnect into. ``stalled`` is set once a body has reached that point.
         self.stall_body: Callable[[str], bool] = lambda key: False
         self.stalled = asyncio.Event()
+        # Set: every client exit from then on waits for ``exits_released``, a
+        # release that does not complete on its own (issue #3318). A waiting exit
+        # that is abandoned is never counted down.
+        self.exits_hang = False
+        self.exits_released = asyncio.Event()
 
     def always(self) -> None:
         self.when = lambda op, key: True
@@ -117,6 +122,8 @@ class _FaultyContext(AbstractAsyncContextManager[S3Client]):
 
     async def __aexit__(self, *exc_info: Any) -> bool | None:
         await asyncio.sleep(0)
+        if self._faults.exits_hang:
+            await self._faults.exits_released.wait()
         suppress = await self._inner.__aexit__(*exc_info)
         self._faults.open_clients -= 1
         return suppress

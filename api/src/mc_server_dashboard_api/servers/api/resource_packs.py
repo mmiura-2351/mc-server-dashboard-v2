@@ -56,7 +56,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
-from mc_server_dashboard_api.http_streaming import counted, started
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    counted,
+    started,
+)
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
 from mc_server_dashboard_api.servers.application.resource_packs import (
@@ -355,7 +359,9 @@ async def download_resource_pack(
     # streamed bytes names that with both numbers, rather than leaving it to
     # whichever HTTP layer is underneath. The delete #2337 named no longer reaches
     # here: started() above resolved the GET while a status was still choosable.
-    return StreamingResponse(
+    # The closing response closes the stream, and the client it holds, on every
+    # way out, a client that goes away mid-download included (issue #3318).
+    return ClosingStreamingResponse(
         counted(stream, size_bytes),
         media_type=_PACK_MEDIA_TYPE,
         headers=_download_headers(pack, size_bytes=size_bytes),
@@ -523,8 +529,9 @@ async def public_download_resource_pack(
 
     # Same short-body guard as on the authenticated route (issue #2337), on the
     # route every joining Minecraft client hits: a body ending below the HEAD's
-    # length fails here rather than passing for a complete pack.
-    return StreamingResponse(
+    # length fails here rather than passing for a complete pack. Closed on every
+    # way out, as on the authenticated route (issue #3318).
+    return ClosingStreamingResponse(
         counted(stream, size_bytes),
         media_type=_PACK_MEDIA_TYPE,
         headers=_public_download_headers(pack, size_bytes=size_bytes),

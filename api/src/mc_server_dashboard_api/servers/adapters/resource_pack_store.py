@@ -71,6 +71,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
 from mc_server_dashboard_api.storage.adapters.object_store import (
     KeyNamespace,
     S3ClientFactory,
+    shielded_exit,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
@@ -134,7 +135,9 @@ class ObjectResourcePackStore(ResourcePackStore):
     ) -> AsyncIterator[bytes]:
         key = _key(pack_id, filename)
         try:
-            async with self._client_factory() as client:
+            # The exit is shielded: a download disconnected while a read is
+            # pending unwinds through it inside a cancelled scope (issue #3318).
+            async with shielded_exit(self._client_factory()) as client:
                 async with aclosing(await client.get_object(key)) as body:
                     async for chunk in body:
                         yield chunk
