@@ -2254,12 +2254,12 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 //
 // It is best-effort and bounded: any failure — RCON cannot be opened, save-off or
 // save-all errors, the settle scan fails, or the save never settles within the
-// budget — is logged with its cause and the stop proceeds anyway. Wedging a stop on a save failure would be strictly worse
-// than the pre-fix behavior; the common path completes the flush. The settle may
-// use what ctx has left once save-all has answered, less flushSettleMargin (issue
-// #3503): the driver bounds the whole flush with ctx (defaultFlushTimeout, 90 s),
-// so the settle stays inside the stop budget sized from it, and gives up before
-// ctx ends under it. A ctx with no deadline (the driver always sets one) leaves
+// budget — is logged with its cause and the stop proceeds anyway. Wedging a stop
+// on a save failure would be strictly worse than the pre-fix behavior; the common
+// path completes the flush. The settle may use what ctx has left once save-all has
+// answered, less flushSettleMargin (issue #3503): the driver bounds the whole
+// flush with ctx (defaultFlushTimeout, 90 s), so the settle stays inside the stop
+// budget sized from it, and gives up before ctx ends under it. A ctx with no deadline (the driver always sets one) leaves
 // the settle m.settleBudget.
 //
 // save-off is issued first to disable MC's auto-save disk writes (#1038): without
@@ -2703,7 +2703,7 @@ func (m *Manager) settleWorkingSet(ctx context.Context, caller, serverID, workin
 			return nil, false, nil
 		}
 		if err != nil {
-			return nil, false, fmt.Errorf("instancemanager: settle scan failed: %w", err)
+			return nil, false, fmt.Errorf("settle scan: %w", err)
 		}
 		return state, true, nil
 	}
