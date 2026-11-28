@@ -2348,6 +2348,34 @@ async def test_update_config_overrides_file_failure_after_commit() -> None:
     assert uow.commits == 1
 
 
+async def test_update_overrides_whose_rewrite_failed_are_rewritten_by_a_retry() -> None:
+    # The overrides twin of the port case (issue #2825): the config is committed,
+    # so the retry's overrides equal the row's and only the file disagrees. The
+    # retry writes it only once no Worker holds the server, as every working-set
+    # write waits for (#3998).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = {"motd": "old"}
+    uow.servers.seed(server)
+    file_store = _FailingWriteStore("server.properties")
+    file_store.files["server.properties"] = b"motd=old\nrcon.password=tok\n"
+    update = _updater(uow, file_store=file_store)
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(
+            community_id=community, server_id=server.id, config={"motd": "new"}
+        )
+    file_store.fail_at = None
+
+    uow.servers.by_id[server.id].assigned_worker_id = WorkerId(uuid.uuid4())
+    await update(community_id=community, server_id=server.id, config={"motd": "new"})
+    assert file_store.files["server.properties"] == b"motd=old\nrcon.password=tok\n"
+
+    uow.servers.by_id[server.id].assigned_worker_id = None
+    await update(community_id=community, server_id=server.id, config={"motd": "new"})
+    assert file_store.files["server.properties"] == b"motd=new\nrcon.password=tok\n"
+
+
 async def test_update_config_removing_override_clears_key_from_file() -> None:
     # When a user removes a key from config overrides, the corresponding line
     # must be removed from server.properties (issue #1242).
@@ -2565,6 +2593,39 @@ async def test_update_game_port_file_failure_after_commit() -> None:
         )
     assert uow.commits == 1
     assert uow.servers.by_id[server.id].game_port == 25570
+
+
+@pytest.mark.parametrize(
+    "retry",
+    [{"game_port": 25570}, {"config": {"motd": "hi"}}],
+    ids=["same-request", "settings-save-after-a-refetch"],
+)
+async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
+    retry: dict[str, Any],
+) -> None:
+    # The row commits before the rewrite (#1705), so a storage failure leaves the
+    # row on the new port and the file on the old one. The retry finds the row
+    # already on that port: only the file says the rewrite is owed (issue #2825).
+    # Settings sends the port only when it changed (#4002), so after a refetch its
+    # save carries just the config, and that repairs the port too.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=25565)
+    uow.servers.seed(server)
+    file_store = _FailingWriteStore("server.properties")
+    file_store.files["server.properties"] = (
+        b"motd=hi\nserver-port=25565\nrcon.password=tok\n"
+    )
+    update = _updater(uow, file_store=file_store)
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(community_id=community, server_id=server.id, game_port=25570)
+
+    file_store.fail_at = None
+    await update(community_id=community, server_id=server.id, **retry)
+
+    assert file_store.files["server.properties"] == (
+        b"motd=hi\nserver-port=25570\nrcon.password=tok\n"
+    )
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:
