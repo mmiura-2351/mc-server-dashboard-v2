@@ -317,9 +317,9 @@ func TestStopKillsAtTheCap(t *testing.T) {
 
 // The cap's kill WARN gives the time the world was last seen written: the newest
 // mtime of the last scan that changed, not the poll that saw it, and never a
-// failed scan, which keeps the wait alive but is no write (issue #3515). Before,
-// the last poll that counted as progress stood in for it, so since_last_write
-// read ~0 at a cap reached through failed scans.
+// failed scan, which is no write (issues #3515, #3977). Before, the last poll
+// that counted as progress stood in for it, so since_last_write read ~0 at a cap
+// reached through failed scans.
 func TestStopCapLogsTheLastObservedWrite(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
@@ -328,12 +328,13 @@ func TestStopCapLogsTheLastObservedWrite(t *testing.T) {
 	r.awaitWaiting()
 	start := r.clock.Now()
 
-	// Writes every 3 s, off the poll's beat, for 200 s; then every scan fails.
+	// Writes every 3 s, off the poll's beat, for 335 s; then every scan fails,
+	// for less than the idle window, so the cap ends the wait.
 	const writeEvery = 3 * time.Second
 	last := time.Time{}
 	next := start.Add(time.Second)
 	for {
-		if r.clock.Now().Sub(start) < 200*time.Second {
+		if r.clock.Now().Sub(start) < testCap-testIdle+testPoll {
 			for poll := r.clock.Now().Add(testPoll); !next.After(poll); next = next.Add(writeEvery) {
 				world.writeAt(next)
 				last = next
@@ -427,25 +428,26 @@ func TestStopKeepsTheLastWriteAcrossAnEmptyScan(t *testing.T) {
 	}
 }
 
-// A scan that cannot tell counts as a write: the stop does not kill a save it
-// cannot see, and the cap still bounds it.
-func TestStopCountsAFailedScanAsProgress(t *testing.T) {
+// A scan that fails sees no write, so the idle window still fires: a scan that
+// fails every time, as one refused for the working set's depth does, would
+// otherwise hold every stop of the server to the cap (issue #3977).
+func TestStopDoesNotCountAFailedScanAsAWrite(t *testing.T) {
 	docker := newFakeDocker()
 	docker.stopNoExit = true
 	world := &fakeWorld{}
 	world.fail.Store(true)
 	r := startStopRun(t, docker, nil, errors.New("rcon unavailable"), world)
 	r.awaitWaiting()
+	start := r.clock.Now()
 
-	for elapsed := testPoll; elapsed <= 2*testIdle; elapsed += testPoll {
-		if r.step(testPoll) {
-			t.Fatalf("Stop returned %v after %v of failed scans, want it waiting", r.err, elapsed)
+	for !r.step(testPoll) {
+		if r.clock.Now().Sub(start) > testIdle {
+			t.Fatalf("Stop still waiting %v into failed scans, want the kill at the %v idle window",
+				r.clock.Now().Sub(start), testIdle)
 		}
 	}
-	docker.exit(143, nil)
-	r.step(testPoll)
-	if docker.killWasCalled() {
-		t.Fatal("the stop killed a server whose world it could not scan before the cap")
+	if got := r.clock.Now().Sub(start); r.err != nil || !docker.killWasCalled() || got != testIdle {
+		t.Fatalf("Stop = %v, kill = %v at %v; want the idle kill at %v", r.err, docker.killWasCalled(), got, testIdle)
 	}
 }
 

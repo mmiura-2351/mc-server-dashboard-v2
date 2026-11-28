@@ -293,7 +293,7 @@ func TestQuiesceLogsItsRCONRoundTrips(t *testing.T) {
 func TestStopFlushLogsItsRCONRoundTrips(t *testing.T) {
 	const (
 		settled        = "stop flush: working set settled"
-		settleTimedOut = "stop flush: working set did not settle within budget; stopping anyway"
+		settleTimedOut = "stop flush: working set did not settle; stopping anyway"
 		saveAllFailed  = "stop flush: save-all failed; stopping without a final save"
 	)
 	for _, tc := range []roundTripCase{

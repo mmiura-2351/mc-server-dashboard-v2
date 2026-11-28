@@ -149,9 +149,9 @@ type InstanceSpec struct {
 	// WorldProgress fingerprints the server's on-disk world for a graceful stop's
 	// wait (issue #3436): a fingerprint that keeps changing between polls is a
 	// shutdown save still writing, so the driver waits instead of escalating to the
-	// next signal. An error means the scan could not tell, which the driver counts
-	// as progress (its hard cap still bounds the wait). Nil gives the driver nothing
-	// to observe: it escalates after its idle window, as if nothing changed.
+	// next signal. An error means the scan saw nothing, which the driver counts as
+	// no write, so its idle window still runs (issue #3977). Nil gives the driver
+	// nothing to observe: it escalates after its idle window, as if nothing changed.
 	WorldProgress func() (WorldProgress, error)
 }
 
