@@ -45,6 +45,51 @@ def test_group_name_trims_and_rejects_blank() -> None:
         GroupName("   ")
 
 
+# A group's name is shown in lists and chips, as a server's is, so it follows the
+# shared name rule (issue #4002): no control character, line or paragraph
+# separator or lone surrogate (issue #3988), and at least one character outside
+# the format characters (``Cf``) and the spaces and separators (``Zs``, ``Zl``,
+# ``Zp``), so it does not render as empty.
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("a\x00b", id="nul"),
+        pytest.param("a\nb", id="lf"),
+        pytest.param("a\x1b[2Jb", id="esc"),
+        pytest.param("a\x85b", id="c1"),
+        pytest.param("a\ud800b", id="lone-surrogate"),
+        pytest.param("a\u2028b", id="u+2028"),
+        pytest.param("a\u2029b", id="u+2029"),
+        pytest.param("\u200b", id="u+200b"),
+        pytest.param("\u2060\ufeff", id="cf-only"),
+        pytest.param("\u200b\u3000\u200b", id="cf-and-zs"),
+    ],
+)
+def test_group_name_refuses_what_the_name_rule_refuses(name: str) -> None:
+    with pytest.raises(InvalidGroupNameError) as excinfo:
+        GroupName(name)
+    # The message names the rule, not the refused name.
+    assert name not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("オペ\u3000二", id="japanese"),
+        pytest.param("\U0001f468\u200d\U0001f469", id="zwj-emoji"),
+        pytest.param("\u200bops", id="u+200b-and-a-letter"),
+    ],
+)
+def test_group_name_accepts_any_other_character(name: str) -> None:
+    assert GroupName(name).value == name
+
+
+def test_a_stored_group_name_is_read_back_as_stored() -> None:
+    # A row stored before the rule keeps its name.
+    assert GroupName.stored("a\nb").value == "a\nb"
+    assert GroupName.stored("a\nb") == GroupName.stored("a\nb")
+
+
 def test_player_rejects_blank_username() -> None:
     with pytest.raises(InvalidPlayerError):
         Player(uuid.uuid4(), "  ")

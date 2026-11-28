@@ -341,11 +341,14 @@ def _fabric_jar(mod_id: str) -> bytes:
         pytest.param("mods/ghost.jar", "a\nb", "a_b", id="mod-id-c0"),
         pytest.param("mods/ghost.jar", "a\u2028b", "a_b", id="mod-id-u+2028"),
         pytest.param("mods/ghost.jar", "x" * 250, "x" * 200, id="mod-id-cut"),
+        # A mod id that renders as empty gives way to the file's name (#4002).
+        pytest.param("mods/ghost.jar", "\u200b", "ghost", id="mod-id-renders-empty"),
         # No mod id: the file's name, less ``.jar``.
         pytest.param("mods/a\x85b.jar", None, "a_b", id="stem-c1"),
         pytest.param("mods/a\u2029b.jar", None, "a_b", id="stem-u+2029"),
         pytest.param("mods/" + "y" * 240 + ".jar", None, "y" * 200, id="stem-cut"),
         pytest.param("mods/  .jar", None, ".jar", id="blank-stem"),
+        pytest.param("mods/Foo.JAR", None, "Foo", id="stem-of-an-upper-case-jar"),
     ],
 )
 async def test_restore_fits_a_ghost_display_name_to_the_rule(
@@ -367,6 +370,53 @@ async def test_restore_fits_a_ghost_display_name_to_the_rule(
     [row] = await plugins.list_for_server(server.id)
     assert row.display_name == stored
     assert checked_display_name(row.display_name) == row.display_name
+
+
+# A ghost's file name is not one the user typed either, so it gets the catalog's
+# treatment (issue #4002): each character the upload rule refuses is replaced
+# with ``_``. Its ``rel_path`` names the file on disk, so it is kept as it is.
+@pytest.mark.parametrize(
+    ("rel_path", "filename"),
+    [
+        pytest.param("mods/a\x85b.jar", "a_b.jar", id="c1"),
+        pytest.param("mods/a\u2028b.jar", "a_b.jar", id="u+2028"),
+        pytest.param("mods/a\ufffeb.jar", "a_b.jar", id="noncharacter"),
+        pytest.param("mods/a\x85b.jar.disabled", "a_b.jar", id="disabled"),
+    ],
+)
+async def test_restore_sanitises_a_ghost_filename(rel_path: str, filename: str) -> None:
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    file_store = FakeFileStore()
+    file_store.files[rel_path] = _minimal_jar()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(
+        uow, archive, file_store=file_store, cache=FakePluginCacheStore()
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    [row] = await plugins.list_for_server(server.id)
+    assert row.filename == filename
+    assert row.rel_path == rel_path
+
+
+async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry() -> None:
+    # The catalog's check too (issue #4002): a jar's name is at most 246 bytes,
+    # so the ``.disabled`` its file takes when disabled still fits ``NAME_MAX``.
+    # A ghost over it is not ingested, as a bad jar is not.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    file_store = FakeFileStore()
+    file_store.files["mods/" + "a" * 243 + ".jar"] = _minimal_jar()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(
+        uow, archive, file_store=file_store, cache=FakePluginCacheStore()
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    assert await plugins.list_for_server(server.id) == []
 
 
 # --- ghost provenance recovery / unknown fallback (#2059) -------------------

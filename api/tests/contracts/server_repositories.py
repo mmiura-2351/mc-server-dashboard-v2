@@ -1663,6 +1663,26 @@ class PluginRepositoryContract:
 
 
 class GroupRepositoryContract:
+    async def test_reads_back_a_name_the_rule_refuses(
+        self,
+        group_repository_harness: RepositoryHarness[GroupRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        # A row stored before the group-name rule (issue #4002) may hold a
+        # control character; reading it never refuses the name.
+        item = group(contract_community_id)
+        item.name = GroupName.stored("legacy\nname")
+        async with group_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+
+        async with group_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.id)
+            listed = await tx.repository.list_for_community(contract_community_id)
+        assert stored is not None
+        assert stored.name.value == "legacy\nname"
+        assert [g.name.value for g in listed] == ["legacy\nname"]
+
     async def test_add_save_and_readers_detach_players(
         self,
         group_repository_harness: RepositoryHarness[GroupRepository],

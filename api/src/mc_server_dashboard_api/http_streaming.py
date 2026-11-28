@@ -52,9 +52,10 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 
-import anyio
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
+
+from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 
 _logger = logging.getLogger(__name__)
 
@@ -135,11 +136,13 @@ async def aclose_stream(stream: object) -> None:
     Shielded: this runs on the way out of a response, which may be a response
     being cancelled, and a cancel scope that is already cancelled re-cancels
     every further ``await`` inside it — the close would be abandoned halfway.
+    The shield has a budget, so a close that never completes is abandoned
+    rather than waited on for good (issue #3318).
     """
 
     aclose = getattr(stream, "aclose", None)
     if aclose is not None:
-        with anyio.CancelScope(shield=True):
+        with shielded_cleanup(f"closing {stream!r}"):
             await aclose()
 
 
@@ -167,7 +170,7 @@ class ClosingStreamingResponse(StreamingResponse):
             await aclose_stream(self.body_iterator)
 
 
-async def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[bytes]:
+def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[bytes]:
     """Yield ``source`` unchanged, failing if it ends below ``declared`` bytes.
 
     The failure can only be raised after the last chunk, since the headers are
@@ -177,13 +180,41 @@ async def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[
     Only the short direction is guarded: a body that runs *past* its declared
     length is already a protocol error the ASGI server rejects, and nothing here
     could stop it after the excess chunk has been yielded.
+
+    Closing the returned stream closes ``source`` (issue #3318).
     """
 
-    total = 0
-    async for chunk in source:
-        total += len(chunk)
-        yield chunk
-    if total < declared:
+    return _Counted(source, declared)
+
+
+class _Counted(AsyncIterator[bytes]):
+    """``source``'s chunks, tallied against the declared length.
+
+    A class rather than an async generator for the reason :class:`_Replaying` is
+    one: the source is usually a begun stream, and a generator that is closed
+    before its first iteration never enters its body, so it could not close the
+    source in exactly the case that needs it, a response disconnected before its
+    first body chunk. :meth:`aclose` closes the source whether or not a chunk was
+    ever taken. A failure of the source passes through unchanged.
+    """
+
+    def __init__(self, source: AsyncIterator[bytes], declared: int) -> None:
+        self._source = source
+        self._declared = declared
+        self._total = 0
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self
+
+    async def __anext__(self) -> bytes:
+        try:
+            chunk = await anext(self._source)
+        except StopAsyncIteration:
+            if self._total >= self._declared:
+                raise
+        else:
+            self._total += len(chunk)
+            return chunk
         # Starlette's BaseHTTPMiddleware captures this exception into app_exc and
         # then sends the terminal empty-body message, on which h11 raises its own
         # generic protocol error before ``raise app_exc`` is reached — so the
@@ -193,9 +224,12 @@ async def counted(source: AsyncIterator[bytes], declared: int) -> AsyncIterator[
         _logger.error(
             "streaming response body short: streamed %d bytes, "
             "declared Content-Length %d",
-            total,
-            declared,
+            self._total,
+            self._declared,
         )
         raise ShortResponseBodyError(
-            f"streamed {total} bytes, declared Content-Length {declared}"
+            f"streamed {self._total} bytes, declared Content-Length {self._declared}"
         )
+
+    async def aclose(self) -> None:
+        await aclose_stream(self._source)

@@ -314,7 +314,7 @@ class SqlAlchemyGroupRepository(GroupRepository):
         return PlayerGroup(
             id=GroupId(row.id),
             community_id=CommunityId(row.community_id),
-            name=GroupName(row.name),
+            name=GroupName.stored(row.name),
             kind=GroupKind(row.kind),
             players=[Player(p.player_uuid, p.username) for p in player_rows],
         )

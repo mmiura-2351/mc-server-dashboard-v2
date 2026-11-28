@@ -76,6 +76,7 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
@@ -632,7 +633,8 @@ async def import_server(
     are not refused here: an export carries the names its working set held. A
     member whose name carries a C0 control character or DEL, which no path in a
     working set may carry, is 422 ``invalid_archive``, refused before the row is
-    created too (issue #4008).
+    created too (issue #4008), and so is a member that names the working-set
+    root, ``.`` say (issue #4002).
 
     A racer taking the auto-assigned game port or slug between the assignment and
     the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
@@ -648,12 +650,18 @@ async def import_server(
 
     **The name is checked first (issue #3988).** A ``name`` the server-name rule
     refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-    is read.
+    is read into memory.
 
     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
     whose ``filename`` the upload rule refuses once sanitized, or whose
     ``rel_path`` is no safe relative path, is 422 ``invalid_export_metadata``,
-    refused before the row is created.
+    refused before the row is created. So is one whose ``rel_path`` is not
+    ``<content dir>/<name>`` for the archive's server type (``mods/`` or
+    ``plugins/``; a vanilla archive carries none), or is another entry's, whose
+    ``loader_type``, ``source`` or ``side`` is not one of its values, or which
+    carries a NUL or a lone surrogate in a field stored as it is given, at any
+    depth (issue #4002); the file name and the display name are made to fit
+    instead. An entry's ``"display_name": null`` is taken as a missing one.
     """
 
     try:
@@ -984,7 +992,10 @@ async def export_server(
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
     await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
-    return StreamingResponse(
+    # The closing response closes the zip stream on every way out, so a client
+    # that goes away mid-export does not leave the snapshot's reader lease and
+    # the open member's client to the garbage collector (issue #3318).
+    return ClosingStreamingResponse(
         export.stream,
         media_type=_EXPORT_MEDIA_TYPE,
         headers=headers,

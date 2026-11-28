@@ -52,6 +52,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import get_args
 
 from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.servers.application.archive_validation import (
@@ -82,8 +83,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    UnknownServerTypeError,
     UnnamableImportMemberError,
     UnreadableArchiveError,
+    UnsupportedPluginServerTypeError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
@@ -91,8 +94,10 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleL
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
+    PluginSide,
     PluginSource,
     ServerPlugin,
+    content_dir_for_server_type,
     sanitize_plugin_filename,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
@@ -107,6 +112,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
     ServerName,
+    ServerType,
 )
 
 _logger = logging.getLogger(__name__)
@@ -134,6 +140,35 @@ _PROPERTIES_FILENAME = "server.properties"
 # member is read in chunks so the guard trips mid-decompression, not after.
 _MAX_METADATA_BYTES = 64 * 1024
 _METADATA_CHUNK_BYTES = 16 * 1024
+
+# The values each enum field of an exported plugin entry may hold, when present
+# (issue #4002): the domain's enums, which the table's CHECKs mirror.
+_PLUGIN_ENUM_FIELDS: dict[str, tuple[str, ...]] = {
+    "loader_type": tuple(member.value for member in LoaderType),
+    "source": tuple(member.value for member in PluginSource),
+    "side": get_args(PluginSide),
+}
+
+# The fields of an exported plugin entry a row stores as text or ``NULL``, as the
+# entry gives them (issue #4002)...
+_PLUGIN_TEXT_FIELDS = (
+    "description",
+    "source_project_id",
+    "source_version_id",
+    "version_number",
+    "checksum_sha512",
+    "sha256",
+    "mod_identifier",
+)
+# ...and every field it stores as the entry gives it, the JSON ones included.
+# The ``filename`` and the display name are made to fit their rules instead.
+_PLUGIN_STORED_FIELDS = (
+    *_PLUGIN_TEXT_FIELDS,
+    "provides",
+    "dependencies",
+    "mc_versions",
+    "catalog_dependencies",
+)
 
 
 def _validate_import_archive(
@@ -164,7 +199,10 @@ def _validate_import_archive(
     Each member's name is judged as the write will judge it, too (issue #4008):
     the path rule (``file_store.validate_rel_path``), whose refusal is
     :class:`UnnamableImportMemberError`, then the member-name rule. ``file_store``
-    is only asked that pure check, so this still runs on the archive pool.
+    is only asked that pure check, so this still runs on the archive pool. The
+    path rule admits the working-set root, which a listing names, and the write
+    refuses it, so a member that names the root, ``.`` say, is
+    :class:`UnnamableImportMemberError` too (issue #4002).
     """
 
     for entry_path, _data in _archive_entries(
@@ -187,6 +225,10 @@ def _validate_import_archive(
             file_store.validate_rel_path(entry_path)
         except InvalidFilePathError as exc:
             raise UnnamableImportMemberError(entry_path) from exc
+        # A name of no component but ``.`` names the root, which is no file: the
+        # write would refuse it after the row had committed (issue #4002).
+        if not PurePosixPath(entry_path).parts:
+            raise UnnamableImportMemberError(entry_path)
         # The member-name rule (issue #3973), not the characters a files-API door
         # refuses: the platform's own export of names a running server created
         # must import again.
@@ -337,9 +379,12 @@ class ImportServer:
 
     Each exported plugin entry is checked before the row is created too (issue
     #3988): its ``filename`` is sanitized as a catalog file's is and must then
-    pass the upload rule, and its ``rel_path`` must be a safe relative path. An
-    entry that fails either is :class:`InvalidExportMetadataError`. Its display
-    name is made to fit the display-name rule, as a catalog title is.
+    pass the upload rule, and its ``rel_path`` must be a safe relative path
+    directly in the server type's content directory, one no other entry names
+    (issue #4002). Its enum fields must hold their values, and no string in it
+    may carry a NUL or a lone surrogate (issue #4002). An entry that fails any of
+    these is :class:`InvalidExportMetadataError`. Its display name is made to fit
+    the display-name rule, as a catalog title is.
 
     Each read of the archive (the metadata, the dry run and the read of the
     entries to publish) runs on the archive-validation pool it shares with the
@@ -411,7 +456,7 @@ class ImportServer:
         # runs there (issue #3912). Opening the zip parses its whole directory,
         # so even the metadata read costs seconds for a crafted archive.
         metadata = await run_archive_validation(_parse_metadata, content)
-        plugin_dicts = [self._checked_plugin(raw) for raw in metadata.plugins]
+        plugin_dicts = self._checked_plugins(metadata)
         # Validate the whole archive (zip-slip / size / entry-count, and the root
         # server.properties path of #2869) BEFORE the row is created, so a hostile
         # archive 413/422s with no server row left behind (issue #277). The metadata
@@ -474,16 +519,59 @@ class ImportServer:
             after_creation=after_creation,
         )
 
-    def _checked_plugin(self, raw: object) -> dict[str, object]:
-        """An exported plugin entry with its ``filename`` sanitized (issue #3988).
+    def _checked_plugins(self, metadata: _Metadata) -> list[dict[str, object]]:
+        """The exported plugin entries, each checked by :meth:`_checked_plugin`.
+
+        Every entry's ``rel_path`` names a file in the content directory of the
+        metadata's server type, so a server type with none, vanilla, carries no
+        entry (:class:`InvalidExportMetadataError`), and one the platform does
+        not know is the :class:`UnknownServerTypeError` the create would raise.
+        Two entries with one ``rel_path`` are refused too: the second row would
+        break ``UNIQUE(server_id, rel_path)`` after the server row had committed
+        (issue #4002).
+        """
+
+        if not metadata.plugins:
+            return []
+        try:
+            server_type = ServerType(metadata.server_type)
+        except ValueError as exc:
+            raise UnknownServerTypeError(metadata.server_type) from exc
+        try:
+            content_dir = content_dir_for_server_type(server_type)
+        except UnsupportedPluginServerTypeError as exc:
+            raise InvalidExportMetadataError(
+                "plugin entries on a server type without plugins"
+            ) from exc
+        checked = [
+            self._checked_plugin(raw, content_dir=content_dir)
+            for raw in metadata.plugins
+        ]
+        rel_paths = {entry["rel_path"] for entry in checked}
+        if len(rel_paths) != len(checked):
+            raise InvalidExportMetadataError("two plugin entries share a rel_path")
+        return checked
+
+    def _checked_plugin(self, raw: object, *, content_dir: str) -> dict[str, object]:
+        """An exported plugin entry, checked before the row is created.
 
         The entry is the archive's, so its ``filename`` gets the catalog's
-        treatment: the basename, with each character the upload rule refuses
-        replaced. Its ``rel_path`` names the archive member the plugin's file is,
-        so it is kept as it is, and only checked. Raises
-        :class:`InvalidExportMetadataError` for an entry that is not an object, a
-        ``filename`` the upload rule still refuses, or a ``rel_path`` that is no
-        safe relative path.
+        treatment (issue #3988): the basename, with each character the upload
+        rule refuses replaced. Its ``rel_path`` names the archive member the
+        plugin's file is, so it is kept as it is, and only checked: it must be
+        ``<content_dir>/<name>``, as every plugin row's is, since a remove or a
+        toggle deletes or renames the path the row names, and it must be a safe
+        relative path (issue #4002). Its display name is made to fit the
+        display-name rule, as a catalog title is, an explicit ``null`` taken as
+        a missing one.
+
+        The ``rel_path`` and each other field are stored as they are, after the
+        row is created, so they are checked here, before (issue #4002):
+        ``loader_type``, ``source`` and ``side`` must hold one of their values
+        when present, each text field must be a string or ``null``, and no string
+        in them, at any depth and keys included, may carry a NUL or a lone
+        surrogate, which no stored text can hold. Raises
+        :class:`InvalidExportMetadataError` for an entry that fails any of these.
         """
 
         if not isinstance(raw, dict):
@@ -492,17 +580,36 @@ class ImportServer:
         rel_path = raw.get("rel_path")
         if not isinstance(filename, str) or not isinstance(rel_path, str):
             raise InvalidExportMetadataError("plugin filename or rel_path is missing")
+        if not _storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
+            raise InvalidExportMetadataError(
+                "plugin entry carries a NUL or a lone surrogate"
+            )
         try:
             safe = sanitize_plugin_filename(filename)
         except ValueError as exc:
             raise InvalidExportMetadataError("plugin filename is not allowed") from exc
         if not is_valid_upload_filename(safe):
             raise InvalidExportMetadataError("plugin filename is not allowed")
+        directory, _, name = rel_path.partition("/")
+        if directory != content_dir or name in ("", ".", "..") or "/" in name:
+            raise InvalidExportMetadataError("plugin rel_path is not allowed")
         try:
             self.file_store.validate_rel_path(rel_path)
         except InvalidFilePathError as exc:
             raise InvalidExportMetadataError("plugin rel_path is not allowed") from exc
-        return {**raw, "filename": safe}
+        for key, values in _PLUGIN_ENUM_FIELDS.items():
+            if key in raw and raw[key] not in values:
+                raise InvalidExportMetadataError(f"plugin {key} is not allowed")
+        for key in ("display_name", *_PLUGIN_TEXT_FIELDS):
+            if not isinstance(raw.get(key), str | None):
+                raise InvalidExportMetadataError(f"plugin {key} is not a string")
+        try:
+            display_name = fitted_display_name(
+                raw.get("display_name") or "", filename=safe
+            )
+        except ValueError as exc:
+            raise InvalidExportMetadataError("plugin has no name that shows") from exc
+        return {**raw, "filename": safe, "display_name": display_name}
 
     async def _publish_working_set(
         self,
@@ -728,6 +835,37 @@ def _parse_metadata(content: bytes) -> _Metadata:
 # --- plugin serialization (issue #1335) --------------------------------------
 
 
+def _storable(value: object) -> bool:
+    """Whether no string in ``value``, at any depth and keys included, carries a
+    NUL or a lone surrogate (issue #4002).
+
+    PostgreSQL text holds no NUL and UTF-8 encodes no lone surrogate, so a row or
+    a JSON column carrying either is refused at the insert. The walk keeps its
+    own stack, so a deeply nested entry costs no recursion.
+    """
+
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "\x00" in item or _has_lone_surrogate(item):
+                return False
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return True
+
+
+def _has_lone_surrogate(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
     """Flatten a :class:`ServerPlugin` to a JSON-safe dict for export."""
 
@@ -768,11 +906,8 @@ def _deserialize_plugin(
         server_id=server_id,
         rel_path=str(raw["rel_path"]),
         filename=filename,
-        # The user did not type the archive's display name, so one the rule
-        # refuses is made to fit it (issue #3988).
-        display_name=fitted_display_name(
-            str(raw.get("display_name", "")), filename=filename
-        ),
+        # Fitted to the display-name rule by the check (issues #3988, #4002).
+        display_name=str(raw["display_name"]),
         description=raw.get("description"),  # type: ignore[arg-type]
         loader_type=LoaderType(raw.get("loader_type", "mod")),
         source=PluginSource(raw.get("source", "local")),
