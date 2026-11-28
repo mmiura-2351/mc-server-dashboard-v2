@@ -982,6 +982,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Text files open in an editor (save = versioned write); binary → download
   only. Path breadcrumbs; upload (w/ "extract ZIP" toggle), mkdir, rename,
   delete; search box (`files/search`).
+- Bulk download ("Download selected"): one selected file is a single capped
+  download, and one selected folder takes a download grant (Section 7.1).
+  Two or more items are fetched one by one and zipped in the tab as
+  `files.zip`, so their total is capped at 512 MiB to bound memory. The
+  listing's file sizes are summed before the first fetch, and a selection
+  already over the limit is refused with its total. A folder has no size in
+  the listing and no API estimates one (#3309), so a selection that holds one
+  cannot be priced in advance: while two or more items are selected and one
+  is a folder, a line under the toolbar says "A folder's size is not known in
+  advance: the download stops if the total passes the 512 MiB limit." Each
+  fetch may read only what remains of the limit, so the item that passes it
+  is cancelled mid-read rather than transferred to its end, and the download
+  stops with a toast that names no total. Nothing is saved, not even a
+  partial ZIP (#2063, #3757).
 - History drawer per file: version list → rollback with confirm. A rollback
   republishes the at-rest copy, so while the server is not at rest (running,
   transitional or under a running intent) the confirm shows disabled with
@@ -1377,6 +1391,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `auth.token.download_grant_ttl_seconds` TTL, 30 s by default) and clicks
   an `<a download>` at it — same-origin (7.7), so the browser saves the
   response natively with no size ceiling and no bytes read by the application.
+  A directory takes the grant only when it is downloaded on its own: one in a
+  multi-item bulk download is buffered with the rest of the selection, under
+  the bulk ZIP's 512 MiB total (Section 6.6).
   The grant is minted on click, never on render or on selection, and the
   `download` attribute names the file — redundant but harmless, since every
   download response (backups, server exports, directory ZIPs, resource packs
