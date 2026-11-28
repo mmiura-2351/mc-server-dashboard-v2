@@ -262,6 +262,37 @@ async def test_a_release_cancelled_mid_unlock_stays_a_cancellation(
             await asyncio.sleep(0.05)
 
 
+async def test_a_release_that_gets_no_answer_in_time_closes_its_connection(
+    engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A connection that went silent never answers the unlock, and the end of the
+    # operation must not wait for TCP to give up (issue #3948). The release gives
+    # up and closes the connection, which ends the session and the lock with it,
+    # and is logged like any other failed release.
+    monkeypatch.setattr(lifecycle_lock_mod, "_RELEASE_TIMEOUT_SECONDS", 0.2)
+    server_id = ServerId(uuid.uuid4())
+    lock = PgLifecycleLock(engine=engine)
+    unlocking = asyncio.Event()
+
+    async def _never_answers(*_args: object, **_kwargs: object) -> None:
+        unlocking.set()
+        await asyncio.Event().wait()
+
+    async with asyncio.timeout(5):
+        async with lock.hold(server_id):
+            monkeypatch.setattr(AsyncConnection, "execute", _never_answers)
+    monkeypatch.undo()
+
+    assert unlocking.is_set()
+    [warning] = _release_warnings(caplog)
+    assert "TimeoutError" in warning.getMessage()
+    async with asyncio.timeout(5):
+        while await _sessions_holding(engine, server_id):
+            await asyncio.sleep(0.05)
+
+
 async def _sessions_holding(engine: AsyncEngine, server_id: ServerId) -> int:
     """How many sessions hold ``server_id``'s lifecycle lock, pooled ones included."""
 

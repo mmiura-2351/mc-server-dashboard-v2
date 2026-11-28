@@ -41,7 +41,10 @@ backends check.
 
 A loss that only the release finds is logged and never raised. A body that
 finished made every write it made after a check that passed, so it answers as
-finished; a body that raised, or was cancelled, keeps its own outcome.
+finished; a body that raised, or was cancelled, keeps its own outcome. An unlock
+that gets no answer within a few seconds counts as a failed one and is logged the
+same way: its connection is closed, which ends the lock if the session still held
+it.
 
 Advisory locks are a PostgreSQL feature. This adapter is wired only behind the
 real Postgres engine; the unit suite uses the in-memory ``LifecycleLock`` fake
@@ -97,6 +100,13 @@ _ACQUIRE_POLL_SECONDS = 0.1
 # the driver's graceful close, up to 2 s, so the storage lock can be held for about
 # 7 s.
 _CHECK_TIMEOUT_SECONDS = 5.0
+
+# How long the release may wait for its unlock (issue #3948). The unlock is one
+# statement on an open connection too, and the end of the operation waits for it.
+# A connection that dropped silently would otherwise hold that end until TCP gives
+# up. Giving up loses nothing: the release then closes the connection, which ends
+# the session and the lock with it.
+_RELEASE_TIMEOUT_SECONDS = 5.0
 
 # Whether THIS session holds the session-level advisory lock on ``key``. A bigint
 # key is stored split across ``classid`` (high 32 bits) and ``objid`` (low 32
@@ -162,10 +172,12 @@ class _PgHeldLifecycleLock(HeldLifecycleLock):
             # the loss was already raised: there is nothing left to release.
             return
         try:
-            unlocked = await self._conn.scalar(
-                text("SELECT pg_advisory_unlock(:key)"), {"key": self._key}
-            )
+            async with asyncio.timeout(_RELEASE_TIMEOUT_SECONDS):
+                unlocked = await self._conn.scalar(
+                    text("SELECT pg_advisory_unlock(:key)"), {"key": self._key}
+                )
         except BaseException as exc:
+            # A dead connection fails and a hung one times out (issue #3948).
             # The connection is unusable, so it is closed, which ends the lock if
             # the session still held it. A cancellation of the release goes on as
             # itself; any other failure is logged and not raised (issue #3927).

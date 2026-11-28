@@ -622,7 +622,9 @@ change is, answer `503 seed_failed` instead, as for their other failures after
 that commit (Section 9). A route that audits a busy lock records a lost one as
 an `error` event. A loss that only the release finds is logged, not raised: every write the
 operation made followed a check that passed, so it answers as it finished, with
-its result or its own error.
+its result or its own error. A release whose unlock gets no answer within five
+seconds is logged the same way, and closes the lock's connection, which ends the
+lock with its session (issue #3948).
 
 The lock needs a direct or session-pooled connection to PostgreSQL. Behind a
 transaction-mode pooler a session-level lock does not hold, and the check passes
