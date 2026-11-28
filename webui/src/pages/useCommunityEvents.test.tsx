@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { setLanguage, type TranslationKey, t } from "../i18n/index.ts";
 import { installMockWebSocket, MockWebSocket } from "../test/mockWebSocket.ts";
 import { stampedQueryFn } from "./restReads.ts";
 import { serversKey, useCommunityEvents } from "./useCommunityEvents.ts";
@@ -46,11 +46,20 @@ function snapshotFrame(servers: [string, string][]) {
   });
 }
 
-function notificationFrame(serverId: string, title: string, detail: string) {
+// A schedule notice says what ran and how it ended, which the toast words
+// (#3909).
+const STOP_FAILED = {
+  kind: "schedule_failed",
+  action: "stop",
+  outcome: "failure",
+  detail: "worker unavailable",
+};
+
+function notificationFrame(serverId: string, payload: object = STOP_FAILED) {
   return JSON.stringify({
     stream: "notification",
     ts: "t",
-    payload: { kind: "schedule_failed", title, detail },
+    payload,
     server_id: serverId,
   });
 }
@@ -147,6 +156,7 @@ describe("useCommunityEvents", () => {
     clearAccessToken();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    setLanguage("en");
   });
 
   it("patches the cached server's observed_state on a status event", () => {
@@ -616,19 +626,59 @@ describe("useCommunityEvents", () => {
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces a notification frame as a failure toast", () => {
-    setup([serverRow("s1", "running")]);
-    act(() => {
-      MockWebSocket.last().open();
-      MockWebSocket.last().message(
-        notificationFrame("s1", "Scheduled stop failed", "worker_unavailable"),
+  // The toast words the notice from the frame's fields in the viewer's
+  // language and names its server; the API's detail, its own English text,
+  // is the line under it (#3909).
+  it.each(["en", "ja"] as const)(
+    "words a schedule notice in the viewer's language (%s)",
+    (language) => {
+      setLanguage(language);
+      setup([{ ...serverRow("s1", "running"), name: "alpha" }]);
+      act(() => {
+        MockWebSocket.last().open();
+        MockWebSocket.last().message(notificationFrame("s1"));
+        MockWebSocket.last().message(
+          notificationFrame("s1", {
+            kind: "schedule_failed",
+            action: "restart",
+            outcome: "unknown",
+            detail: "worker timed out",
+          }),
+        );
+        MockWebSocket.last().message(
+          notificationFrame("s1", {
+            kind: "schedule_recovered",
+            action: "backup",
+            detail: "",
+          }),
+        );
+      });
+
+      const about = (notice: TranslationKey, action: TranslationKey) =>
+        t("common.toastAboutServer", {
+          server: "alpha",
+          message: t(notice, { action: t(action) }),
+        });
+      const failed = screen.getByText(
+        about("schedules.notice.failed", "schedules.notice.action.stop"),
       );
-    });
-    const toast = screen.getByRole("alert");
-    expect(toast).toHaveTextContent("Scheduled stop failed");
-    expect(toast).toHaveTextContent("worker_unavailable");
-    expect(toast.className).toContain("error");
-  });
+      const unknown = screen.getByText(
+        about("schedules.notice.unknown", "schedules.notice.action.restart"),
+      );
+      const recovered = screen.getByText(
+        about("schedules.notice.recovered", "schedules.notice.action.backup"),
+      );
+      expect(within(failed).getByText("worker unavailable")).toHaveAttribute(
+        "lang",
+        "en",
+      );
+      expect(within(unknown).getByText("worker timed out")).toHaveAttribute(
+        "lang",
+        "en",
+      );
+      expect(recovered.querySelector(".toast-detail")).toBeNull();
+    },
+  );
 
   // A notice about a server names it, and the same notice about two servers
   // stays two toasts, as a lifecycle toast does (#3862).
@@ -640,13 +690,13 @@ describe("useCommunityEvents", () => {
     act(() => {
       MockWebSocket.last().open();
       for (const id of ["s1", "s2", "s1"]) {
-        MockWebSocket.last().message(
-          notificationFrame(id, "Scheduled stop failed", "worker_unavailable"),
-        );
+        MockWebSocket.last().message(notificationFrame(id));
       }
     });
 
-    const message = "Scheduled stop failed — worker_unavailable";
+    const message = t("schedules.notice.failed", {
+      action: t("schedules.notice.action.stop"),
+    });
     const alpha = screen.getByText(`alpha: ${message}`).closest(".toast");
     expect(screen.getByText(`bravo: ${message}`)).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(2);
@@ -664,22 +714,24 @@ describe("useCommunityEvents", () => {
     act(() => {
       MockWebSocket.last().open();
       for (const id of ["s8", "s9"]) {
-        MockWebSocket.last().message(
-          notificationFrame(id, "Scheduled stop failed", ""),
-        );
+        MockWebSocket.last().message(notificationFrame(id));
       }
     });
 
-    expect(screen.getAllByText("Scheduled stop failed")).toHaveLength(2);
+    expect(
+      screen.getAllByText(
+        t("schedules.notice.failed", {
+          action: t("schedules.notice.action.stop"),
+        }),
+      ),
+    ).toHaveLength(2);
   });
 
   it("does not patch the servers cache for a notification frame", () => {
     const { queryClient } = setup([serverRow("s1", "running")]);
     act(() => {
       MockWebSocket.last().open();
-      MockWebSocket.last().message(
-        notificationFrame("s1", "Scheduled stop failed", ""),
-      );
+      MockWebSocket.last().message(notificationFrame("s1"));
     });
     // A notification is not a status change: the cached row is untouched.
     expect(queryClient.getQueryData(serversKey(CID))).toEqual([

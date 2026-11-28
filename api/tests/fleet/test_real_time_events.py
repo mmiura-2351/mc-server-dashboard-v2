@@ -243,21 +243,24 @@ async def test_firehose_respects_stream_filter() -> None:
 
 def test_notification_event_carries_the_canonical_payload_shape() -> None:
     # The frame payload contract the first producer (the schedule runner) and a
-    # UI toast agree on: a stable machine-readable ``kind`` plus human-readable
-    # ``title``/``detail``. The server and the event time are not duplicated in
-    # the payload — they ride the existing transport (publish-time server_id,
-    # ``emitted_at`` -> frame ``ts``).
+    # UI toast agree on: a stable machine-readable ``kind`` plus the fields a UI
+    # words the notice from, and the API's ``detail`` (issue #3909). The server
+    # and the event time are not duplicated in the payload — they ride the
+    # existing transport (publish-time server_id, ``emitted_at`` -> frame
+    # ``ts``).
     emitted = dt.datetime(2026, 7, 1, 12, 0, 0, tzinfo=dt.timezone.utc)
     event = notification_event(
         kind="schedule_failed",
-        title="Scheduled restart failed",
+        action="restart",
+        outcome="failure",
         detail="worker unavailable",
         emitted_at=emitted,
     )
     assert event.stream is EventStream.NOTIFICATION
     assert event.payload == {
         "kind": "schedule_failed",
-        "title": "Scheduled restart failed",
+        "action": "restart",
+        "outcome": "failure",
         "detail": "worker unavailable",
     }
     assert event.emitted_at == emitted
@@ -274,7 +277,9 @@ async def test_notification_flows_to_per_server_and_firehose_subscribers() -> No
     )
     firehose = bus.subscribe_all(streams=frozenset({EventStream.NOTIFICATION}))
 
-    event = notification_event(kind="schedule_failed", title="Backup failed")
+    event = notification_event(
+        kind="schedule_failed", action="backup", outcome="failure"
+    )
     bus.publish(server_id="s1", event=event)
 
     direct = await asyncio.wait_for(per_server.__anext__(), timeout=1)

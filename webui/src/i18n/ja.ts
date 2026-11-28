@@ -846,6 +846,15 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.runs.outcome.unknown": "不明",
   "schedules.runs.unknownDetail":
     "ホストから結果を確認できませんでした。操作は実行されたか、これから反映される可能性があります。",
+  "schedules.notice.failed": "スケジュールによる{action}に失敗しました",
+  "schedules.notice.unknown":
+    "スケジュールによる{action}の結果を確認できませんでした",
+  "schedules.notice.recovered": "スケジュールによる{action}が再び成功しました",
+  "schedules.notice.action.command": "コマンド送信",
+  "schedules.notice.action.start": "起動",
+  "schedules.notice.action.stop": "停止",
+  "schedules.notice.action.restart": "再起動",
+  "schedules.notice.action.backup": "バックアップ",
 
   // Files tab (WEBUI_SPEC.md 6.6).
   "files.denied": "このサーバーのファイルを表示する権限がありません。",
@@ -994,6 +1003,10 @@ export const ja: Record<TranslationKey, string> = {
     "{done}/{total} 件をダウンロードしました。{failed} 件失敗しました。",
   "files.bulk.download.tooLarge":
     "選択ファイルの合計サイズ ({size}) が 512 MiB のダウンロード上限を超えています。",
+  "files.bulk.download.stopped":
+    "選択項目の合計が 512 MiB のダウンロード上限を超えたため、ダウンロードを中止しました。何も保存されていません。",
+  "files.bulk.download.folderNote":
+    "フォルダのサイズは事前にわかりません。合計が 512 MiB の上限を超えた時点でダウンロードを中止します。",
   "files.error.downloadTooLarge":
     "ファイルサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "files.bulk.move": "選択項目を移動",

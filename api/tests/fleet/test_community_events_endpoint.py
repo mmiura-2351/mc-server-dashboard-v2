@@ -386,7 +386,8 @@ def test_notification_event_is_delivered_with_server_id() -> None:
             server_id=str(server),
             event=notification_event(
                 kind="schedule_failed",
-                title="Scheduled backup failed",
+                action="backup",
+                outcome="failure",
                 detail="exit status 1",
             ),
         )
@@ -395,7 +396,8 @@ def test_notification_event_is_delivered_with_server_id() -> None:
     assert frame["server_id"] == str(server)
     assert frame["payload"] == {
         "kind": "schedule_failed",
-        "title": "Scheduled backup failed",
+        "action": "backup",
+        "outcome": "failure",
         "detail": "exit status 1",
     }
     assert "ts" in frame
@@ -418,17 +420,21 @@ def test_other_communitys_notification_never_appears() -> None:
             client,
             bus,
             server_id=str(server_b),
-            event=notification_event(kind="schedule_failed", title="b"),
+            event=notification_event(kind="schedule_failed", action="stop"),
         )
         publish_on_app_loop(
             client,
             bus,
             server_id=str(server_a),
-            event=notification_event(kind="schedule_failed", title="a"),
+            event=notification_event(kind="schedule_failed", action="start"),
         )
         frame = ws.receive_json()
     assert frame["server_id"] == str(server_a)
-    assert frame["payload"] == {"kind": "schedule_failed", "title": "a", "detail": ""}
+    assert frame["payload"] == {
+        "kind": "schedule_failed",
+        "action": "start",
+        "detail": "",
+    }
 
 
 # --- frame encoding: exact wire bytes (#1701) -------------------------------
@@ -638,7 +644,7 @@ def test_buffered_status_older_than_the_post_gap_snapshot_is_discarded() -> None
             client,
             bus,
             server_id=str(server),
-            events=[running, running, notification_event(kind="k", title="end")],
+            events=[running, running, notification_event(kind="k", action="end")],
         )
         frames = []
         while True:
@@ -680,19 +686,22 @@ def test_gap_that_dropped_no_status_reads_no_snapshot() -> None:
             client,
             bus,
             server_id=str(server),
-            events=[notification_event(kind="k", title=str(i)) for i in range(20)],
+            events=[notification_event(kind="k", action=str(i)) for i in range(20)],
         )
         publish_on_app_loop(
             client,
             bus,
             server_id=str(server),
-            event=notification_event(kind="k", title="end"),
+            event=notification_event(kind="k", action="end"),
         )
         frames = []
         while True:
             frame = ws.receive_json()
             frames.append(frame)
-            if frame["stream"] == "notification" and frame["payload"]["title"] == "end":
+            if (
+                frame["stream"] == "notification"
+                and frame["payload"]["action"] == "end"
+            ):
                 break
     streams = [frame["stream"] for frame in frames]
     assert "gap" in streams

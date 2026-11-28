@@ -945,8 +945,9 @@ async def download_file(
     **Status before bytes** (issue #3234): the ``GET`` begins its stream before
     the response headers are written, so a path that went away after the
     file/directory dispatch is a 404 and a storage outage a 503
-    ``storage_unavailable``, not a 200 whose body never arrives. Only a failure
-    once the body is flowing still aborts the transfer.
+    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+    the body is flowing closes the connection with the body unfinished, so the
+    client sees an incomplete transfer, never a complete file (issue #3321).
     """
 
     probing = request.method == "HEAD"

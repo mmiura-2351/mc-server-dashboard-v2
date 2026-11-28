@@ -2967,9 +2967,10 @@ function Toolbar({
     let failed = 0;
     // The pre-check above prices directories at 0 (the listing has no real size
     // for them), so a folder selection always passes it, and #2027's per-fetch
-    // cap only bounds each response individually. Sum the bytes actually
+    // cap only bounds each response individually. Cap the bytes actually
     // buffered so N under-cap directories cannot together exhaust browser memory
-    // (#2063).
+    // (#2063): each fetch may read only what remains of the cap, so the item
+    // that passes it stops mid-read instead of transferring to its end (#3757).
     let fetchedBytes = 0;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.download.progress", { done, total }));
@@ -2980,24 +2981,10 @@ function Toolbar({
             { community_id: communityId, server_id: serverId },
           )}?path=${encodeURIComponent(path)}`,
           signal,
+          maxBulkDownloadBytes - fetchedBytes,
         );
         const buf = new Uint8Array(await blob.arrayBuffer());
         fetchedBytes += buf.byteLength;
-        if (fetchedBytes > maxBulkDownloadBytes) {
-          // Stop before buffering the rest of the selection, and save nothing:
-          // a partial ZIP would be a silent surprise. Reuse the pre-check's
-          // too-large toast so an up-front rejection and a mid-fetch one read
-          // identically to the user.
-          showToast(
-            t("files.bulk.download.tooLarge", {
-              size: humanizeBytes(fetchedBytes),
-            }),
-            "error",
-          );
-          setBulkBusy(false);
-          setBulkProgress(null);
-          return;
-        }
         // Use full path as ZIP key to avoid collisions between files with the
         // same basename in different directories.
         files[zipKey(path)] = buf;
@@ -3005,6 +2992,15 @@ function Toolbar({
       } catch (error) {
         if (isAbortError(error)) {
           // Intentional cancel (view unmounted): stop fetching, save nothing.
+          setBulkBusy(false);
+          setBulkProgress(null);
+          return;
+        }
+        if (error instanceof DownloadTooLargeError) {
+          // The running total passed the cap. Stop before buffering the rest
+          // of the selection, and save nothing: a partial ZIP would be a
+          // silent surprise. The toast names no total, which nobody knows.
+          showToast(t("files.bulk.download.stopped"), "error");
           setBulkBusy(false);
           setBulkProgress(null);
           return;
@@ -3097,6 +3093,14 @@ function Toolbar({
 
   const atRestTooltip = running ? t("files.error.notStopped") : undefined;
   const editTooltip = held ? t(heldReason) : atRestTooltip;
+  // A folder has no size in the listing, so a bulk ZIP that holds one cannot
+  // be priced before the download starts (#3309, #3757). A lone folder
+  // streams through a grant with no cap and needs no notice.
+  const folderInZip =
+    selected.size > 1 &&
+    entries.some(
+      (e) => e.kind === "directory" && selected.has(joinPath(dir, e.name)),
+    );
 
   return (
     <>
@@ -3156,6 +3160,9 @@ function Toolbar({
           </>
         )}
       </div>
+      {folderInZip && (
+        <p className="files-bulk-note">{t("files.bulk.download.folderNote")}</p>
+      )}
       <SimpleConfirmDialog
         open={bulkDeleteOpen}
         title={t("files.bulk.delete.dialogTitle")}
