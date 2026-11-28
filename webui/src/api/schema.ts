@@ -602,7 +602,8 @@ export interface paths {
          *     are not refused here: an export carries the names its working set held. A
          *     member whose name carries a C0 control character or DEL, which no path in a
          *     working set may carry, is 422 ``invalid_archive``, refused before the row is
-         *     created too (issue #4008).
+         *     created too (issue #4008), and so is a member that names the working-set
+         *     root, ``.`` say (issue #4002).
          *
          *     A racer taking the auto-assigned game port or slug between the assignment and
          *     the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
@@ -618,12 +619,18 @@ export interface paths {
          *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
          *     refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-         *     is read.
+         *     is read into memory.
          *
          *     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
          *     whose ``filename`` the upload rule refuses once sanitized, or whose
          *     ``rel_path`` is no safe relative path, is 422 ``invalid_export_metadata``,
-         *     refused before the row is created.
+         *     refused before the row is created. So is one whose ``rel_path`` is not
+         *     ``<content dir>/<name>`` for the archive's server type (``mods/`` or
+         *     ``plugins/``; a vanilla archive carries none), or is another entry's, whose
+         *     ``loader_type``, ``source`` or ``side`` is not one of its values, or which
+         *     carries a NUL or a lone surrogate in a field stored as it is given, at any
+         *     depth (issue #4002); the file name and the display name are made to fit
+         *     instead. An entry's ``"display_name": null`` is taken as a missing one.
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
         delete?: never;
@@ -1830,11 +1837,12 @@ export interface paths {
          *     or a Unicode noncharacter, contains ``/`` or ``\``, or is over 246 bytes in
          *     UTF-8, which leaves room for the ``.disabled`` a disabled plugin's file
          *     carries (issue #3988). The display name is stored stripped, under the
-         *     resource-pack upload's rule (issue #3957). Stripped, one that is empty, over
-         *     200 characters, or carries a control character, a line or paragraph
-         *     separator or a lone surrogate is 422 ``invalid_display_name``. Both are
-         *     refused before the upload is read into memory (Starlette has spooled it by
-         *     then, issue #3922), the filename first.
+         *     resource-pack upload's rule (issue #3957). Stripped, one that is empty or
+         *     shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
+         *     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
+         *     line or paragraph separator or a lone surrogate is 422
+         *     ``invalid_display_name``. Both are refused before the upload is read into
+         *     memory (Starlette has spooled it by then, issue #3922), the filename first.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;
@@ -2713,9 +2721,11 @@ export interface paths {
          * Upload Resource Pack
          * @description Upload a resource pack (server:update in any community, issue #1176).
          *
-         *     The display name is stored stripped. Stripped, one that is empty, over 200
-         *     characters, or carries a control character, a line or paragraph separator or
-         *     a lone surrogate is 422 ``invalid_display_name`` (issues #3922, #3988).
+         *     The display name is stored stripped. Stripped, one that is empty or shows as
+         *     empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and ``Zp``, issue
+         *     #4002), over 200 characters, or carries a control character, a line or
+         *     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
+         *     (issues #3922, #3988).
          */
         post: operations["upload_resource_pack_api_resource_packs_post"];
         delete?: never;

@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerCreationIncompleteError,
     ServerFilesUnsettledError,
+    UnnamableImportMemberError,
     UnreadableArchiveError,
     WorkingSetSeedFailedError,
 )
@@ -103,14 +104,19 @@ _PORT_RANGE = PortRange(start=25565, end=25600)
 _BEDROCK_RANGE = PortRange(start=19132, end=19141)
 
 
-def _server(*, community_id: uuid.UUID, server_id: uuid.UUID) -> Server:
+def _server(
+    *,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    server_type: ServerType = ServerType.VANILLA,
+) -> Server:
     return Server(
         id=ServerId(server_id),
         community_id=CommunityId(community_id),
         name=ServerName("survival"),
         mc_edition="java",
         mc_version="1.21.1",
-        server_type=ServerType.VANILLA,
+        server_type=server_type,
         config={},
         desired_state=DesiredState.STOPPED,
         observed_state=ObservedState.STOPPED,
@@ -1001,7 +1007,9 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
 
     # Build an export archive from a server that has a plugin.
     src_uow = FakeUnitOfWork()
-    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
     plugin = _plugin(server_id=src_id)
     src_uow.plugins.seed(plugin)
     src_store = FakeFileStore()
@@ -1109,7 +1117,9 @@ async def _imported_plugin(entry: dict[str, object]) -> ServerPlugin:
     server = await imp(
         community_id=CommunityId(uuid.uuid4()),
         name="imported",
-        content=_zip({EXPORT_METADATA_FILENAME: _metadata(plugins=[entry])}),
+        content=_zip(
+            {EXPORT_METADATA_FILENAME: _metadata(server_type="fabric", plugins=[entry])}
+        ),
     )
     [plugin] = await dst_uow.plugins.list_for_server(server.id)
     return plugin
@@ -1136,6 +1146,8 @@ async def _imported_plugin(entry: dict[str, object]) -> ServerPlugin:
         ),
         pytest.param({"display_name": ""}, "fabric-api", id="empty"),
         pytest.param({"display_name": " \t "}, "fabric-api", id="blank"),
+        # One that renders as empty gives way the same way (issue #4002).
+        pytest.param({"display_name": "\u200b"}, "fabric-api", id="renders-empty"),
         pytest.param(
             {"display_name": "", "filename": "a\x85b.jar"},
             "a_b",
@@ -1158,6 +1170,12 @@ async def test_import_fits_a_missing_plugin_display_name_to_the_rule() -> None:
     entry = _plugin_entry()
     del entry["display_name"]
     plugin = await _imported_plugin(entry)
+    assert plugin.display_name == "fabric-api"
+
+
+async def test_import_treats_a_null_plugin_display_name_as_missing() -> None:
+    # Not the text ``None`` (issue #4002).
+    plugin = await _imported_plugin(_plugin_entry(display_name=None))
     assert plugin.display_name == "fabric-api"
 
 
@@ -1206,6 +1224,49 @@ async def test_import_sanitises_a_plugin_filename(filename: str, stored: str) ->
             {"filename": "fabric-api.jar", "display_name": "x"}, id="no-rel-path"
         ),
         pytest.param("mods/fabric-api.jar", id="not-an-object"),
+        # A plugin's file is one directly in the server's content directory
+        # (issue #4002), so a plugin row names no other path: a remove or a
+        # toggle deletes or renames the path it names.
+        pytest.param(_plugin_entry(rel_path=""), id="rel-path-empty"),
+        pytest.param(_plugin_entry(rel_path="."), id="rel-path-the-root"),
+        pytest.param(_plugin_entry(rel_path="server.properties"), id="outside"),
+        pytest.param(_plugin_entry(rel_path="mods"), id="the-content-dir"),
+        pytest.param(_plugin_entry(rel_path="mods/"), id="empty-segment"),
+        pytest.param(_plugin_entry(rel_path="mods/."), id="dot-segment"),
+        pytest.param(_plugin_entry(rel_path="mods/.."), id="dotdot-segment"),
+        pytest.param(_plugin_entry(rel_path="mods/sub/a.jar"), id="nested"),
+        pytest.param(_plugin_entry(rel_path="./mods/a.jar"), id="dot-prefix"),
+        pytest.param(_plugin_entry(rel_path="mods//a.jar"), id="double-slash"),
+        pytest.param(_plugin_entry(rel_path="plugins/a.jar"), id="paper-dir"),
+        # A lone surrogate has no UTF-8 encoding, so the row could not be stored.
+        pytest.param(_plugin_entry(rel_path="mods/a\ud800b.jar"), id="rel-path-cs"),
+        # Each enum field must hold one of its values (issue #4002).
+        pytest.param(_plugin_entry(loader_type="shader"), id="loader-type"),
+        pytest.param(_plugin_entry(source="curseforge"), id="source"),
+        pytest.param(_plugin_entry(side="neither"), id="side"),
+        pytest.param(_plugin_entry(side=None), id="side-null"),
+        # Every other string is stored as it is, so it must be one that can be
+        # (issue #4002): no NUL, which no stored text may carry, and no lone
+        # surrogate, at any depth.
+        pytest.param(_plugin_entry(description="a\x00b"), id="nul"),
+        pytest.param(_plugin_entry(mod_identifier="a\ud800"), id="cs"),
+        pytest.param(_plugin_entry(provides=["a\x00"]), id="nul-in-a-list"),
+        pytest.param(_plugin_entry(mc_versions=["\ud800"]), id="cs-in-a-list"),
+        pytest.param(
+            _plugin_entry(dependencies=[{"mod_identifier": "a\ud800b"}]),
+            id="cs-in-a-dependency",
+        ),
+        pytest.param(
+            _plugin_entry(catalog_dependencies=[{"title\x00": "x"}]),
+            id="nul-in-a-key",
+        ),
+        pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
+        # A display name is fitted from the file's name when the entry's shows
+        # nothing, so a file's name that shows nothing either refuses the entry.
+        pytest.param(
+            _plugin_entry(filename="\u200b", display_name=""),
+            id="no-display-name",
+        ),
     ],
 )
 async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
@@ -1217,10 +1278,106 @@ async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="imported",
-            content=_zip({EXPORT_METADATA_FILENAME: _metadata(plugins=[entry])}),
+            content=_zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(
+                        server_type="fabric", plugins=[entry]
+                    )
+                }
+            ),
         )
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
+
+
+async def test_import_refuses_two_plugin_entries_with_one_rel_path() -> None:
+    # The second row would break UNIQUE(server_id, rel_path) after the server
+    # row had committed (issue #4002), so the entries are refused before it.
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    entries = [_plugin_entry(), _plugin_entry(filename="other.jar")]
+    with pytest.raises(InvalidExportMetadataError):
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=_zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(
+                        server_type="fabric", plugins=entries
+                    )
+                }
+            ),
+        )
+    assert len(dst_uow.servers.by_id) == 0
+    assert dst_store.files == {}
+
+
+async def test_import_refuses_plugin_entries_on_a_server_type_without_plugins() -> None:
+    # A vanilla server has no content directory, so no plugin entry names a
+    # file in it (issue #4002).
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    with pytest.raises(InvalidExportMetadataError):
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=_zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(
+                        server_type="vanilla", plugins=[_plugin_entry()]
+                    )
+                }
+            ),
+        )
+    assert len(dst_uow.servers.by_id) == 0
+
+
+# The entries an export of a plugin-capable server carries import as they are.
+@pytest.mark.parametrize(
+    ("server_type", "overrides"),
+    [
+        pytest.param(
+            "fabric",
+            {"rel_path": "mods/fabric-api.jar.disabled", "enabled": False},
+            id="disabled",
+        ),
+        pytest.param("paper", {"rel_path": "plugins/fabric-api.jar"}, id="paper"),
+        pytest.param(
+            "fabric",
+            {"loader_type": "plugin", "source": "geyser", "side": "client"},
+            id="enums",
+        ),
+    ],
+)
+async def test_import_takes_a_plugin_entry_as_exported(
+    server_type: str, overrides: dict[str, object]
+) -> None:
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    entry = _plugin_entry(**overrides)
+    server = await imp(
+        community_id=CommunityId(uuid.uuid4()),
+        name="imported",
+        content=_zip(
+            {
+                EXPORT_METADATA_FILENAME: _metadata(
+                    server_type=server_type, plugins=[entry]
+                )
+            }
+        ),
+    )
+    [plugin] = await dst_uow.plugins.list_for_server(server.id)
+    assert plugin.rel_path == entry["rel_path"]
+    assert plugin.enabled is entry.get("enabled", True)
+    assert plugin.loader_type.value == entry.get("loader_type", "mod")
+    assert plugin.source.value == entry.get("source", "local")
+    assert plugin.side == entry.get("side", "both")
 
 
 # --- import: Bedrock port allocation on Geyser detection (issue #1551) -------
@@ -1237,7 +1394,9 @@ async def _export_archive(
 
     src_id = uuid.uuid4()
     src_uow = FakeUnitOfWork()
-    src_uow.servers.seed(_server(community_id=community, server_id=src_id))
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
     if mod_identifier is not None:
         src_uow.plugins.seed(_plugin(server_id=src_id, mod_identifier=mod_identifier))
     export = ExportServer(
@@ -1817,6 +1976,23 @@ async def test_import_member_the_rule_refuses_creates_no_row(
     with pytest.raises(InvalidFilePathError) as caught:
         await imp(community_id=CommunityId(community), name="fresh", content=archive)
     assert caught.value.reason == reason
+    assert len(dst_uow.servers.by_id) == 0
+    assert dst_store.files == {}
+
+
+# A member that names the working-set root is no file the publish can write, so
+# it is refused before the row is created, with no row and no file left behind.
+@pytest.mark.parametrize("member", [".", "./."])
+async def test_import_member_naming_the_root_creates_no_row(member: str) -> None:
+    community = uuid.uuid4()
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "a.txt": b"A", member: b"X"})
+
+    with pytest.raises(UnnamableImportMemberError):
+        await imp(community_id=CommunityId(community), name="fresh", content=archive)
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
 

@@ -20,7 +20,10 @@ from mc_server_dashboard_api.community.domain.errors import (
     InvalidPermissionError,
     InvalidRoleNameError,
 )
-from mc_server_dashboard_api.name_characters import is_refused_name_character
+from mc_server_dashboard_api.name_characters import (
+    has_visible_character,
+    is_refused_name_character,
+)
 
 
 @dataclass(frozen=True)
@@ -123,9 +126,11 @@ class CommunityName:
     """A community's display name.
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
-    that carries a character no name may carry (issue #3988): a control
-    character, a line or paragraph separator, or a lone surrogate. The schema's
-    ``UNIQUE(name)`` (DATABASE.md Section 5) handles uniqueness exactly.
+    with no character outside the format characters (Unicode ``Cf``) and the
+    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty (issue
+    #4002), and one that carries a character no name may carry (issue #3988): a
+    control character, a line or paragraph separator, or a lone surrogate. The
+    schema's ``UNIQUE(name)`` (DATABASE.md Section 5) handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -135,7 +140,7 @@ class CommunityName:
 
     def __init__(self, value: str) -> None:
         trimmed = value.strip()
-        if not trimmed:
+        if not has_visible_character(trimmed):
             raise InvalidCommunityNameError("community name must not be blank")
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidCommunityNameError(
@@ -158,8 +163,8 @@ class RoleName:
     """A role's name, unique within its community (DATABASE.md Section 5).
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
-    that carries a character no name may carry, as :class:`CommunityName` says
-    (issue #3988).
+    that shows as empty (issue #4002) or carries a character no name may carry
+    (issue #3988), as :class:`CommunityName` says.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -169,7 +174,7 @@ class RoleName:
 
     def __init__(self, value: str) -> None:
         trimmed = value.strip()
-        if not trimmed:
+        if not has_visible_character(trimmed):
             raise InvalidRoleNameError("role name must not be blank")
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidRoleNameError(

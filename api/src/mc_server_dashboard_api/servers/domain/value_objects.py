@@ -14,7 +14,10 @@ import enum
 import uuid
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.name_characters import is_refused_name_character
+from mc_server_dashboard_api.name_characters import (
+    has_visible_character,
+    is_refused_name_character,
+)
 from mc_server_dashboard_api.servers.domain.errors import InvalidServerNameError
 
 # The reserved ``config`` key under which a server's resolved JAR content address
@@ -73,10 +76,12 @@ class ServerName:
     """A server's name, unique within its community (DATABASE.md Section 7).
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
-    that carries a control character (Unicode ``Cc``) or a lone surrogate
-    (issue #3957), or a line or paragraph separator (``Zl``, ``Zp``, issue
-    #3988): the name is shown in every list and names its export's file, and a
-    lone surrogate has no UTF-8 encoding to store. The schema's
+    with no character outside the format characters (Unicode ``Cf``) and the
+    spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty (issue
+    #4002), and one that carries a control character (``Cc``) or a lone
+    surrogate (issue #3957), or a line or paragraph separator (issue #3988):
+    the name is shown in every list and names its export's file, and a lone
+    surrogate has no UTF-8 encoding to store. The schema's
     ``UNIQUE(community_id, name)`` handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
@@ -87,7 +92,7 @@ class ServerName:
 
     def __init__(self, value: str) -> None:
         trimmed = value.strip()
-        if not trimmed:
+        if not has_visible_character(trimmed):
             raise InvalidServerNameError("server name must not be blank")
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidServerNameError(

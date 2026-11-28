@@ -51,7 +51,31 @@ _REFUSED_NAMES = [
 _ACCEPTED_NAMES = [
     pytest.param("ギルド\u3000二", id="japanese"),
     pytest.param("\U0001f468\u200d\U0001f469 a\u202eb", id="zwj-and-bidi"),
+    # A format character inside a name stays (issue #4002).
+    pytest.param("\U0001f468\u200d\U0001f469", id="zwj-emoji"),
+    pytest.param("\u200bguild", id="u+200b-and-a-letter"),
 ]
+
+# A name with no character outside the format characters (Unicode ``Cf``, such
+# as U+200B) and the spaces and separators (``Zs``, ``Zl``, ``Zp``) renders as
+# empty, so it is refused as a blank one is (issue #4002).
+_EMPTY_RENDERING_NAMES = [
+    pytest.param("\u200b", id="u+200b"),
+    pytest.param("\u2060\ufeff", id="cf-only"),
+    pytest.param("\u200b\u3000\u200b", id="cf-and-zs"),
+]
+
+
+@pytest.mark.parametrize("name", _EMPTY_RENDERING_NAMES)
+def test_community_name_refuses_a_name_that_renders_as_empty(name: str) -> None:
+    with pytest.raises(InvalidCommunityNameError):
+        CommunityName(name)
+
+
+@pytest.mark.parametrize("name", _EMPTY_RENDERING_NAMES)
+def test_role_name_refuses_a_name_that_renders_as_empty(name: str) -> None:
+    with pytest.raises(InvalidRoleNameError):
+        RoleName(name)
 
 
 @pytest.mark.parametrize("name", _REFUSED_NAMES)
