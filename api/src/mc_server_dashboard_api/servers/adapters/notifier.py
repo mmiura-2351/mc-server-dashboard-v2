@@ -16,6 +16,10 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import (
     notification_event,
 )
 from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
+from mc_server_dashboard_api.servers.domain.schedule import (
+    ScheduleAction,
+    ScheduleRunOutcome,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 
@@ -26,11 +30,22 @@ class RealTimeEventsNotifier(ServerNotifier):
         self._events = real_time_events
 
     def notify(
-        self, *, server_id: ServerId, kind: str, title: str, detail: str = ""
+        self,
+        *,
+        server_id: ServerId,
+        kind: str,
+        action: ScheduleAction,
+        outcome: ScheduleRunOutcome | None = None,
+        detail: str = "",
     ) -> None:
         # ``publish`` is non-blocking and drops the event when no client is
         # subscribed to the server, so this never back-pressures the caller.
         self._events.publish(
             server_id=str(server_id.value),
-            event=notification_event(kind=kind, title=title, detail=detail),
+            event=notification_event(
+                kind=kind,
+                action=action.value,
+                outcome=None if outcome is None else outcome.value,
+                detail=detail,
+            ),
         )

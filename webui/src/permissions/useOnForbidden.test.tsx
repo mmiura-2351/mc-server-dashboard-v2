@@ -69,6 +69,7 @@ describe("useOnForbidden", () => {
       `alpha: ${t("permissions.deniedNamed", { permission: "server:stop" })}`,
       "error",
       "s1",
+      undefined,
     );
   });
 

@@ -403,7 +403,7 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: `{kind, title, detail}` (operator notice) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}` (see below). |
 | `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
@@ -1224,12 +1224,16 @@ numbers): the UI for the general scheduler.
   (anti-escalation, write-time only). A `schedule:read`-only member gets a
   read-only view (run history stays available).
 - Failure surfacing: `schedule_failed` NOTIFICATION frames from the community
-  events socket (7.2) render as error toasts (title + sanitized detail) while
-  the dashboard is open. Each names its server and collapses only with the
-  same notice about that server, as lifecycle toasts do (7.4); a notice about
-  a server the dashboard's list does not hold yet shows unnamed, still apart
-  per server. An `unknown` run raises the same frame, titled
-  "Scheduled <action>: outcome unknown" rather than "failed".
+  events socket (7.2, 2.6) render as error toasts while the dashboard is
+  open, and the `schedule_recovered` frame that ends them as a toast too. The
+  UI words each from the frame's action and outcome, in the viewer's
+  language: "Scheduled <action> failed", for an `unknown` outcome "Scheduled
+  <action>: outcome unknown" (not "failed": the action may have run), and
+  "Scheduled <action> recovered". The frame's sanitized detail, the API's
+  English text, is the toast's line under the message (7.4). Each names its
+  server and collapses only with the same notice about that server, as
+  lifecycle toasts do (7.4); a notice about a server the dashboard's list
+  does not hold yet shows unnamed, still apart per server.
 
 ### 6.14 Server detail — Plugins
 
@@ -1549,8 +1553,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   stack a copy: that toast shows a count badge and counts as the newest for
   the drop order. An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
-  never translated. Only the Files and Backups `invalid_archive` toasts carry
-  one (6.6, 6.7). An error counts as raised again only with the same line. A
+  never translated. Only the Files and Backups `invalid_archive` toasts and
+  the dashboard's schedule notices carry one (6.6, 6.7, 6.13). An error
+  counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the
   screen's height less 2rem and scrolls beyond that, so every toast stays

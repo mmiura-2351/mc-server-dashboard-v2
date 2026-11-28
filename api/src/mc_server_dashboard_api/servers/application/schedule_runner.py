@@ -34,7 +34,7 @@ Outcome taxonomy (owner-confirmed):
   re-sends the start once the assigned Worker is connected (it skips the row
   while that Worker is gone). A stop the Worker refused ``BUSY``, whose intent
   stands too, which the reconciler converges (issue #3799). Audited and notified like a
-  failure, under its own title, and never retried. It shares the failing edge,
+  failure, under its own outcome, and never retried. It shares the failing edge,
   but a failure after an unknown notifies once more as an escalation; an unknown
   after a failure stays silent.
 
@@ -238,11 +238,11 @@ _HISTORY_CAP = 50
 _BACKUP_RETRY_DELAY = dt.timedelta(minutes=30)
 # How often a record that stays owed (issue #4108) is logged at WARNING again.
 _OWED_WARNING_INTERVAL = dt.timedelta(hours=1)
-# The notification discriminator a client routes on (issue #1836 payload).
+# The notification discriminator a client routes on (issue #1836 payload). Its
+# notice carries the action and the outcome, FAILURE or UNKNOWN (issue #3909).
 _NOTIFY_KIND = "schedule_failed"
 # The one-shot recovery discriminator, fired when a schedule that was notifying
-# failures produces a success again (issue #2269). Rendered generically by the
-# webui like any other {kind, title, detail} frame — no frontend change.
+# failures produces a success again (issue #2269). Its notice carries the action.
 _NOTIFY_KIND_RECOVERED = "schedule_recovered"
 
 # How late a non-backup occurrence may still execute. Generous against the
@@ -1302,7 +1302,7 @@ class RunScheduleTick:
                 self.notifier.notify(
                     server_id=schedule.server_id,
                     kind=_NOTIFY_KIND_RECOVERED,
-                    title=f"Scheduled {schedule.action.value} recovered",
+                    action=schedule.action,
                     detail=result.detail or "",
                 )
         elif result.outcome in (ScheduleRunOutcome.FAILURE, ScheduleRunOutcome.UNKNOWN):
@@ -1310,25 +1310,22 @@ class RunScheduleTick:
             # State-transition suppression (issue #2269): notify only on the
             # failing edge; sustained failures record run rows every occurrence
             # (above) but emit a single toast until the schedule recovers. An
-            # unknown outcome is on the same edge, but its title must not say the
-            # action failed: it may have run (issue #3660). A failure after an
-            # unknown is an escalation and notifies once more; an unknown after a
-            # failure is not, and stays silent (issue #3781).
+            # unknown outcome is on the same edge, but its notice carries the
+            # outcome, so a UI does not say the action failed: it may have run
+            # (issue #3660). A failure after an unknown is an escalation and
+            # notifies once more; an unknown after a failure is not, and stays
+            # silent (issue #3781).
             notified = self._notifying.get(schedule.id)
             if notified is None or (
                 notified is ScheduleRunOutcome.UNKNOWN
                 and result.outcome is ScheduleRunOutcome.FAILURE
             ):
                 self._notifying[schedule.id] = result.outcome
-                title = (
-                    f"Scheduled {schedule.action.value}: outcome unknown"
-                    if result.outcome is ScheduleRunOutcome.UNKNOWN
-                    else f"Scheduled {schedule.action.value} failed"
-                )
                 self.notifier.notify(
                     server_id=schedule.server_id,
                     kind=_NOTIFY_KIND,
-                    title=title,
+                    action=schedule.action,
+                    outcome=result.outcome,
                     detail=result.detail or "",
                 )
         if not recorded:

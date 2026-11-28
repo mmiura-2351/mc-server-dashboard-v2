@@ -404,7 +404,7 @@ class _WorkerDropsDuringSnapshotRead:
                 await sink.mark_worker_servers_unknown(worker_id=self._worker)
                 self._bus.publish(
                     server_id=self._server,
-                    event=notification_event(kind="race_over", title="race over"),
+                    event=notification_event(kind="race_over", action="race over"),
                 )
             return await self._use_case(uow=ServersUnitOfWork(factory))(**kwargs)
         finally:
@@ -531,7 +531,7 @@ class _StopDuringSnapshotRead:
                     )(community_id=self._community, server_id=ServerId(self._server))
                 self._bus.publish(
                     server_id=str(self._server),
-                    event=notification_event(kind="race_over", title="race over"),
+                    event=notification_event(kind="race_over", action="race over"),
                 )
             return await self._use_case(uow=ServersUnitOfWork(factory))(**kwargs)
         finally:
@@ -740,7 +740,7 @@ async def test_community_stream_carries_servers_another_member_creates_and_delet
             client,
             app.state.real_time_events,
             server_id=created_id,
-            event=notification_event(kind="race_over", title="race over"),
+            event=notification_event(kind="race_over", action="race over"),
         )
         frames = _frames_until_race_over(ws)
     assert [
@@ -806,7 +806,7 @@ async def test_server_stream_carries_the_retention_policy_another_member_writes(
             client,
             app.state.real_time_events,
             server_id=server_id,
-            event=notification_event(kind="race_over", title="race over"),
+            event=notification_event(kind="race_over", action="race over"),
         )
         frames = _frames_until_race_over(ws)
     assert [(frame["stream"], frame["payload"]) for frame in frames] == [

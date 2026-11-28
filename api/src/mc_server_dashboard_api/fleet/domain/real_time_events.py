@@ -100,15 +100,19 @@ class RealTimeEvent:
 def notification_event(
     *,
     kind: str,
-    title: str,
+    action: str,
+    outcome: str | None = None,
     detail: str = "",
     emitted_at: dt.datetime | None = None,
 ) -> RealTimeEvent:
-    """Build a NOTIFICATION event with the canonical ``{kind, title, detail}`` payload.
+    """Build a NOTIFICATION event with the canonical ``{kind, action, detail}`` payload.
 
     ``kind`` is a stable machine-readable discriminator a client routes on
-    (e.g. ``schedule_failed``); ``title`` and ``detail`` are the human-readable
-    one-liner and longer text a UI renders. The server the notice is about is
+    (e.g. ``schedule_failed``). The payload carries fields, not text, and a UI
+    words the notice from them in its own language (issue #3909): ``action``
+    is the scheduled action it is about, and ``outcome``, which only a notice
+    that has one carries, how that action ended. ``detail`` is the API's own
+    sanitized text, which a UI shows as it is. The server the notice is about is
     publish-time context (:meth:`RealTimeEvents.publish`'s ``server_id``) and
     the event time rides ``emitted_at`` — both reach the wire frame through the
     existing transport (``server_id`` on the community frame, ``ts`` on every
@@ -116,9 +120,12 @@ def notification_event(
     best-effort like every stream; the audit log is the durable record.
     """
 
+    payload: dict[str, object] = {"kind": kind, "action": action, "detail": detail}
+    if outcome is not None:
+        payload["outcome"] = outcome
     return RealTimeEvent(
         stream=EventStream.NOTIFICATION,
-        payload={"kind": kind, "title": title, "detail": detail},
+        payload=payload,
         emitted_at=emitted_at,
     )
 
