@@ -473,11 +473,12 @@ async def _sync_server_file(
     server is skipped here, and so is one at rest that a stop still holds for its
     final snapshot, which would publish over the write (issue #3998). The
     regeneration its change recorded as owed is made by the server's next start
-    (:func:`regenerate_pending_group_files`, issue #3223). The file is the
+    (:func:`regenerate_pending_group_files`, issue #3223) or restart of any kind
+    (:func:`render_pending_group_files`, issue #3271). The file is the
     union-merge of every attached group of ``kind``, ordered by uuid.
 
-    A successful write leaves the mark standing: the start is the one place that
-    clears it, and it writes nothing when it finds the file already current.
+    A successful write leaves the mark standing: a launch is the one place that
+    clears it, and a start writes nothing when it finds the file already current.
 
     The per-server lifecycle lock is held across the at-rest check and the Storage
     write (issue #1222), matching every other at-rest write path, so a concurrent

@@ -466,6 +466,30 @@ async def test_redispatch_on_the_held_scratch_has_the_worker_write_the_files() -
     assert await uow.groups.list_sync_pending(server.id) == []
 
 
+async def test_redispatch_that_hydrates_has_the_worker_write_the_files() -> None:
+    # The Worker does not hold the store's working set, so the re-dispatch
+    # hydrates it first, as it always has. The row is assigned, so the files are
+    # not written to the store: the Worker writes them into the hydrated set.
+    uow = FakeUnitOfWork()
+    server = await _crashed_on_the_worker(uow)
+    store = _VersionedFileStore()
+    cp = FakeControlPlane()
+
+    await _start(uow, store, cp).redispatch_start(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert cp.dispatched == [
+        ("hydrate", _WORKER, server.id),
+        ("start", _WORKER, server.id),
+    ]
+    assert store.files["ops.json"] == _STALE_OPS.encode()
+    assert store.generation == _GENERATION
+    [edits] = cp.start_edits
+    assert _owed_ops(edits) == []
+    assert await uow.groups.list_sync_pending(server.id) == []
+
+
 async def test_redispatch_leaves_the_files_owed_when_the_start_fails() -> None:
     uow = FakeUnitOfWork()
     server = await _crashed_on_the_worker(uow)

@@ -830,7 +830,7 @@ One row per server and kind whose file is owed a regeneration.
 |---|---|---|
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
 | `kind` | text | `op` / `whitelist` (CHECK enum) |
-| `token` | uuid | replaced every time the row is recorded again; the start clears the row only while it still holds the token it read |
+| `token` | uuid | replaced every time the row is recorded again; a launch clears the row only while it still holds the token it read |
 
 Primary key: composite `(server_id, kind)`.
 
