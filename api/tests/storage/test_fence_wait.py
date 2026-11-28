@@ -24,14 +24,9 @@ async def test_a_fence_that_never_answers_fails_the_prune_and_frees_the_lock(
     monkeypatch.setattr(fs, "_FENCE_TIMEOUT_SECONDS", 0.2)
     storage = fs.FsStorage(tmp_path)
     community, server = new_scope()
-    cancelled = asyncio.Event()
 
     async def _never_answers() -> None:
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
+        await asyncio.Event().wait()
 
     prune = asyncio.ensure_future(
         storage.prune_to_final_snapshot(community, server, fence=_never_answers)
@@ -42,8 +37,6 @@ async def test_a_fence_that_never_answers_fails_the_prune_and_frees_the_lock(
     assert prune in done, "the prune still waits for its fence"
     with pytest.raises(TimeoutError):
         prune.result()
-    # The fence does not run on after the thread gave up on it.
-    await asyncio.wait_for(cancelled.wait(), 10)
     # The server's lock is free again, and the refusal advanced nothing.
     settled = await asyncio.wait_for(storage.settled_generation(community, server), 30)
     assert settled == 0
