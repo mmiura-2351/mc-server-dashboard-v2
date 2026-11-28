@@ -224,11 +224,14 @@ def _properties_overrides(config: dict[str, Any]) -> dict[str, str]:
 
     Everything in the config dict that is not a reserved platform key is treated
     as a server.properties override. Values are stringified because
-    ``server.properties`` is a plain-text key=value file.
+    ``server.properties`` is a plain-text key=value file. A boolean is written
+    ``true`` / ``false``, as every server writes it back at its next start
+    (issue #2825); ``str`` would write ``True``, which the next rewrite would
+    then see as changed for nothing.
     """
 
     return {
-        key: str(value)
+        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
         for key, value in config.items()
         if key not in _RESERVED_CONFIG_KEYS
     }
@@ -680,15 +683,19 @@ class UpdateServer:
     unique-violation race) does not leave the file and row out of step.
 
     The inverse divergence, a committed row and a failed file write, is repaired
-    by a retry (issue #2825). Every edit that carries ``config`` or ``game_port``
-    and finds the server quiescent brings the file to what the row says, the
-    port and the overrides, whether or not it changed the row: the retry finds
-    the row already as it asks, so only the file can say what is still owed. An
-    edit of a server a Worker still holds, which only a safe-keys-only edit can
-    be, leaves the file to a later one. An override the failed edit removed is the
-    exception: the row no longer names it, so its line stays in the file until
-    it is removed there, which the files API allows for a key the platform does
-    not manage.
+    by a retry (issue #2825). An edit that finds the server quiescent brings the
+    file to what the row says for what the edit carries, whether or not it
+    changed the row: the retry finds the row already as it asks, so only the
+    file can say what is still owed. A ``game_port`` or a ``config`` brings the
+    tracked port. A ``config`` brings the overrides when it changes them or is
+    the config the row already holds, as a retry's is; one that changes only
+    other keys, such as the memory limit, leaves the file's overrides alone, so
+    a value the console wrote there (``/whitelist`` writes ``white-list``) is
+    not taken back. An edit of a server a Worker still holds, which only a
+    safe-keys-only edit can be, leaves the file to a later one. An override the
+    failed edit removed is the exception: the row no longer names it, so its
+    line stays in the file until it is removed there, which the files API
+    allows for a key the platform does not manage.
 
     A **config-overrides** edit on a server whose ``server.properties`` is absent
     seeds the whole platform half before applying the overrides (issue #2810), so
@@ -812,15 +819,23 @@ class UpdateServer:
                     server.name = new_name
                 # The file is written after the DB commit (#1705), so a commit
                 # failure does not leave the file and row out of step.
+                overrides: dict[str, str] | None = None
                 removed_overrides: AbstractSet[str] = frozenset()
                 if config is not None:
+                    old_overrides = _properties_overrides(server.config)
+                    new_overrides = _properties_overrides(config)
+                    # The overrides are written when this edit changes them, or
+                    # when it sends the config the row already holds, as the
+                    # retry of a failed edit does (issue #2825). An edit that
+                    # changes only other keys, such as the memory limit, leaves
+                    # the file's values alone: one the console wrote there, as
+                    # /whitelist writes white-list, is not taken back.
+                    if new_overrides != old_overrides or not changed_keys:
+                        overrides = new_overrides
                     # Overrides this edit drops leave the file too (#1242). The
                     # row keeps no trace of them, so only this request can say
                     # their lines go.
-                    removed_overrides = (
-                        _properties_overrides(server.config).keys()
-                        - _properties_overrides(config).keys()
-                    )
+                    removed_overrides = old_overrides.keys() - new_overrides.keys()
                     server.config = config
                 port_changed = False
                 if game_port is not None and game_port != server.game_port:
@@ -865,8 +880,8 @@ class UpdateServer:
             if sync_file:
                 await self._sync_properties(
                     server,
+                    overrides=overrides,
                     removed_overrides=removed_overrides,
-                    seed_absent=config is not None,
                     port_changed=port_changed,
                     lock=lock,
                 )
@@ -898,39 +913,39 @@ class UpdateServer:
         self,
         server: Server,
         *,
+        overrides: dict[str, str] | None,
         removed_overrides: AbstractSet[str],
-        seed_absent: bool,
         port_changed: bool,
         lock: HeldLifecycleLock,
     ) -> None:
         """Make the at-rest ``server.properties`` say what the committed row says.
 
-        The row's half of the file is ``server-port=<game_port>`` (#311) and the
-        config's overrides (#1209). Both are applied to the current file, and
-        ``removed_overrides``, the overrides this edit dropped, are taken out
-        (#1242). The file is written only when the server would read something
-        else from the result (:func:`same_properties`, decoding the file as the
-        server's ``mc_version`` does), as each write retains a version and
-        advances the generation.
+        The row's tracked port, ``server-port=<game_port>`` (#311), is applied to
+        the current file, and so are *overrides*, the config's overrides when
+        ``__call__`` found them owed (#1209); ``removed_overrides``, the
+        overrides this edit dropped, are taken out (#1242). The file is written
+        only when the server would read something else from the result
+        (:func:`same_properties`, decoding the file as the server's
+        ``mc_version`` does), as each write retains a version and advances the
+        generation.
 
         The comparison is with the file, not with what the row held before this
         edit (issue #2825). The row commits first (#1705), so a write that fails
         leaves the row changed and the file not, and a retry finds the row
         already as it asks. The retry then writes what the failed edit did not.
-        So does any other edit that carries ``config`` or ``game_port`` once the
-        server is quiescent, whatever split the row and the file apart. A removal
-        is the one thing it cannot write again: the row no longer names the
-        dropped key, so a retry leaves its line in the file.
+        So does any other edit that carries the same values, whatever split the
+        row and the file apart. A removal is the one thing it cannot write
+        again: the row no longer names the dropped key, so a retry leaves its
+        line in the file.
 
         An absent file is never treated as empty (issue #2623): that would
         publish a file holding only the keys written here, without
         ``rcon.password``, the credential the control plane quiesces, stops,
-        queries and sends console commands with. With ``seed_absent`` (an edit
-        that carries ``config``) and overrides to write or remove, they are
-        written onto a seeded platform half instead (issue #2810), the values a
-        restore re-applies (#2621): the tracked ``game_port`` (a legacy ``None``
-        row owns none, so no port line), a fresh RCON password and the
-        assignment row's pack. Otherwise a port change raises
+        queries and sends console commands with. With overrides to write or
+        remove, they are written onto a seeded platform half instead (issue
+        #2810), the values a restore re-applies (#2621): the tracked
+        ``game_port`` (a legacy ``None`` row owns none, so no port line), a fresh
+        RCON password and the assignment row's pack. Otherwise a port change raises
         :class:`ServerPropertiesMissingError`; ``__call__`` checks for the file
         before it commits, so reaching that raise means the file went away in
         between. Any other edit leaves an absent file alone.
@@ -942,7 +957,6 @@ class UpdateServer:
         """
 
         community_id, server_id = server.community_id, server.id
-        overrides = _properties_overrides(server.config)
         try:
             current = await read_properties(
                 self.file_store, community_id=community_id, server_id=server_id
@@ -956,7 +970,7 @@ class UpdateServer:
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
         if current is not None:
             base = current
-        elif seed_absent and (overrides or removed_overrides):
+        elif overrides or removed_overrides:
             base = apply_platform_properties(
                 b"",
                 game_port=server.game_port,
@@ -971,7 +985,7 @@ class UpdateServer:
             raise ServerPropertiesMissingError(str(server_id.value), committed=True)
         else:
             return
-        updated = apply_overrides(base, overrides)
+        updated = base if overrides is None else apply_overrides(base, overrides)
         if removed_overrides:
             updated = remove_keys(updated, removed_overrides)
         if server.game_port is not None:

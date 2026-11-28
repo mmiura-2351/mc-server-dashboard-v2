@@ -1149,12 +1149,15 @@ async def update_server(
     after the commit (#1705), so the row carries the new port while the file does
     not.
 
-    **Repair (issue #2825).** An edit that carries ``config`` or ``game_port``,
-    on a server at rest that no Worker holds, rewrites ``server.properties`` to
-    what the row says (the port and the config overrides) whenever the file says
-    otherwise, changed or not. So re-sending the request that answered 503
-    ``seed_failed`` writes what it did not. An override that request removed is
-    the exception: its line stays in the file, where the files API can remove it.
+    **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
+    rewrites ``server.properties`` to what the row says for what the edit
+    carries, wherever the file says otherwise, changed or not: a ``game_port``
+    or a ``config`` the tracked port, and a ``config`` the overrides when it
+    changes them or equals the stored config. So re-sending the request that
+    answered 503 ``seed_failed`` writes what it did not. A ``config`` that
+    changes only other keys, such as the memory limit, leaves the file's
+    overrides alone. An override the failed request removed stays in the file,
+    where the files API can remove it.
     """
 
     authorized = authz.auth_user

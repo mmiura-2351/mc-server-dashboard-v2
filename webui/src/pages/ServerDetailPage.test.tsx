@@ -2189,6 +2189,9 @@ describe("ServerDetailPage settings", () => {
     fireEvent.change(screen.getByDisplayValue("25565"), {
       target: { value: "25570" },
     });
+    fireEvent.change(screen.getByDisplayValue("hi"), {
+      target: { value: "bye" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     );
@@ -2199,7 +2202,7 @@ describe("ServerDetailPage settings", () => {
     expect(JSON.parse(init.body)).toEqual({
       name: "renamed",
       game_port: 25570,
-      config: { motd: "hi" },
+      config: { motd: "bye" },
     });
   });
 
@@ -2207,19 +2210,57 @@ describe("ServerDetailPage settings", () => {
     // A port in the body makes the edit one that needs the server at rest, so
     // an unchanged port is left out, as an unchanged name is: a safe-keys-only
     // edit of a running server then passes.
-    routeGet({ srv: { observed_state: "running", config: { motd: "hi" } } });
+    routeGet({
+      srv: {
+        observed_state: "running",
+        config: { motd: "hi", snapshot_interval_seconds: 600 },
+      },
+    });
     mockApi.patch.mockResolvedValue(server());
     renderPage();
 
     await screen.findByText("survival");
     openSettings();
+    fireEvent.change(screen.getByDisplayValue("600"), {
+      target: { value: "900" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: t("serverDetail.settings.save") }),
     );
 
     await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
     const [, init] = mockApi.patch.mock.calls[0];
-    expect(JSON.parse(init.body)).toEqual({ config: { motd: "hi" } });
+    expect(JSON.parse(init.body)).toEqual({
+      config: { motd: "hi", snapshot_interval_seconds: 900 },
+    });
+  });
+
+  it("omits an unchanged config from the PATCH body (#2825)", async () => {
+    // A save that sends the config writes its overrides into server.properties
+    // over a value the console wrote there (/whitelist writes white-list), so
+    // a rename alone leaves the config out.
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        config: { "white-list": true, memory_limit_mb: 2048 },
+        memory_limit_mb: 2048,
+      },
+    });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    fireEvent.change(screen.getByDisplayValue("survival"), {
+      target: { value: "renamed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    const [, init] = mockApi.patch.mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ name: "renamed" });
   });
 
   // A stop holds its Worker until the final snapshot settles, and the API

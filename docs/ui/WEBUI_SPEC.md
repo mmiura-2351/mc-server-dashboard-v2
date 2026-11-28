@@ -320,7 +320,9 @@ Reload the listing to see what the failed request left. The same holds for `PATC
 fails while a port change reads `server.properties` before its commit. Once
 the edit has committed, a store failure reading or writing that file answers
 503 `seed_failed` instead: the edit stands, and the same request sent again
-once the server is stopped rewrites the file (#2825). These statuses hold on both storage
+once the server is stopped rewrites the file (#2825). It cannot remove an
+override the failed request removed, as the stored config no longer names that
+key: delete its line in the Files tab. These statuses hold on both storage
 backends: the object backend reports a store that fails to answer as an outage,
 and the filesystem backend a transient device or mount fault, such as `EIO` or
 a stale network mount. A standing filesystem fault, such as a permission error
@@ -1132,10 +1134,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   can last long: a held server cannot start, so a safe edit gains nothing
   before the release, and a copy of the API's safe-key list in the client
   would drift from it (#4057).
-  A save while the server is stopped writes the `config` overrides into
-  `server.properties` wherever the file holds a different value for the
-  key, an edit made in the Files tab included (#2825); the overrides hint
-  says so.
+  Save sends `config` only when it changed (#2825). A save that changes the
+  overrides writes every one of them into `server.properties` over a
+  different value the file holds for its key, so an edit of an overridden
+  key made in the Files tab or by the console (`/whitelist` writes
+  `white-list`) is reverted; a save that does not change them leaves the
+  file's values alone. The overrides hint says so.
 - Danger zone: delete server (typed confirm; held while a Worker is assigned,
   6.4), export ZIP (needs the server at rest, and held with the release
   reason while a Worker is still assigned, 6.4).

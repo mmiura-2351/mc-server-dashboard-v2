@@ -2269,6 +2269,53 @@ async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20()
     assert file_store.files["server.properties"] == b"motd=\\u00E9\n"
 
 
+@pytest.mark.parametrize(
+    ("edit", "port_line"),
+    [
+        ({"game_port": 25570}, b"server-port=25570\n"),
+        (
+            {"config": {"white-list": True, MEMORY_LIMIT_CONFIG_KEY: 2048}},
+            b"server-port=25565\n",
+        ),
+    ],
+    ids=["port-only", "memory-only"],
+)
+async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
+    edit: dict[str, Any], port_line: bytes
+) -> None:
+    # The console's /whitelist writes white-list into server.properties, and the
+    # server reads it back at its next start. An edit that does not change the
+    # overrides must not write the row's value back over it (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=25565)
+    server.config = {"white-list": True}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"white-list=false\nserver-port=25565\n"
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, **edit
+    )
+    assert file_store.files["server.properties"] == b"white-list=false\n" + port_line
+
+
+async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
+    # Settings sends a JSON boolean, and every server writes it back lowercase
+    # at its next start, so True/False would be rewritten for nothing on the
+    # next save (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = {"pvp": True}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"pvp=true\n"
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, config={"pvp": False}
+    )
+    assert file_store.files["server.properties"] == b"pvp=false\n"
+
+
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
     # A server with no server.properties gets one carrying the FULL platform half
     # (issue #2810), not an overrides-only file: an overrides-only file has no
@@ -2632,7 +2679,7 @@ async def test_update_game_port_file_failure_after_commit() -> None:
 @pytest.mark.parametrize(
     "retry",
     [{"game_port": 25570}, {"config": {"motd": "hi"}}],
-    ids=["same-request", "settings-save-after-a-refetch"],
+    ids=["same-request", "config-only"],
 )
 async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
     retry: dict[str, Any],
@@ -2640,8 +2687,7 @@ async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
     # The row commits before the rewrite (#1705), so a storage failure leaves the
     # row on the new port and the file on the old one. The retry finds the row
     # already on that port: only the file says the rewrite is owed (issue #2825).
-    # Settings sends the port only when it changed (#4002), so after a refetch its
-    # save carries just the config, and that repairs the port too.
+    # An edit that carries only a config re-applies the tracked port too.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
