@@ -986,6 +986,32 @@ describe("ServerBackupsTab permission gating", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows the API's detail under the invalid-archive message (#3892)", async () => {
+    // The 422 names the refused member in its `detail` (issue #3586), which the
+    // fixed message cannot, so the toast shows the API's own English words.
+    const detail =
+      "unsafe member: 'world//level.dat' has an empty or '.' segment";
+    routeGet();
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_archive", detail }),
+    );
+    await openBackups();
+
+    const input = (await screen.findByLabelText(
+      t("backups.upload"),
+    )) as HTMLInputElement;
+    const file = new File(["x"], "b.tar.gz", { type: "application/gzip" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    const message = await screen.findByText(t("backups.error.invalidArchive"));
+    const shown = screen.getByText(detail);
+    expect(shown).toHaveAttribute("lang", "en");
+    expect(message.closest("[role='alert']")).toContainElement(shown);
+    expect(
+      message.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+  });
+
   it("routes a create 403 through the permission glue", async () => {
     routeGet();
     mockApi.post.mockRejectedValue(
@@ -1365,6 +1391,48 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
       await screen.findByText(t("backups.retention.unboundedWarning")),
     ).toBeInTheDocument();
     expect(setBelow()).toBeInTheDocument();
+  });
+
+  it("follows a policy another session writes, from its status frame (#4169)", async () => {
+    // Every REST read answers no policy, so the frames alone move the warning
+    // and the editor.
+    routeGet({ srv: KEEP_ALL, schedules: [schedule()] });
+    await openBackups();
+    expect(
+      await screen.findByText(t("backups.retention.unboundedWarning")),
+    ).toBeInTheDocument();
+    const retentionFrame = (policy: unknown) =>
+      JSON.stringify({
+        stream: "status",
+        ts: "t",
+        payload: { backup_retention: policy },
+      });
+    const mode = () =>
+      screen.getByLabelText(
+        t("backups.retention.modeLabel"),
+      ) as HTMLSelectElement;
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(retentionFrame({ keep_last: 7 }));
+    });
+
+    await waitFor(() => expect(warning()).not.toBeInTheDocument());
+    expect(mode().value).toBe("keepLast");
+    expect(
+      (
+        screen.getByLabelText(
+          t("backups.retention.keepLastLabel"),
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("7");
+
+    act(() => {
+      MockWebSocket.last().message(retentionFrame(null));
+    });
+
+    await waitFor(() => expect(warning()).toBeInTheDocument());
+    expect(mode().value).toBe("none");
   });
 
   it("still warns a member who cannot set retention, without the pointer", async () => {

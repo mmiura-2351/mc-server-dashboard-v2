@@ -924,8 +924,10 @@ the threshold may belong to a live write still in flight, so it is left alone �
 mirroring the `incoming/` lease-guard discipline and keeping the periodic
 passes as safe as the startup one (the long-upload caveat is in Section 9.5).
 
-`Initiated` is **optional** in the S3 `ListMultipartUploads` response, and
-SeaweedFS 4.33 omits it. When it is absent the adapter age-gates the upload by
+`Initiated` is **optional** in the S3 `ListMultipartUploads` response. An older
+SeaweedFS omits it (Section 7.3, **Supported SeaweedFS version**); 4.54 returns
+it, for an upload with no parts too (checked 2026-11-28). When it is absent the
+adapter age-gates the upload by
 its parts instead: `ListParts` returns a per-part `LastModified` (SeaweedFS does
 supply this), and the newest part's timestamp stands in for `Initiated` — so a
 genuine crash-orphan with parts is still reclaimed on SeaweedFS, not only on real
@@ -1086,9 +1088,9 @@ store:
   namespace only when no id was found. Each listing reads the store's default
   page size until it finds a key, and follows a page that is truncated but holds
   none. It lists keys, not common prefixes: SeaweedFS keeps the directories of
-  deleted keys and reports an emptied one as a common prefix. Its 4.33 also reads
-  only `MaxKeys + 2` entries of a directory, so a one-key listing reported a store
-  holding a live object as empty. On fs, the sample is up to three entries each of `communities/` and
+  deleted keys and reports an emptied one as a common prefix. A one-key listing
+  is not enough on an older SeaweedFS, which misses keys behind emptied
+  directories (Section 7.3, **Supported SeaweedFS version**). On fs, the sample is up to three entries each of `communities/` and
   `jars/`; there are no resource packs on fs, and a directory left empty by
   deletes counts, which errs on the side of refusing.
 
@@ -1909,14 +1911,22 @@ which the API's constants and the Worker's walk bounds are each tested against:
   `name_too_long`, and on object it is joined to a key prefix; issue #3979
   decides the final number.
 
-The rule is the application's, above this Port: every door that creates a name,
-except those tracked in issue #4008, asks it before anything is written, and
-answers a refusal with that `422` reason. The files-API write (at rest, and
-running, before the Worker is asked), make-dir, upload and each archive member
-joined to the upload's directory, and a rename's destination. A rename judges
-the limits on where a name sits only where the move grows what they bound: the
-depth when the destination has more components than the source, a directory's
-destination counting as a level, and the length when it has more bytes. A limit
+The rule is the application's, above this Port: every door that creates a name
+asks it before anything is written, and answers a refusal with that `422`
+reason. The files-API write (at rest, and running, before the Worker is asked),
+make-dir, upload and each archive member joined to the upload's directory, a
+rename's destination, and a rollback of a file that no longer exists, whose name
+it creates again (issue #4008). A plugin's enable, disable and side change judge
+the name they move or write the jar to, its recorded path with or without
+`.disabled`, since an import's plugin and a restore's ghost jar keep the name
+they came with. The other writers do not ask, as they cannot create a name the
+rule refuses: the fixed root names the platform writes (`server.properties`,
+`eula.txt`, `ops.json` and `whitelist.json`), and a plugin install's or catalog
+update's jar at `<content dir>/<file name>`, one level deep under a file name of
+at most 246 bytes, `.disabled` or not. A rename judges the limits on where a
+name sits only where the move grows what they bound: the depth when the
+destination has more components than the source, a directory's destination
+counting as a level, and the length when it has more bytes. A limit
 the move does not grow makes no name deeper, or longer, than one already there,
 so a name already past a limit can still be renamed at its own level, to a
 longer name too. The destination's components and characters are new, so they
@@ -1940,8 +1950,11 @@ same directory is listed, read or made into. The rename route answers either as
 the 500 it answers for a failed move (issue #3233). The moved names keep their
 characters and are not asked about them, so a directory whose name no path can
 spell moves with the rest. A server import refuses such a member before its row
-exists, and the backup upload gate refuses one as `422 invalid_archive`, its
-`detail` naming the member and the reason, before the archive is stored.
+exists. It judges each member by the path rule (Section 6) there too, and
+answers a member whose name carries a C0 control character or DEL as
+`422 invalid_archive`, which no write could create (issue #4008). The backup
+upload gate refuses one as `422 invalid_archive`, its `detail` naming the member
+and the reason, before the archive is stored.
 
 The files-API doors also refuse the characters an uploaded file's name may not
 carry (issues #3922, #3969, #3988): a `\`, a control character (C0, DEL or C1),
@@ -2021,7 +2034,8 @@ the startup sweep age-gates uploads via `ListParts` when SeaweedFS omits
 `Initiated` (Section 4.3), and behind it a bucket-level
 `AbortIncompleteMultipartUpload` lifecycle rule reclaims the residual gap the
 sweep cannot age-gate — an upload that crashes after `CreateMultipartUpload` but
-before its first part, which carries no timestamp. The rule is applied by a
+before its first part, which carries no timestamp on a store that omits
+`Initiated`. The rule is applied by a
 one-shot compose service (`seaweedfs-lifecycle`) on startup and self-verifies
 that SeaweedFS honored it (DEPLOYMENT.md Section 5); `weed shell
 s3.clean.uploads` is an optional operator-side cleanup as well.
@@ -2037,6 +2051,34 @@ copies every world file into a fresh prefix and uploads members via multipart �
 operating cost/latency scale with **operation count** (files × snapshot
 frequency), not stored size or egress; keep the snapshot interval coarse enough
 that a publish completes well within it.
+
+**Supported SeaweedFS version.** The one `compose.yaml` pins for the
+`seaweedfs` service. The `live-s3` job runs the same image, so it is the only
+version the object store is tested on. Older versions are not supported.
+SeaweedFS 4.33 has these known faults, the listing ones found in the review of
+the store owner claim (issues #3886 and #3949):
+
+- SeaweedFS keeps the directories of deleted keys, and 4.33 reads only
+  `MaxKeys + 2` entries of a directory, so a `MaxKeys=1` listing behind three
+  emptied directories returned no key although one followed.
+- With 1,100 emptied directories directly under a namespace, both `first_key`
+  and the paginated `list_objects` return nothing on 4.33 although the
+  namespace holds a key; 4.53 finds it. The claim's sample (Section 4.3) then
+  reads that namespace as empty, and every GC pass that lists it sees none of
+  its keys.
+- 4.33 lists keys in path-component order; 4.53 lists them by full key, the
+  order S3 specifies.
+- 4.33 omits `Initiated` from `ListMultipartUploads`; 4.54 returns it
+  (Section 4.3).
+
+Each fault was checked only on the versions named. A container keeps the image
+it was created from, so a store whose container is not recreated by an upgrade
+stays on its old version, and the API's first start after the upgrade runs the
+store owner claim on that version. On 2026-11-21 the canonical host's store
+still ran `chrislusf/seaweedfs:4.41`, which has not been checked, while
+`compose.yaml` pinned 4.53 (issue #3949).
+How to read the pin and recreate the store:
+[DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#supported-seaweedfs-version).
 
 **Explicit transport budget.** The S3 client is built with an
 explicit `botocore.config.Config` rather than inheriting botocore's hidden
@@ -2095,7 +2137,12 @@ download and restore paths read — and requires both that the delivered byte co
 equals the declared length **and** that the bytes decompress as a gzip stream
 terminating at a well-formed CRC32 + ISIZE trailer, so silent bit-rot is caught
 and not only truncation. Decompressed output is discarded as it is produced
-(`GzipReadProbe`), and nothing is buffered whole. The bytes the read delivers are
+(`GzipReadProbe`), and nothing is buffered whole. The probe counts the bytes it
+decompresses toward the restore decompressed-size cap, and a stream past it
+raises `ArchiveTooLargeError` there, before the rest of the body is read. One
+part of a gzip bomb can still inflate to the whole cap, so the probe
+decompresses each part the store delivers on a worker thread, not on the event
+loop (issue #3914). The bytes the read delivers are
 spooled to a local temp file, which a sound read then walks member by member the
 way restore does, discarding the bytes: bytes the store can produce can still hold
 nothing restore can stage. A member the archive member rule (Section 3.3)

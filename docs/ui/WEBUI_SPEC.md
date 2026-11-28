@@ -101,7 +101,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | Method | Path | Notes |
 |---|---|---|
 | GET / POST | `/communities/{cid}/servers` | List / create (`name`, `mc_edition`, `mc_version`, `server_type`, `config`, `accept_eula`, optional `game_port`). A `config` that breaks the blob's bounds is a `422` naming the rule it broke — `config_invalid_shape` / `config_null_value` / `config_lone_surrogate` / `config_too_large` (the rules and their limits are in DATABASE.md Section 7). The `name` is stored trimmed; one that is blank or carries a control character (C0, DEL or C1), a line or paragraph separator (U+2028, U+2029, #3988) or a lone surrogate is a `422` (`invalid_server_name`), with no server created (#3957). It is refused before the edition, the server type, the version and the per-key config rules are checked (#3988). A lone surrogate never reaches that check: the body's own validation refuses it as `422 validation_error`. |
-| POST | `/communities/{cid}/servers/import` | ZIP import (multipart). The `name` form field is refused as create's `name` is (`422 invalid_server_name`, or `422 validation_error` for a lone surrogate), before an archive-upload slot is taken or the archive is read (#3957, #3988). Each plugin entry of the archive's metadata is checked before the server row is created (#3988): its file name is taken as a catalog install takes one (below), and one the upload rule still refuses (over 255 bytes in UTF-8), a path that is not a safe relative one, and an entry that is not an object or lacks either are a `422` (`invalid_export_metadata`). Its display name, which the importing user did not type, is made to fit the display-name rule rather than refused, as a catalog title is. A member named `server.properties/…` would publish that name as a directory, which the platform's own writes cannot survive — it is a `422` (`platform_managed_path`), refused before the server row is created, so nothing is left behind. Only the root name is guarded: a nested `backups/server.properties/…` member is ordinary user data. A traversal (zip-slip) member is a `422` (`invalid_path`) the same way. A member at a root name starting `.mcsd_generation` — the Worker's generation marker — or under one is a `422` (`reserved_name`), refused the same way rather than dropped. A member the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) — more than 128 directory levels deep, a component over 255 bytes in UTF-8 or a path over 4,095 bytes — is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`), refused before the server row is created (#3973). The characters the files-API writes refuse are not refused here: an export carries the names its working set held. A body the zip reader fails on — not a zip at all, cut short, damage the reader detects in a member, or an encrypted member, the metadata included — is a `422` (`invalid_archive`), refused before the server row is created. The import counts toward the archive-upload limit it shares with `…/backups/upload` and `…/files/upload?extract=true`: at most four archive uploads at a time across the three routes. One past that is a `503` (`upload_busy`), refused before its body is read into memory and before the server row is created; sending it again shortly is the remedy (#3912). |
+| POST | `/communities/{cid}/servers/import` | ZIP import (multipart). The `name` form field is refused as create's `name` is (`422 invalid_server_name`, or `422 validation_error` for a lone surrogate), before an archive-upload slot is taken or the archive is read (#3957, #3988). Each plugin entry of the archive's metadata is checked before the server row is created (#3988): its file name is taken as a catalog install takes one (below), and one the upload rule still refuses (over 255 bytes in UTF-8), a path that is not a safe relative one, and an entry that is not an object or lacks either are a `422` (`invalid_export_metadata`). Its display name, which the importing user did not type, is made to fit the display-name rule rather than refused, as a catalog title is. A member named `server.properties/…` would publish that name as a directory, which the platform's own writes cannot survive — it is a `422` (`platform_managed_path`), refused before the server row is created, so nothing is left behind. Only the root name is guarded: a nested `backups/server.properties/…` member is ordinary user data. A traversal (zip-slip) member is a `422` (`invalid_path`) the same way. A member at a root name starting `.mcsd_generation` — the Worker's generation marker — or under one is a `422` (`reserved_name`), refused the same way rather than dropped. A member the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) — more than 128 directory levels deep, a component over 255 bytes in UTF-8 or a path over 4,095 bytes — is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`), refused before the server row is created (#3973). The characters the files-API writes refuse are not refused here: an export carries the names its working set held. A member whose name carries a C0 control character or DEL, which no path in a working set may carry, is a `422` (`invalid_archive`), refused before the server row is created (#4008). A body the zip reader fails on — not a zip at all, cut short, damage the reader detects in a member, or an encrypted member, the metadata included — is a `422` (`invalid_archive`), refused before the server row is created. The import counts toward the archive-upload limit it shares with `…/backups/upload` and `…/files/upload?extract=true`: at most four archive uploads at a time across the three routes. One past that is a `503` (`upload_busy`), refused before its body is read into memory and before the server row is created; sending it again shortly is the remedy (#3912). |
 | GET / HEAD | `…/{sid}/export` | ZIP export (download). Accepts the Bearer access token, or a `?grant=` download grant so the browser can stream a multi-GB export straight to disk, or the `HttpOnly` download cookie a redemption sets so an interrupted transfer can be retried. The response declares `Cache-Control: no-store` under every credential. `HEAD` is the metadata probe: the same gate and the same headers with no body — including no `Content-Length`, since the zip is built incrementally and the `GET` declares none either — and it neither builds the zip nor records a `server:export` audit event. |
 | POST | `…/{sid}/export/download-grant` | Mint that grant: `{download_url, expires_at}`, `Cache-Control: no-store`. Same `file:read` gate as the export, and the same pre-flight — a running server is 409 `server_unsettled` and no grant is issued; `auth.token.download_grant_ttl_seconds`, 30 s by default (AUTH_API.md Section 3). |
 | GET / PATCH / DELETE | `…/{sid}` | Read / update (name, config, game_port) / delete. Every PATCH edit needs `server:update`. A `name` that is blank or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_server_name`), with nothing changed (#3957, #3988). The check is on the name sent, even when it equals the stored one. The Settings tab sends the name only when it changed (#3988), so a server stored with such a name before the rule still saves its other settings; a rename onto a name another server of the community holds is a `409` (`server_name_exists`), shown as its own toast. Reads return a stored name as it is. `backup_interval_hours` is not a config key; a PATCH carrying it is `422` (`retired_config_key`; DATABASE.md Section 7) — backup cadence is a `backup` schedule. A `config` breaking the blob's bounds is a `422` naming the rule it broke, the same four reasons create answers with — `config_invalid_shape` / `config_null_value` / `config_lone_surrogate` / `config_too_large` (rules and limits: DATABASE.md Section 7). A `game_port` change against a server whose `server.properties` is missing is a `409` (`server_properties_missing`): the rewrite preserves the file's other keys, so it refuses rather than republish one without `rcon.password`. A DELETE needs the server at rest (`409 server_not_stopped` otherwise) and no Worker assigned: a stop holds its Worker until the final snapshot settles and the server is released, which can wait for the reconciler, and a delete before then is a `409` (`server_assigned`) whose `detail` says what holds the server and when to try again. A DELETE that waited out the lifecycle lock's acquire budget behind another lifecycle operation is the `409 server_busy` instead, which a retry in a moment clears. |
@@ -117,7 +117,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/files/rename` | `{from, to}`. Both ends are guarded against the root `server.properties`: renaming it away is refused when it holds a platform-managed key, and renaming another file onto that name is refused when that file carries one — either is a `422` (`platform_managed_key`) naming the key. A rename **onto** that name whose source exceeds the edit cap is a `413`, since the guard compares the source bytes rather than scanning an unbounded body. Renaming a **directory** onto that name, or anything — a file included — to a path **under** it, is a `422` (`platform_managed_path`) — a directory there breaks the platform's writes; moving one already standing there away still works. A destination at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`); the source is not guarded, so such an entry can still be renamed away. The destination is judged by the same name rule as a `PUT`, its depth and length only where the move grows them: the depth when it has more components than the source, a directory's destination counting as a level, and the length when it has more bytes. A directory rename also judges the names the move creates below the destination the same way, so a subtree that would end up more than 128 directory levels deep or with a path over 4,095 bytes is a `422` (`path_too_deep` / `path_too_long`) with nothing moved. A name already past a limit can still be renamed at its own level, to a longer name too; the names below are measured as stored and not judged by their characters, so one no path can spell moves with the rest. The source is not judged, so a name created before the rule can be renamed to one it admits (#3973). |
 | POST | `…/{sid}/files/search` | `{query, by, max_results}` → matching paths. |
 | GET | `…/{sid}/files/history?path=` | Retained version ids. |
-| POST | `…/{sid}/files/rollback?path=` | `{version_id}`. Rolling the root `server.properties` back to a version whose platform-managed keys differ from the file's current ones — a stale `server-port` or `rcon.password` — is a `422` (`platform_managed_key`); a version differing only in the user's own keys rolls back normally. A path at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), even for a version retained before the name was reserved. |
+| POST | `…/{sid}/files/rollback?path=` | `{version_id}`. Rolling the root `server.properties` back to a version whose platform-managed keys differ from the file's current ones — a stale `server-port` or `rcon.password` — is a `422` (`platform_managed_key`); a version differing only in the user's own keys rolls back normally. A path at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), even for a version retained before the name was reserved. A rollback of a file that no longer exists creates its name again, so a path the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`) then (#4008); a file still there rolls back in place whatever its name. |
 | GET / POST | `…/{sid}/backups` | List / create on-demand backup. A working set whose archive would decompress past the 8 GiB backup cap is a `409` (`working_set_too_large`), with nothing written: such a backup could be neither restored nor uploaded again (#3859). |
 | GET | `…/{sid}/backups/statistics` | count / total bytes / newest / oldest. |
 | POST | `…/{sid}/backups/upload` | Upload an off-host backup archive. A restore republishes the archive's members verbatim as the working set, so a member named `server.properties/…` — or a directory member named `server.properties` — is a `422` (`platform_managed_path`), refused before the archive is stored; a nested `backups/server.properties/…` member is ordinary user data. A member at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), refused before the archive is stored. A member the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) — more than 128 directory levels deep, a component over 255 bytes in UTF-8 or a path over 4,095 bytes — is a `422` (`invalid_archive`) whose `detail` names the member and the reason (`path_too_deep`, `name_too_long` or `path_too_long`), refused before the archive is stored (#3973). The characters the files-API writes refuse are not refused here: a backup the platform wrote of names a running server created uploads again. A non-archive or otherwise unsafe member stays a `422` (`invalid_archive`), whose `detail` names the refusal (for a member, its name and the reason; a name over 256 characters is cut to its first 256 and marked `…(truncated, N chars)`). The archive is read to its gzip end, so a header past the first that does not read, no end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE that does not match, or bytes after the gzip stream that are neither another gzip member nor zero padding is a `422` (`invalid_archive`) too (#3778), and so are a sparse member whose map reaches past its stored data, which would make the reader seek back, a chain of extended headers too long for the reader, and a walk over the header limits, whose `detail` names the limit: more than 1 MiB of headers before a member, extended headers (PAX records, long names) included, or members that hold more than 32 PAX records each, global ones included, or more than 8 Mi characters of names, link names and PAX records in all (#3810). The archive is published under the server's lifecycle lock, so while another lifecycle operation holds that lock past its acquire budget the upload is a `409` (`server_busy`), refused without being stored; the operator retries. The upload counts toward the archive-upload limit it shares with `…/files/upload?extract=true` and `…/servers/import`: at most four archive uploads at a time across the three routes, two being checked and two waiting. One past that is a `503` (`upload_busy`), refused before its body is read into memory and without being stored; sending it again shortly is the remedy (#3843). Once its body is read, an upload whose client disconnects still runs to its end and is stored. |
@@ -401,8 +401,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), or `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: `{kind, title, detail}` (operator notice) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, or `{backup_retention}` for a write of the backup retention policy (`null` once cleared), each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: `{kind, title, detail}` (operator notice) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -414,8 +414,9 @@ previous gap was being delivered, since that gap's snapshot already covers
 them): the persisted observed and desired states, the assigned Worker
 (`assigned_worker_id`, `null` when none), the last crash (`crash_reason` and
 `crash_detail`, both `null` unless the server is crashed, and
-`crash_not_restarted`) and the final-snapshot refusal
-(`final_snapshot_refusal`, `null` when none) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
+`crash_not_restarted`), the final-snapshot refusal
+(`final_snapshot_refusal`, `null` when none) and the backup retention policy
+(`backup_retention`, `null` when none) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
 subscribed streams), every server of the community for the community stream.
 Its `ts` is the time the snapshot was read. Its `crash_reason` and `crash_detail`
 are the stored `reason` and `detail` of the crashed `status` frame. The live
@@ -480,6 +481,13 @@ next refused retry after a write of the refusal whose commit failed, since that
 commit may have landed unpublished. An API restart in between loses that, and a
 reload shows the refusal (#4152).
 
+Every write of a server's backup retention policy publishes a `status` frame
+`{backup_retention}` too, after the write that made it commits (#4169): the
+policy as stored by `PUT …/{sid}/backups/retention`, or `null` from its
+`DELETE`. A write that stores the policy the server already holds publishes
+it again, which is harmless: status frames are idempotent sets. A write whose
+transaction rolls back publishes nothing.
+
 Every change of a community's server set publishes a `servers` frame on the
 community stream, after the write that made it commits (#3308): `{change:
 "created"}` for a server created or imported, `{change: "deleted"}` for one
@@ -493,10 +501,11 @@ old ones until its next read of the list.
 
 A client applies each `status` frame by setting the fields it carries, so
 another tab's dashboard offers the actions of the current intent without a
-reload (#3428), gates Start and Stop on the current assignment (#3818), and
-shows a held server's notice and release by the current refusal (#4057). A
-frame that carries only `final_snapshot_refusal` is one of these, not a
-malformed frame.
+reload (#3428), gates Start and Stop on the current assignment (#3818) and
+shows a held server's notice and release by the current refusal (#4057), and
+an open Backups or Schedules tab shows the current retention policy and its
+keep-all warning (#4169). A frame that carries only `final_snapshot_refusal`,
+or only `backup_retention`, is one of these, not a malformed frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
 status transition published from then on reaches the subscriber's buffer.
@@ -514,15 +523,15 @@ drops — the newer write publishes its own frame after the older one, so the
 client still ends on the newer state.
 
 Residual (#3307): that last step holds for sequential writes only. Each write
-publishes when its own commit returns, so two writes of one server's state or
-assignment made on different database connections publish in the order their
-commit acknowledgements reach the API's event loop, which can differ from the order
-the database committed them in. The frame of the earlier commit can then be
+publishes when its own commit returns, so two writes of one server's state,
+assignment or retention policy made on different database connections publish
+in the order their commit acknowledgements reach the API's event loop, which
+can differ from the order the database committed them in. The frame of the earlier commit can then be
 published last, and a client is left on that older value until the next frame
 that carries the same field for the server (a status frame for the observed
 state, an intent frame for the desired state, an assignment frame for the
-Worker), the snapshot that follows a reconnect or a `gap` that dropped status,
-or a REST refetch that starts after the stale frame. Closing this needs
+Worker, a retention frame for the policy), the snapshot that follows a
+reconnect or a `gap` that dropped status, or a REST refetch that starts after the stale frame. Closing this needs
 per-server sequencing of status frames, tracked separately in #3307.
 
 Auth: browsers pass the access token via `Sec-WebSocket-Protocol` as two
@@ -638,7 +647,10 @@ jar after that, and an outage there leaves the new version recorded with the old
 jar still in the working set. Remove has already deleted the record, so its jar
 may stay in the working set. A path the store refuses on that step is a
 `422` naming the store's reason (`invalid_path`, `name_too_long`) on these six
-routes, with nothing changed (#4001).
+routes, with nothing changed (#4001). Enable, disable and side change ask the
+member-name rule of the name they move or write the jar to as well, so a name it
+refuses is the same `422` with the rule's reason (`path_too_deep`,
+`name_too_long` or `path_too_long`) on either storage backend (#4008).
 
 **Missing jars.** A plugin row can outlive its jar in the content-addressed
 cache (a garbage-collection race or an external deletion). Wherever a route
@@ -977,7 +989,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   | 422 | `path_too_deep` | A mutation's destination, or a name a directory rename would create below it, is more than 128 directory levels deep (#3973). Shown with the limit, since a shallower path is the remedy. |
   | 422 | `path_too_long` | A mutation's destination, or a name a directory rename would create below it, is over 4,095 bytes (#3973). Shown with the limit. |
   | 422 | `invalid_name_character` | A mutation's destination carries a character no name may carry: a `\`, a C1 control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter (#3969, #3973). Another name is the remedy. |
-  | 422 | `invalid_archive` | The archive reader failed on an extract upload (not an archive, cut short, damage it detects, an encrypted member); nothing was written. A tar.gz is read to its gzip end, so a header that does not read, data past its end-of-archive marker and a bad gzip trailer are caught too (#3778). |
+  | 422 | `invalid_archive` | The archive reader failed on an extract upload (not an archive, cut short, damage it detects, an encrypted member); nothing was written. A tar.gz is read to its gzip end, so a header that does not read, data past its end-of-archive marker and a bad gzip trailer are caught too (#3778). A problem `detail`, which names a header limit the archive broke (#3810), shows under the message as the API's own English text, untranslated (#3892). |
   | 413 | `file_too_large` | Read result or edit payload exceeds the file size cap. |
   | 503 | `worker_unavailable` | The Worker hosting a running server is not connected or did not answer in time. |
   | 503 | `storage_unavailable` | The store holding the server's files did not answer (Section 2.3). Shown as its own message, distinct from the Worker one: retrying is the remedy, and nothing about the server's Worker is wrong. |
@@ -1014,10 +1026,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   server's files smaller, since retrying as they are fails the same way. An
   upload answering 503 `upload_busy` (too many archive uploads being checked
   at once, #3843) was not stored; its message asks the user to try again
-  shortly rather than naming a server host. An upload whose member the
-  member-name rule refuses (#3973) answers 422 `invalid_archive`, and the tab
-  shows its invalid-archive message: the rule's reason rides only in the
-  problem's `detail`, which names the member, and the tab does not render it.
+  shortly rather than naming a server host. An upload answering 422
+  `invalid_archive` shows the invalid-archive message, and under it the
+  problem's `detail`, which names the refused member and the reason, or the
+  header limit the archive broke (#3586, #3810). The `detail` is the API's own
+  English text and shows untranslated (#3892). An upload whose member the
+  member-name rule refuses (#3973) answers the same way.
 - Schedule: backup cadence is a first-class `backup` schedule on the general
   scheduler (the `…/{sid}/schedules` surface, Section 6.13), not an inline
   cadence field on this tab; the Backups tab shows a short note pointing
@@ -1495,8 +1509,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   pushes out an error, nor an error a timed toast. An error raised again while
   its toast still shows, about the same server when it is about one, does not
   stack a copy: that toast shows a count badge and counts as the newest for
-  the drop order. A toast is at most 32rem wide, never wider than the screen
-  less 2rem, and its message wraps anywhere; the stack is at most the
+  the drop order. An error may show a line under its message: an API
+  `detail`, the API's own English text, shown as it is, marked as English and
+  never translated. Only the Files and Backups `invalid_archive` toasts carry
+  one (6.6, 6.7). An error counts as raised again only with the same line. A
+  toast is at most 32rem wide, never wider than the screen less 2rem, and its
+  message wraps anywhere; the stack is at most the
   screen's height less 2rem and scrolls beyond that, so every toast stays
   reachable on a phone. A toast raised, or raised again, scrolls into view,
   unless keyboard focus is in the stack.
