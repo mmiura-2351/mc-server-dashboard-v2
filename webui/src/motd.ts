@@ -218,40 +218,68 @@ export function typingStyle(
 
 /**
  * `chars` with their text replaced by `next`, each kept character keeping its
- * style. The changed span is found from the common start and end; what it
- * inserts takes `typed`, or else {@link typingStyle}. A § is dropped from
- * `next`: in the text it would start a code.
+ * style. `caret` is where the edit left the cursor in `next`, as a UTF-16
+ * offset the way a text box reports it. The edit ends there, so where equal
+ * characters of different styles meet, the one at the cursor is the one
+ * edited. A caret that does not fit the change falls back to the span between
+ * the common start and end. Inserted text takes `typed.style` when that was
+ * picked where the edit starts, or else {@link typingStyle}. A § is dropped
+ * from `next`: in the text it would start a code.
  */
 export function editMotdText(
   chars: MotdChar[],
   next: string,
-  typed: MotdStyle | null,
+  caret: number,
+  typed: { at: number; style: MotdStyle } | null,
 ): MotdChar[] {
   const nextChars = Array.from(next).filter((ch) => ch !== "§");
-  let start = 0;
+  const at = Array.from(next.slice(0, caret)).filter((ch) => ch !== "§").length;
+  let prefix = 0;
   while (
-    start < chars.length &&
-    start < nextChars.length &&
-    chars[start].ch === nextChars[start]
+    prefix < chars.length &&
+    prefix < nextChars.length &&
+    chars[prefix].ch === nextChars[prefix]
   ) {
-    start++;
+    prefix++;
   }
-  let end = 0;
-  while (
-    end < chars.length - start &&
-    end < nextChars.length - start &&
-    chars[chars.length - 1 - end].ch === nextChars[nextChars.length - 1 - end]
-  ) {
-    end++;
+  // The old text after the edit is the new text after the caret.
+  let end = at - (nextChars.length - chars.length);
+  let insertEnd = at;
+  const fits =
+    end >= 0 &&
+    end <= chars.length &&
+    chars.slice(end).every((c, i) => c.ch === nextChars[at + i]);
+  if (!fits) {
+    let suffix = 0;
+    while (
+      suffix < chars.length - prefix &&
+      suffix < nextChars.length - prefix &&
+      chars[chars.length - 1 - suffix].ch ===
+        nextChars[nextChars.length - 1 - suffix]
+    ) {
+      suffix++;
+    }
+    end = chars.length - suffix;
+    insertEnd = nextChars.length - suffix;
   }
-  const style = typed ?? typingStyle(chars, start, chars.length - end);
+  const start = Math.min(prefix, end, insertEnd);
+  const style =
+    typed !== null && typed.at === start
+      ? typed.style
+      : typingStyle(chars, start, end);
   return [
     ...chars.slice(0, start),
-    ...nextChars
-      .slice(start, nextChars.length - end)
-      .map((ch) => ({ ch, style })),
-    ...chars.slice(chars.length - end),
+    ...nextChars.slice(start, insertEnd).map((ch) => ({ ch, style })),
+    ...chars.slice(end),
   ];
+}
+
+/**
+ * Whether `text` holds a code the text box cannot show, which an edit there
+ * drops: an unknown code (a `§x` hex colour among them) or a trailing §.
+ */
+export function motdHasHiddenCodes(text: string): boolean {
+  return /§(?![0-9a-fk-or])/iu.test(text);
 }
 
 /** `chars` with `restyle` applied to the characters from `start` to `end`. */

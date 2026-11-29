@@ -7,6 +7,7 @@ import {
   type MotdFormat,
   type MotdStyle,
   motdChars,
+  motdHasHiddenCodes,
   restyleMotd,
   serializeMotd,
   typingStyle,
@@ -52,6 +53,10 @@ export function MotdEditor({
     null,
   );
   const [selection, setSelection] = useState({ start: 0, end: 0 });
+  // While an input method composes, the box holds its text here and nothing
+  // is written until the composition ends.
+  const [draft, setDraft] = useState<string | null>(null);
+  const composing = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   // Raw mode: the cursor to put back after a code is inserted.
   const caret = useRef<number | null>(null);
@@ -107,6 +112,18 @@ export function MotdEditor({
       onChange(serializeMotd(restyleMotd(chars, start, end, change)));
     }
     textarea.current?.focus();
+  };
+
+  // Write the box's new text: as it is in raw mode, else as an edit of the
+  // styled text that ends at the caret.
+  const write = (text: string, caretAfter: number) => {
+    const next = raw
+      ? text
+      : serializeMotd(editMotdText(chars, text, caretAfter, typed));
+    setTyped(null);
+    if (next !== value) {
+      onChange(next);
+    }
   };
 
   const insertCode = (code: string) => {
@@ -194,20 +211,29 @@ export function MotdEditor({
         rows={2}
         aria-label={raw ? t("motd.rawLabel") : t("motd.label")}
         aria-describedby={hintId}
-        value={raw ? value : plain}
+        value={draft ?? (raw ? value : plain)}
         disabled={disabled}
         onSelect={() => setSelection(readSelection())}
+        onCompositionStart={(e) => {
+          composing.current = true;
+          setDraft(e.currentTarget.value);
+        }}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          setDraft(null);
+          write(e.currentTarget.value, e.currentTarget.selectionEnd);
+        }}
         onChange={(e) => {
-          if (raw) {
-            onChange(e.target.value);
+          if (composing.current) {
+            setDraft(e.target.value);
             return;
           }
-          const style =
-            typed !== null && typed.at === selection.start ? typed.style : null;
-          setTyped(null);
-          onChange(serializeMotd(editMotdText(chars, e.target.value, style)));
+          write(e.target.value, e.target.selectionEnd);
         }}
       />
+      {!raw && motdHasHiddenCodes(value) && (
+        <span className="field-hint motd-warning">{t("motd.dropsCodes")}</span>
+      )}
       <span className="field-hint" id={hintId}>
         {raw ? t("motd.rawHint") : t("motd.hint")}
       </span>

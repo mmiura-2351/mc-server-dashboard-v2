@@ -2260,6 +2260,8 @@ export const en = {
     "Shown under the server's name in the Minecraft server list, two lines at most. Select text and pick a colour or a format; with nothing selected, they apply to what you type next.",
   "motd.rawHint":
     "The MOTD as it is stored, with its § codes. The buttons insert a code at the cursor.",
+  "motd.dropsCodes":
+    "This MOTD has codes the text box cannot show, such as a hex colour (§x). An edit here drops them; use Raw codes to keep them.",
   "motd.reset": "Reset",
   "motd.raw": "Raw codes",
   "motd.preview": "Server list preview",

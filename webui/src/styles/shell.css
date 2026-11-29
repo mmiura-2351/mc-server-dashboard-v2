@@ -370,6 +370,9 @@ body.col-resizing {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* A grid item's auto minimum width is its content's: without this, a long
+   * MOTD line widens the card and the page instead of being cut short. */
+  min-width: 0;
 }
 .server-card .head {
   display: flex;
@@ -486,6 +489,9 @@ body.col-resizing {
 .motd-raw[aria-pressed="true"] {
   background: var(--accent-dim);
   border-color: var(--accent-dim);
+}
+.motd-warning {
+  color: var(--amber);
 }
 .motd-input {
   font: inherit;

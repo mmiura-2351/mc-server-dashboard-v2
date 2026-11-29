@@ -61,15 +61,20 @@ describe("serializeMotd", () => {
 describe("editing the shown text", () => {
   it("keeps each kept character's style and gives typed text its neighbour's", () => {
     const chars = motdChars("§aHello §lworld");
-    expect(serializeMotd(editMotdText(chars, "Hello, big world", null))).toBe(
-      "§aHello, big §lworld",
-    );
+    expect(
+      serializeMotd(editMotdText(chars, "Hello, big world", 10, null)),
+    ).toBe("§aHello, big §lworld");
   });
 
   it("gives typed text the style picked for it, and drops a typed §", () => {
     const chars = motdChars("§aAB");
     expect(
-      serializeMotd(editMotdText(chars, "A§xB", { color: "gold", bold: true })),
+      serializeMotd(
+        editMotdText(chars, "A§xB", 3, {
+          at: 1,
+          style: { color: "gold", bold: true },
+        }),
+      ),
     ).toBe("§aA§6§lx§aB");
   });
 

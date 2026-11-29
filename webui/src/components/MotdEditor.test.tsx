@@ -30,7 +30,72 @@ function select(box: HTMLTextAreaElement, start: number, end: number) {
   fireEvent.select(box);
 }
 
+// An edit as the browser makes it: the box's new text, the caret where the
+// edit leaves it, then the input event. The native setter keeps React's value
+// tracker from swallowing the change.
+function edit(box: HTMLTextAreaElement, value: string, caret: number) {
+  Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set?.call(box, value);
+  box.setSelectionRange(caret, caret);
+  fireEvent.input(box);
+}
+
+function textBox(): HTMLTextAreaElement {
+  return screen.getByRole("textbox", {
+    name: t("motd.label"),
+  }) as HTMLTextAreaElement;
+}
+
 describe("MotdEditor", () => {
+  it("edits at the caret where equal glyphs differ in style", () => {
+    const onWrite = vi.fn();
+    const { unmount } = render(
+      <Harness initial="§c❤§4❤§c❤" onWrite={onWrite} />,
+    );
+    // Delete the middle, dark red heart: the caret ends after the first one.
+    edit(textBox(), "❤❤", 1);
+    expect(onWrite).toHaveBeenLastCalledWith("§c❤❤");
+    unmount();
+
+    render(<Harness initial="§a=§c=" onWrite={onWrite} />);
+    // Type = after the green =: it is green too.
+    edit(textBox(), "===", 2);
+    expect(onWrite).toHaveBeenLastCalledWith("§a==§c=");
+  });
+
+  it("applies an input method's composition when it ends, not its partial text", () => {
+    const onWrite = vi.fn();
+    render(<Harness initial="§aSakura" onWrite={onWrite} />);
+    const box = textBox();
+    fireEvent.compositionStart(box);
+    edit(box, "Sakuraか", 7);
+    edit(box, "Sakura漢", 7);
+    expect(onWrite).not.toHaveBeenCalled();
+    expect(box.value).toBe("Sakura漢");
+    fireEvent.compositionEnd(box);
+    expect(onWrite).toHaveBeenLastCalledWith("§aSakura漢");
+  });
+
+  it("warns that the text box drops codes it cannot show, until raw mode", () => {
+    const { rerender } = render(
+      <MotdEditor
+        value="§x§f§f§0§0§0§0Hex"
+        serverName=""
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByText(t("motd.dropsCodes"))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t("motd.raw") }));
+    expect(screen.queryByText(t("motd.dropsCodes"))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t("motd.raw") }));
+    rerender(
+      <MotdEditor value="§a§lHex§r" serverName="" onChange={() => {}} />,
+    );
+    expect(screen.queryByText(t("motd.dropsCodes"))).toBeNull();
+  });
+
   it("styles the selected text with the toolbar and writes § codes", () => {
     const onWrite = vi.fn();
     render(<Harness initial="Sakura SMP" onWrite={onWrite} />);
