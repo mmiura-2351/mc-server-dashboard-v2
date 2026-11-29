@@ -5,9 +5,9 @@ upload with ``extract``, and a server import (issue #3912). They validate on one
 small pool of their own, so they admit only a few archive uploads at a time
 between them and refuse the rest at once. Copying such a body on the event loop
 stalls every other request on the process, so each route reads the spooled part
-in one call that runs on another thread. So do the plugin and resource-pack
-uploads, whose bodies reach 512 MiB and 256 MiB (issue #3912). The backup upload
-reads the part where it was spooled instead (issue #3365, ``test_backups.py``).
+in one call that runs on another thread. The backup, plugin and resource-pack
+uploads read the part where it was spooled instead (issue #3365:
+``test_backups.py``, ``test_plugins.py``, ``test_resource_packs.py``).
 """
 
 from __future__ import annotations
@@ -23,8 +23,6 @@ from fastapi import FastAPI, Request, UploadFile
 
 from mc_server_dashboard_api.dependencies import get_archive_upload_admission
 from mc_server_dashboard_api.servers.api import files as files_api
-from mc_server_dashboard_api.servers.api import plugins as plugins_api
-from mc_server_dashboard_api.servers.api import resource_packs as resource_packs_api
 from mc_server_dashboard_api.servers.api import servers as servers_api
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
@@ -34,8 +32,6 @@ from mc_server_dashboard_api.servers.domain.errors import UploadBusyError
 _DOORS = [
     pytest.param(files_api, id="files-upload"),
     pytest.param(servers_api, id="server-import"),
-    pytest.param(plugins_api, id="plugin-upload"),
-    pytest.param(resource_packs_api, id="resource-pack-upload"),
 ]
 
 

@@ -43,8 +43,10 @@ import tomllib
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    file_faults_kept_apart,
     has_more_entries_than,
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidModJarError
@@ -62,9 +64,11 @@ _CHUNK_SIZE = 64 * 1024  # 64 KiB
 # encrypted member (and, as its ``NotImplementedError`` subclass, an unsupported
 # version or method), ``ValueError`` for a corrupt offset or a name flagged UTF-8
 # that is not (``UnicodeDecodeError``), and ``OverflowError`` for a zip64 offset of
-# 2**63 or more. Catching those builtins is safe only because the jar is read from
-# an in-memory ``BytesIO``, so no I/O fault can hide among them, and because the
-# read's own refusals are ``InvalidModJarError`` s, never one of these.
+# 2**63 or more. The read's own refusals are ``InvalidModJarError`` s, never one
+# of these. An uploaded jar is read from the request's spool (issue #3365), and a
+# fault reading that file is kept apart from these (``file_faults_kept_apart``):
+# it fails the install, where taken for an unreadable jar it installed one with no
+# manifest, a client-only mod on the server among them.
 _ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
     zlib.error,
@@ -129,36 +133,40 @@ class ParsedManifest:
         return cls(mod_identifier="")
 
 
-def parse_manifest(jar_bytes: bytes, *, server_type: str) -> ParsedManifest:
+def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest:
     """Parse a jar's manifest into :class:`ParsedManifest` for ``server_type``.
 
+    ``jar`` is the jar's bytes, or a binary file holding it, such as an upload's
+    spool (issue #3365), which is read where it lies and never whole.
     ``server_type`` selects which loader descriptors to read (``fabric`` ->
     fabric/quilt, ``forge`` -> forge/neoforge, ``paper`` -> paper/bukkit). Raises
-    :class:`InvalidModJarError` if the bytes are not a readable, bounded zip.
-    Returns :meth:`ParsedManifest.empty` if no usable manifest is found.
+    :class:`InvalidModJarError` if the jar is not a readable, bounded zip, and
+    the ``OSError`` itself when reading the file fails. Returns
+    :meth:`ParsedManifest.empty` if no usable manifest is found.
     """
 
     manifests = _FAMILY_MANIFESTS.get(server_type)
     if manifests is None:
         return ParsedManifest.empty()
 
-    if not zipfile.is_zipfile(io.BytesIO(jar_bytes)):
-        raise InvalidModJarError("not a valid jar (zip)")
-    # Before the jar is opened, which builds an entry per directory record.
-    if has_more_entries_than(jar_bytes, _MAX_ENTRY_COUNT):
-        raise InvalidModJarError("too many entries")
-
     names: dict[str, str] = {}
-    try:
-        with zipfile.ZipFile(io.BytesIO(jar_bytes)) as zf:
-            infos = zf.infolist()
-            wanted = set(manifests)
-            for info in infos:
-                if info.is_dir() or info.filename not in wanted:
-                    continue
-                names[info.filename] = _read_entry_chunked(zf, info.filename)
-    except _ZIP_READ_ERRORS as exc:
-        raise InvalidModJarError("corrupt jar (zip)") from exc
+    source = io.BytesIO(jar) if isinstance(jar, bytes) else jar
+    with file_faults_kept_apart(source) as archive:
+        if not zipfile.is_zipfile(archive):
+            raise InvalidModJarError("not a valid jar (zip)")
+        # Before the jar is opened, which builds an entry per directory record.
+        if has_more_entries_than(archive, _MAX_ENTRY_COUNT):
+            raise InvalidModJarError("too many entries")
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                infos = zf.infolist()
+                wanted = set(manifests)
+                for info in infos:
+                    if info.is_dir() or info.filename not in wanted:
+                        continue
+                    names[info.filename] = _read_entry_chunked(zf, info.filename)
+        except _ZIP_READ_ERRORS as exc:
+            raise InvalidModJarError("corrupt jar (zip)") from exc
 
     for manifest_name in manifests:
         raw = names.get(manifest_name)
@@ -170,7 +178,7 @@ def parse_manifest(jar_bytes: bytes, *, server_type: str) -> ParsedManifest:
     return ParsedManifest.empty()
 
 
-def parse_manifest_at_ingest(jar_bytes: bytes, *, loader: str) -> ParsedManifest:
+def parse_manifest_at_ingest(jar: bytes | BinaryIO, *, loader: str) -> ParsedManifest:
     """Parse a jar at install time, never raising (issue #1307).
 
     ``loader`` is the Modrinth family string for the server's type
@@ -182,7 +190,7 @@ def parse_manifest_at_ingest(jar_bytes: bytes, *, loader: str) -> ParsedManifest
     """
 
     try:
-        return parse_manifest(jar_bytes, server_type=loader)
+        return parse_manifest(jar, server_type=loader)
     except InvalidModJarError:
         return ParsedManifest.empty()
 

@@ -624,7 +624,7 @@ async def test_upload_completed_but_unacknowledged_leaves_a_blob_and_no_row() ->
         await upload(
             filename=_FILENAME,
             display_name="Pack",
-            content=_valid_pack_zip(),
+            content=io.BytesIO(_valid_pack_zip()),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -635,7 +635,7 @@ async def test_upload_completed_but_unacknowledged_leaves_a_blob_and_no_row() ->
     pack = await upload(
         filename=_FILENAME,
         display_name="Pack",
-        content=_valid_pack_zip(),
+        content=io.BytesIO(_valid_pack_zip()),
         uploaded_by=uuid.uuid4(),
     )
 

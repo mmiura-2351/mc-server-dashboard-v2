@@ -59,7 +59,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
-import io
 import logging
 import tarfile
 import uuid
@@ -107,6 +106,10 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    read_off_loop,
+    size_of,
 )
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
@@ -178,9 +181,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 _LOG = logging.getLogger(__name__)
 
-# How much of the uploaded archive is read at a time, both to drain a member and
-# to hand the archive to Storage: one bounded block in flight, never the whole
-# archive (issue #3365).
+# How much of an uploaded archive's member is drained at a time: one bounded
+# block in flight, never the whole member.
 _UPLOAD_STREAM_CHUNK = 1024 * 1024
 
 # The working-set path of the file whose platform-managed keys a restore re-applies.
@@ -1684,15 +1686,14 @@ class UploadBackup:
     not measured).
 
     ``content`` is the request's spooled upload (issue #3365), which the request
-    owns and closes as it ends. The validation and then the store each read it
-    from its start a chunk at a time, so what an upload holds in memory does not
-    grow with its size.
+    owns. The validation and then the store each read it from its start a chunk
+    at a time, so what an upload holds in memory does not grow with its size.
 
     Once the body is read, a client that disconnects does not cancel the request:
     the validation runs to its end and the backup is stored. Only a shutdown
     cancels the call. A cancelled call stops waiting at once and stores nothing.
-    The thread cannot be stopped: it runs on, holding its pool thread, to its own
-    end or until a read finds the spool closed.
+    The thread cannot be stopped: it runs on to its own end, holding its pool
+    thread and the spool, which stays open until it is garbage-collected.
 
     Empty gzip members and zero padding after the gzip stream add no
     decompressed bytes, so the caps do not see them. The gzip layer bounds what
@@ -1721,7 +1722,7 @@ class UploadBackup:
     ) -> Backup:
         # The checks below are verdicts about the body alone, so they run before
         # the lock and never extend its hold.
-        size = content.seek(0, io.SEEK_END)
+        size = size_of(content)
         if size > self.max_bytes:
             raise FileTooLargeError(str(size))
         # Decompression is CPU-bound (see the docstring for what the caps leave
@@ -1768,7 +1769,7 @@ class UploadBackup:
             await self.backup_store.store(
                 community_id=community_id,
                 server_id=server_id,
-                stream=_read_off_loop(content),
+                stream=read_off_loop(content),
                 storage_ref=storage_ref,
             )
             commit_sent = False
@@ -1942,14 +1943,6 @@ def _aggregate(rows: list[Backup]) -> BackupStatistics:
         newest=max(times) if times else None,
         oldest=min(times) if times else None,
     )
-
-
-async def _read_off_loop(content: BinaryIO) -> AsyncIterator[bytes]:
-    """``content`` from its start, a chunk at a time, each read off the loop."""
-
-    content.seek(0)
-    while chunk := await asyncio.to_thread(content.read, _UPLOAD_STREAM_CHUNK):
-        yield chunk
 
 
 def _validate_backup_archive(

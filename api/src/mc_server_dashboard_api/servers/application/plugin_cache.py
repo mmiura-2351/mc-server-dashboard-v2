@@ -14,7 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from typing import BinaryIO
 
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    read_off_loop,
+)
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
     ByteStream,
     PluginCacheStore,
@@ -27,14 +32,21 @@ async def _bytes_stream(data: bytes) -> ByteStream:
     yield data
 
 
-async def ingest_into_cache(cache: PluginCacheStore, content: bytes) -> str:
+async def ingest_into_cache(cache: PluginCacheStore, content: bytes | BinaryIO) -> str:
     """Store jar ``content`` in the cache and return its SHA-256 content address.
 
-    The store dedups on its content key, so a second install of identical bytes
-    skips the upload and reuses the cached blob. The hash runs off the event loop,
-    since it takes seconds for a jar near the 512 MiB cap (issue #3936).
+    ``content`` is the jar's bytes, or a binary file holding it, such as an
+    upload's spool, which is hashed and stored a chunk at a time from its start
+    (issue #3365). The store dedups on its content key, so a second install of
+    identical bytes skips the upload and reuses the cached blob. The hash runs off
+    the event loop, since it takes seconds for a jar near the 512 MiB cap (issue
+    #3936).
     """
 
-    sha256 = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
-    await cache.put(sha256, _bytes_stream(content))
+    if isinstance(content, bytes):
+        sha256 = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
+        await cache.put(sha256, _bytes_stream(content))
+        return sha256
+    sha256 = await hexdigest_off_loop(content, "sha256")
+    await cache.put(sha256, read_off_loop(content))
     return sha256

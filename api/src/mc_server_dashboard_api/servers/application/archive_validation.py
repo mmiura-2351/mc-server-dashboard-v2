@@ -1,8 +1,9 @@
 """The pool the upload doors validate archives on, and its admission (issue #3843).
 
-Three doors take an uploaded archive of up to 512 MiB and decompress it to judge
-it before anything is stored, written or created: the backup upload
-(:class:`~.backups.UploadBackup`), the files upload with ``extract``
+Three doors take an uploaded archive, of up to 512 MiB or a backup's 8 GiB plus
+8 MiB, and decompress it to judge it before anything is stored, written or
+created: the backup upload (:class:`~.backups.UploadBackup`), the files upload
+with ``extract``
 (:class:`~.files.UploadFile`) and the server import
 (:class:`~.export_import.ImportServer`, issue #3912). That work is CPU-bound, and
 the caps do not bound all of it: a crafted archive costs minutes near the body

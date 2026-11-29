@@ -32,6 +32,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from sqlalchemy import text
@@ -148,7 +149,7 @@ class _ParkingFileStore(StorageFileStoreAdapter):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if rel_path == self._park_at and not self.parked.is_set():
             self.server_id = server_id
@@ -175,7 +176,7 @@ class _FailingFileStore(StorageFileStoreAdapter):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")

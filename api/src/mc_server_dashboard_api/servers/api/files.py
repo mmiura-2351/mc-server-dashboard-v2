@@ -736,7 +736,7 @@ async def rollback_file(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 @request_body_limit(
-    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large"
+    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
 )
 async def upload_file(
     community_id: uuid.UUID,

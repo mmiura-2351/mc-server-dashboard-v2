@@ -60,7 +60,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, Protocol
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -2275,7 +2275,7 @@ class ObjectStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         sub = self._safe_subkey(rel_path)
         # The working-set root (an empty rel_path, e.g. the file route's default
@@ -2323,7 +2323,7 @@ class ObjectStorage(Storage):
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
-                await client.put_object(key, data)
+                await _put_file(client, key, data)
                 self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
@@ -2343,7 +2343,7 @@ class ObjectStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         sub: str,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         """Publish the first version of a never-snapshotted server (issue #205).
 
@@ -2362,7 +2362,7 @@ class ObjectStorage(Storage):
         self._register_staging(incoming)
         try:
             async with self._publishing_snapshot(community_id, server_id) as new_prefix:
-                await client.put_object(incoming + sub, data)
+                await _put_file(client, incoming + sub, data)
                 staged = await client.list_objects(incoming)
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
                 old_prefix = await self._flip_pointer(
@@ -3199,6 +3199,24 @@ async def _fileobj_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[b
         if not chunk:
             return
         yield chunk
+
+
+async def _put_file(client: S3Client, key: str, data: bytes | BinaryIO) -> None:
+    """Write a file's ``data`` to ``key``: bytes in one PUT, a binary file in parts.
+
+    The file is read once, from where it stands to its end, a part at a time and
+    each read off the loop, so it is never all in memory (issue #3365).
+    """
+
+    if isinstance(data, bytes):
+        await client.put_object(key, data)
+        return
+
+    async def parts() -> AsyncIterator[bytes]:
+        while chunk := await asyncio.to_thread(data.read, _PART):
+            yield chunk
+
+    await client.upload_multipart(key, parts())
 
 
 async def _file_parts(spool: Path) -> AsyncIterator[bytes]:
