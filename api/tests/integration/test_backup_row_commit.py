@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import io
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -122,7 +123,11 @@ async def _back_up(
         )(community_id=community, server_id=server, source=BackupSource.MANUAL)
     return await UploadBackup(
         uow=ServersUnitOfWork(factory), backup_store=store, clock=FakeClock(_NOW)
-    )(community_id=community, server_id=server, content=region_targz(_WORLD))
+    )(
+        community_id=community,
+        server_id=server,
+        content=io.BytesIO(region_targz(_WORLD)),
+    )
 
 
 async def _row_refs(engine: AsyncEngine) -> list[str]:  # noqa: F811

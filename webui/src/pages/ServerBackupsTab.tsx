@@ -90,7 +90,8 @@ export function ServerBackupsTab({
   communityId: string;
   can: Can;
 }) {
-  const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+  // What the backup writers can write: 8 GiB plus 8 MiB (#3932).
+  const MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024 + 8 * 1024 * 1024;
   const serverId = server.id;
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();

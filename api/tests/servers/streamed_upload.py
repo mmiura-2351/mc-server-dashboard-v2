@@ -1,0 +1,72 @@
+"""An upload streamed through the app from disk, and the memory it held (#3365).
+
+An upload route must not hold its payload in memory: it reads the part where
+the request spooled it. To show that, the request has to reach the app the way
+a server delivers one, a chunk at a time, and the test must not hold the payload
+either. :func:`multipart_from` frames a file on disk as a multipart body read
+lazily, and :func:`traced_peak` runs the request under ``tracemalloc``, which
+counts every Python allocation of every thread from its start.
+"""
+
+from __future__ import annotations
+
+import tracemalloc
+import uuid
+from collections.abc import Awaitable, Iterator
+from pathlib import Path
+from typing import TypeVar
+
+_CHUNK = 64 * 1024
+
+_T = TypeVar("_T")
+
+
+def multipart_from(
+    payload: Path, *, filename: str, fields: dict[str, str] | None = None
+) -> tuple[dict[str, str], Iterator[bytes]]:
+    """``payload`` as the ``file`` part of a multipart body, after ``fields``.
+
+    Returns the request's headers, its ``Content-Length`` included, and its
+    body, read from disk 64 KiB at a time as it is sent.
+    """
+
+    boundary = uuid.uuid4().hex
+    head = (
+        b"".join(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n".encode()
+            for name, value in (fields or {}).items()
+        )
+        + (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+    )
+    tail = f"\r\n--{boundary}--\r\n".encode()
+
+    def chunks() -> Iterator[bytes]:
+        yield head
+        with payload.open("rb") as source:
+            while chunk := source.read(_CHUNK):
+                yield chunk
+        yield tail
+
+    headers = {
+        "content-type": f"multipart/form-data; boundary={boundary}",
+        "content-length": str(len(head) + payload.stat().st_size + len(tail)),
+    }
+    return headers, chunks()
+
+
+async def traced_peak(request: Awaitable[_T]) -> tuple[_T, int]:
+    """Await ``request`` and return its result and the most memory it held."""
+
+    tracemalloc.start()
+    try:
+        result = await request
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return result, peak

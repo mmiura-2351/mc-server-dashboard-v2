@@ -5,15 +5,17 @@ the same cap: every byte of the archive's decompressed stream (#3859). The
 backup writers count it too, as they write, and write no backup past it. So a
 backup written at the cap restores, is healthy and uploads again, and one byte
 less is refused by all four. The writers count their members toward the gate's
-entry cap the same way, and the gate holds a backup to the character limits
-restore does (#3932). Each test runs on both backends, under a cap taken from
-the archive the writer writes for a small working set.
+entry cap the same way, the gate holds a backup to the character limits restore
+does, and its compressed cap holds what the writers write (#3932). Each test runs
+on both backends, under a cap taken from the archive the writer writes for a
+small working set.
 """
 
 from __future__ import annotations
 
 import gzip
 import io
+import random
 import tarfile
 from pathlib import Path
 
@@ -41,10 +43,22 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from tests.servers.fakes import (
+    FakeBackupArchiveStore,
+    FakeClock,
+    FakeServerRepository,
+    FakeUnitOfWork,
+)
+from tests.servers.test_backups import _COMMUNITY, _NOW, _at_rest
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import drain, new_scope, read_tar, stream_of, tar_stream
 
 _FILES = {"server.properties": b"k=v", "world/level.dat": b"w" * 30_000}
+
+# Enough random bytes, which gzip cannot shrink, as it cannot a world's region
+# files, that gzip adds more to the archive (0.0305%, 20 KiB) than the zeros at the
+# tar's end save (a few KiB).
+_INCOMPRESSIBLE_BYTES = 64 * 1024 * 1024
 
 
 class _Store:
@@ -73,15 +87,15 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> _Store:
 
 
 async def _backup_at_the_cap(
-    store: _Store,
+    store: _Store, files: dict[str, bytes] = _FILES
 ) -> tuple[CommunityId, ServerId, BackupKey, bytes, int]:
-    """Publish :data:`_FILES` and back them up: the scope, the backup, its
-    archive, and the length of its decompressed stream, which is the cap."""
+    """Publish ``files`` and back them up: the scope, the backup, its archive,
+    and the length of its decompressed stream, which is the cap."""
 
     storage = store.under(1 << 30)
     community, server = new_scope()
     handle = await storage.begin_snapshot(community, server)
-    await storage.write_snapshot(handle, tar_stream(_FILES))
+    await storage.write_snapshot(handle, tar_stream(files, chunk=64 * 1024))
     await storage.commit_snapshot(handle)
     key = await storage.create_backup_from_current(community, server)
     archive = await drain(storage.open_backup(community, server, key))
@@ -104,7 +118,7 @@ async def test_a_backup_written_at_the_cap_restores_and_uploads_again(
         _FILES
     )
     _validate_backup_archive(
-        archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap
+        io.BytesIO(archive), max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap
     )
 
 
@@ -123,8 +137,42 @@ async def test_one_byte_under_the_cap_refuses_it_everywhere(store: _Store) -> No
         await storage.check_backup_health(community, server, key)
     with pytest.raises(InvalidBackupArchiveError, match="decompressed size"):
         _validate_backup_archive(
-            archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap - 1
+            io.BytesIO(archive),
+            max_entries=MAX_BACKUP_ENTRIES,
+            max_decompressed_bytes=cap - 1,
         )
+
+
+async def test_a_backup_longer_than_its_tar_uploads_again(store: _Store) -> None:
+    # gzip writes a tar of incompressible data longer than the tar, so the
+    # backup the writer writes at the cap is longer than the cap. The gate's
+    # compressed cap allows for that: under its production caps scaled to this
+    # working set's, the backup uploads again.
+    files = {
+        "server.properties": b"k=v",
+        "world/noise.bin": random.Random(3932).randbytes(_INCOMPRESSIBLE_BYTES),
+    }
+    community, server, _, _, cap = await _backup_at_the_cap(store, files)
+    storage = store.under(cap)
+    key = await storage.create_backup_from_current(community, server)
+    archive = await drain(storage.open_backup(community, server, key))
+    assert len(archive) > cap
+    target = _at_rest()
+    servers = FakeServerRepository()
+    servers.seed(target)
+    upload = UploadBackup(
+        uow=FakeUnitOfWork(servers=servers),
+        backup_store=FakeBackupArchiveStore(),
+        clock=FakeClock(_NOW),
+        max_bytes=cap * UploadBackup.max_bytes // UploadBackup.max_decompressed_bytes,
+        max_decompressed_bytes=cap,
+    )
+
+    backup = await upload(
+        community_id=_COMMUNITY, server_id=target.id, content=io.BytesIO(archive)
+    )
+
+    assert backup.size_bytes == len(archive)
 
 
 def _members(archive: bytes) -> list[tarfile.TarInfo]:
@@ -150,7 +198,7 @@ async def test_a_backup_written_at_the_entry_cap_restores_and_uploads_again(
     assert read_tar(await drain(storage.open_hydrate_source(community, server))) == (
         _FILES
     )
-    _validate_backup_archive(archive, max_entries=entries)
+    _validate_backup_archive(io.BytesIO(archive), max_entries=entries)
 
 
 async def test_one_entry_under_the_cap_refuses_it_at_create_and_at_upload(
@@ -164,7 +212,7 @@ async def test_one_entry_under_the_cap_refuses_it_at_create_and_at_upload(
             community, server
         )
     with pytest.raises(InvalidBackupArchiveError, match="too many entries"):
-        _validate_backup_archive(archive, max_entries=entries - 1)
+        _validate_backup_archive(io.BytesIO(archive), max_entries=entries - 1)
 
 
 def _held(archive: bytes) -> list[int]:
@@ -202,7 +250,7 @@ async def test_the_gate_holds_a_backup_to_the_character_limits_restore_does(
         monkeypatch.setattr(archive_member, "_HELD_CHARACTERS", base)
         assert (await storage.check_backup_health(community, server, key)).healthy
         await storage.restore_backup(community, server, key)
-        _validate_backup_archive(archive, max_entries=len(held))
+        _validate_backup_archive(io.BytesIO(archive), max_entries=len(held))
 
     monkeypatch.setattr(archive_member, "_HELD_CHARACTERS", least - 1)
     with pytest.raises(ArchiveUnreadableError):
@@ -210,7 +258,7 @@ async def test_the_gate_holds_a_backup_to_the_character_limits_restore_does(
     with pytest.raises(ArchiveUnreadableError):
         await storage.restore_backup(community, server, key)
     with pytest.raises(InvalidBackupArchiveError, match="characters of names"):
-        _validate_backup_archive(archive, max_entries=len(held))
+        _validate_backup_archive(io.BytesIO(archive), max_entries=len(held))
 
 
 def test_the_upload_gate_and_both_backends_hold_backups_to_one_cap() -> None:

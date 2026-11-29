@@ -504,17 +504,19 @@ restore writes but nothing decompresses. Both backup writers count the same
 stream as they write it and write no backup past the cap (the
 `create_backup_from_current` row above).
 **Any backup the platform wrote can be uploaded again** (issue #3932), with
-two exceptions below. The writers count the members they write toward the
+one exception below. The writers count the members they write toward the
 backup upload gate's entry cap, 1,000,000 members, files and directories, and
 write no backup of more (the same row). The cap is the gate's alone: restore
 and the probe have none, so it bounds how many files an uploaded backup makes
 restore write and each sweep walk. The gate holds an upload to the character
-limit restore and the probe hold a backup to (below). The first exception is
-the gate's 512 MiB body limit: a backup the platform wrote of more than
-512 MiB compressed is refused at upload, `413 too_large`. World region files
-are compressed already, so a working set not much over 512 MiB can make one.
-The upload holds its body in memory (issue #3365), which is why that limit
-stays. The second is the member-name rule (Section 6.2), which the gate holds
+limit restore and the probe hold a backup to (below). Its body limit is what
+the writers can write: 8 GiB plus 8 MiB compressed, past which an upload is
+`413 too_large`. The writers hold the tar to 8 GiB, and gzip writes a tar of
+incompressible data, as world region files are, 0.0305% longer than it is
+(2.5 MiB at 8 GiB), so the limit allows a 1,024th more. The gate reads the
+upload where the request spooled it, a chunk at a time, and so does the store
+write (issue #3365): what an upload holds in memory does not grow with its size.
+The exception is the member-name rule (Section 6.2), which the gate holds
 every member to: a working set's names come through the snapshot ingest,
 which does not check that rule yet (issue #3975).
 All three hold the walk to header limits (`EndCheckedReader`'s
@@ -575,7 +577,7 @@ upload's validation run on that pool too, but are not admitted, so an admitted
 upload can wait behind them. The
 three archive upload routes admit at most four archive uploads at a time between
 them: two validating and two waiting. One past that is `503 upload_busy`, refused before
-its body is read into memory. A validating thread still holds the GIL, so the
+its archive is read. A validating thread still holds the GIL, so the
 event loop runs late while it decompresses: with one such thread, a 1 ms loop
 tick was measured late by up to 29 ms at the 99th percentile and 100 ms at
 most (several threads were not measured). Once an upload's body is read, a

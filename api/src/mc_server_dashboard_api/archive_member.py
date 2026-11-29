@@ -36,6 +36,7 @@ import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import IO
 
 # The tar format's block size. The end-of-archive marker is a block of zeros.
 _END_BLOCK = bytes(512)
@@ -539,16 +540,19 @@ class GzipReader(io.BufferedIOBase):
     to the :class:`CappedReader` beneath one. It reads ``source`` 1 MiB at a time
     through a :class:`GzipDecoder`, so it takes and refuses what the decoder
     does, the stream's end included once a read reaches it. Closing it closes
-    ``source``.
+    ``source``, unless ``close_source`` is false: the backup upload gate reads
+    the request's spooled upload, which the request owns and the store reads
+    again (issue #3365).
 
     A read returns all it asks for until the stream ends: ``tarfile`` takes a
     short read for the end of the data. A seek reads forward to its offset; a
     seek back, or one other than from the start, is ``io.UnsupportedOperation``.
     """
 
-    def __init__(self, source: io.BufferedIOBase) -> None:
+    def __init__(self, source: IO[bytes], *, close_source: bool = True) -> None:
         super().__init__()
         self._source = source
+        self._close_source = close_source
         self._decoder = GzipDecoder()
         self._position = 0
 
@@ -589,5 +593,6 @@ class GzipReader(io.BufferedIOBase):
         return self._position
 
     def close(self) -> None:
-        self._source.close()
+        if self._close_source:
+            self._source.close()
         super().close()

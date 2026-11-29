@@ -700,7 +700,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.serverPropertiesUnreadable":
     "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、稼働中のワールドの保存を一時停止できません。停止中のサーバーはバックアップできます。再度起動する前に、通常の server.properties に戻してください。",
   "backups.error.tooLarge":
-    "ファイルサイズが512 MiBのアップロード上限を超えています。",
+    "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
