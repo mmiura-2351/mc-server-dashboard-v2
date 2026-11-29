@@ -60,7 +60,7 @@ from collections.abc import (
 )
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, TypeVar
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -2823,7 +2823,7 @@ class FsStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         await self._under_server_lock(
             community_id,
@@ -2838,7 +2838,7 @@ class FsStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         # The working-set root (an empty rel_path, e.g. the file route's default
         # ``path="."``) names a directory, not a file. Writing it would target the
@@ -2909,7 +2909,7 @@ class FsStorage(Storage):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         """Publish the first version of a never-snapshotted server (issue #205).
 
@@ -3185,12 +3185,13 @@ class FsStorage(Storage):
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
 
-    def _atomic_write(self, target: Path, data: bytes) -> None:
+    def _atomic_write(self, target: Path, data: bytes | BinaryIO) -> None:
         """temp-sibling + fsync + atomic rename (Section 4.4).
 
         The temp's name is not built from the target's (issue #3973): a name of
         255 bytes, ``NAME_MAX``, is one the object backend holds, so fs must write
-        it too, and a temp named after it would be past ``NAME_MAX`` itself.
+        it too, and a temp named after it would be past ``NAME_MAX`` itself. A
+        file ``data`` is copied a chunk at a time (issue #3365).
         """
 
         fd, tmp_name = tempfile.mkstemp(
@@ -3199,7 +3200,10 @@ class FsStorage(Storage):
         tmp = Path(tmp_name)
         try:
             with os.fdopen(fd, "wb") as out:
-                out.write(data)
+                if isinstance(data, bytes):
+                    out.write(data)
+                else:
+                    shutil.copyfileobj(data, out)
                 out.flush()
                 os.fsync(out.fileno())
             self._seam.reach(PublishPhase.AFTER_FILE_TEMP_WRITE)

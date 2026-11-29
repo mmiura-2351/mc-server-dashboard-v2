@@ -23,7 +23,7 @@ import json
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
-from typing import cast
+from typing import BinaryIO, cast
 
 import httpx2
 import pytest
@@ -1328,7 +1328,7 @@ class _FailingWorldWriteStore(FakeFileStore):
         community_id: ServersCommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if rel_path.startswith("world/"):
             raise RuntimeError("forced storage write failure")

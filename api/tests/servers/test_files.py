@@ -32,6 +32,7 @@ import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
@@ -346,10 +347,13 @@ class FakeFileStore(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if self.bad_path:
             raise InvalidFilePathError(rel_path)
+        if not isinstance(content, bytes):
+            # Off the loop, as both Storage adapters read a file.
+            content = await asyncio.to_thread(content.read)
         path = _canonical(rel_path)
         if path == ".":
             # The root names a directory, not a file: both backends refuse it with
