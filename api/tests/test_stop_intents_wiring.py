@@ -133,15 +133,12 @@ def test_every_holder_of_a_stops_records_gets_the_apps() -> None:
         "request.app.state.<record>), so what a stop records is what the "
         "reconciler and the late-snapshot sink read:\n" + "\n".join(offenders)
     )
-    # Not vacuous: the schedule runner's and the reconciler's StopServer, the
-    # HTTP one, the late-snapshot sink and the reconciler are all found.
-    assert sorted(name for _, name, _ in found) == [
-        "RunReconcilerTick",
-        "ServersLateSnapshotResultSink",
-        "StopServer",
-        "StopServer",
-        "StopServer",
-    ]
+    # Not vacuous: each holder is found, and the schedule runner's, the
+    # reconciler's and the HTTP StopServer at least. A new site only raises the
+    # count.
+    names = [name for _, name, _ in found]
+    assert set(names) == set(_RECORD_HOLDERS)
+    assert names.count("StopServer") >= 3
 
 
 def test_the_scan_sees_the_constructions_it_guards() -> None:

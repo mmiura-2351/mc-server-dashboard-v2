@@ -206,7 +206,9 @@ def test_a_store_fault_exits_2_without_a_traceback(
         # The database URL is a required key, so the settings do not load. The
         # line names the first failing key and how many failed, not pydantic's
         # message.
-        pytest.param(None, "database: Field required (1 error)", id="invalid-settings"),
+        pytest.param(
+            None, "database: Field required (1 error)\n", id="invalid-settings"
+        ),
         # A config file that cannot be read or parsed is its error's type and
         # message (issue #3994): exit 1 would mean a refusal.
         pytest.param(
