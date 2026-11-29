@@ -1500,6 +1500,11 @@ export const en = {
   "communitySettings.audit.op.server:command": "Send console command",
   "communitySettings.audit.op.server:release_without_snapshot":
     "Release server without final save",
+  // A platform admin's stop or delete from the admin cleanup routes (#3275).
+  "communitySettings.audit.op.server:admin_stop":
+    "Stop server (platform admin)",
+  "communitySettings.audit.op.server:admin_delete":
+    "Delete server (platform admin)",
   "communitySettings.audit.op.server:export": "Export server",
   "communitySettings.audit.op.server:import": "Import server",
   "communitySettings.audit.op.backup:create": "Create backup",
@@ -1811,6 +1816,18 @@ export const en = {
   "admin.communities.deleteError": "Could not delete the community.",
   "admin.communities.deleteHasServers":
     "This community still has servers. Its servers must be deleted first.",
+  // The cleanup of a community's servers (#3275): the admin sees each server's
+  // name and state only, and may stop or delete it.
+  "admin.communities.deleteNeedsEmpty": "Delete its servers first.",
+  "admin.communities.servers": "View servers",
+  "admin.communities.serversTitle": "Servers in {name}",
+  "admin.communities.serversHint":
+    "You see each server's name and state only. Stop a server, wait until it is stopped and released, then delete it. Once no server is left, delete the community. A deleted server's latest backup and final archive stay in storage.",
+  "admin.communities.serversLoading": "Loading servers…",
+  "admin.communities.serversLoadError": "Could not load the servers.",
+  "admin.communities.serversEmpty":
+    "No servers left. The community can be deleted now.",
+  "admin.communities.colState": "State",
   "admin.communities.prev": "Previous",
   "admin.communities.next": "Next",
   "admin.communities.range": "{from}–{to} of {total}",

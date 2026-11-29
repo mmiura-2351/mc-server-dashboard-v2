@@ -253,7 +253,7 @@ describe("admin communities delete", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains a delete refused because the community still has servers", async () => {
+  it("explains a delete refused because the community has gained servers since the list was read", async () => {
     fetchMock.mockImplementation(
       (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
@@ -271,7 +271,8 @@ describe("admin communities delete", () => {
     renderApp({ path: "/admin/communities" });
 
     const table = await screen.findByRole("table");
-    const row = within(table).getByText("Sakura SMP").closest("tr");
+    // Listed with no server, so the delete is offered; the API still refuses.
+    const row = within(table).getByText("Dev Playground").closest("tr");
     if (row === null) throw new Error("row not found");
     fireEvent.click(
       within(row).getByRole("button", { name: t("admin.communities.delete") }),
@@ -279,7 +280,7 @@ describe("admin communities delete", () => {
 
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByRole("textbox"), {
-      target: { value: "Sakura SMP" },
+      target: { value: "Dev Playground" },
     });
     fireEvent.click(
       within(dialog).getByRole("button", {
@@ -293,6 +294,191 @@ describe("admin communities delete", () => {
     expect(
       screen.queryByText(t("admin.communities.deleteError")),
     ).not.toBeInTheDocument();
+  });
+});
+
+// The admin cleanup listing of c1 (AdminServerResponse, #3275): only the fields
+// a stop and a delete need.
+const C1_SERVERS = [
+  {
+    id: "s1",
+    name: "survival",
+    desired_state: "running",
+    observed_state: "running",
+    worker_assigned: true,
+  },
+  {
+    id: "s2",
+    name: "creative",
+    desired_state: "stopped",
+    observed_state: "stopped",
+    worker_assigned: false,
+  },
+];
+
+function rowOf(container: HTMLElement, text: string): HTMLElement {
+  const row = within(container).getByText(text).closest("tr");
+  if (row === null) throw new Error(`row ${text} not found`);
+  return row;
+}
+
+describe("admin communities server cleanup (#3275)", () => {
+  it("holds the delete of a community that still has servers, and says why", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/admin/communities"))
+        return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+      return Promise.resolve(baseRoute(url) ?? tokenResponse());
+    });
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    const withServers = within(rowOf(table, "Sakura SMP")).getByRole("button", {
+      name: t("admin.communities.delete"),
+    });
+    expect(withServers).toBeDisabled();
+    expect(withServers).toHaveAccessibleDescription(
+      t("admin.communities.deleteNeedsEmpty"),
+    );
+    expect(
+      within(rowOf(table, "Dev Playground")).getByRole("button", {
+        name: t("admin.communities.delete"),
+      }),
+    ).not.toBeDisabled();
+    // Only a community with servers offers its servers.
+    expect(
+      within(rowOf(table, "Dev Playground")).queryByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lists a community's servers from the admin route and stops one there", async () => {
+    let stopped: string | undefined;
+    let serverListCalls = 0;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const m = method(input, init);
+        if (url === "/api/admin/communities/c1/servers") {
+          serverListCalls += 1;
+          return Promise.resolve(jsonResponse(C1_SERVERS));
+        }
+        if (url.endsWith("/stop") && m === "POST") {
+          stopped = url;
+          return Promise.resolve(
+            jsonResponse({ ...C1_SERVERS[0], desired_state: "stopped" }),
+          );
+        }
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("survival");
+    const running = rowOf(dialog, "survival");
+    const stoppedRow = rowOf(dialog, "creative");
+    expect(
+      within(running).getByText(t("dashboard.state.running")),
+    ).toBeInTheDocument();
+    // A running server a Worker holds is stopped first; it cannot be deleted.
+    expect(
+      within(running).getByRole("button", { name: t("serverDetail.delete") }),
+    ).toBeDisabled();
+    expect(
+      within(stoppedRow).getByRole("button", { name: t("dashboard.stop") }),
+    ).toBeDisabled();
+
+    const callsBefore = serverListCalls;
+    fireEvent.click(
+      within(running).getByRole("button", { name: t("dashboard.stop") }),
+    );
+
+    await waitFor(() => {
+      expect(stopped).toBe("/api/admin/communities/c1/servers/s1/stop");
+    });
+    await waitFor(() => {
+      expect(serverListCalls).toBeGreaterThan(callsBefore);
+    });
+  });
+
+  it("deletes a stopped server after the typed confirm and refreshes the counts", async () => {
+    let deleted: string | undefined;
+    let adminListCalls = 0;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const m = method(input, init);
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(jsonResponse(C1_SERVERS));
+        if (
+          url.startsWith("/api/admin/communities/c1/servers/") &&
+          m === "DELETE"
+        ) {
+          deleted = url;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (url.startsWith("/api/admin/communities")) {
+          adminListCalls += 1;
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        }
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    const callsBefore = adminListCalls;
+    fireEvent.click(
+      within(rowOf(dialog, "creative")).getByRole("button", {
+        name: t("serverDetail.delete"),
+      }),
+    );
+
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: t("serverDetail.delete.dialogTitle"),
+    });
+    const confirm = within(confirmDialog).getByRole("button", {
+      name: t("serverDetail.delete.confirm"),
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(within(confirmDialog).getByRole("textbox"), {
+      target: { value: "creative" },
+    });
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(deleted).toBe("/api/admin/communities/c1/servers/s2");
+    });
+    expect(
+      await screen.findByText(t("serverDetail.deleted")),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(adminListCalls).toBeGreaterThan(callsBefore);
+    });
   });
 });
 

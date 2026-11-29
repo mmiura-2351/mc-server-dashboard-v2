@@ -21,6 +21,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/communities/{community_id}/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Servers
+         * @description List a community's servers for a platform admin, member or not (#3275).
+         *
+         *     A read, so it records no audit event, like the other admin reads.
+         */
+        get: operations["admin_list_servers_api_admin_communities__community_id__servers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/communities/{community_id}/servers/{server_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Admin Delete Server
+         * @description Delete a community's server for a platform admin, member or not (#3275).
+         *
+         *     The member route's ``DeleteServer``, so the at-rest check and the storage
+         *     retention of STORAGE.md Section 2.1 apply unchanged; recorded as
+         *     ``server:admin_delete``.
+         */
+        delete: operations["admin_delete_server_api_admin_communities__community_id__servers__server_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/communities/{community_id}/servers/{server_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Stop Server
+         * @description Stop a community's server for a platform admin, member or not (#3275).
+         *
+         *     The member route's graceful stop, with its answers and its stop budget: one
+         *     server per request, recorded as ``server:admin_stop``.
+         */
+        post: operations["admin_stop_server_api_admin_communities__community_id__servers__server_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -3147,6 +3216,30 @@ export interface components {
             username: string;
         };
         /**
+         * AdminServerResponse
+         * @description What a platform admin sees of a server: enough to stop and delete it.
+         *
+         *     ``name`` identifies the server to the admin and is the delete's typed
+         *     confirmation. The two states and ``worker_assigned`` decide whether a stop or
+         *     a delete applies: a delete needs the server at rest (``desired_state``
+         *     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
+         *     still holding it, and under a stopped intent a stop applies only while one
+         *     does. Nothing of the server's content (configuration, join address, crash
+         *     detail, backups) is here.
+         */
+        AdminServerResponse: {
+            /** Desired State */
+            desired_state: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Observed State */
+            observed_state: string;
+            /** Worker Assigned */
+            worker_assigned: boolean;
+        };
+        /**
          * AdminUserResponse
          * @description Admin view of a user (adds ``active`` and ``created_at`` to the public view).
          */
@@ -4739,6 +4832,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminCommunityListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_servers_api_admin_communities__community_id__servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServerResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_delete_server_api_admin_communities__community_id__servers__server_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_stop_server_api_admin_communities__community_id__servers__server_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServerResponse"];
                 };
             };
             /** @description Validation Error */
