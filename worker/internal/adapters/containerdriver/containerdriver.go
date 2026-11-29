@@ -287,6 +287,9 @@ type Driver struct {
 	// installLogDrainTimeout bounds how long superviseInstall lets an exited
 	// installer's log follow finish before cancelling it (issue #3644).
 	installLogDrainTimeout time.Duration
+	// exitLogDrainTimeout bounds how long supervise lets a crashed server's log
+	// follow finish before cancelling it (issue #3283).
+	exitLogDrainTimeout time.Duration
 	// initialCreateTimeout and postPullCreateTimeout bound createPullingOnMiss's
 	// first docker create and the one retried after an image pull (issue #3643).
 	initialCreateTimeout  time.Duration
@@ -383,6 +386,7 @@ func New(docker dockerAPI, images *ImageSelector, openControl controlFunc, opts 
 		exitRemoveTimeout:          exitRemoveTimeout,
 		installStartTimeout:        installStartTimeout,
 		installLogDrainTimeout:     installLogDrainTimeout,
+		exitLogDrainTimeout:        exitLogDrainTimeout,
 		initialCreateTimeout:       initialCreateTimeout,
 		postPullCreateTimeout:      postPullCreateTimeout,
 		initialLaunchStartTimeout:  initialLaunchStartTimeout,
@@ -476,6 +480,7 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 		exitRemoveTimeout:      d.exitRemoveTimeout,
 		installStartTimeout:    d.installStartTimeout,
 		installLogDrainTimeout: d.installLogDrainTimeout,
+		exitLogDrainTimeout:    d.exitLogDrainTimeout,
 		unremoved:              d.unremoved,
 		logger:                 d.logger,
 		events:                 make(chan execution.StatusEvent, 8),
@@ -590,6 +595,15 @@ const installStartTimeout = 10 * time.Second
 // precedes the terminal of a stopped or failed install, so a Stop waiting on it
 // can be held back by at most this, well inside its budget.
 const installLogDrainTimeout = 5 * time.Second
+
+// exitLogDrainTimeout bounds how long supervise waits, once a server's container
+// has exited unbidden, for its log follow to reach the end of the stream (issue
+// #3283): a JVM that refuses its runtime prints why as it exits, and the crash is
+// explained only from the whole of that output. As for the install's log, the
+// daemon ends an exited container's follow right after its last lines, so only a
+// stalled open or read is cut off, and the bound is what it can hold back the
+// crash's report.
+const exitLogDrainTimeout = 5 * time.Second
 
 // initialCreateTimeout and postPullCreateTimeout bound createPullingOnMiss's
 // docker create: the first attempt, and the one retried after a lazy image pull,
@@ -1632,6 +1646,9 @@ type instance struct {
 	// installLogDrainTimeout bounds the wait for an exited installer's log follow
 	// (installLogFollow.finish, issue #3644).
 	installLogDrainTimeout time.Duration
+	// exitLogDrainTimeout bounds the wait for a crashed server's log follow
+	// (drainLogs, issue #3283).
+	exitLogDrainTimeout time.Duration
 	// logger records the graceful-stop -> kill escalation at WARN (issue #927), so a
 	// stop that timed out (leaving the world's regions unpadded for the stop-leg
 	// snapshot) is diagnosable. Never nil: Start copies the Driver's logger, which
@@ -1648,6 +1665,10 @@ type instance struct {
 	logPump   *execution.LogPump
 	logWG     sync.WaitGroup
 	logCancel context.CancelFunc
+	// launchScan is what the launch container's output said about why the server
+	// might not run (issue #3283). The capture goroutine writes it; supervise reads
+	// it once that goroutine has returned (drainLogs).
+	launchScan launchOutputScan
 
 	// beforeLaunch is a test-only hook fired inside superviseInstall after the
 	// launch container is created but immediately before the latch-check-and-start
@@ -2405,7 +2426,7 @@ func (i *instance) captureLogs(ctx context.Context, id string) {
 		return
 	}
 	defer func() { _ = rc.Close() }()
-	demuxLogs(rc, i.logPump)
+	demuxLogs(rc, launchLogSink{scan: &i.launchScan, pump: i.logPump})
 }
 
 // Sample reads a one-shot resource sample from the Engine stats endpoint
@@ -3375,16 +3396,22 @@ func (i *instance) supervise() {
 	stopping := i.stopRequested
 	i.mu.Unlock()
 
-	state, detail := execution.StateStopped, ""
+	state, detail, reason := execution.StateStopped, "", execution.CrashReasonUnspecified
 	if !stopping {
 		state, detail = execution.StateCrashed, "container exited unexpectedly"
 		if waitErr != nil {
 			detail = waitErr.Error()
 		}
+		// A crash the Worker has unambiguous evidence for is reported as such
+		// (issue #3283); the evidence is read before the container is removed.
+		i.drainLogs(i.exitLogDrainTimeout)
+		if r, d, ok := i.explainCrash(id); ok {
+			reason, detail = r, d
+		}
 	}
 	// Record the terminal and release any in-flight stop wait. Only the first
 	// terminal tears the instance down (issue #3652).
-	if !i.terminate(state, detail, execution.CrashReasonUnspecified) {
+	if !i.terminate(state, detail, reason) {
 		return
 	}
 
@@ -3410,6 +3437,68 @@ func (i *instance) supervise() {
 	// the metrics pump, so any in-flight sample unblocks and this acquires the lock
 	// without waiting out a full sample.
 	i.closeMetricsControl()
+}
+
+// drainLogs gives the exited container's log follow up to drain to reach the end
+// of the stream, which a healthy follow does right after the exit, then cancels
+// it and waits for it to return, as installLogFollow.finish does for an
+// installer. The whole of the output has then been through the pump and the
+// launch scan, and nothing writes the scan any more.
+func (i *instance) drainLogs(drain time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		i.logWG.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+	i.logCancel()
+	<-done
+}
+
+// explainCrash reports the specific reason the server's container exited
+// unbidden, when the Worker has unambiguous evidence for one (issue #3283):
+//
+//   - out of memory, on the daemon's record that the kernel OOM-killed it, read
+//     off the exited container (exit 137 alone is not enough, since any SIGKILL
+//     exits 137). It counts whenever in the run it happened.
+//   - Java incompatible, on the launch scan's report, for a server that never
+//     printed it had started: a server that reached that line ran on its Java.
+//     Paper exits 0 on it, so the exit code is not consulted.
+//
+// ok is false for every other crash, which keeps the generic detail: a missed
+// explanation costs a vaguer message, a wrong one sends the operator after the
+// wrong fix. An Inspect that fails, or finds the container gone, is not
+// evidence.
+func (i *instance) explainCrash(id string) (reason execution.CrashReason, detail string, ok bool) {
+	if i.oomKilled(id) {
+		detail = "server ran out of memory: the kernel killed it, and no memory limit is set for this server, " +
+			"so the host's memory was exhausted"
+		if i.spec.MemoryLimitMB > 0 {
+			detail = fmt.Sprintf("server ran out of memory: the kernel killed it at the server's %d MiB memory limit; "+
+				"raise the limit, or reduce what the server holds in memory", i.spec.MemoryLimitMB)
+		}
+		return execution.CrashReasonOutOfMemory, detail, true
+	}
+	select {
+	case <-i.logPump.Ready():
+		return execution.CrashReasonUnspecified, "", false
+	default:
+	}
+	if !i.launchScan.javaIncompatible {
+		return execution.CrashReasonUnspecified, "", false
+	}
+	needs := "a newer Java"
+	if n := i.launchScan.requiredJava; n > 0 {
+		needs = fmt.Sprintf("Java %d or newer", n)
+	}
+	return execution.CrashReasonJavaIncompatible, fmt.Sprintf(
+		"server cannot run on the Java runtime selected for Minecraft %s (image %s): it needs %s",
+		i.spec.MinecraftVersion, i.image, needs), true
 }
 
 // removeContainer removes a container the instance is done with under

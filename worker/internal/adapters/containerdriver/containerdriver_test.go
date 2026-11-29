@@ -1101,6 +1101,9 @@ func TestSuperviseFinishesWhenTheExitedContainerRemovalStalls(t *testing.T) {
 		Logger:               slog.New(slog.NewTextHandler(logged, nil)),
 	})
 	d.exitRemoveTimeout = 50 * time.Millisecond
+	// The log follow here ends only when cancelled, so each crash would otherwise
+	// wait out the whole drain bound before it is reported (issue #3283).
+	d.exitLogDrainTimeout = 50 * time.Millisecond
 
 	inst, err := d.Start(context.Background(), spec())
 	if err != nil {

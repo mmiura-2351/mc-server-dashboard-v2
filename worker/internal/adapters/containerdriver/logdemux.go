@@ -25,6 +25,13 @@ const (
 // ends the stream cleanly rather than allocating the buffer.
 const maxFrameBytes = 16 * 1024 * 1024
 
+// lineSink takes the lines demuxLogs splits out: the LogPump itself, or a launch
+// container's launchLogSink, which scans each line on its way into the pump
+// (issue #3283).
+type lineSink interface {
+	Emit(line string, stream execution.LogStream)
+}
+
 // demuxLogs reads Docker's multiplexed log stream from r, splits each frame's
 // payload into lines, and emits them into pump tagged with the frame's stream
 // (FR-MON-2). It returns when r is exhausted or errors (e.g. the follow is
@@ -32,7 +39,7 @@ const maxFrameBytes = 16 * 1024 * 1024
 // frame may end mid-line, so a trailing partial is held until the newline
 // arrives in a later frame. Whatever partial is still held when the stream ends
 // is emitted, mirroring LogPump.Scan's EOF handling (issue #2023).
-func demuxLogs(r io.Reader, pump *execution.LogPump) {
+func demuxLogs(r io.Reader, pump lineSink) {
 	br := bufio.NewReader(r)
 	header := make([]byte, dockerStreamHeaderLen)
 	// Carry a partial (newline-less) line per stream across frames.
@@ -127,7 +134,7 @@ const maxCarryBytes = execution.MaxLogLineBytes + 2
 // content to MaxLogLineBytes and marks it. This mirrors LogPump.Scan, which keeps
 // at most MaxLogLineBytes of an over-long line, discards the excess until the
 // newline arrives, and emits the line marked as truncated (issue #2029).
-func emitFramePayload(pump *execution.LogPump, stream execution.LogStream, buf *strings.Builder, payload string) {
+func emitFramePayload(pump lineSink, stream execution.LogStream, buf *strings.Builder, payload string) {
 	for {
 		idx := strings.IndexByte(payload, '\n')
 		if idx < 0 {

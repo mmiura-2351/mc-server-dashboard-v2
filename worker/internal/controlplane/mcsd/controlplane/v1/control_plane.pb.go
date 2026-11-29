@@ -407,15 +407,17 @@ func (CommandErrorCode) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{4}
 }
 
-// CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). Every
-// value except UNSPECIFIED is a crash of the supervised Forge install phase —
-// the launch never started, and the installer's output is in
-// logs/forge-install.log in the working set.
+// CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
+// FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
+// launch never started, and the installer's output is in logs/forge-install.log
+// in the working set. The other values are crashes of the server process itself
+// (issue #3283).
 type CrashReason int32
 
 const (
-	// Unspecified is every crash the Worker does not classify (a runtime crash of
-	// the server process, or a crash reported by an older Worker).
+	// Unspecified is every crash the Worker does not classify (a crash of the
+	// server process it has no specific evidence for, or a crash reported by an
+	// older Worker).
 	CrashReason_CRASH_REASON_UNSPECIFIED CrashReason = 0
 	// The Forge install phase failed for a reason the Worker does not single out
 	// (the installer kept exiting non-zero across the retries, or it produced
@@ -429,6 +431,13 @@ const (
 	// The Forge installer cannot run on the Java runtime selected for the server's
 	// Minecraft version (FR-EXE-5). Not retried — it recurs on the same runtime.
 	CrashReason_CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE CrashReason = 3
+	// The server cannot run on the Java runtime selected for its Minecraft version
+	// (FR-EXE-5): before the server reported it had started, the JVM or the
+	// server's launcher refused it as needing a newer Java.
+	CrashReason_CRASH_REASON_JAVA_INCOMPATIBLE CrashReason = 4
+	// The kernel OOM-killed the server's container (the daemon's
+	// State.OOMKilled), at any time in its run.
+	CrashReason_CRASH_REASON_OUT_OF_MEMORY CrashReason = 5
 )
 
 // Enum value maps for CrashReason.
@@ -438,12 +447,16 @@ var (
 		1: "CRASH_REASON_FORGE_INSTALL_FAILED",
 		2: "CRASH_REASON_FORGE_INSTALL_OUT_OF_MEMORY",
 		3: "CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE",
+		4: "CRASH_REASON_JAVA_INCOMPATIBLE",
+		5: "CRASH_REASON_OUT_OF_MEMORY",
 	}
 	CrashReason_value = map[string]int32{
 		"CRASH_REASON_UNSPECIFIED":                     0,
 		"CRASH_REASON_FORGE_INSTALL_FAILED":            1,
 		"CRASH_REASON_FORGE_INSTALL_OUT_OF_MEMORY":     2,
 		"CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE": 3,
+		"CRASH_REASON_JAVA_INCOMPATIBLE":               4,
+		"CRASH_REASON_OUT_OF_MEMORY":                   5,
 	}
 )
 
@@ -3284,12 +3297,14 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x123\n" +
 	"/COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE\x10\v\x12\x1e\n" +
 	"\x1aCOMMAND_ERROR_CODE_EXPIRED\x10\f\x12\"\n" +
-	"\x1eCOMMAND_ERROR_CODE_UNAVAILABLE\x10\r*\xb2\x01\n" +
+	"\x1eCOMMAND_ERROR_CODE_UNAVAILABLE\x10\r*\xf6\x01\n" +
 	"\vCrashReason\x12\x1c\n" +
 	"\x18CRASH_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CRASH_REASON_FORGE_INSTALL_FAILED\x10\x01\x12,\n" +
 	"(CRASH_REASON_FORGE_INSTALL_OUT_OF_MEMORY\x10\x02\x120\n" +
-	",CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE\x10\x03*\xe6\x01\n" +
+	",CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE\x10\x03\x12\"\n" +
+	"\x1eCRASH_REASON_JAVA_INCOMPATIBLE\x10\x04\x12\x1e\n" +
+	"\x1aCRASH_REASON_OUT_OF_MEMORY\x10\x05*\xe6\x01\n" +
 	"\vServerState\x12\x1c\n" +
 	"\x18SERVER_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15SERVER_STATE_STARTING\x10\x01\x12\x18\n" +
