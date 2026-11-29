@@ -282,8 +282,8 @@ _HELD_TOO_MUCH = "more than 8388608 characters of names, link names and PAX reco
 
 # The shapes whose members hold more than the walk keeps, under the production
 # caps: more than 32 PAX records in a member, or more than 8 Mi characters of
-# names, link names and PAX records in all. Each with the detail both doors
-# give it.
+# names, link names and PAX records in all. Each with the detail the files
+# upload gives it; the backup upload's is :func:`backup_detail`.
 OVER_WHAT_MEMBERS_HOLD = [
     pytest.param(
         global_pax_records,
@@ -304,6 +304,15 @@ OVER_WHAT_MEMBERS_HOLD = [
         id="global-records-before-a-sparse-member",
     ),
 ]
+
+
+def backup_detail(detail: str) -> str:
+    """The backup upload's detail for a shape the files upload refuses with
+    ``detail``: it holds a backup to the limits restore does, which allow 16 Ki
+    characters a member more (issue #3932)."""
+
+    return f"{detail}, plus 16384 a member" if detail == _HELD_TOO_MUCH else detail
+
 
 # The detail both doors give a shape the 1 MiB budget refuses.
 OVER_THE_BUDGET_DETAIL = "more than 1048576 bytes of headers before a member"

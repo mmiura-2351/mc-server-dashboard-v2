@@ -73,7 +73,8 @@ class BackupArchiveStore(abc.ABC):
         its metadata row (issue #4086), so no row is recorded ahead of its archive.
         Raises :class:`BackupNotFoundError` if nothing is published to archive, and
         :class:`BackupTooLargeError`, writing nothing, if the working set's archive
-        would be past the decompressed-size cap (#3859).
+        would be past the decompressed-size cap (#3859) or the backup entry cap
+        (#3932).
         """
 
     @abc.abstractmethod

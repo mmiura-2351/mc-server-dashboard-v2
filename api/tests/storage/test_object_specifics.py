@@ -1335,10 +1335,11 @@ async def test_backup_pack_survives_concurrent_publish_gc() -> None:
         objs: list[S3Object],
         spool: "Path",
         max_bytes: int | None = None,
+        max_entries: int | None = None,
     ) -> None:
         # A concurrent publish flips the pointer. Its GC checks _is_leased.
         await _publish(storage, community, server, {"f": b"NEW"})
-        await original_write(client, prefix, objs, spool, max_bytes)
+        await original_write(client, prefix, objs, spool, max_bytes, max_entries)
 
     with patch.object(_os_mod, "_write_backup_targz", _racing_write):
         key = await storage.create_backup_from_current(community, server)

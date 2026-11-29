@@ -203,7 +203,9 @@ class ArchiveTooLargeError(StorageError):
     It counts every byte of the decompressed stream, as the upload gate does
     (issue #3859), so ``create_backup_from_current`` raises it too, for a working
     set whose archive would be past the cap: it writes no backup that could not
-    be restored or uploaded again.
+    be restored or uploaded again. It raises it as well for a working set whose
+    archive would hold more members than the backup upload gate's entry cap
+    (issue #3932).
     """
 
 
