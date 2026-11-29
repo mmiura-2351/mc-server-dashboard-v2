@@ -106,7 +106,7 @@ func TestSynthesizedStatus(t *testing.T) {
 }
 
 // TestSynthesizedStatusEmptyMOTD pins that a MOTD with no text carries no extra
-// at all rather than an empty list.
+// at all: Minecraft's text-component codec refuses an empty extra list.
 func TestSynthesizedStatusEmptyMOTD(t *testing.T) {
 	var payload struct {
 		Description json.RawMessage `json:"description"`

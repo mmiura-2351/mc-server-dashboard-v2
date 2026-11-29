@@ -2643,7 +2643,7 @@ re-dispatching the start. The grace is per-action:
   it is **not** safe to shorten on these paths.
 
 During the grace window the relay maps `observed=unknown` → `STOPPED` and players
-get a "server stopped" MOTD even though the MC containers are healthy;
+get the stopped-server status ("offline") even though the MC containers are healthy;
 the fast held path keeps that window short for routine single-host restarts without
 the operator lowering `grace_seconds` below its safety floor.
 

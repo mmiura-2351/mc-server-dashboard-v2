@@ -139,7 +139,8 @@ func SynthesizedStatus(motd string) string {
 	return string(b)
 }
 
-// StoppedMOTD is the MOTD shown for a stopped server (RELAY.md Section 7).
+// StoppedMOTD is the Login Disconnect reason for a stopped server, and the MOTD
+// of its status when it has no MOTD of its own (RELAY.md Section 7).
 func StoppedMOTD(displayName string) string {
 	return fmt.Sprintf("%s — stopped. Start it from the dashboard.", displayName)
 }

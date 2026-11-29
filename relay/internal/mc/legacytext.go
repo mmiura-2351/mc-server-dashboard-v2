@@ -7,7 +7,8 @@ import (
 
 // TextComponent is the part of a Minecraft JSON text component that the legacy
 // § formatting codes can express (RELAY.md Section 7). Only the properties set
-// are written, and extra is left out when empty.
+// are written, and extra is left out when empty: Minecraft's text-component
+// codec refuses an empty extra list.
 type TextComponent struct {
 	Text          string          `json:"text"`
 	Color         string          `json:"color,omitempty"`

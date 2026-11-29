@@ -379,7 +379,10 @@ per-slug **status cache** (default 5 s TTL):
   server's own `motd` override, which `ResolveJoin` carries (Section 6), so a
   stopped server keeps its formatted MOTD in the server list. A server with
   no `motd` override, or an empty one, gets `"<name> — stopped. Start it
-  from the dashboard."` instead.
+  from the dashboard."` instead. The override is what the dashboard stores,
+  while a running server shows what its `server.properties` holds, so a
+  `motd` changed only in the Files tab shows while the server runs and not
+  while it is stopped.
 - Join attempt → Login Disconnect with the reason `"<name> — stopped. Start
   it from the dashboard."`, whatever the server's MOTD.
 
@@ -399,7 +402,7 @@ The legacy `§` codes are read as the Java Edition client reads them:
 - A line break stays in the text, and the style carries over it, so a
   two-line MOTD keeps its second line.
 - Only the properties a run has are written, and a MOTD with no text left
-  gets no `extra` at all.
+  gets no `extra` at all: the text-component codec refuses an empty one.
 
 The rules are pinned by a case table,
 `relay/internal/mc/testdata/legacy_text_cases.json`.
