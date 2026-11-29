@@ -15,6 +15,7 @@ from __future__ import annotations
 import abc
 import datetime as dt
 import enum
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.domain.committed_resources import (
@@ -251,6 +252,18 @@ class CommandOutcome:
         return self.status is CommandStatus.OK
 
 
+@dataclass(frozen=True)
+class FileEdit:
+    """A file a launch writes into the working set before it starts (#3271).
+
+    ``rel_path`` is relative to the working-set root. The Worker writes it as an
+    ``edit_file`` does, after a restart's stop and before the process starts.
+    """
+
+    rel_path: str
+    content: bytes
+
+
 class ControlPlane(abc.ABC):
     """Port: the lifecycle layer's seam to placement + command dispatch."""
 
@@ -440,6 +453,7 @@ class ControlPlane(abc.ABC):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         """Dispatch StartServer to ``worker_id`` and await the result (FR-SRV-2).
 
@@ -452,6 +466,9 @@ class ControlPlane(abc.ABC):
 
         ``cpu_millis`` is the per-server CPU allocation in millicores (issue #723);
         0 means unset, so the Worker driver applies its default weight.
+
+        ``edits`` are written into the working set right before the launch, and a
+        write that fails fails the start without launching (issue #3271).
 
         The command is queued for the Worker before the first suspension. The
         start's last check is synchronous with that enqueue, so a stop sent later
@@ -466,9 +483,18 @@ class ControlPlane(abc.ABC):
 
     @abc.abstractmethod
     async def restart(
-        self, *, worker_id: WorkerId, server_id: ServerId
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
-        """Dispatch RestartServer to ``worker_id`` and await the result."""
+        """Dispatch RestartServer to ``worker_id`` and await the result.
+
+        ``edits`` are written into the working set after the stop and before the
+        relaunch. A write that fails fails the restart, and the server is left
+        stopped rather than relaunched (issue #3271).
+        """
 
     @abc.abstractmethod
     async def command(

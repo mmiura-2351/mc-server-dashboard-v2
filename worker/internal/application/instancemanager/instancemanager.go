@@ -2935,6 +2935,9 @@ func (m *Manager) handleStart(ctx context.Context, cmd session.Command) session.
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: unknown launch mode %q", cmd.LaunchMode))
 	}
+	if res, refused := m.refuseLaunchEdits(cmd); refused {
+		return res
+	}
 
 	// Reserve the id before driver.Start so a duplicate StartServer re-issued after
 	// a stream reconnect cannot pass the running check and launch a second instance
@@ -2947,7 +2950,32 @@ func (m *Manager) handleStart(ctx context.Context, cmd session.Command) session.
 		return fail(cmd.CommandID, code, msg)
 	}
 
-	return m.launchReserved(ctx, cmd, driver, launchMode)
+	// The edits are this launch's alone: the recorded spec a restart relaunches
+	// with does not carry them, or a later restart would write them again over
+	// what the game has changed since.
+	edits := cmd.LaunchEdits
+	cmd.LaunchEdits = nil
+	return m.launchReserved(ctx, cmd, driver, launchMode, edits)
+}
+
+// refuseLaunchEdits answers the refusal of a start or restart carrying an edit
+// that could never be written (issue #3271): content over the file cap, or a path
+// outside the working set. It is checked before the id is reserved and before a
+// restart stops anything, so such a command changes nothing. The edits are
+// written in launchReserved.
+func (m *Manager) refuseLaunchEdits(cmd session.Command) (session.CommandResult, bool) {
+	root := filepath.Join(m.scratchDir, cmd.ServerID)
+	for _, e := range cmd.LaunchEdits {
+		if len(e.Content) > MaxFileBytes {
+			return failFileAccess(cmd.CommandID, session.FileAccessReasonPayloadTooLarge,
+				fmt.Sprintf("instancemanager: edit of %q before the launch exceeds the %d-byte cap", e.Path, MaxFileBytes)), true
+		}
+		if _, err := safeJoin(root, e.Path); err != nil {
+			return fail(cmd.CommandID, session.CommandErrorFileAccessDenied,
+				fmt.Sprintf("instancemanager: edit before the launch: %v", err)), true
+		}
+	}
+	return session.CommandResult{}, false
 }
 
 // launchReserved performs the start under an ALREADY-HELD reservation (taken by
@@ -2966,7 +2994,7 @@ func (m *Manager) handleStart(ctx context.Context, cmd session.Command) session.
 // with the refusal also removes the "silently manufacture an empty dir" hazard
 // structurally: nothing here creates a working dir any more, so past the guard the
 // directory is known to be one the Worker really holds.
-func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, driver execution.ExecutionDriver, launchMode execution.LaunchMode) session.CommandResult {
+func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, driver execution.ExecutionDriver, launchMode execution.LaunchMode, edits []session.FileEdit) session.CommandResult {
 	// Refuse a launch whose working set is not on disk (issue #2499, extended to the
 	// restart's relaunch and to an emptied-in-place scratch by issue #2802). The API
 	// issues a HydrateTrigger before every StartServer that needs one
@@ -3040,6 +3068,22 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 		return fail(cmd.CommandID, session.CommandErrorServerNotFound,
 			fmt.Sprintf("instancemanager: start refused: working dir absent (%s): the hydrate was "+
 				"skipped for a working set this Worker does not hold", workingDir))
+	}
+
+	// Write the launch's edits (issue #3271): the player-group files the API
+	// regenerated for a change made while the server ran. The reservation rules
+	// out a running instance of the server, which could write the files from its
+	// own memory, and the guard above has found the working set held, so they
+	// land in the set the process is about to load. Each is written as an
+	// EditFile is. One that fails fails the launch: starting would load the files
+	// the edit was to replace.
+	for _, e := range edits {
+		if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, e.Path, e.Content); !res.Success {
+			m.releaseFailedLaunch(ctx, cmd.ServerID)
+			res.ErrorMessage = fmt.Sprintf("instancemanager: start refused: writing %q before the launch: %s",
+				e.Path, res.ErrorMessage)
+			return res
+		}
 	}
 
 	inst, err := driver.Start(ctx, execution.InstanceSpec{
@@ -3915,6 +3959,9 @@ func (m *Manager) takeRunningReserve(serverID string) (execution.Instance, sessi
 }
 
 func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) session.CommandResult {
+	if res, refused := m.refuseLaunchEdits(cmd); refused {
+		return res
+	}
 	// Single atomic take: this is the sole decision point for the restart path.
 	// It distinguishes all three outcomes without a TOCTOU window (issue #1950).
 	inst, start, outcome := m.takeRunningReserve(cmd.ServerID)
@@ -3972,14 +4019,16 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	m.reserved[cmd.ServerID] = reservation{leg: legStarting}
 	m.mu.Unlock()
 	// Relaunch with the original StartServer spec under the still-held reservation;
-	// RestartServer carries no driver/jar/version of its own.
+	// RestartServer carries no driver/jar/version of its own. Its edits are its
+	// own, written by the relaunch now that the stop has confirmed (issue #3271).
 	//
-	// If the relaunch fails (stop succeeded, but Start does not), the server is
-	// left down and already evicted from the manager. We do not attempt recovery
-	// here: the API sees the coded CommandResult error plus the observed
-	// stopped/crashed status event, and desired-state reconciliation (bringing the
-	// server back to its intended state) is the API's job, not the Worker's.
-	res := m.launchReserved(ctx, start, driver, launchMode)
+	// If the relaunch fails (stop succeeded, but Start does not, or an edit could
+	// not be written), the server is left down and already evicted from the
+	// manager. We do not attempt recovery here: the API sees the coded
+	// CommandResult error plus the observed stopped/crashed status event, and
+	// desired-state reconciliation (bringing the server back to its intended
+	// state) is the API's job, not the Worker's.
+	res := m.launchReserved(ctx, start, driver, launchMode, cmd.LaunchEdits)
 	// Carry the RestartServer's correlation id so the API can match the result to
 	// the command it issued, not the internal StartServer command.
 	res.CommandID = cmd.CommandID
@@ -4258,15 +4307,23 @@ func (m *Manager) handleReadFile(cmd session.Command) session.CommandResult {
 // torn file. It is executed on the server's per-server lane, issue #95 (a small,
 // interactive edit).
 func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) session.CommandResult {
-	if len(cmd.Content) > MaxFileBytes {
-		return failFileAccess(cmd.CommandID, session.FileAccessReasonPayloadTooLarge,
+	return m.writeFile(ctx, cmd.CommandID, cmd.ServerID, cmd.Path, cmd.Content)
+}
+
+// writeFile is the write an EditFile makes, and each of a launch's edits
+// (launchReserved, issue #3271). It answers the EditFile's result: a success, or
+// the coded failure, the refusals of a path or of what is at it carrying their
+// FileAccessReason.
+func (m *Manager) writeFile(ctx context.Context, commandID, serverID, path string, content []byte) session.CommandResult {
+	if len(content) > MaxFileBytes {
+		return failFileAccess(commandID, session.FileAccessReasonPayloadTooLarge,
 			fmt.Sprintf("instancemanager: edit exceeds the %d-byte cap", MaxFileBytes))
 	}
 
-	root := filepath.Join(m.scratchDir, cmd.ServerID)
-	target, err := safeJoin(root, cmd.Path)
+	root := filepath.Join(m.scratchDir, serverID)
+	target, err := safeJoin(root, path)
 	if err != nil {
-		return fail(cmd.CommandID, session.CommandErrorFileAccessDenied,
+		return fail(commandID, session.CommandErrorFileAccessDenied,
 			fmt.Sprintf("instancemanager: edit file: %v", err))
 	}
 
@@ -4281,10 +4338,10 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 		// O_NOFOLLOW refused an intermediate-component symlink (ELOOP); any other
 		// resolution failure is the generic path denial.
 		if errors.Is(err, unix.ELOOP) {
-			return failFileAccess(cmd.CommandID, session.FileAccessReasonSymlinkRefused,
+			return failFileAccess(commandID, session.FileAccessReasonSymlinkRefused,
 				fmt.Sprintf("instancemanager: edit file: %v", err))
 		}
-		return fail(cmd.CommandID, session.CommandErrorFileAccessDenied,
+		return fail(commandID, session.CommandErrorFileAccessDenied,
 			fmt.Sprintf("instancemanager: edit file: %v", err))
 	}
 	defer func() { _ = unix.Close(parentFd) }()
@@ -4293,7 +4350,7 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 	// which is the operator's configured path and the Worker's own directory.
 	stageFd, err := nofollow.OpenAt(unix.AT_FDCWD, m.scratchDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fail(cmd.CommandID, session.CommandErrorInternal,
+		return fail(commandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: edit file: opening the scratch root: %v", err))
 	}
 	defer func() { _ = unix.Close(stageFd) }()
@@ -4303,12 +4360,12 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 	// rename, and waits out a hand-over walk in progress (workingSetLocks, issue
 	// #3371). An edit that cannot get the lock — its command is gone, or the walk
 	// outlasts the wait — writes nothing.
-	unlock, err := m.lockWorkingSet(ctx, cmd.ServerID)
+	unlock, err := m.lockWorkingSet(ctx, serverID)
 	if err != nil {
-		return fail(cmd.CommandID, session.CommandErrorInternal,
+		return fail(commandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: edit file: waiting for the working set to be handed over: %v", err))
 	}
-	err = atomicWriteAt(stageFd, parentFd, leaf, cmd.Content)
+	err = atomicWriteAt(stageFd, parentFd, leaf, content)
 	unlock()
 	if err != nil {
 		switch {
@@ -4317,19 +4374,19 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 			// is unconfirmed. Failing it would report an edit the server already
 			// sees as not made, so it succeeds with a WARN (atomicWriteAt).
 			m.logger.Warn("file edit published but not confirmed durable",
-				"server_id", cmd.ServerID, "path", cmd.Path, "error", err)
+				"server_id", serverID, "path", path, "error", err)
 		case errors.Is(err, errIsDir):
-			return failFileAccess(cmd.CommandID, session.FileAccessReasonIsADirectory,
-				fmt.Sprintf("instancemanager: %q is a directory", cmd.Path))
+			return failFileAccess(commandID, session.FileAccessReasonIsADirectory,
+				fmt.Sprintf("instancemanager: %q is a directory", path))
 		case errors.Is(err, unix.ELOOP):
-			return failFileAccess(cmd.CommandID, session.FileAccessReasonSymlinkRefused,
-				fmt.Sprintf("instancemanager: refusing symlink %q", cmd.Path))
+			return failFileAccess(commandID, session.FileAccessReasonSymlinkRefused,
+				fmt.Sprintf("instancemanager: refusing symlink %q", path))
 		default:
-			return fail(cmd.CommandID, session.CommandErrorInternal,
+			return fail(commandID, session.CommandErrorInternal,
 				fmt.Sprintf("instancemanager: edit file: %v", err))
 		}
 	}
-	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
+	return session.CommandResult{CommandID: commandID, Success: true}
 }
 
 // MaxDirEntries bounds a ListFiles response. A pathological directory (a world

@@ -12,7 +12,7 @@ import datetime as dt
 import io
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -54,6 +54,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     ControlPlane,
+    FileEdit,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -2328,6 +2329,9 @@ class FakeControlPlane(ControlPlane):
         # The ``force`` flag of the last stop dispatch, so a test can assert the
         # use case forwarded the caller's choice (issue #270).
         self.stop_force: bool | None = None
+        # The edits each start and restart carried, in dispatch order (#3271).
+        self.start_edits: list[tuple[FileEdit, ...]] = []
+        self.restart_edits: list[tuple[FileEdit, ...]] = []
 
     async def place(
         self,
@@ -2417,7 +2421,9 @@ class FakeControlPlane(ControlPlane):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
+        self.start_edits.append(tuple(edits))
         self.start_launch_server_type = server_type
         self.start_jar_relpath = jar_relpath
         self.start_memory_limit_bytes = memory_limit_bytes
@@ -2431,8 +2437,13 @@ class FakeControlPlane(ControlPlane):
         return await self._record("stop", worker_id, server_id)
 
     async def restart(
-        self, *, worker_id: WorkerId, server_id: ServerId
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
+        self.restart_edits.append(tuple(edits))
         return await self._record("restart", worker_id, server_id)
 
     async def command(

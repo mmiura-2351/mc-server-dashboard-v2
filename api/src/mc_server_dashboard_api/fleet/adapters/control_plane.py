@@ -623,12 +623,15 @@ def _to_api_command(command_id: str, server_id: str, command: Command) -> pb.Api
                 launch_mode=_LAUNCH_MODE_TO_PROTO[command.launch_mode],
                 memory_limit_bytes=command.memory_limit_bytes,
                 cpu_millis=command.cpu_millis,
+                edits_before_launch=_edits(command.edits_before_launch),
             )
         )
     elif isinstance(command, StopServerCommand):
         api.stop.CopyFrom(pb.StopServer(force=command.force))
     elif isinstance(command, RestartServerCommand):
-        api.restart.CopyFrom(pb.RestartServer())
+        api.restart.CopyFrom(
+            pb.RestartServer(edits_before_launch=_edits(command.edits_before_launch))
+        )
     elif isinstance(command, ServerCommandCommand):
         api.server_command.CopyFrom(pb.ServerCommand(line=command.line))
     elif isinstance(command, HydrateCommand):
@@ -678,6 +681,10 @@ def _to_api_command(command_id: str, server_id: str, command: Command) -> pb.Api
     else:  # pragma: no cover - exhaustive over the Command union
         raise TypeError(f"unsupported command type: {type(command)!r}")
     return api
+
+
+def _edits(edits: tuple[EditFileCommand, ...]) -> list[pb.EditFile]:
+    return [pb.EditFile(path=e.path, content=e.content) for e in edits]
 
 
 def _refuse_over_limit(msg: pb.ApiMessage) -> CommandResult | None:

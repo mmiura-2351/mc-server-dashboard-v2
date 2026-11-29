@@ -60,6 +60,20 @@ func TestToCommandMapsPayload(t *testing.T) {
 			want: session.Command{Kind: "StartServer", MemoryLimitBytes: 2048 * 1024 * 1024, CPUMillis: 2000},
 		},
 		{
+			// The player-group files a start writes before it launches (issue #3271).
+			name: "start with edits before launch",
+			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
+				EditsBeforeLaunch: []*controlplanev1.EditFile{
+					{Path: "ops.json", Content: []byte("[]")},
+					{Path: "whitelist.json", Content: []byte("[1]")},
+				},
+			}}},
+			want: session.Command{Kind: "StartServer", LaunchEdits: []session.FileEdit{
+				{Path: "ops.json", Content: []byte("[]")},
+				{Path: "whitelist.json", Content: []byte("[1]")},
+			}},
+		},
+		{
 			name: "stop with force",
 			cmd:  &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Stop{Stop: &controlplanev1.StopServer{Force: true}}},
 			want: session.Command{Kind: "StopServer", Force: true},
@@ -68,6 +82,15 @@ func TestToCommandMapsPayload(t *testing.T) {
 			name: "restart",
 			cmd:  &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{}}},
 			want: session.Command{Kind: "RestartServer"},
+		},
+		{
+			// The player-group files a restart writes between its stop and its
+			// relaunch (issue #3271).
+			name: "restart with edits before launch",
+			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Restart{Restart: &controlplanev1.RestartServer{
+				EditsBeforeLaunch: []*controlplanev1.EditFile{{Path: "ops.json", Content: []byte("[]")}},
+			}}},
+			want: session.Command{Kind: "RestartServer", LaunchEdits: []session.FileEdit{{Path: "ops.json", Content: []byte("[]")}}},
 		},
 		{
 			name: "server command",

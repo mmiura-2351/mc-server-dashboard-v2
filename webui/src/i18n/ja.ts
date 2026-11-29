@@ -1357,6 +1357,10 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.op.server:command": "コンソールコマンド送信",
   "communitySettings.audit.op.server:release_without_snapshot":
     "最終スナップショットなしでサーバーを切り離し",
+  "communitySettings.audit.op.server:admin_stop":
+    "サーバー停止（プラットフォーム管理者）",
+  "communitySettings.audit.op.server:admin_delete":
+    "サーバー削除（プラットフォーム管理者）",
   "communitySettings.audit.op.server:export": "サーバーエクスポート",
   "communitySettings.audit.op.server:import": "サーバーインポート",
   "communitySettings.audit.op.backup:create": "バックアップ作成",
@@ -1674,6 +1678,16 @@ export const ja: Record<TranslationKey, string> = {
   "admin.communities.deleteError": "コミュニティを削除できませんでした。",
   "admin.communities.deleteHasServers":
     "このコミュニティにはサーバーが残っています。先にサーバーを削除する必要があります。",
+  "admin.communities.deleteNeedsEmpty": "先にサーバーを削除してください。",
+  "admin.communities.servers": "サーバーを表示",
+  "admin.communities.serversTitle": "{name} のサーバー",
+  "admin.communities.serversHint":
+    "表示されるのは各サーバーの名前と状態だけです。サーバーを停止し、停止して Worker から切り離されたら削除します。サーバーがなくなったらコミュニティを削除します。削除したサーバーの最新のバックアップと最終アーカイブはストレージに残ります。",
+  "admin.communities.serversLoading": "サーバーを読み込んでいます…",
+  "admin.communities.serversLoadError": "サーバーを読み込めませんでした。",
+  "admin.communities.serversEmpty":
+    "サーバーは残っていません。コミュニティを削除できます。",
+  "admin.communities.colState": "状態",
   "admin.communities.prev": "前へ",
   "admin.communities.next": "次へ",
   "admin.communities.range": "{total} 件中 {from}–{to}",
