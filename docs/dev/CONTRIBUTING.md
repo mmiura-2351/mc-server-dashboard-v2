@@ -63,10 +63,10 @@ issues to label. An agent never labels an issue the owner did not name.
 
 - `fix/issue-{N}-{slug}` for bugs, `chore/issue-{N}-{slug}` for
   release/CI/build maintenance with no user-facing effect (the `chore` label
-  of Section 5), and `feature/issue-{N}-{slug}` for everything else. One issue
-  per branch.
+  of Section 5), `test/issue-{N}-{slug}` for a change to tests only, and
+  `feature/issue-{N}-{slug}` for everything else. One issue per branch.
 - If no issue exists, omit the `issue-{N}-` segment: `fix/{slug}`,
-  `chore/{slug}` or `feature/{slug}`.
+  `chore/{slug}`, `test/{slug}` or `feature/{slug}`.
 
 Development is **worktree-based**: the root checkout stays on `main`, and each
 branch lives in its own worktree

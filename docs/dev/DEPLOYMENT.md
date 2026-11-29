@@ -2422,17 +2422,26 @@ Two pieces of persistent state matter, both Docker named volumes:
   `object` backend, or `api-storage` for the `fs` backend
   (`MCD_API_STORAGE__FS__ROOT`).
 
-Back up the database with a logical dump and archive the storage volume. For the
-default object backend:
+Back up the database with a logical dump and archive the storage volume, with
+the `api` service stopped for both. The API is the only client of the database
+and the only component that writes the store, so with it stopped the dump and
+the archive are taken at one point in time, and restoring the pair gives back
+the system as it stood then. A dump and an archive taken while the API runs
+do not pair up: a backup written between the two steps is restored with its
+archive but no row, and the reclaim deletes that archive once it is older than
+its grace (below). For the default object backend:
 
 ```sh
+docker compose stop api
 docker compose exec -T db pg_dump -U mcsd -d mcsd > backup-db.sql
 docker run --rm -v mcsd_seaweedfs-data:/data \
   -v "$PWD":/backup debian:bookworm-slim \
   tar czf /backup/backup-storage.tar.gz -C /data .
+docker compose start api
 ```
 
-For the `fs` backend, archive the `api-storage` volume instead:
+For the `fs` backend, archive the `api-storage` volume instead, between the
+same stop and start:
 
 ```sh
 docker run --rm -v mcsd_api-storage:/data \
@@ -2451,16 +2460,14 @@ restore the storage volume from the same backup run, or copy out what the store
 gained since the dump, before the restored database's API starts. The API's GCs
 delete what no row of its database names, and a database restored to an earlier
 point has no row for anything the store gained since, backup archives included.
-Only the newest of those objects are spared, by the safety windows: 1 h for the
-JAR-pool, plugin-cache and resource-pack GCs, and
-`storage_sweep.rowless_archive_grace_seconds` (7 days by default) for backup
-archives. The rest go soon after the first start: the backup archives at the
-start itself, the other objects at each GC's first pass, at most 10 minutes
-later (CONFIGURATION.md Section 5.7; STORAGE.md Section 4.3, under "Cases the
-marker does not cover"). The commands above dump the database before they
-archive the store, so a backup taken between the two is restored with its
-archive but no row, and the reclaim deletes that archive once it is older than
-the grace.
+The safety windows only delay the reclaim of the newest of those objects, each
+until it is older than its window: 1 h for the JAR-pool, plugin-cache and
+resource-pack GCs, and `storage_sweep.rowless_archive_grace_seconds` (7 days by
+default) for backup archives. The rest go soon after the first start: the
+backup archives at the start itself, the other objects at each GC's first pass,
+at most 10 minutes later (CONFIGURATION.md Section 5.7; STORAGE.md Section 4.3,
+under "Cases the marker does not cover"). Copying such an object out is the only
+way to keep it.
 
 ## 11. Server export / import (ZIP)
 

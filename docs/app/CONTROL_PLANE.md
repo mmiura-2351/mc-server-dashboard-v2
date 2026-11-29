@@ -426,14 +426,15 @@ No resync report is queued behind a newer event for the same server (#3587). The
 stamps each `StatusChange` as it reads it (Section 4.2), so a report queued after the
 event that superseded it, such as a stop's `STOPPED` that landed between the Worker
 reading the state and sending the report, is read after that event and stamped later,
-and would set the row back to the older state until the reconciler's slow path. The Worker reads each server's state and queues its report in
-one critical section. A command, an instance's status forwarding or the orphan
-converger has to enter that section to change the state or to queue an event for the
-server, so its events follow the report. The one event that comes before the record
-changes is an instance's own terminal state. A failed-stop orphan, a stop or a
-restart's stop leg whose instance has already reported `STOPPED` or `CRASHED` while
-the Worker still holds the record is therefore reported at that terminal state, not
-`SERVER_STATE_UNKNOWN` or `SERVER_STATE_STOPPING`.
+and would set the row back to the older state until the reconciler's slow path. The
+Worker reads each server's state and queues its report in one critical section. A
+command, an instance's status forwarding or the orphan converger has to enter that
+section to change the state or to queue an event for the server, so its events follow
+the report. The one event that comes before the record changes is an instance's own
+terminal state. A failed-stop orphan, a stop or a restart's stop leg whose instance
+has already reported `STOPPED` or `CRASHED` while the Worker still holds the record is
+therefore reported at that terminal state, not `SERVER_STATE_UNKNOWN` or
+`SERVER_STATE_STOPPING`.
 
 Any instance that has ended is reported with its own terminal event, never a bare
 state (#3621). This covers a live instance whose `CRASHED` is not forwarded yet as
@@ -691,20 +692,25 @@ that stamp. A report is stamped as it arrives (Section 4.2), so the ending
 Session's own reports were all stamped earlier, and so was a report of an
 older Session still being written, and the convergence of an answer either sent
 (issue #4117). A newer Session's are stamped later, so the outcome no longer
-depends on which write commits first (issues #4092, #4118).
-After a refused registration
+depends on which write commits first (issues #4092, #4118). That order rests on
+the wall clock: one that steps back between the ending Session's last report and
+the teardown stamps the write earlier than that report, and the write then
+leaves that server as the report left it. After a refused registration
 (Section 4.1), whose Worker is alive and retries, the write is held to the
-registration's 10 s deadline and skipped past it with a warning, so a stalled
+registration's 10 s deadline and abandoned past it with a warning, so a stalled
 database does not hold a connection for each retry; the Worker's next accepted
 registration re-establishes its state (issue #4091). If the write fails or is
-skipped and the Worker does not come back, the reconciler's tick makes the same
+abandoned and the Worker does not come back, the reconciler's tick makes the same
 write once the session has been over for `control.heartbeat_timeout_seconds`
 with no newer one (issue #4130). It reads the session's end from this process's
 registry, so it assumes a single API process, as the teardown does, and stamps
 the write with that instant: the servers end as the teardown's write would have
 left them, a newer session's reports survive it, and each server it changes is
-published as a status frame. A heartbeat lapse alone does not count as the end;
-the session lasts until the watchdog ends it. The
+published as a status frame. A server whose stamp a step back of the clock left
+later than the session's end is left by this write too, and each tick then
+repeats the write, which changes nothing and writes no row (issue #4144). A
+heartbeat lapse alone does not count as the end; the session lasts until the
+watchdog ends it. The
 teardown runs in a task the API owns, not in the RPC task. When a Worker's
 transport dies, gRPC reports the end of the inbound stream and cancels the RPC
 separately, and the cancel can arrive while the teardown is already writing. The
@@ -898,19 +904,19 @@ Notes:
   refusal that fails changes none of these answers: it is logged, the server
   stays assigned and so held, and the next refused retry records the refusal
   (issue #4103). Until then the server keeps the refusal it held before, unless
-  the write landed. After a first refusal that is none, so the release without
-  the snapshot refuses it, and a stop while its Worker is not connected
-  releases it at once. A write whose COMMIT lands with its answer lost has
-  recorded the refusal but published no `{final_snapshot_refusal}` frame. So
-  the API remembers a write whose COMMIT failed, and the next refused retry,
-  answered in time or late, writes the refusal again and publishes its frame
-  (issue #4152). A release forgets it, and so does an API restart, after which
-  a reload shows the hold. A retry that publishes releases the server and
-  clears the refusal. One that times out or meets a session end keeps the
-  server and the refusal (issue #4111): the snapshot the server is held for
-  is still owed, so only a release clears the refusal, and a later refusal
-  rewrites it. Every other answer to a final snapshot releases the
-  server as before. While the server is held, a start is
+  the write landed. If the failed write was the server's first refusal, it
+  held none, so the release without the snapshot refuses it, and a stop while
+  its Worker is not connected releases it at once. A write whose COMMIT lands
+  with its answer lost has recorded the refusal but published no
+  `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
+  failed, and the next refused retry, answered in time or late, writes the
+  refusal again and publishes its frame (issue #4152). A release forgets it,
+  and so does an API restart, after which a reload shows the hold. A retry
+  that publishes releases the server and clears the refusal. One that times
+  out or meets a session end keeps the server and the refusal (issue #4111):
+  the snapshot the server is held for is still owed, so only a release clears
+  the refusal, and a later refusal rewrites it. Every other answer to a final
+  snapshot releases the server as before. While the server is held, a start is
   `409 transition_conflict`, and a delete and every at-rest write are
   `409 server_assigned` (WEBUI_SPEC.md Section 2.3), so the store generation
   does not move. The hold is the server's row, so it outlasts an API restart;
@@ -1529,8 +1535,8 @@ enum mirrors exactly.
 producers, and the wire value exists for the second:
 
 - the **API** infers it for every server assigned to a Worker whose session drops,
-  except a crashed one (Section 4.4) — that path writes the column directly, not
-  over this contract;
+  except a crashed one and one the Worker's next session has reported since
+  (Section 4.4) — that path writes the column directly, not over this contract;
 - a **Worker** asserts it when it cannot currently confirm an instance's fate —
   it neither observed a clean exit nor can it see the process (a failed-stop
   orphan under an unreachable daemon). Reporting `STOPPED` or `RUNNING` there

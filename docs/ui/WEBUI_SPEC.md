@@ -1112,12 +1112,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   422 `invalid_retention_policy` maps to the same inline error. A hint states
   the policy prunes **only** scheduled backups (the table's source badge
   distinguishes the rows); manual / uploaded / event backups are never
-  auto-deleted. In keep-last-N and tiered modes the hint also states when a
-  scheduled backup marked Damaged (`quarantined`) is kept: keep-last-N, only
-  when there are not enough other scheduled backups to reach the number to
-  keep; tiered, only when its day, week or month has no backup not marked
-  Damaged. The keep-all hint does not mention Damaged backups, since nothing
-  is pruned.
+  auto-deleted. In keep-last-N and tiered modes the hint also names the
+  scheduled backups that rank behind the others, and says when one is kept. A
+  backup marked Damaged (`quarantined`) ranks behind the rest, and one whose
+  size is unknown, Damaged or not, ranks behind that: a legacy row, usually
+  missing its archive (#4139). Keep-last-N keeps such a backup only when the
+  backups ranked ahead of it are too few to reach the number to keep; tiered
+  keeps it only when its day, week or month has no backup ranked ahead of it.
+  The keep-all hint mentions neither, since nothing is pruned.
 - Keep-all warning (#4084): while the server has no retention policy
   (`backup_retention` null) and at least one enabled `backup` schedule (from
   the `…/{sid}/schedules` list), a warning above the retention editor says
@@ -1752,17 +1754,16 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   which of the lifecycle 503s only the API's answer to a held stop does: a
   client that has yet to see the refusal still gets the `detail`, and a retry
   of the held server's snapshot whose session ends answers a bare 503 and
-  keeps the refusal. The
-  restart message says the system cannot restart the server
-  and the restart is not sent again, so the operator restarts it once the host
-  is back, or moves it: stop, stop again, start. Both say to move it only once
-  the old host is known to be down: the release stops nothing there, and
-  nothing fences an instance still alive on it, so the same world could run on
-  two hosts. The messages carry these steps and that precondition themselves
-  rather than pointing to that section, since not every member can read the
-  repository docs. `no_answer`, and a 503 with no member (the Worker's own
-  UNAVAILABLE answer), keep the unconfirmed messages. Start keeps its
-  verb-agnostic message whatever the member says (next bullet).
+  keeps the refusal. The restart message says the system cannot restart the
+  server and the restart is not sent again, so the operator restarts it once
+  the host is back, or moves it: stop, stop again, start. Both say to move it
+  only once the old host is known to be down: the release stops nothing there,
+  and nothing fences an instance still alive on it, so the same world could
+  run on two hosts. The messages carry these steps and that precondition
+  themselves rather than pointing to that section, since not every member can
+  read the repository docs. `no_answer`, and a 503 with no member (the
+  Worker's own UNAVAILABLE answer), keep the unconfirmed messages. Start keeps
+  its verb-agnostic message whatever the member says (next bullet).
 - On **start**, `worker_busy` gets its own message, but a *hedged* one, because
   the reason is ambiguous at the edge. A **post-dispatch** `worker_busy`
   keeps `desired_state=running` and the assignment so `redispatch_start` can
