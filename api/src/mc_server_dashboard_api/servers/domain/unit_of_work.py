@@ -71,12 +71,16 @@ class UnitOfWork(abc.ABC):
         after it: the failure resurfaces later, attributed to innocent work
         (issue #2612). Running the write inside this context keeps the refusal
         local -- the surrounding work stands and the caller may go on.
+
+        Leaving the block sends what the body staged, so a write the database
+        refuses when it is sent raises there, not at ``commit()``.
         """
 
     @abc.abstractmethod
     def is_transient(self, exc: BaseException) -> bool:
-        """Whether ``exc``, raised by this unit of work, means it is unavailable.
+        """Whether ``exc`` means what this unit of work writes to is unavailable.
 
-        The outage is for now, so the same work in a new unit of work may
-        succeed (issue #4088). Any other failure is not one.
+        ``exc`` is one this unit of work raised. The outage is for now, so the
+        same work in a new unit of work may succeed (issue #4088). Any other
+        failure is not one.
         """

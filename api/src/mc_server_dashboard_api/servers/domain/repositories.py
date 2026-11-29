@@ -406,7 +406,10 @@ class ServerRepository(abc.ABC):
         A server observed later than ``observed_at`` is left as it is, its
         stamp included (issue #4092): that is a report of the Worker's next
         session, made after the disconnect, which this write must not
-        overwrite when it lands late.
+        overwrite when it lands late. The session's own reports, and the
+        writes that converge its answers, carry the instant the API read them
+        (issues #4117, #4118), so only a backwards step of the wall clock
+        between its last read and ``observed_at`` leaves one of them later.
 
         Returns the number of servers whose state it changed to ``unknown``
         (issue #4144). A server already ``unknown``, or a crashed one under a
@@ -418,11 +421,12 @@ class ServerRepository(abc.ABC):
     async def workers_with_trusted_observed_state(self) -> set[WorkerId]:
         """Return each Worker assigned a server observed neither unknown nor crashed.
 
-        The servers whose state :meth:`mark_worker_servers_unknown` changes. The
-        reconciler makes that write for a Worker whose session ended a grace
-        ago (issue #4130), and only for one listed here: once its servers all
-        read ``unknown`` or ``crashed``, the write has nothing left to change
-        and is not made again on every tick.
+        Such a server reads a state :meth:`mark_worker_servers_unknown`
+        changes, though the write keeps one observed after the stamp it is
+        given as it is. The reconciler makes that write for a Worker whose
+        session ended a grace ago (issue #4130), and only for one listed here:
+        once its servers all read ``unknown`` or ``crashed``, the write has
+        nothing left to change and is not made again on every tick.
         """
 
     @abc.abstractmethod

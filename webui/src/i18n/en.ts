@@ -712,9 +712,9 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.keepLastHint":
-    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged are kept only when there are not enough other scheduled backups to reach the number to keep.",
+    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others, and those of unknown size, Damaged or not, rank behind those: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup not marked Damaged, or its newest Damaged one when it has no other.",
+    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others, and one of unknown size, Damaged or not, ranks behind that: such a backup is kept only when its period has no backup ranked ahead of it.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
@@ -889,7 +889,7 @@ export const en = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged are kept only when there are not enough other scheduled backups to reach N. Manual, uploaded and event backups are never deleted.",
+    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others, and those of unknown size, Damaged or not, rank behind those: such a backup is kept only when the backups ranked ahead of it are too few to reach N. Manual, uploaded and event backups are never deleted.",
   "schedules.dialog.retentionKeepAllHint":
     "This server has no retention policy, so every scheduled backup is kept until it is deleted or a policy is set on the Backups tab.",
   // Keep-last N prunes at once: the count of existing scheduled backups it
@@ -1518,6 +1518,16 @@ export const en = {
   "communitySettings.audit.op.backup:delete": "Delete backup",
   "communitySettings.audit.op.backup:upload": "Upload backup",
   "communitySettings.audit.op.backup:download": "Download backup",
+  "communitySettings.audit.op.backup:force_restore": "Restore damaged backup",
+  "communitySettings.audit.op.backup:set_retention": "Set backup retention",
+  "communitySettings.audit.op.backup:clear_retention": "Clear backup retention",
+  // The integrity check's verdicts and its repair (#744, #2374, #4107).
+  "communitySettings.audit.op.backup:quarantine": "Mark backup damaged",
+  "communitySettings.audit.op.snapshot:quarantine":
+    "Mark server snapshot damaged",
+  "communitySettings.audit.op.backup:mark_unreadable": "Mark backup unreadable",
+  "communitySettings.audit.op.backup:delete_dangling":
+    "Delete backup with missing file",
   "communitySettings.audit.op.file:write": "Edit file",
   "communitySettings.audit.op.file:rollback": "Roll back file",
   "communitySettings.audit.op.file:upload": "Upload file",
@@ -1537,6 +1547,15 @@ export const en = {
   "communitySettings.audit.op.group:player_remove": "Remove player from group",
   "communitySettings.audit.op.group:attach": "Apply player group",
   "communitySettings.audit.op.group:detach": "Remove player group",
+  "communitySettings.audit.op.schedule:create": "Create schedule",
+  "communitySettings.audit.op.schedule:update": "Update schedule",
+  "communitySettings.audit.op.schedule:delete": "Delete schedule",
+  "communitySettings.audit.op.schedule:run": "Run schedule",
+  "communitySettings.audit.op.resource_pack:upload": "Upload resource pack",
+  "communitySettings.audit.op.resource_pack:delete": "Delete resource pack",
+  "communitySettings.audit.op.resource_pack:download": "Download resource pack",
+  "communitySettings.audit.op.resource_pack:assign": "Assign resource pack",
+  "communitySettings.audit.op.resource_pack:unassign": "Unassign resource pack",
   "communitySettings.audit.targetType.community": "Community",
   "communitySettings.audit.targetType.user": "User",
   "communitySettings.audit.targetType.role": "Role",

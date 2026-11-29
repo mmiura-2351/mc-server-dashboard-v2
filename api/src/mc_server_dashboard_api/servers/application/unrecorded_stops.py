@@ -64,7 +64,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 @dataclass
 class UnrecordedStops:
-    """When each server's finished stop last failed to be written, if it did."""
+    """The instant each server's last unwritten finished stop is recorded at.
+
+    That is the instant :meth:`record` was given: when the API read the Worker's
+    answer the record follows, or, after no answer, when the failed write began.
+    """
 
     _recorded_at: dict[ServerId, dt.datetime] = field(default_factory=dict)
 
@@ -88,6 +92,6 @@ class UnrecordedStops:
         self._recorded_at[server_id] = at
 
     def recorded_at(self, server_id: ServerId) -> dt.datetime | None:
-        """Return when this server's finished stop failed to be written, if it did."""
+        """Return the instant :meth:`record` was given for this server, if any."""
 
         return self._recorded_at.get(server_id)

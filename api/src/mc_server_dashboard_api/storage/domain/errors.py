@@ -198,9 +198,12 @@ class ArchiveTooLargeError(StorageError):
     The compressed archive body is bounded on the way in, but a gzip member can
     expand ~1000x; restore extraction counts the cumulative DECOMPRESSED bytes and
     refuses an archive that exceeds the adapter's ``max_restore_bytes`` before it
-    can fill the disk (gzip-bomb defence, issue #287). The bound is over actual
-    bytes read, so a member that under-reports its header size cannot slip past.
-    It counts every byte of the decompressed stream, as the upload gate does
+    can fill the disk (gzip-bomb defence, issue #287). A member whose header
+    under-reports its size cannot slip past, but not because the bound counts
+    actual bytes: ``tarfile`` never delivers more of a member than the size it
+    parsed (for a GNU sparse member, the declared real size), so the bytes after
+    that are read as the next header, not as the member's data. The bound
+    counts every byte of the decompressed stream, as the upload gate does
     (issue #3859), so ``create_backup_from_current`` raises it too, for a working
     set whose archive would be past the cap: it writes no backup that could not
     be restored or uploaded again. It raises it as well for a working set whose

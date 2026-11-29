@@ -190,8 +190,11 @@ class RemoveMember:
             await _guard_last_owner(self.uow, community_id, membership)
 
             # membership_role and resource_grant rows both cascade from the
-            # membership delete (DATABASE.md Section 10); the grant FK is also what
-            # stops a concurrent CreateGrant from committing after it (#3216).
+            # membership delete (DATABASE.md Section 10). A concurrent CreateGrant
+            # holds the membership FOR KEY SHARE until it commits (#3241), so the
+            # lock above waits for it and this delete cascades its grant; one
+            # that reaches the membership after that lock waits for this commit
+            # and finds it gone. The grant FK is the backstop (#3216).
             await self.uow.memberships.delete(membership.id)
             await self.uow.commit()
 

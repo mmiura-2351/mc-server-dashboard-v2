@@ -73,6 +73,7 @@ from mc_server_dashboard_api.archive_member import (
     CapExceededError,
     CappedReader,
     EndCheckedReader,
+    GzipMemberLimitError,
     GzipReader,
     HeaderLimitError,
     unrestorable_reason,
@@ -2086,7 +2087,7 @@ def _validate_backup_archive(
                 pass
     except CapExceededError as exc:
         raise InvalidBackupArchiveError("decompressed size exceeds cap") from exc
-    except HeaderLimitError as exc:
+    except (HeaderLimitError, GzipMemberLimitError) as exc:
         raise InvalidBackupArchiveError(str(exc)) from exc
     except _TAR_GZ_READ_ERRORS as exc:
         # Not ``tarfile.TarError`` alone: a cut or damage inside a member's data
@@ -2104,7 +2105,8 @@ def _validate_backup_archive(
         # ``ReadError`` for anything but zeros there, and the gzip layer's own
         # errors for its trailer. So does ``CappedReader`` for a seek back
         # (#3810); the cap is ``CapExceededError``, not one of them, and a walk
-        # over the header limits is named above.
+        # over the header limits, or a gzip stream over its member cap, is
+        # named above.
         raise InvalidBackupArchiveError("not a gzip tar archive") from exc
 
 
