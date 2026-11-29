@@ -699,24 +699,61 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("surfaces a failed stop from the restore dialog", async () => {
-    routeGet({ srv: { observed_state: "running" } });
-    mockApi.post.mockRejectedValue(
-      new ApiError(409, { reason: "server_busy" }),
-    );
-    await openBackups();
+  // The stop's failures are a stop's, worded as the header and the dashboard
+  // word them, not as a backup's (#4156). A held server's offline stop is
+  // worded apart (#4057).
+  it.each([
+    {
+      name: "busy",
+      srv: { observed_state: "running" },
+      error: new ApiError(409, { reason: "server_busy" }),
+      key: "dashboard.lifecycle.busy",
+    },
+    {
+      name: "unconfirmed",
+      srv: { observed_state: "running" },
+      error: new ApiError(503, { reason: "worker_unavailable" }),
+      key: "dashboard.lifecycle.stopUnconfirmed",
+    },
+    {
+      name: "held, its Worker gone",
+      srv: {
+        observed_state: "unknown",
+        desired_state: "stopped",
+        assigned_worker_id: "worker-a",
+        final_snapshot_refusal: "busy",
+      },
+      error: new ApiError(503, {
+        reason: "worker_unavailable",
+        worker_state: "not_connected",
+      }),
+      key: "dashboard.lifecycle.stopHeldWorkerOffline",
+    },
+    {
+      name: "final snapshot refused",
+      srv: { observed_state: "running" },
+      error: new ApiError(409, { reason: "final_snapshot_refused" }),
+      key: "dashboard.lifecycle.finalSnapshotRefused",
+    },
+  ] as const)(
+    "surfaces a failed stop from the restore dialog: $name",
+    async ({ srv, error, key }) => {
+      routeGet({ srv });
+      mockApi.post.mockRejectedValue(error);
+      await openBackups();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: t("backups.restore") }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: t("backups.restoreDialog.stop") }),
-    );
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.restore") }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: t("backups.restoreDialog.stop") }),
+      );
 
-    expect(
-      await screen.findByText(`survival: ${t("backups.error.serverBusy")}`),
-    ).toBeInTheDocument();
-  });
+      expect(
+        await screen.findByText(`survival: ${t(key)}`),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("names the server when the restore dialog's stop is denied", async () => {
     routeGet({ srv: { observed_state: "running" } });

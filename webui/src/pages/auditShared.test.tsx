@@ -1,5 +1,10 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { en } from "../i18n/en.ts";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import {
   applyAuditParams,
   operationLabel,
@@ -61,6 +66,31 @@ describe("operationLabel", () => {
     );
     expect(operationLabel("some:future_code")).toBe("some:future_code");
     expect(operationLabel("")).toBe("");
+  });
+
+  // Every code the API records has a label in both languages, so a new code
+  // cannot reach the audit table as its raw value (#4154). The codes are read
+  // from the API's own list, not mirrored here.
+  it("labels every operation code the API records, in en and ja", () => {
+    const source = readFileSync(
+      resolve(
+        import.meta.dirname,
+        "../../../api/src/mc_server_dashboard_api/audit/domain/operations.py",
+      ),
+      "utf8",
+    );
+    const constants = [...source.matchAll(/^([A-Z_]+): Final = "(.*)"$/gm)];
+    // Every constant is read: one the pattern missed would go unchecked.
+    expect(constants).toHaveLength(source.match(/: Final = /g)?.length ?? 0);
+    const codes = constants
+      .filter(([, name]) => !name.startsWith("TARGET_"))
+      .map(([, , code]) => code);
+    expect(codes.length).toBeGreaterThan(80);
+    for (const code of codes) {
+      const key = `communitySettings.audit.op.${code}`;
+      expect(operationLabel(code), code).toBe(en[key as keyof typeof en]);
+      expect(ja[key as keyof typeof ja], code).toBeTruthy();
+    }
   });
 });
 
