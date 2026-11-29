@@ -413,7 +413,9 @@ MOTD in its server list, with the one exception named below:
   gets no `extra` at all: the text-component codec refuses an empty one.
 
 The rules are pinned by a case table,
-`relay/internal/mc/testdata/legacy_text_cases.json`.
+`relay/internal/mc/testdata/legacy_text_cases.json`. The web UI reads a MOTD
+by the same rules, against the same table
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.9).
 
 **Unknown slugs get nothing** — silent drop, no information for scanners.
 

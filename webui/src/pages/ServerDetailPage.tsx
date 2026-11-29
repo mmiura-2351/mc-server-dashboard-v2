@@ -18,10 +18,12 @@ import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
+import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { MOTD_KEY } from "../motd.ts";
 import { type Can, useCan } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -1998,7 +2000,12 @@ function Settings({
             </span>
           )}
         </label>
-        <ConfigEditor rows={rows} disabled={!canUpdate} onChange={setRows} />
+        <ConfigEditor
+          rows={rows}
+          disabled={!canUpdate}
+          serverName={name}
+          onChange={setRows}
+        />
         <p className="field-hint">{t("serverDetail.settings.atRestHint")}</p>
         {saveHeld && (
           <p className="field-hint" id={saveHeldId}>
@@ -2100,10 +2107,12 @@ function Settings({
 function ConfigEditor({
   rows,
   disabled,
+  serverName,
   onChange,
 }: {
   rows: ConfigRow[];
   disabled: boolean;
+  serverName: string;
   onChange: (rows: ConfigRow[]) => void;
 }) {
   // Only mark a row edited when its VALUE changes; a key-only rename must not
@@ -2123,35 +2132,49 @@ function ConfigEditor({
       <span className="field-hint">
         {t("serverDetail.settings.configHint")}
       </span>
-      {rows.map((row, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: positional override rows freely reordered/removed; a key-derived id would collide on duplicate/blank keys.
-        <div className="config-row" key={i}>
-          <input
-            type="text"
-            aria-label={t("serverDetail.settings.configKey")}
-            placeholder={t("serverDetail.settings.configKey")}
-            value={row.key}
-            disabled={disabled}
-            onChange={(e) => update(i, { key: e.target.value })}
-          />
-          <input
-            type="text"
-            aria-label={t("serverDetail.settings.configValue")}
-            placeholder={t("serverDetail.settings.configValue")}
-            value={row.value}
-            disabled={disabled}
-            onChange={(e) => update(i, { value: e.target.value })}
-          />
-          <button
-            type="button"
-            className="btn sm ghost"
-            disabled={disabled}
-            onClick={() => onChange(rows.filter((_, j) => j !== i))}
-          >
-            {t("serverDetail.settings.configRemove")}
-          </button>
-        </div>
-      ))}
+      {rows.map((row, i) => {
+        // The `motd` row edits its value in the MOTD editor (issue #1655).
+        const motd = row.key.trim() === MOTD_KEY;
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: positional override rows freely reordered/removed; a key-derived id would collide on duplicate/blank keys.
+          <div className={motd ? "config-row motd-row" : "config-row"} key={i}>
+            <input
+              type="text"
+              aria-label={t("serverDetail.settings.configKey")}
+              placeholder={t("serverDetail.settings.configKey")}
+              value={row.key}
+              disabled={disabled}
+              onChange={(e) => update(i, { key: e.target.value })}
+            />
+            {!motd && (
+              <input
+                type="text"
+                aria-label={t("serverDetail.settings.configValue")}
+                placeholder={t("serverDetail.settings.configValue")}
+                value={row.value}
+                disabled={disabled}
+                onChange={(e) => update(i, { value: e.target.value })}
+              />
+            )}
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={disabled}
+              onClick={() => onChange(rows.filter((_, j) => j !== i))}
+            >
+              {t("serverDetail.settings.configRemove")}
+            </button>
+            {motd && (
+              <MotdEditor
+                value={row.value}
+                serverName={serverName}
+                disabled={disabled}
+                onChange={(value) => update(i, { value })}
+              />
+            )}
+          </div>
+        );
+      })}
       <button
         type="button"
         className="btn sm"
@@ -2160,6 +2183,16 @@ function ConfigEditor({
       >
         {t("serverDetail.settings.configAdd")}
       </button>
+      {!rows.some((row) => row.key.trim() === MOTD_KEY) && (
+        <button
+          type="button"
+          className="btn sm"
+          disabled={disabled}
+          onClick={() => onChange([...rows, { key: MOTD_KEY, value: "" }])}
+        >
+          {t("motd.add")}
+        </button>
+      )}
     </div>
   );
 }

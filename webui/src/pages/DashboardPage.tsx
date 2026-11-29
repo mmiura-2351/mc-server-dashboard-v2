@@ -12,11 +12,13 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal } from "../components/Modal.tsx";
+import { MotdText } from "../components/MotdText.tsx";
 import { Popover } from "../components/Popover.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { shortId } from "../format.ts";
 import { t } from "../i18n/index.ts";
+import { motdOverride } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { type Can, useCan } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
@@ -745,6 +747,8 @@ function ServerCard({ server, communityId, can }: ServerRowProps) {
     setEulaOpen,
     acceptEulaAndStart,
   } = useLifecycle(server, communityId);
+  // The server's MOTD, formatted, under its name (issue #1655).
+  const motd = motdOverride(server.config);
 
   return (
     <div className="card server-card">
@@ -757,6 +761,11 @@ function ServerCard({ server, communityId, can }: ServerRowProps) {
         <StatePill state={displayState} />
         <DriftPill server={server} />
       </div>
+      {motd !== "" && (
+        <div className="motd">
+          <MotdText text={motd} />
+        </div>
+      )}
       <div className="meta">
         <span className="badge type">
           {server.server_type} {server.mc_version}

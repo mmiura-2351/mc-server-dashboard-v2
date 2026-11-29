@@ -1,0 +1,249 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { t } from "../i18n/index.ts";
+import {
+  editMotdText,
+  MOTD_COLORS,
+  MOTD_FORMATS,
+  type MotdFormat,
+  type MotdStyle,
+  motdChars,
+  motdHasHiddenCodes,
+  restyleMotd,
+  serializeMotd,
+  typingStyle,
+  withFormat,
+} from "../motd.ts";
+import { MotdText } from "./MotdText.tsx";
+
+// The letter each format button shows; its accessible name is the full label.
+const FORMAT_GLYPH: Record<MotdFormat, string> = {
+  bold: "B",
+  italic: "I",
+  underlined: "U",
+  strikethrough: "S",
+  obfuscated: "?",
+};
+
+// The code point index of a UTF-16 offset into `text`, such as a selection end.
+function codePointIndex(text: string, offset: number): number {
+  return Array.from(text.slice(0, offset)).length;
+}
+
+/**
+ * The MOTD editor (issue #1655): the `motd` override's value as §-coded text,
+ * with a two-line preview drawn as the Minecraft server list draws it. The
+ * text box shows the text without its codes, and the toolbar styles the
+ * selection, or the text typed next when nothing is selected. Raw mode shows
+ * the codes, and the toolbar then inserts a code at the cursor.
+ */
+export function MotdEditor({
+  value,
+  onChange,
+  serverName,
+  disabled = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  serverName: string;
+  disabled?: boolean;
+}) {
+  const [raw, setRaw] = useState(false);
+  // A style picked with nothing selected, for the text typed next at `at`.
+  const [typed, setTyped] = useState<{ at: number; style: MotdStyle } | null>(
+    null,
+  );
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  // While an input method composes, the box holds its text here and nothing
+  // is written until the composition ends.
+  const [draft, setDraft] = useState<string | null>(null);
+  const composing = useRef(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  // Raw mode: the cursor to put back after a code is inserted.
+  const caret = useRef<number | null>(null);
+  const hintId = useId();
+
+  const chars = motdChars(value);
+  const plain = chars.map((c) => c.ch).join("");
+
+  useLayoutEffect(() => {
+    if (caret.current !== null && textarea.current !== null) {
+      textarea.current.setSelectionRange(caret.current, caret.current);
+      caret.current = null;
+    }
+  });
+
+  const readSelection = () => {
+    const el = textarea.current;
+    if (el === null) {
+      return { start: 0, end: 0 };
+    }
+    return raw
+      ? { start: el.selectionStart, end: el.selectionEnd }
+      : {
+          start: codePointIndex(el.value, el.selectionStart),
+          end: codePointIndex(el.value, el.selectionEnd),
+        };
+  };
+
+  const typedAt = (at: number): MotdStyle =>
+    typed !== null && typed.at === at ? typed.style : typingStyle(chars, at);
+
+  // Whether a format shows as on: every selected character has it, or, with
+  // nothing selected, the text typed next will.
+  const formatOn = (format: MotdFormat): boolean => {
+    const { start, end } = selection;
+    if (start === end) {
+      return typedAt(start)[format] === true;
+    }
+    const selected = chars.slice(start, end).filter((c) => c.ch !== "\n");
+    return (
+      selected.length > 0 && selected.every((c) => c.style[format] === true)
+    );
+  };
+
+  const restyle = (change: (style: MotdStyle) => MotdStyle) => {
+    const { start, end } = readSelection();
+    // Typing matches a picked style against the selection held here, so hold
+    // the one just read even if no select event reported it.
+    setSelection({ start, end });
+    if (start === end) {
+      setTyped({ at: start, style: change(typedAt(start)) });
+    } else {
+      onChange(serializeMotd(restyleMotd(chars, start, end, change)));
+    }
+    textarea.current?.focus();
+  };
+
+  // Write the box's new text: as it is in raw mode, else as an edit of the
+  // styled text that ends at the caret.
+  const write = (text: string, caretAfter: number) => {
+    const next = raw
+      ? text
+      : serializeMotd(editMotdText(chars, text, caretAfter, typed));
+    setTyped(null);
+    if (next !== value) {
+      onChange(next);
+    }
+  };
+
+  const insertCode = (code: string) => {
+    const el = textarea.current;
+    if (el === null) {
+      return;
+    }
+    const { selectionStart, selectionEnd } = el;
+    caret.current = selectionStart + code.length + 1;
+    onChange(
+      `${value.slice(0, selectionStart)}§${code}${value.slice(selectionEnd)}`,
+    );
+    el.focus();
+  };
+
+  return (
+    <div className="motd-editor">
+      <fieldset className="motd-toolbar">
+        <legend className="visually-hidden">{t("motd.toolbar")}</legend>
+        <div className="motd-colors">
+          {MOTD_COLORS.map((color) => (
+            <button
+              key={color.code}
+              type="button"
+              className="motd-swatch"
+              style={{ background: color.hex }}
+              aria-label={t(`motd.color.${color.name}`)}
+              title={t(`motd.color.${color.name}`)}
+              disabled={disabled}
+              onClick={() =>
+                raw
+                  ? insertCode(color.code)
+                  : restyle((style) => ({ ...style, color: color.name }))
+              }
+            />
+          ))}
+        </div>
+        <div className="motd-formats">
+          {MOTD_FORMATS.map((format) => (
+            <button
+              key={format.code}
+              type="button"
+              className={`btn sm motd-format motd-${format.name}`}
+              aria-label={t(`motd.format.${format.name}`)}
+              title={t(`motd.format.${format.name}`)}
+              aria-pressed={raw ? undefined : formatOn(format.name)}
+              disabled={disabled}
+              onClick={() => {
+                if (raw) {
+                  insertCode(format.code);
+                  return;
+                }
+                const on = !formatOn(format.name);
+                restyle((style) => withFormat(style, format.name, on));
+              }}
+            >
+              {FORMAT_GLYPH[format.name]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn sm"
+            disabled={disabled}
+            onClick={() => (raw ? insertCode("r") : restyle(() => ({})))}
+          >
+            {t("motd.reset")}
+          </button>
+          <button
+            type="button"
+            className="btn sm motd-raw"
+            aria-pressed={raw}
+            disabled={disabled}
+            onClick={() => {
+              setRaw(!raw);
+              setTyped(null);
+            }}
+          >
+            {t("motd.raw")}
+          </button>
+        </div>
+      </fieldset>
+      <textarea
+        ref={textarea}
+        className="motd-input"
+        rows={2}
+        aria-label={raw ? t("motd.rawLabel") : t("motd.label")}
+        aria-describedby={hintId}
+        value={draft ?? (raw ? value : plain)}
+        disabled={disabled}
+        onSelect={() => setSelection(readSelection())}
+        onCompositionStart={(e) => {
+          composing.current = true;
+          setDraft(e.currentTarget.value);
+        }}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          setDraft(null);
+          write(e.currentTarget.value, e.currentTarget.selectionEnd);
+        }}
+        onChange={(e) => {
+          if (composing.current) {
+            setDraft(e.target.value);
+            return;
+          }
+          write(e.target.value, e.target.selectionEnd);
+        }}
+      />
+      {!raw && motdHasHiddenCodes(value) && (
+        <span className="field-hint motd-warning">{t("motd.dropsCodes")}</span>
+      )}
+      <span className="field-hint" id={hintId}>
+        {raw ? t("motd.rawHint") : t("motd.hint")}
+      </span>
+      <figure className="motd-preview" aria-label={t("motd.preview")}>
+        <span className="motd-icon" aria-hidden="true" />
+        <span className="motd-entry">
+          <span className="motd-name">{serverName}</span>
+          <MotdText text={value} />
+        </span>
+      </figure>
+    </div>
+  );
+}

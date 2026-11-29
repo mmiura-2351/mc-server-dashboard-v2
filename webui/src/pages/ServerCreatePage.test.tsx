@@ -445,12 +445,12 @@ describe("Step 2 — config & EULA", () => {
     fireEvent.change(
       screen.getByLabelText(t("serverCreate.propKeyPlaceholder")),
       {
-        target: { value: "motd" },
+        target: { value: "difficulty" },
       },
     );
     fireEvent.change(
       screen.getByLabelText(t("serverCreate.propValuePlaceholder")),
-      { target: { value: "hello" } },
+      { target: { value: "hard" } },
     );
     fireEvent.click(
       screen.getByRole("button", { name: t("serverCreate.create") }),
@@ -458,7 +458,38 @@ describe("Step 2 — config & EULA", () => {
 
     await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
     const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
-    expect(body.config).toEqual({ motd: "hello" });
+    expect(body.config).toEqual({ difficulty: "hard" });
+  });
+
+  it("writes the motd override from the MOTD editor (#1655)", async () => {
+    mockApi.post.mockResolvedValue({ id: "s-new" });
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(screen.getByRole("button", { name: t("motd.add") }));
+    // The row's key is motd, and its value is edited in the MOTD editor.
+    expect(
+      screen.getByLabelText(t("serverCreate.propKeyPlaceholder")),
+    ).toHaveValue("motd");
+    expect(
+      screen.queryByLabelText(t("serverCreate.propValuePlaceholder")),
+    ).toBeNull();
+    const box = screen.getByRole("textbox", {
+      name: t("motd.label"),
+    }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Sakura SMP\nsurvival" } });
+    box.setSelectionRange(0, 10);
+    fireEvent.select(box);
+    fireEvent.click(screen.getByRole("button", { name: t("motd.color.gold") }));
+    // The preview shows it under the name, as the server list will.
+    const preview = screen.getByRole("figure", { name: t("motd.preview") });
+    expect(preview).toHaveTextContent("survivalSakura SMPsurvival");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+
+    await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+    const body = JSON.parse(mockApi.post.mock.calls[0][1].body);
+    expect(body.config).toEqual({ motd: "§6Sakura SMP§r\nsurvival" });
   });
 });
 

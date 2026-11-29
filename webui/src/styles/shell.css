@@ -370,6 +370,9 @@ body.col-resizing {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* A grid item's auto minimum width is its content's: without this, a long
+   * MOTD line widens the card and the page instead of being cut short. */
+  min-width: 0;
 }
 .server-card .head {
   display: flex;
@@ -404,6 +407,142 @@ body.col-resizing {
   margin-left: auto;
   font-size: 11px;
   color: var(--text-faint);
+}
+
+/* A server's MOTD (issue #1655), drawn as the Minecraft server list draws it:
+ * text with no colour is the list's grey (0x808080 in the client), and the
+ * server name is white. The card keeps each line to one row; the editor's
+ * preview wraps it into the list entry's two lines. */
+.motd-text {
+  display: block;
+  font-family: var(--font-mono);
+  color: #808080;
+}
+.motd-line {
+  display: block;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.motd-line:empty::before {
+  content: "\200b";
+}
+.server-card .motd {
+  background: #000;
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.motd-row {
+  flex-wrap: wrap;
+}
+.motd-editor {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.motd-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.motd-colors,
+.motd-formats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.motd-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.motd-format {
+  min-width: 30px;
+  justify-content: center;
+  font-family: var(--font-mono);
+}
+.motd-bold {
+  font-weight: 800;
+}
+.motd-italic {
+  font-style: italic;
+}
+.motd-underlined {
+  text-decoration: underline;
+}
+.motd-strikethrough {
+  text-decoration: line-through;
+}
+.motd-format[aria-pressed="true"],
+.motd-raw[aria-pressed="true"] {
+  background: var(--accent-dim);
+  border-color: var(--accent-dim);
+}
+.motd-warning {
+  color: var(--amber);
+}
+.motd-input {
+  font: inherit;
+  font-family: var(--font-mono);
+  color: var(--text);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  resize: vertical;
+}
+.motd-preview {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 6px;
+  max-width: 100%;
+  background: #000;
+  border-radius: var(--radius-sm);
+}
+.motd-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  background: #3a3a3a;
+  border-radius: 2px;
+}
+.motd-entry {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.motd-name {
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.motd-preview .motd-text {
+  max-height: calc(2 * 1.35em);
+  overflow: hidden;
+}
+.motd-preview .motd-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Card/table view toggle (#541): a segmented control of two .btn that read as
