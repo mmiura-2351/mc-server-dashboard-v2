@@ -2218,23 +2218,102 @@ async def test_update_preserves_existing_jar_keys() -> None:
     assert uow.commits == 1
 
 
-async def test_update_no_override_change_skips_file_rewrite() -> None:
-    # When the properties overrides are unchanged, the file is not rewritten.
+@pytest.mark.parametrize(
+    ("motd", "properties"),
+    [("hi", b"motd = hi"), ("こんにちは", "motd=こんにちは\n".encode())],
+    ids=["respelled", "raw-utf-8"],
+)
+async def test_update_no_override_change_skips_file_rewrite(
+    motd: str, properties: bytes
+) -> None:
+    # A file that already says what the row says is not rewritten (issue #2825),
+    # even spelled otherwise than the rewrite would spell it: the server reads
+    # the same value either way. A 1.20+ server reads raw UTF-8 as the text it
+    # spells, where the rewrite writes a \u escape.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
-    server.config = {"motd": "hi"}
+    server.config = {"motd": motd}
     uow.servers.seed(server)
     file_store = FakeFileStore()
+    file_store.files["server.properties"] = properties
     updated = await _updater(uow, file_store=file_store)(
         community_id=community,
         server_id=server.id,
-        config={"motd": "hi"},
+        config={"motd": motd},
     )
-    assert updated.config == {"motd": "hi"}
-    # No file writes at all (the overrides did not change).
+    assert updated.config == {"motd": motd}
+    # No file writes at all (the file already carries the overrides).
     assert file_store.writes == []
     assert uow.commits == 1
+
+
+async def test_update_writes_the_escape_over_raw_utf8_for_a_server_before_1_20() -> (
+    None
+):
+    # A server before 1.20 reads server.properties as latin-1 only (#2820), so
+    # the raw UTF-8 bytes of "é" reach it as two other characters: the file does
+    # not say what the row now says, and the escape every version reads as "é"
+    # is written (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.mc_version = "1.19.4"
+    server.config = {"motd": "X"}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = "motd=é\n".encode()
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, config={"motd": "é"}
+    )
+    assert file_store.files["server.properties"] == b"motd=\\u00E9\n"
+
+
+@pytest.mark.parametrize(
+    ("edit", "port_line"),
+    [
+        ({"game_port": 25570}, b"server-port=25570\n"),
+        (
+            {"config": {"white-list": True, MEMORY_LIMIT_CONFIG_KEY: 2048}},
+            b"server-port=25565\n",
+        ),
+    ],
+    ids=["port-only", "memory-only"],
+)
+async def test_update_that_leaves_the_overrides_alone_keeps_the_files_values(
+    edit: dict[str, Any], port_line: bytes
+) -> None:
+    # The console's /whitelist writes white-list into server.properties, and the
+    # server reads it back at its next start. An edit that does not change the
+    # overrides must not write the row's value back over it (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=25565)
+    server.config = {"white-list": True}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"white-list=false\nserver-port=25565\n"
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, **edit
+    )
+    assert file_store.files["server.properties"] == b"white-list=false\n" + port_line
+
+
+async def test_update_writes_a_bool_override_as_the_server_writes_it() -> None:
+    # Settings sends a JSON boolean, and every server writes it back lowercase
+    # at its next start, so True/False would be rewritten for nothing on the
+    # next save (issue #2825).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = {"pvp": True}
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"pvp=true\n"
+    await _updater(uow, file_store=file_store)(
+        community_id=community, server_id=server.id, config={"pvp": False}
+    )
+    assert file_store.files["server.properties"] == b"pvp=false\n"
 
 
 async def test_update_config_overrides_creates_properties_when_absent() -> None:
@@ -2348,6 +2427,34 @@ async def test_update_config_overrides_file_failure_after_commit() -> None:
     assert uow.commits == 1
 
 
+async def test_update_overrides_whose_rewrite_failed_are_rewritten_by_a_retry() -> None:
+    # The overrides twin of the port case (issue #2825): the config is committed,
+    # so the retry's overrides equal the row's and only the file disagrees. The
+    # retry writes it only once no Worker holds the server, as every working-set
+    # write waits for (#3998).
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    server.config = {"motd": "old"}
+    uow.servers.seed(server)
+    file_store = _FailingWriteStore("server.properties")
+    file_store.files["server.properties"] = b"motd=old\nrcon.password=tok\n"
+    update = _updater(uow, file_store=file_store)
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(
+            community_id=community, server_id=server.id, config={"motd": "new"}
+        )
+    file_store.fail_at = None
+
+    uow.servers.by_id[server.id].assigned_worker_id = WorkerId(uuid.uuid4())
+    await update(community_id=community, server_id=server.id, config={"motd": "new"})
+    assert file_store.files["server.properties"] == b"motd=old\nrcon.password=tok\n"
+
+    uow.servers.by_id[server.id].assigned_worker_id = None
+    await update(community_id=community, server_id=server.id, config={"motd": "new"})
+    assert file_store.files["server.properties"] == b"motd=new\nrcon.password=tok\n"
+
+
 async def test_update_config_removing_override_clears_key_from_file() -> None:
     # When a user removes a key from config overrides, the corresponding line
     # must be removed from server.properties (issue #1242).
@@ -2420,7 +2527,7 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
     # The pre-commit check and the deferred write (#1705) read the file twice, so
     # it can disappear in between. The deferred write must refuse too rather than
     # fall back to empty and republish a port-only file (issue #2623) — this pins
-    # the raise inside _rewrite_server_port independently of the pre-commit check.
+    # the raise inside _sync_properties independently of the pre-commit check.
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
@@ -2459,10 +2566,12 @@ async def test_update_game_port_refuses_when_properties_vanishes_after_the_check
 
 async def test_update_game_port_preserves_rcon_password() -> None:
     # The credential the worker reaches the server with survives a port change
-    # (issue #2623): only the server-port line moves.
+    # (issue #2623): only the server-port line moves. The server has no
+    # overrides, so the edit writes none (issue #2825).
     uow = FakeUnitOfWork()
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community, game_port=25565)
+    server.config = {}
     uow.servers.seed(server)
     file_store = FakeFileStore()
     file_store.files["server.properties"] = (
@@ -2565,6 +2674,38 @@ async def test_update_game_port_file_failure_after_commit() -> None:
         )
     assert uow.commits == 1
     assert uow.servers.by_id[server.id].game_port == 25570
+
+
+@pytest.mark.parametrize(
+    "retry",
+    [{"game_port": 25570}, {"config": {"motd": "hi"}}],
+    ids=["same-request", "config-only"],
+)
+async def test_update_game_port_whose_rewrite_failed_is_rewritten_by_a_retry(
+    retry: dict[str, Any],
+) -> None:
+    # The row commits before the rewrite (#1705), so a storage failure leaves the
+    # row on the new port and the file on the old one. The retry finds the row
+    # already on that port: only the file says the rewrite is owed (issue #2825).
+    # An edit that carries only a config re-applies the tracked port too.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community, game_port=25565)
+    uow.servers.seed(server)
+    file_store = _FailingWriteStore("server.properties")
+    file_store.files["server.properties"] = (
+        b"motd=hi\nserver-port=25565\nrcon.password=tok\n"
+    )
+    update = _updater(uow, file_store=file_store)
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(community_id=community, server_id=server.id, game_port=25570)
+
+    file_store.fail_at = None
+    await update(community_id=community, server_id=server.id, **retry)
+
+    assert file_store.files["server.properties"] == (
+        b"motd=hi\nserver-port=25570\nrcon.password=tok\n"
+    )
 
 
 async def test_update_game_port_commit_failure_does_not_write_file() -> None:

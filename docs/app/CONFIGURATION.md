@@ -1020,9 +1020,19 @@ keeps running until a later start tries again. A removal the daemon reports
 already in progress does not refuse the start, which still waits for the
 container to stop running as above, and the id is kept until a later start finds
 the container gone. A Worker restart forgets the id; the boot's sweep removes
-the container instead. A Forge install, the first attempt or a retry, passes both
-checks before it removes the stale install artifacts an earlier install left, and
-removes nothing when it is refused. The commands that touch the working set of
+the container instead. A Forge start passes both checks before it reads the
+working set to decide whether Forge is installed, so it never reads what a
+container of the server is still writing. Forge counts as installed only while
+the record of a completed install is present: `.mcsd_forge_installed` at the
+working-set root, which the driver writes once an installer exited 0 and left an
+args file or a legacy `forge-*.jar`. It is an ordinary file of the working set, so
+snapshots and hydrates carry it. A server without it, one installed by a Worker
+from before the record existed included, runs the installer on its next start
+and never launches what its working set holds. A Forge install, the first
+attempt or a retry, passes both checks before it removes that record and the
+stale install artifacts an earlier install left, and removes nothing when it is
+refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
+install on first start"). The commands that touch the working set of
 a server with no running instance take the same care. Such a server is busy while the driver
 keeps an id for it whose container the daemon still knows or cannot inspect
 within 10 s, lists a running container of it, or cannot list its containers

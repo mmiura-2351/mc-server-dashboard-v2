@@ -122,6 +122,9 @@ type Command struct {
 	Path string
 	// Content is the bytes to write for EditFile.
 	Content []byte
+	// LaunchEdits are the files a StartServer or RestartServer writes into the
+	// working set right before it launches (issue #3271); empty writes nothing.
+	LaunchEdits []FileEdit
 	// TunnelEndpoint is the relay tunnel endpoint to dial for a TunnelDial,
 	// host:port (RELAY.md Section 5).
 	TunnelEndpoint string
@@ -151,6 +154,13 @@ type Command struct {
 	// runs out is answered CommandErrorExpired and never reaches the handler.
 	// Zero (the wire field unset) means the command never expires.
 	ExpiresAfter time.Duration
+}
+
+// FileEdit is one file a launch writes into the working set before it starts
+// the process (issue #3271), written as an EditFile is.
+type FileEdit struct {
+	Path    string
+	Content []byte
 }
 
 // CommandResult answers a Command. A failure carries an ErrorCode and message;

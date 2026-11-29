@@ -50,6 +50,7 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 	const (
 		otherArgsRel = forgeVersionsRel + "/1.20.1-47.3.0/unix_args.txt"
 		legacyJar    = "forge-1.12.2-14.23.5.2860.jar"
+		installed    = execution.ForgeInstalledMarker
 	)
 	forge := execution.LaunchModeForgeArgsfile
 	layouts := []struct {
@@ -87,22 +88,24 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 		{name: "forge, a file beside the version directories", mode: forge,
 			files: []string{forgeVersionsRel + "/maven-metadata.xml"}, wantInstall: wantInstallArgs},
 
-		{name: "forge installed", mode: forge, files: []string{"server.jar", forgeArgsRel},
+		{name: "forge installed", mode: forge, files: []string{"server.jar", forgeArgsRel, installed},
 			wantLaunch: []string{"@/data/" + forgeArgsRel, "nogui"}},
-		{name: "forge installed with user args", mode: forge, files: []string{"server.jar", forgeArgsRel, userJVMArgs},
+		{name: "forge installed with user args", mode: forge, files: []string{"server.jar", forgeArgsRel, userJVMArgs, installed},
 			wantLaunch: []string{"@/data/" + userJVMArgs, "@/data/" + forgeArgsRel, "nogui"}},
-		{name: "forge installed with a memory limit", mode: forge, memory: 4096, files: []string{forgeArgsRel, userJVMArgs},
+		{name: "forge installed with a memory limit", mode: forge, memory: 4096, files: []string{forgeArgsRel, userJVMArgs, installed},
 			wantLaunch: []string{"-Xms3277M", "-Xmx3277M", "@/data/" + userJVMArgs, "@/data/" + forgeArgsRel, "nogui"}},
 		{name: "forge installed, a second version without an args file", mode: forge,
-			files:      []string{forgeArgsRel, forgeVersionsRel + "/1.20.1-47.3.0/win_args.txt"},
+			files:      []string{forgeArgsRel, forgeVersionsRel + "/1.20.1-47.3.0/win_args.txt", installed},
 			wantLaunch: []string{"@/data/" + forgeArgsRel, "nogui"}},
-		{name: "forge installed, legacy jar also present", mode: forge, files: []string{forgeArgsRel, legacyJar},
+		{name: "forge installed, legacy jar also present", mode: forge, files: []string{forgeArgsRel, legacyJar, installed},
 			wantLaunch: []string{"@/data/" + forgeArgsRel, "nogui"}, wantLegacy: legacyJar},
-		{name: "forge, two args files", mode: forge, files: []string{forgeArgsRel, otherArgsRel, userJVMArgs},
+		{name: "forge, two args files", mode: forge, files: []string{forgeArgsRel, otherArgsRel, userJVMArgs, installed},
 			wantErr: execution.ErrForgeArgsfileAmbiguous},
 
 		{name: "legacy forge", mode: forge, files: []string{"server.jar", legacyJar, "forge-installer.jar.log"},
 			wantInstall: wantInstallArgs, wantLegacy: legacyJar},
+		{name: "legacy forge installed", mode: forge, files: []string{"server.jar", legacyJar, installed},
+			wantLaunch: []string{"-jar", "/data/" + legacyJar, "nogui"}, wantLegacy: legacyJar},
 		{name: "legacy forge, two jars", mode: forge, files: []string{legacyJar, "forge-1.12.2-14.23.5.2861.jar"},
 			wantInstall: wantInstallArgs, wantErr: execution.ErrLegacyForgeJarAmbiguous},
 		{name: "legacy forge, jar only below the root", mode: forge, files: []string{"libraries/" + legacyJar, "mods/forge-addon.jar"},

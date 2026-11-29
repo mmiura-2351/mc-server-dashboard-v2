@@ -1598,6 +1598,32 @@ function parseConfigValue(value: string): unknown {
   }
 }
 
+// Whether two JSON values are equal, objects compared key by key whatever
+// their key order.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    a === null ||
+    b === null ||
+    Array.isArray(a) !== Array.isArray(b)
+  ) {
+    return false;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]),
+    )
+  );
+}
+
 function fromRows(rows: ConfigRow[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const row of rows) {
@@ -1743,8 +1769,23 @@ function Settings({
   };
 
   const save = useMutation({
-    mutationFn: () =>
-      api.patch(
+    mutationFn: () => {
+      // Re-merge the hidden system-managed keys (issue #645) so the full
+      // config replace doesn't drop them, then layer the memory limit
+      // (issue #709) and CPU allocation (issue #726): a number when set,
+      // omitted when cleared so the server falls back to the driver
+      // default / auto share.
+      const config = {
+        ...systemManagedConfig(server.config as Record<string, unknown>),
+        ...fromRows(rows),
+        ...(memoryLimit.trim() === ""
+          ? {}
+          : { [MEMORY_LIMIT_KEY]: Number(memoryLimit) }),
+        ...(cpuAllocation.trim() === ""
+          ? {}
+          : { [CPU_ALLOCATION_KEY]: Number(cpuAllocation) }),
+      };
+      return api.patch(
         apiPath("/api/communities/{community_id}/servers/{server_id}", {
           community_id: communityId,
           server_id: server.id,
@@ -1768,24 +1809,14 @@ function Settings({
             ...(slug.trim() !== "" && slug.trim() !== server.slug
               ? { slug: slug.trim() }
               : {}),
-            // Re-merge the hidden system-managed keys (issue #645) so the full
-            // config replace doesn't drop them, then layer the memory limit
-            // (issue #709) and CPU allocation (issue #726): a number when set,
-            // omitted when cleared so the server falls back to the driver
-            // default / auto share.
-            config: {
-              ...systemManagedConfig(server.config as Record<string, unknown>),
-              ...fromRows(rows),
-              ...(memoryLimit.trim() === ""
-                ? {}
-                : { [MEMORY_LIMIT_KEY]: Number(memoryLimit) }),
-              ...(cpuAllocation.trim() === ""
-                ? {}
-                : { [CPU_ALLOCATION_KEY]: Number(cpuAllocation) }),
-            },
+            // Send the config only when it changed, as the port (#2825): the
+            // API writes the overrides of a config it is sent into
+            // server.properties, over a value the console wrote there.
+            ...(sameJson(config, server.config) ? {} : { config }),
           }),
         },
-      ),
+      );
+    },
     onSuccess: () => {
       setSlugError(null);
       showToast(t("serverDetail.settings.saved"), "success");

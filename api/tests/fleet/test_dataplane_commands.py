@@ -9,10 +9,14 @@ from __future__ import annotations
 
 from mc_server_dashboard_api.fleet.adapters.control_plane import _to_api_command
 from mc_server_dashboard_api.fleet.domain.control_plane import (
+    EditFileCommand,
     HydrateCommand,
+    RestartServerCommand,
     SnapshotCommand,
+    StartServerCommand,
     StopServerCommand,
 )
+from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind
 
 
 def test_hydrate_command_maps_to_hydrate_trigger() -> None:
@@ -69,3 +73,32 @@ def test_stop_command_defaults_force_false_in_proto() -> None:
     api = _to_api_command("cmd-4", "server-4", StopServerCommand())
     assert api.WhichOneof("command") == "stop"
     assert api.stop.force is False
+
+
+def test_launch_commands_carry_their_edits_in_proto() -> None:
+    # The player-group files a launch has the Worker write before it starts the
+    # process must reach the wire StartServer and RestartServer (issue #3271).
+    edits = (
+        EditFileCommand(path="ops.json", content=b"[]"),
+        EditFileCommand(path="whitelist.json", content=b"[{}]"),
+    )
+    start = _to_api_command(
+        "cmd-7",
+        "server-7",
+        StartServerCommand(
+            driver=DriverKind.CONTAINER,
+            jar_relpath="server.jar",
+            minecraft_version="1.21",
+            edits_before_launch=edits,
+        ),
+    )
+    restart = _to_api_command(
+        "cmd-8", "server-8", RestartServerCommand(edits_before_launch=edits[:1])
+    )
+    assert [(e.path, e.content) for e in start.start.edits_before_launch] == [
+        ("ops.json", b"[]"),
+        ("whitelist.json", b"[{}]"),
+    ]
+    assert [(e.path, e.content) for e in restart.restart.edits_before_launch] == [
+        ("ops.json", b"[]")
+    ]

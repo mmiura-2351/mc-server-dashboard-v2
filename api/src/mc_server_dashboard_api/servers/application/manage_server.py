@@ -83,7 +83,9 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     new_rcon_password,
     new_server_properties,
+    reads_properties_as_utf8,
     remove_keys,
+    same_properties,
     set_server_port,
 )
 from mc_server_dashboard_api.servers.domain.slug import generate_slug, validate_slug
@@ -165,7 +167,7 @@ _RESERVED_CONFIG_KEYS = (
         }
     )
     # Platform-managed server.properties keys (issues #1243, #1253): set by
-    # _seed_initial_working_set (create), _rewrite_server_port (update), and the
+    # _seed_initial_working_set (create), _sync_properties (update), and the
     # resource-pack path; user config must not override them via the properties
     # override path. The set itself lives in the domain (issue #2623) so every
     # write path to the file shares one definition.
@@ -222,11 +224,14 @@ def _properties_overrides(config: dict[str, Any]) -> dict[str, str]:
 
     Everything in the config dict that is not a reserved platform key is treated
     as a server.properties override. Values are stringified because
-    ``server.properties`` is a plain-text key=value file.
+    ``server.properties`` is a plain-text key=value file. A boolean is written
+    ``true`` / ``false``, as every server writes it back at its next start
+    (issue #2825); ``str`` would write ``True``, which the next rewrite would
+    then see as changed for nothing.
     """
 
     return {
-        key: str(value)
+        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
         for key, value in config.items()
         if key not in _RESERVED_CONFIG_KEYS
     }
@@ -675,9 +680,22 @@ class UpdateServer:
     (#2623) rather than handed a file holding only the port line. The range check
     runs before the state gate (the same 422-before-409 precedence); the file
     rewrite happens after the DB commit (#1705) so a commit failure (e.g. a
-    unique-violation race) does not leave the file and row out of step. The
-    inverse divergence — committed row, failed file write — is the self-healing
-    direction (retryable).
+    unique-violation race) does not leave the file and row out of step.
+
+    The inverse divergence, a committed row and a failed file write, is repaired
+    by a retry (issue #2825). An edit that finds the server quiescent brings the
+    file to what the row says for what the edit carries, whether or not it
+    changed the row: the retry finds the row already as it asks, so only the
+    file can say what is still owed. A ``game_port`` or a ``config`` brings the
+    tracked port. A ``config`` brings the overrides when it changes them or is
+    the config the row already holds, as a retry's is; one that changes only
+    other keys, such as the memory limit, leaves the file's overrides alone, so
+    a value the console wrote there (``/whitelist`` writes ``white-list``) is
+    not taken back. An edit of a server a Worker still holds, which only a
+    safe-keys-only edit can be, leaves the file to a later one. An override the
+    failed edit removed is the exception: the row no longer names it, so its
+    line stays in the file until it is removed there, which the files API
+    allows for a key the platform does not manage.
 
     A **config-overrides** edit on a server whose ``server.properties`` is absent
     seeds the whole platform half before applying the overrides (issue #2810), so
@@ -799,26 +817,27 @@ class UpdateServer:
                     if clash is not None and clash.id != server_id:
                         raise ServerNameAlreadyExistsError(new_name.value)
                     server.name = new_name
-                # Capture deferred file-write state (#1705): the actual writes
-                # happen after the DB commit so a commit failure does not
-                # leave the file and row out of step.
-                pending_overrides: dict[str, str] | None = None
-                pending_removed_keys: AbstractSet[str] = frozenset()
-                pending_port: int | None = None
+                # The file is written after the DB commit (#1705), so a commit
+                # failure does not leave the file and row out of step.
+                overrides: dict[str, str] | None = None
+                removed_overrides: AbstractSet[str] = frozenset()
                 if config is not None:
-                    # Sync changed server.properties overrides to the file
-                    # (#1209, #1242). Only non-reserved keys are properties
-                    # overrides; compare old vs new to avoid a needless file
-                    # rewrite. Keys in old but not new must be removed from
-                    # the file so stale overrides do not survive (#1242).
                     old_overrides = _properties_overrides(server.config)
                     new_overrides = _properties_overrides(config)
-                    if new_overrides != old_overrides:
-                        pending_overrides = new_overrides
-                        pending_removed_keys = (
-                            old_overrides.keys() - new_overrides.keys()
-                        )
+                    # The overrides are written when this edit changes them, or
+                    # when it sends the config the row already holds, as the
+                    # retry of a failed edit does (issue #2825). An edit that
+                    # changes only other keys, such as the memory limit, leaves
+                    # the file's values alone: one the console wrote there, as
+                    # /whitelist writes white-list, is not taken back.
+                    if new_overrides != old_overrides or not changed_keys:
+                        overrides = new_overrides
+                    # Overrides this edit drops leave the file too (#1242). The
+                    # row keeps no trace of them, so only this request can say
+                    # their lines go.
+                    removed_overrides = old_overrides.keys() - new_overrides.keys()
                     server.config = config
+                port_changed = False
                 if game_port is not None and game_port != server.game_port:
                     # Uniqueness check excluding the server's own current port;
                     # the file rewrite is deferred to after commit (#1705).
@@ -830,14 +849,20 @@ class UpdateServer:
                     # The deferred rewrite preserves the file's other keys, so
                     # it needs a file to preserve. Refuse here -- before the
                     # commit -- when there is none (issue #2623): refusing after
-                    # the commit would leave the row on the new port with the
-                    # file never written, and the retry would then no-op into a
-                    # 200 because the port already matches.
+                    # the commit would leave the row on the new port with no
+                    # file for it.
                     await self._read_properties(
                         community_id=community_id, server_id=server_id, committed=False
                     )
-                    pending_port = game_port
+                    port_changed = True
                     server.game_port = game_port
+                # Only a server no Worker holds has its file brought in line:
+                # a final snapshot still in flight would publish over it
+                # (#3998). A safe-keys-only edit passes the gate above in any
+                # state, so it is asked here.
+                sync_file = (
+                    config is not None or game_port is not None
+                ) and server.is_quiescent()
                 if slug is not None and slug != server.slug:
                     # Uniqueness check excluding the server's own current slug
                     # (a server renaming to its own slug is a no-op, not a conflict).
@@ -852,33 +877,13 @@ class UpdateServer:
                 await lock.ensure_held()
                 await self.uow.servers.update(server)
                 await self.uow.commit()
-            if pending_overrides is not None or pending_port is not None:
-                # The rewrites are in-place working-set writes (issue #3927). The
-                # row is committed by now, so a lost lock is the post-commit
-                # failure a failed rewrite is: 503 seed_failed, audited as the
-                # change that stands, not lifecycle_lock_lost.
-                try:
-                    await lock.ensure_held()
-                except LifecycleLockLostError as exc:
-                    raise WorkingSetSeedFailedError(str(server_id.value)) from exc
-            # Deferred file writes (#1705): run after the DB commit succeeds
-            # so a commit failure never leaves the file and row out of step.
-            # A post-commit file-write failure is the self-healing direction:
-            # the committed row is correct and the file can be re-written on
-            # a subsequent update.
-            if pending_overrides is not None:
-                await self._rewrite_properties_overrides(
-                    community_id=community_id,
-                    server_id=server_id,
-                    overrides=pending_overrides,
-                    removed_keys=pending_removed_keys,
-                    game_port=server.game_port,
-                )
-            if pending_port is not None:
-                await self._rewrite_server_port(
-                    community_id=community_id,
-                    server_id=server_id,
-                    port=pending_port,
+            if sync_file:
+                await self._sync_properties(
+                    server,
+                    overrides=overrides,
+                    removed_overrides=removed_overrides,
+                    port_changed=port_changed,
+                    lock=lock,
                 )
             return server
 
@@ -904,83 +909,71 @@ class UpdateServer:
                 str(server_id.value), committed=committed
             ) from exc
 
-    async def _rewrite_server_port(
+    async def _sync_properties(
         self,
+        server: Server,
         *,
-        community_id: CommunityId,
-        server_id: ServerId,
-        port: int,
+        overrides: dict[str, str] | None,
+        removed_overrides: AbstractSet[str],
+        port_changed: bool,
+        lock: HeldLifecycleLock,
     ) -> None:
-        """Set ``server-port=<port>`` in the at-rest ``server.properties`` (#311).
+        """Make the at-rest ``server.properties`` say what the committed row says.
 
-        Reads the current file, rewrites its port line (or appends one), and
-        writes it back through the versioned file seam. An absent file raises
-        :class:`ServerPropertiesMissingError` rather than being treated as empty
-        (issue #2623): rewriting from empty would publish a file holding only the
-        port line, dropping ``rcon.password`` and the rest of the server's
-        settings. ``__call__`` checks for the file before it commits, so reaching
-        this raise means the file went away in between. Called after the DB commit
-        (#1705): a storage failure is surfaced as
-        :class:`WorkingSetSeedFailedError` (mapped to 503); the row's
-        ``game_port`` is already committed, but the divergence is the self-healing
-        direction (the file can be re-written on retry).
+        The row's tracked port, ``server-port=<game_port>`` (#311), is applied to
+        the current file, and so are *overrides*, the config's overrides when
+        ``__call__`` found them owed (#1209); ``removed_overrides``, the
+        overrides this edit dropped, are taken out (#1242). The file is written
+        only when the server would read something else from the result
+        (:func:`same_properties`, decoding the file as the server's
+        ``mc_version`` does), as each write retains a version and advances the
+        generation.
+
+        The comparison is with the file, not with what the row held before this
+        edit (issue #2825). The row commits first (#1705), so a write that fails
+        leaves the row changed and the file not, and a retry finds the row
+        already as it asks. The retry then writes what the failed edit did not.
+        So does any other edit that carries the same values, whatever split the
+        row and the file apart. A removal is the one thing it cannot write
+        again: the row no longer names the dropped key, so a retry leaves its
+        line in the file.
+
+        An absent file is never treated as empty (issue #2623): that would
+        publish a file holding only the keys written here, without
+        ``rcon.password``, the credential the control plane quiesces, stops,
+        queries and sends console commands with. With overrides to write or
+        remove, they are written onto a seeded platform half instead (issue
+        #2810), the values a restore re-applies (#2621): the tracked
+        ``game_port`` (a legacy ``None`` row owns none, so no port line), a fresh
+        RCON password and the assignment row's pack. Otherwise a port change raises
+        :class:`ServerPropertiesMissingError`; ``__call__`` checks for the file
+        before it commits, so reaching that raise means the file went away in
+        between. Any other edit leaves an absent file alone.
+
+        A storage failure of the read or the write, or a lifecycle lock found lost
+        before the write, is :class:`WorkingSetSeedFailedError` (mapped to 503):
+        the row is committed by then, so the edit stands and only the file may be
+        behind it.
         """
 
-        current = await self._read_properties(
-            community_id=community_id, server_id=server_id, committed=True
-        )
+        community_id, server_id = server.community_id, server.id
         try:
-            # server.properties: a fixed root name the member-name rule admits, so this
-            # write does not ask it (issue #4008).
-            await self.file_store.write_file(
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=_PROPERTIES_REL_PATH,
-                content=set_server_port(current, port),
+            current = await read_properties(
+                self.file_store, community_id=community_id, server_id=server_id
             )
         except Exception as exc:
             _logger.warning(
-                "rewriting server.properties for a port change failed; "
-                "aborting the port update",
+                "reading server.properties for a server update failed; the "
+                "update is committed and the file may be behind it",
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
-
-    async def _rewrite_properties_overrides(
-        self,
-        *,
-        community_id: CommunityId,
-        server_id: ServerId,
-        overrides: dict[str, str],
-        game_port: int | None,
-        removed_keys: AbstractSet[str] = frozenset(),
-    ) -> None:
-        """Sync config-carried server.properties overrides into the file (#1209).
-
-        Reads the current ``server.properties``, applies the overrides via
-        :func:`apply_overrides`, removes lines for keys in *removed_keys*
-        (#1242), and writes it back. Called after the DB commit (#1705): a storage
-        failure is surfaced as :class:`WorkingSetSeedFailedError` (mapped to 503);
-        the config row is already committed, but the divergence is the
-        self-healing direction (the file can be re-written on retry).
-
-        A server with **no** ``server.properties`` gets the platform half seeded
-        first (issue #2810), so the overrides land on top of a complete file
-        instead of publishing an overrides-only one: no ``rcon.password`` for the
-        control plane to quiesce, stop, and send console commands with, and no
-        ``server-port``, so the server silently binds Mojang's 25565. The values
-        come from the DB exactly as a restore re-applies them — the tracked
-        ``game_port`` (a legacy ``None`` row owns none, so no port line is
-        written), a fresh RCON password, and the assignment row's pack.
-        """
-
-        current = await read_properties(
-            self.file_store, community_id=community_id, server_id=server_id
-        )
-        if current is None:
-            current = apply_platform_properties(
+        if current is not None:
+            base = current
+        elif overrides or removed_overrides:
+            base = apply_platform_properties(
                 b"",
-                game_port=game_port,
+                game_port=server.game_port,
                 rcon_password=self.token_generator(),
                 resource_pack=await assigned_resource_pack(
                     self.uow,
@@ -988,10 +981,27 @@ class UpdateServer:
                     public_base_url=self.public_base_url,
                 ),
             )
+        elif port_changed:
+            raise ServerPropertiesMissingError(str(server_id.value), committed=True)
+        else:
+            return
+        updated = base if overrides is None else apply_overrides(base, overrides)
+        if removed_overrides:
+            updated = remove_keys(updated, removed_overrides)
+        if server.game_port is not None:
+            updated = set_server_port(updated, server.game_port)
+        if current is not None and same_properties(
+            current, updated, utf8=reads_properties_as_utf8(server.mc_version)
+        ):
+            return
+        # An in-place working-set write (issue #3927). The row is committed by
+        # now, so a lost lock is the post-commit failure a failed write is: 503
+        # seed_failed, audited as the change that stands, not lifecycle_lock_lost.
         try:
-            updated = apply_overrides(current, overrides)
-            if removed_keys:
-                updated = remove_keys(updated, removed_keys)
+            await lock.ensure_held()
+        except LifecycleLockLostError as exc:
+            raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+        try:
             # server.properties: a fixed root name the member-name rule admits, so this
             # write does not ask it (issue #4008).
             await self.file_store.write_file(
@@ -1002,8 +1012,8 @@ class UpdateServer:
             )
         except Exception as exc:
             _logger.warning(
-                "rewriting server.properties for config overrides failed; "
-                "aborting the config update",
+                "rewriting server.properties for a server update failed; the "
+                "update is committed and the file is behind it",
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc

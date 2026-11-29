@@ -230,6 +230,9 @@ class StartServerCommand:
     # issue #723). 0 means "unset" — the Worker driver applies its default weight.
     # Carried as-is; there is no derivation step (unlike ``-Xmx``).
     cpu_millis: int = 0
+    # Files the Worker writes into the working set right before the launch
+    # (issue #3271).
+    edits_before_launch: tuple[EditFileCommand, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -241,7 +244,13 @@ class StopServerCommand:
 
 @dataclass(frozen=True)
 class RestartServerCommand:
-    """Stop then start the server in place."""
+    """Stop then start the server in place.
+
+    ``edits_before_launch`` are written into the working set between the stop and
+    the relaunch (issue #3271).
+    """
+
+    edits_before_launch: tuple[EditFileCommand, ...] = ()
 
 
 @dataclass(frozen=True)

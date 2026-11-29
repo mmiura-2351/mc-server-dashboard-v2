@@ -1148,7 +1148,28 @@ launchable server JAR): the API ships it into the working set at `server.jar`, a
 the worker runs the supervised `--installServer` step the first time the server
 starts (the `forge-argsfile` launch mode). The installer produces the Forge
 libraries tree and the generated args file; the worker then launches via that args
-file. Subsequent starts skip the install (the args file is already present).
+file. A Forge for Minecraft 1.16.5 or older produces a `forge-<version>.jar` in the
+working-set root instead, and the worker launches that jar.
+
+Once an install has completed — the installer exited 0 and left an args file or
+such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
+root, and subsequent starts skip the install and launch what it left. A start
+without that record runs the installer, whatever install outputs the working set
+holds: an args file or jar left by an install that failed, that was stopped part
+way, or that a snapshot captured while it ran says nothing about whether the
+install finished (issue #3355). Before every install, the first attempt or a
+retry, the worker removes the record, and refuses the install if it cannot, then
+removes the stale args files and root `forge-*.jar` an earlier install left. The
+record is an ordinary file of the working set: it travels with the server's
+snapshots and hydrates, and deleting it through the file API makes the next start
+install again.
+
+A Forge server installed by a worker from before this record existed has none.
+Its first start after the upgrade runs the installer once more, which needs the
+installer's download hosts to be reachable and the installer at `server.jar`
+(every hydrate puts it back), and then records the install; it
+never launches the tree it held without it. If that install fails, the server
+goes `crashed` as below, and its next start installs again.
 
 The first start therefore takes noticeably longer than a vanilla/Paper start while
 the installer downloads Forge's libraries. The installer's combined output is
@@ -1258,24 +1279,43 @@ keys a create seeds; if that rewrite fails, the restore answers 503
 
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
-  The DB keeps the tracked port and the file keeps the edit; the next port `PATCH`
-  that changes the port, or a restore, overwrites it.
+  The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
+  that carries `game_port` or `config` while the server is at rest and no
+  Worker holds it, or a restore, overwrites it. A `PATCH` that changes the
+  overrides writes every stored override back over a different value the file
+  holds for its key, so an edit made in the file editor, or by the console
+  (`/whitelist on|off` writes `white-list`), to an overridden key is
+  reverted. A `PATCH` that does not change the overrides leaves the file's
+  values for them alone.
 
-- The port `PATCH`'s file write and DB commit are not atomic. The file is
-  rewritten *after* the commit, so the drift is one-way: a storage failure in
-  that rewrite (response 503 `seed_failed`) leaves the row on the new port while
-  `server.properties` keeps the old one. A commit that fails never reaches the
-  rewrite, so the file cannot run ahead of the row.
+- The `PATCH`'s file write and DB commit are not atomic. The file is
+  rewritten *after* the commit, so the drift is one-way: a failure in that
+  rewrite (response 503 `seed_failed`) leaves the row on the new port or
+  overrides while `server.properties` keeps the old ones. A commit that fails
+  never reaches the rewrite, so the file cannot run ahead of the row.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
   file (a restore leaves `server-port` as it found it); backfill it as
   described below.
 
-A drift you find in the field is fixed by a `PATCH` that actually **changes**
-the port, which rewrites the row and the file together. When the row already
-holds the port you want and only the file is stale, that `PATCH` is a no-op —
-re-port to a spare in-range port and back, or restore a backup, which re-applies
-the tracked port to the file. An import does not repair this: it creates a new
-server rather than rewriting an existing one.
+A drift you find in the field is fixed by sending the `PATCH` again. To a
+server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
+what the row says for what it carries, wherever the file says otherwise,
+whether or not the request changes the row (issue #2825): a `game_port` or a
+`config` rewrites the tracked port, and a `config` that changes the overrides
+or equals the stored config rewrites the overrides. So the request that
+answered 503 `seed_failed` repairs what it left when it is sent again. A
+Settings save sends `config` only when it changed, so a save that changes only
+the name leaves the file alone. While the server runs, or while a stop still holds its
+Worker, a request carrying `game_port` is refused (409 `server_not_stopped` or
+`server_assigned`), and one carrying only an unchanged `config` succeeds
+without touching the file; send it again once the stop has released the
+server. One thing a repeated
+request cannot do: remove an override that the failed request removed. The row
+no longer names that key, so its line stays in `server.properties`. Delete the
+line in the file editor; an override's key is not platform-managed, so the
+editor allows it. A restore also re-applies the tracked port, but not the
+overrides. An import does not repair this: it creates a new server rather than
+rewriting an existing one.
 
 Every API path — create and import alike — assigns a port, so a row with
 `game_port = NULL` arises only outside the API (a direct SQL write). For such a
