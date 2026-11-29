@@ -407,8 +407,8 @@ func TestStatusStoppedSynthesized(t *testing.T) {
 		`{"text":"- ","color":"gray"},` +
 		`{"text":"survival\n","color":"gray","bold":true},` +
 		`{"text":"Closed for tonight","color":"red","italic":true},` +
-		`{"text":", back "},` +
-		`{"text":"tomorrow","underlined":true}]}`
+		`{"text":", back ","color":"gray","bold":true},` +
+		`{"text":"tomorrow","color":"gray","bold":true,"underlined":true}]}`
 	if string(status.Description) != want {
 		t.Errorf("description =\n  %s\nwant\n  %s", status.Description, want)
 	}

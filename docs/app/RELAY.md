@@ -390,17 +390,25 @@ The synthesized MOTD is sent as a JSON text component: an empty root whose
 `extra` array holds one child per run of equally styled text, for example
 `§aSakura SMP §7- survival` as
 `{"text":"","extra":[{"text":"Sakura SMP ","color":"green"},{"text":"- survival","color":"gray"}]}`.
-The legacy `§` codes are read as the Java Edition client reads them:
+The legacy `§` codes are read as the Java Edition client reads a server's
+MOTD in its server list, with the one exception named below:
 
 - `§0`–`§9` and `§a`–`§f` set one of the 16 colours (`black` … `white`) and
   clear the formats; `§k`, `§l`, `§m`, `§n`, `§o` add `obfuscated`, `bold`,
-  `strikethrough`, `underlined`, `italic`; `§r` resets both. A code is
-  case-insensitive.
+  `strikethrough`, `underlined`, `italic`. A code is case-insensitive.
 - Any other code is dropped with its `§`, and so is a trailing `§`. So a hex
   colour (`§x§r§r§g§g§b§b`) is not read as one: `§x` is dropped and its
   digits act as colour codes.
 - A line break stays in the text, and the style carries over it, so a
   two-line MOTD keeps its second line.
+- `§r` resets the colour and the formats to the style its line began with:
+  none on the first line, and on a later line the style carried over the
+  line break before it. So `§6§lMy Server\n§rWelcome` keeps line 2 gold and
+  bold, as the client draws it.
+- The exception: the client also restarts that style where it wraps a long
+  line by itself, and a `§r` after that point resets to it. The relay does
+  not follow this, because the wrap point depends on the client's font; there
+  `§r` resets to the style of the line as written.
 - Only the properties a run has are written, and a MOTD with no text left
   gets no `extra` at all: the text-component codec refuses an empty one.
 

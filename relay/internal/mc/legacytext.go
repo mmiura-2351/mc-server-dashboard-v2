@@ -36,14 +36,17 @@ type legacyStyle struct {
 
 // LegacyText converts text carrying Minecraft's legacy § formatting codes into a
 // text component: an empty root whose extra holds one child per run of equally
-// styled text. The codes are read as the Java Edition client reads them: a code
-// is case-insensitive, a colour code sets the colour and clears the formats,
-// k, l, m, n and o add obfuscated, bold, strikethrough, underlined and italic,
-// r resets both, any other code is dropped with its §, and so is a trailing §.
-// A line break stays in the text, and the style carries over it.
+// styled text. The codes are read as the Java Edition client reads a server's
+// MOTD: a code is case-insensitive, a colour code sets the colour and clears the
+// formats, k, l, m, n and o add obfuscated, bold, strikethrough, underlined and
+// italic, any other code is dropped with its §, and so is a trailing §. A line
+// break stays in the text and the style carries over it, and r resets to the
+// style its line began with: none on the first line. The client also restarts
+// that style where it wraps a long line by itself, which this does not follow,
+// as the wrap point depends on the client's font.
 func LegacyText(s string) TextComponent {
 	var root TextComponent
-	var style, run legacyStyle
+	var style, run, lineStart legacyStyle
 	var text strings.Builder
 	flush := func() {
 		if text.Len() > 0 {
@@ -67,6 +70,9 @@ func LegacyText(s string) TextComponent {
 				run = style
 			}
 			text.WriteRune(runes[i])
+			if runes[i] == '\n' {
+				lineStart = style
+			}
 			continue
 		}
 		i++
@@ -90,7 +96,7 @@ func LegacyText(s string) TextComponent {
 		case 'o':
 			style.italic = true
 		case 'r':
-			style = legacyStyle{}
+			style = lineStart
 		}
 	}
 	flush()

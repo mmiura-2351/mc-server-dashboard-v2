@@ -141,6 +141,47 @@
     "extra": [{ "text": "A\nB", "color": "red" }]
   },
   {
+    "name": "§r after a line break resets to the style the line began with",
+    "input": "§cA\n§rB",
+    "extra": [{ "text": "A\nB", "color": "red" }]
+  },
+  {
+    "name": "a title, a line break and §r keep the title's style",
+    "input": "§6§lMy Server\n§rWelcome to the server!",
+    "extra": [
+      {
+        "text": "My Server\nWelcome to the server!",
+        "color": "gold",
+        "bold": true
+      }
+    ]
+  },
+  {
+    "name": "§r then a colour after a line break",
+    "input": "§b§nTitle\n§r§7subtitle",
+    "extra": [
+      { "text": "Title\n", "color": "aqua", "underlined": true },
+      { "text": "subtitle", "color": "gray" }
+    ]
+  },
+  {
+    "name": "§r later in a line resets to the style the line began with",
+    "input": "§cA\n§lB§rC",
+    "extra": [
+      { "text": "A\n", "color": "red" },
+      { "text": "B", "color": "red", "bold": true },
+      { "text": "C", "color": "red" }
+    ]
+  },
+  {
+    "name": "§r on a third line resets to the style at the second break",
+    "input": "§aA\n§bB\n§rC",
+    "extra": [
+      { "text": "A\n", "color": "green" },
+      { "text": "B\nC", "color": "aqua" }
+    ]
+  },
+  {
     "name": "a repeated style does not split the run",
     "input": "§aA§aB",
     "extra": [{ "text": "AB", "color": "green" }]
