@@ -42,6 +42,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { lifecycleErrorMessage } from "./lifecycleErrors.ts";
 import {
   backupErrorDetail,
   backupErrorPresentation,
@@ -942,7 +943,8 @@ function RestoreDialog({
     },
   });
 
-  // A lifecycle stop: its toasts name the server, as the header's do (#3862).
+  // A lifecycle stop: its toasts name the server, as the header's do (#3862),
+  // and word its failures as the header's do, a held server's apart (#4156).
   const stop = useMutation({
     mutationFn: () =>
       api.post(
@@ -959,7 +961,17 @@ function RestoreDialog({
       if (onForbidden(error, { server })) {
         return;
       }
-      showServerToast(server, t(backupErrorKey(error)), "error");
+      showServerToast(
+        server,
+        t(
+          lifecycleErrorMessage(
+            error,
+            "stop",
+            finalSnapshotRefusal(server.final_snapshot_refusal),
+          ),
+        ),
+        "error",
+      );
     },
   });
 

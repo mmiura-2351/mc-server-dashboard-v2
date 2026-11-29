@@ -791,16 +791,19 @@ class SqlAlchemyServerRepository(ServerRepository):
         self, worker_id: WorkerId, observed_at: dt.datetime
     ) -> int:
         # A row observed later than this write's stamp is left alone (issue #4092):
-        # the disconnected session's own reports were all stamped before it, so a
-        # later stamp is a report of the Worker's next session, which this write,
-        # landing late, must not overwrite. An equal stamp is still marked, as a
-        # report stamped at the same instant is not newer. The condition sits in
-        # the locking read, which re-checks it once a lock is granted, so it holds
+        # the disconnected session's own reports, and the writes that converge its
+        # answers, carry the instant the API read them (issues #4117, #4118), all
+        # before it, so a later stamp is a report of the Worker's next session,
+        # which this write, landing late, must not overwrite. Only a backwards
+        # step of the wall clock between the session's last read and this stamp
+        # leaves one of the session's own later. An equal stamp is still marked,
+        # as a report stamped at the same instant is not newer. The condition sits
+        # in the locking read, which re-checks it once a lock is granted, so it holds
         # against a report that commits while this write waits; and it covers both
         # writes below, so the crashed row's stamp never moves back either.
         # A row this write leaves in its state (unknown, or crashed under a stopped
         # intent) is written only to move its stamp, so at this very stamp it is
-        # not locked or written again (issue #4144): the reconciler repeats the
+        # not written again (issue #4144): the reconciler repeats the
         # write on every tick while a row it keeps leaves the Worker selected. At
         # an earlier stamp it still takes this one: a report read before the
         # disconnect that lands after this write is then dropped by the

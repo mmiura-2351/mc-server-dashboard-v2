@@ -4448,6 +4448,8 @@ async def test_upload_extract_writes_every_member_of_a_tar_gz_from_each_producer
 # the lists above.
 _GZIP_ACCEPTED = gzip_shapes.accepted(_pax_tar_bytes(_PRODUCED))
 _GZIP_REFUSED = gzip_shapes.refused(_pax_tar_bytes(_PRODUCED))
+# The member cap is named, as the header limits are (issue #3918).
+_GZIP_REFUSAL = {"over-the-member-cap": "more than 10000 gzip members"}
 
 
 @pytest.mark.parametrize(
@@ -4472,25 +4474,24 @@ async def test_upload_extract_writes_every_member_of_a_gzip_stream_the_layer_tak
     assert dict(store.writes) == _PRODUCED
 
 
-@pytest.mark.parametrize(
-    "content", list(_GZIP_REFUSED.values()), ids=list(_GZIP_REFUSED)
-)
+@pytest.mark.parametrize("shape", list(_GZIP_REFUSED))
 async def test_upload_extract_of_a_gzip_stream_the_layer_refuses_writes_nothing(
-    content: bytes,
+    shape: str,
 ) -> None:
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
 
-    with pytest.raises(UnreadableArchiveError):
+    with pytest.raises(UnreadableArchiveError) as refused:
         await use_case(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=content,
+            content=_GZIP_REFUSED[shape],
             extract=True,
         )
+    assert refused.value.refusal == _GZIP_REFUSAL.get(shape)
     assert store.writes == []
 
 

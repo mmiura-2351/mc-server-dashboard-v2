@@ -474,7 +474,8 @@ class UnreadableArchiveError(ServerError):
 
     ``refusal``, when set, names the refusal for the edge to render as the
     problem's ``detail``, built from fixed text only: a walk over the reader's
-    header limits (issue #3810).
+    header limits (issue #3810), or a gzip stream over its member cap (issue
+    #3918).
     """
 
     def __init__(self, message: str = "", *, refusal: str | None = None) -> None:

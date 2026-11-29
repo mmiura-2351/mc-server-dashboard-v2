@@ -52,7 +52,9 @@ def _do_run_migrations(connection: Connection) -> None:
 async def run_migrations_online() -> None:
     # Without ``database.statement_timeout_seconds`` or the connect bound (issue
     # #4042): a migration may rewrite a whole table, and nothing waits on this
-    # one-shot process the way a Worker's session waits on the API.
+    # one-shot process the way a Worker's session waits on the API. Nor held to
+    # ``database.pool_timeout_seconds`` (issue #4051): the one connection below
+    # is the only checkout, so it never waits for the pool.
     engine = create_engine(_database_url())
     async with engine.connect() as connection:
         await connection.run_sync(_do_run_migrations)

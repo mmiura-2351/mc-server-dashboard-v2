@@ -476,6 +476,11 @@ class CreateServer:
         A failure the unit of work calls transient, such as a pool wait running
         out, is retried in a new unit of work, still inside the hold, up to
         three attempts in all with a short wait between them (issue #4088).
+        Each attempt is bounded only by the database bounds, so with the
+        defaults the clear holds the lifecycle lock, and the request stays
+        open, for about 30 s on a pool that stays exhausted, about 3 min on
+        statement timeouts, and up to about 6 min on a connection gone silent,
+        where a statement fails at twice its bound (issue #4114).
         There is no ``ensure_held()`` between attempts either, for the same
         reason: every write the clear vouches for is done. Any other failure of
         the write or its commit, or the last attempt's, is

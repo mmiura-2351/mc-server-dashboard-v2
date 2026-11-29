@@ -2143,9 +2143,9 @@ async def test_the_rebuild_and_the_held_lookup_answer_within_one_deadline(
 # The teardown write of a refused registration (issue #4091)
 # ---------------------------------------------------------------------------
 
-_SKIPPED_MARK = (
+_ABANDONED_MARK = (
     "the database did not answer the refused registration's mark-unknown "
-    "within 0.2s; skipping it"
+    "within 0.2s; abandoning it"
 )
 
 
@@ -2195,7 +2195,7 @@ async def test_a_refused_registrations_mark_unknown_is_skipped_at_the_deadline(
     assert code is grpc.StatusCode.UNAVAILABLE
     assert [
         (r.levelno, getattr(r, "worker_id", None))
-        for r in _logged(caplog, _SKIPPED_MARK)
+        for r in _logged(caplog, _ABANDONED_MARK)
     ] == [(logging.WARNING, _WORKER_ID)]
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
     assert len(_disconnect_logs(caplog)) == 1
@@ -2233,7 +2233,7 @@ async def test_a_closed_sessions_mark_unknown_outlasting_the_deadline_still_land
         await h.stop()
 
     assert sink.unknown_for == [_WORKER_ID]
-    assert _logged(caplog, _SKIPPED_MARK) == []
+    assert _logged(caplog, _ABANDONED_MARK) == []
 
 
 # ---------------------------------------------------------------------------

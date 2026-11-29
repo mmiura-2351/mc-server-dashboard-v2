@@ -2,13 +2,15 @@
 
 Each test pauses one :class:`CreateGrant` after all its checks have passed, right
 before it stages the grant, lets the membership removal or server deletion run on
-another connection, then resumes the paused creation. ``resource_grant`` carries
-foreign keys to the membership instance it belongs to (by id, so a re-added
-member's new membership is a different parent) and to the server it targets,
-both ``ON DELETE CASCADE``, so whichever order the transactions land in, no grant
-survives its parent: either the deletion commits first and the creation's INSERT
-fails its foreign key (surfacing as the typed not-found error the route maps to
-404), or the creation commits first and the deletion's cascade removes the grant.
+another connection, then resumes the paused creation. Its checks hold the
+membership instance and the server ``FOR KEY SHARE`` until it commits (#3241), so
+the removal or deletion waits for that hold and the creation commits first.
+``resource_grant`` carries foreign keys to the membership instance it belongs to
+(by id, so a re-added member's new membership is a different parent) and to the
+server it targets, both ``ON DELETE CASCADE``, so the deletion's cascade then
+removes the grant: no grant survives its parent. A creation that reaches its
+checks after the removal or deletion fails them, with the typed not-found error
+the route maps to 404; the foreign keys are the backstop behind the hold.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.

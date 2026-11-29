@@ -19,6 +19,22 @@ describe("dictionaries", () => {
       expect(value, key).not.toBe("");
     }
   });
+
+  // Retention keeps a scheduled backup marked Damaged only behind the others,
+  // and one of unknown size only behind those (issues #1864, #4105). Each hint
+  // names both, in the words the backups table shows them with (#4142).
+  it.each([
+    "backups.retention.keepLastHint",
+    "backups.retention.tieredHint",
+    "schedules.dialog.retentionKeepLastHint",
+  ] as const)("%s names both backups that rank behind", (key) => {
+    for (const dictionary of [en, ja]) {
+      expect(dictionary[key]).toContain(
+        dictionary["backups.health.quarantined"],
+      );
+      expect(dictionary[key]).toContain(dictionary["backups.unknownSize"]);
+    }
+  });
 });
 
 describe("t() interpolation", () => {

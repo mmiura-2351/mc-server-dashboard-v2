@@ -56,6 +56,7 @@ from mc_server_dashboard_api.archive_member import (
     CapExceededError,
     CappedReader,
     EndCheckedReader,
+    GzipMemberLimitError,
     GzipReader,
     HeaderLimitError,
 )
@@ -191,10 +192,12 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # a header CRC that does not match or a reserved flag bit, a CRC32 or ISIZE that
 # does not match, bytes after a gzip member that are neither another member nor
 # zero padding; ``EOFError`` for a cut; ``BadGzipFile`` for more than 10,000
-# gzip members) or in
+# gzip members, ``GzipMemberLimitError``, which the doors catch first to name
+# it) or in
 # ``tarfile`` (``ReadError``: a bad first header, damaged deflate data under a
-# header; ``ValueError`` for a GNU sparse PAX field that is not a number, which it
-# converts with a bare ``int()``), and ``EndCheckedReader`` adds a ``ReadError``
+# header; ``ValueError`` for a GNU sparse field that does not read as a number,
+# which it converts with a bare ``int()``: a PAX field, or the sparse 1.0 map in
+# the member's data block), and ``EndCheckedReader`` adds a ``ReadError``
 # for a walk that did not stop at the end-of-archive marker or anything but zeros
 # past it, and ``CappedReader`` one for a walk that seeks back (#3810). A walk
 # over the header limits is a ``ReadError`` too, ``HeaderLimitError``, which the
@@ -1018,7 +1021,8 @@ def _archive_entries(
     long for ``tarfile``, is :class:`UnreadableArchiveError` (issue #3810). So is
     one over the header limits, named in its ``refusal``: more than 1 MiB of
     headers between two members, or members holding more than 32 PAX records
-    each or 8 Mi characters of names, link names and PAX records in all.
+    each or 8 Mi characters of names, link names and PAX records in all. A gzip
+    stream of more than 10,000 members is named there too (issue #3918).
 
     This is the SAME generator both the validate pass and the write pass run over,
     so the per-entry checks are defined once (no duplication). The validate pass
@@ -1035,7 +1039,7 @@ def _archive_entries(
         raise InvalidFilePathError(filename)
     try:
         yield from entries(content, max_bytes=max_bytes, max_entries=max_entries)
-    except HeaderLimitError as exc:
+    except (HeaderLimitError, GzipMemberLimitError) as exc:
         raise UnreadableArchiveError(filename, refusal=str(exc)) from exc
     except read_errors as exc:
         raise UnreadableArchiveError(filename) from exc

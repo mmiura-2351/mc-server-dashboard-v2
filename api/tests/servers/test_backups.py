@@ -1795,6 +1795,8 @@ def test_validate_accepts_a_tar_split_across_gzip_members_with_zero_padding() ->
 # and a member header whose CRC matches and whose reserved flag bits are clear.
 _GZIP_ACCEPTED = gzip_shapes.accepted(_RAW_TAR)
 _GZIP_REFUSED = gzip_shapes.refused(_RAW_TAR)
+# The member cap is named, as the header limits are (issue #3918).
+_GZIP_REFUSAL_DETAIL = {"over-the-member-cap": "more than 10000 gzip members"}
 
 
 @pytest.mark.parametrize(
@@ -1805,12 +1807,13 @@ def test_validate_accepts_a_gzip_stream_the_gzip_layer_takes(content: bytes) -> 
     _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
-@pytest.mark.parametrize(
-    "content", list(_GZIP_REFUSED.values()), ids=list(_GZIP_REFUSED)
-)
-def test_validate_rejects_a_gzip_stream_the_gzip_layer_refuses(content: bytes) -> None:
-    with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar archive"):
-        _validate_backup_archive(io.BytesIO(content), max_entries=10)
+@pytest.mark.parametrize("shape", list(_GZIP_REFUSED))
+def test_validate_rejects_a_gzip_stream_the_gzip_layer_refuses(shape: str) -> None:
+    with pytest.raises(InvalidBackupArchiveError) as refused:
+        _validate_backup_archive(io.BytesIO(_GZIP_REFUSED[shape]), max_entries=10)
+    assert str(refused.value) == _GZIP_REFUSAL_DETAIL.get(
+        shape, "not a gzip tar archive"
+    )
 
 
 async def test_server_statistics_aggregates_count_bytes_and_bounds() -> None:
