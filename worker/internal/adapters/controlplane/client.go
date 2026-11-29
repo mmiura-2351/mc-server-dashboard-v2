@@ -559,6 +559,10 @@ func mapCrashReason(reason string) controlplanev1.CrashReason {
 		return controlplanev1.CrashReason_CRASH_REASON_FORGE_INSTALL_OUT_OF_MEMORY
 	case "forge_install_java_incompatible":
 		return controlplanev1.CrashReason_CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE
+	case "java_incompatible":
+		return controlplanev1.CrashReason_CRASH_REASON_JAVA_INCOMPATIBLE
+	case "out_of_memory":
+		return controlplanev1.CrashReason_CRASH_REASON_OUT_OF_MEMORY
 	default:
 		return controlplanev1.CrashReason_CRASH_REASON_UNSPECIFIED
 	}

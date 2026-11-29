@@ -1071,6 +1071,8 @@ async def test_status_change_hands_its_live_frame_to_the_sink(
             pb.CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE,
             "forge_install_java_incompatible",
         ),
+        (pb.CRASH_REASON_JAVA_INCOMPATIBLE, "java_incompatible"),
+        (pb.CRASH_REASON_OUT_OF_MEMORY, "out_of_memory"),
     ],
 )
 async def test_crash_reason_rides_the_live_frame_beside_the_detail(

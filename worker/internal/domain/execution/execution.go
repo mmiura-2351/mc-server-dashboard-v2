@@ -71,6 +71,12 @@ const (
 	// CrashReasonForgeInstallJavaIncompatible is a Forge installer that cannot run
 	// on the Java runtime selected for the server (FR-EXE-5).
 	CrashReasonForgeInstallJavaIncompatible
+	// CrashReasonJavaIncompatible is a server that cannot run on the Java runtime
+	// selected for it (FR-EXE-5): the runtime refused the server's classes as too
+	// new before the server started (issue #3283).
+	CrashReasonJavaIncompatible
+	// CrashReasonOutOfMemory is a server the kernel OOM-killed (issue #3283).
+	CrashReasonOutOfMemory
 )
 
 // String renders a CrashReason as its wire name; unspecified is the empty string.
@@ -82,6 +88,10 @@ func (r CrashReason) String() string {
 		return "forge_install_out_of_memory"
 	case CrashReasonForgeInstallJavaIncompatible:
 		return "forge_install_java_incompatible"
+	case CrashReasonJavaIncompatible:
+		return "java_incompatible"
+	case CrashReasonOutOfMemory:
+		return "out_of_memory"
 	default:
 		return ""
 	}

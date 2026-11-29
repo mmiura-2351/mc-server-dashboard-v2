@@ -19,10 +19,12 @@ func TestMapCrashReason(t *testing.T) {
 		execution.CrashReasonForgeInstallFailed.String():           controlplanev1.CrashReason_CRASH_REASON_FORGE_INSTALL_FAILED,
 		execution.CrashReasonForgeInstallOutOfMemory.String():      controlplanev1.CrashReason_CRASH_REASON_FORGE_INSTALL_OUT_OF_MEMORY,
 		execution.CrashReasonForgeInstallJavaIncompatible.String(): controlplanev1.CrashReason_CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE,
+		execution.CrashReasonJavaIncompatible.String():             controlplanev1.CrashReason_CRASH_REASON_JAVA_INCOMPATIBLE,
+		execution.CrashReasonOutOfMemory.String():                  controlplanev1.CrashReason_CRASH_REASON_OUT_OF_MEMORY,
 		"not-a-reason": controlplanev1.CrashReason_CRASH_REASON_UNSPECIFIED,
 	}
-	if len(cases) != 5 {
-		t.Fatalf("crash reason wire names collide: %d distinct names, want 5", len(cases))
+	if len(cases) != 7 {
+		t.Fatalf("crash reason wire names collide: %d distinct names, want 7", len(cases))
 	}
 	for name, want := range cases {
 		if got := mapCrashReason(name); got != want {

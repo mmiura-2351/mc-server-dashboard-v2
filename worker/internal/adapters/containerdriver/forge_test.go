@@ -224,7 +224,7 @@ func (f *forgeFakeDocker) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
-func (f *forgeFakeDocker) Inspect(_ context.Context, name string) (ContainerInfo, error) {
+func (f *forgeFakeDocker) Inspect(ctx context.Context, name string) (ContainerInfo, error) {
 	f.mu.Lock()
 	gate := f.inspectGate
 	oomKilled := f.oomKilled[name]
@@ -232,8 +232,14 @@ func (f *forgeFakeDocker) Inspect(_ context.Context, name string) (ContainerInfo
 	running := f.running[name]
 	f.mu.Unlock()
 	if gate != nil {
-		step := <-gate
-		return step.info, step.err
+		// A call past the scripted steps waits out its context, as a daemon that
+		// does not answer would.
+		select {
+		case step := <-gate:
+			return step.info, step.err
+		case <-ctx.Done():
+			return ContainerInfo{}, ctx.Err()
+		}
 	}
 	if oomKilled {
 		return ContainerInfo{ID: name, OOMKilled: true}, nil

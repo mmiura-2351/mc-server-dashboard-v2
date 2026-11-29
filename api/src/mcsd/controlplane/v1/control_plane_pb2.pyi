@@ -342,8 +342,9 @@ class _CrashReason:
 class _CrashReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CrashReason.ValueType], _builtins.type):
     DESCRIPTOR: _descriptor.EnumDescriptor
     CRASH_REASON_UNSPECIFIED: _CrashReason.ValueType  # 0
-    """Unspecified is every crash the Worker does not classify (a runtime crash of
-    the server process, or a crash reported by an older Worker).
+    """Unspecified is every crash the Worker does not classify (a crash of the
+    server process it has no specific evidence for, or a crash reported by an
+    older Worker).
     """
     CRASH_REASON_FORGE_INSTALL_FAILED: _CrashReason.ValueType  # 1
     """The Forge install phase failed for a reason the Worker does not single out
@@ -360,17 +361,28 @@ class _CrashReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CrashReas
     """The Forge installer cannot run on the Java runtime selected for the server's
     Minecraft version (FR-EXE-5). Not retried — it recurs on the same runtime.
     """
+    CRASH_REASON_JAVA_INCOMPATIBLE: _CrashReason.ValueType  # 4
+    """The server cannot run on the Java runtime selected for its Minecraft version
+    (FR-EXE-5): before the server reported it had started, the JVM or the
+    server's launcher refused it as needing a newer Java.
+    """
+    CRASH_REASON_OUT_OF_MEMORY: _CrashReason.ValueType  # 5
+    """The kernel OOM-killed the server's container (the daemon's
+    State.OOMKilled), at any time in its run.
+    """
 
 class CrashReason(_CrashReason, metaclass=_CrashReasonEnumTypeWrapper):
-    """CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). Every
-    value except UNSPECIFIED is a crash of the supervised Forge install phase —
-    the launch never started, and the installer's output is in
-    logs/forge-install.log in the working set.
+    """CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
+    FORGE_INSTALL_* values are crashes of the supervised Forge install phase — the
+    launch never started, and the installer's output is in logs/forge-install.log
+    in the working set. The other values are crashes of the server process itself
+    (issue #3283).
     """
 
 CRASH_REASON_UNSPECIFIED: CrashReason.ValueType  # 0
-"""Unspecified is every crash the Worker does not classify (a runtime crash of
-the server process, or a crash reported by an older Worker).
+"""Unspecified is every crash the Worker does not classify (a crash of the
+server process it has no specific evidence for, or a crash reported by an
+older Worker).
 """
 CRASH_REASON_FORGE_INSTALL_FAILED: CrashReason.ValueType  # 1
 """The Forge install phase failed for a reason the Worker does not single out
@@ -386,6 +398,15 @@ raised.
 CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE: CrashReason.ValueType  # 3
 """The Forge installer cannot run on the Java runtime selected for the server's
 Minecraft version (FR-EXE-5). Not retried — it recurs on the same runtime.
+"""
+CRASH_REASON_JAVA_INCOMPATIBLE: CrashReason.ValueType  # 4
+"""The server cannot run on the Java runtime selected for its Minecraft version
+(FR-EXE-5): before the server reported it had started, the JVM or the
+server's launcher refused it as needing a newer Java.
+"""
+CRASH_REASON_OUT_OF_MEMORY: CrashReason.ValueType  # 5
+"""The kernel OOM-killed the server's container (the daemon's
+State.OOMKilled), at any time in its run.
 """
 Global___CrashReason: _TypeAlias = CrashReason  # noqa: Y015
 

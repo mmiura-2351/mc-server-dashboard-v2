@@ -661,6 +661,20 @@ class ServerRepositoryContract:
                     "installer ran out of memory",
                 ),
             ),
+            # A crash of the server process itself (issue #3283).
+            (
+                "server cannot run on the Java runtime selected for Minecraft 1.21",
+                CrashReason.JAVA_INCOMPATIBLE,
+                (
+                    CrashReason.JAVA_INCOMPATIBLE,
+                    "server cannot run on the Java runtime selected for Minecraft 1.21",
+                ),
+            ),
+            (
+                "server ran out of memory",
+                CrashReason.OUT_OF_MEMORY,
+                (CrashReason.OUT_OF_MEMORY, "server ran out of memory"),
+            ),
             # An unclassified crash replaces the earlier crash's reason.
             (
                 "container exited unexpectedly",
@@ -674,7 +688,14 @@ class ServerRepositoryContract:
                 (None, bound_status_detail("x" * (MAX_STATUS_DETAIL_BYTES + 1))),
             ),
         ],
-        ids=["classified", "unclassified", "bare", "over-bound"],
+        ids=[
+            "classified",
+            "java-incompatible",
+            "out-of-memory",
+            "unclassified",
+            "bare",
+            "over-bound",
+        ],
     )
     async def test_a_crash_report_stores_the_last_crash(
         self,

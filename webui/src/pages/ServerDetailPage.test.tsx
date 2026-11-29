@@ -3772,6 +3772,9 @@ describe("ServerDetailPage Overview live streams", () => {
       "forge_install_java_incompatible",
       "serverDetail.crashReason.forgeInstallJavaIncompatible",
     ],
+    // Crashes of the server process itself (issue #3283).
+    ["java_incompatible", "serverDetail.crashReason.javaIncompatible"],
+    ["out_of_memory", "serverDetail.crashReason.outOfMemory"],
   ] as const)("explains a %s crash", async (reason, key) => {
     await crashWithReason(reason);
 
@@ -3792,7 +3795,14 @@ describe("ServerDetailPage Overview live streams", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([undefined, "", "a_reason_this_client_does_not_know"])(
+  it.each([
+    undefined,
+    "",
+    "a_reason_this_client_does_not_know",
+    // Not an install crash, and restarted like an unclassified one (#3283).
+    "java_incompatible",
+    "out_of_memory",
+  ])(
     "does not offer the install log for a crash with reason %s",
     async (reason) => {
       await crashWithReason(reason);
