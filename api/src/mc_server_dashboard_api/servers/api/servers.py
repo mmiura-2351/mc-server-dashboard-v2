@@ -9,6 +9,14 @@ that server (FR-AUTHZ-2) — a member with only a grant on server X cannot reach
 server Y. (List stays community-level: a grant on a single server does not grant
 listing the whole community's servers.)
 
+The platform-admin cleanup routes (issue #3275) live here too, under
+``/admin/communities/{community_id}/servers``: list, stop and delete, gated by the
+platform-admin flag rather than by membership. They run the same ``ListServers``,
+``StopServer`` and ``DeleteServer`` as the member routes, through the same error
+translation, but answer only :class:`AdminServerResponse` (what a stop and a
+delete need) and record their own audit codes. Every other server route stays
+membership-scoped for a platform admin (docs/app/SECURITY.md Section 7).
+
 The router is thin: it resolves use cases via dependency injection, runs them, and
 serialises the result. Domain errors are translated to HTTP codes here.
 """
@@ -39,7 +47,13 @@ from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
 
 # ``Permission`` is community-context-owned (the catalog lives there); the servers
 # routes reference the ``server:*`` codes through it, as the community routes do.
-from mc_server_dashboard_api.community.domain.value_objects import AuthUser, Permission
+from mc_server_dashboard_api.community.domain.value_objects import (
+    AuthUser,
+    Permission,
+)
+from mc_server_dashboard_api.community.domain.value_objects import (
+    UserId as CommunityUserId,
+)
 from mc_server_dashboard_api.config import Settings
 from mc_server_dashboard_api.dependencies import (
     DeferredAuthz,
@@ -66,6 +80,7 @@ from mc_server_dashboard_api.dependencies import (
     require_deferred_authz,
     require_download_access,
     require_permission,
+    require_platform_admin,
 )
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
@@ -77,6 +92,7 @@ from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
+from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId as IdentityUserId,
@@ -1267,6 +1283,15 @@ async def delete_server(
     use_case: Annotated[DeleteServer, Depends(get_delete_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
+    await _delete(use_case, community_id, server_id)
+    await _record(recorder, ops.SERVER_DELETE, authorized, community_id, server_id)
+
+
+async def _delete(
+    use_case: DeleteServer, community_id: uuid.UUID, server_id: uuid.UUID
+) -> None:
+    """Run ``DeleteServer``, translating its refusals (member and admin routes)."""
+
     try:
         await use_case(
             community_id=CommunityId(community_id),
@@ -1292,7 +1317,6 @@ async def delete_server(
         # untouched — so a store outage is a transient 503 the caller retries once the
         # store is back, not a generic 500 (issue #2378).
         raise _service_unavailable("storage_unavailable") from exc
-    await _record(recorder, ops.SERVER_DELETE, authorized, community_id, server_id)
 
 
 @router.post("/communities/{community_id}/servers/{server_id}/start")
@@ -1358,6 +1382,34 @@ async def stop_server(
     # graceful path and kills the process immediately (issue #270).
     force: Annotated[bool, Query()] = False,
 ) -> ServerResponse:
+    server = await _stop(
+        use_case,
+        recorder,
+        ops.SERVER_STOP,
+        authorized,
+        community_id,
+        server_id,
+        force=force,
+    )
+    return ServerResponse.from_entity(
+        server,
+        join_config,
+        has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+    )
+
+
+async def _stop(
+    use_case: StopServer,
+    recorder: AuditRecorder,
+    operation: str,
+    authorized: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    *,
+    force: bool,
+) -> Server:
+    """Run ``StopServer`` and audit it as ``operation`` (member and admin routes)."""
+
     try:
         server = await use_case(
             community_id=CommunityId(community_id),
@@ -1368,15 +1420,11 @@ async def stop_server(
         raise _not_found() from exc
     except _LIFECYCLE_FAILURES as exc:
         await _record_op_failure(
-            recorder, ops.SERVER_STOP, authorized, community_id, server_id, exc
+            recorder, operation, authorized, community_id, server_id, exc
         )
         raise _lifecycle_http_error(exc, name_worker_state=True) from exc
-    await _record(recorder, ops.SERVER_STOP, authorized, community_id, server.id.value)
-    return ServerResponse.from_entity(
-        server,
-        join_config,
-        has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
-    )
+    await _record(recorder, operation, authorized, community_id, server.id.value)
+    return server
 
 
 @router.post("/communities/{community_id}/servers/{server_id}/release-without-snapshot")
@@ -1510,6 +1558,116 @@ async def send_server_command(
         raise _lifecycle_http_error(exc) from exc
     await _record(recorder, ops.SERVER_COMMAND, authorized, community_id, server_id)
     return ServerCommandResponse(output=output)
+
+
+# --- platform-admin cleanup (issue #3275) ------------------------------------
+
+
+class AdminServerResponse(BaseModel):
+    """What a platform admin sees of a server: enough to stop and delete it.
+
+    ``name`` identifies the server to the admin and is the delete's typed
+    confirmation. The two states and ``worker_assigned`` decide whether a stop or
+    a delete applies: a delete needs the server at rest (``desired_state``
+    ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
+    still holding it, and under a stopped intent a stop applies only while one
+    does. Nothing of the server's content (configuration, join address, crash
+    detail, backups) is here.
+    """
+
+    id: str
+    name: str
+    desired_state: str
+    observed_state: str
+    worker_assigned: bool
+
+    @classmethod
+    def from_entity(cls, server: Server) -> "AdminServerResponse":
+        return cls(
+            id=str(server.id.value),
+            name=server.name.value,
+            desired_state=server.desired_state.value,
+            observed_state=server.observed_state.value,
+            worker_assigned=server.assigned_worker_id is not None,
+        )
+
+
+@router.get("/admin/communities/{community_id}/servers")
+async def admin_list_servers(
+    community_id: uuid.UUID,
+    _admin: Annotated[User, Depends(require_platform_admin)],
+    use_case: Annotated[ListServers, Depends(get_list_servers)],
+) -> list[AdminServerResponse]:
+    """List a community's servers for a platform admin, member or not (#3275).
+
+    A read, so it records no audit event, like the other admin reads.
+    """
+
+    servers = await use_case(community_id=CommunityId(community_id))
+    return [AdminServerResponse.from_entity(server) for server in servers]
+
+
+@router.post("/admin/communities/{community_id}/servers/{server_id}/stop")
+async def admin_stop_server(
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    admin: Annotated[User, Depends(require_platform_admin)],
+    use_case: Annotated[StopServer, Depends(get_stop_server)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+) -> AdminServerResponse:
+    """Stop a community's server for a platform admin, member or not (#3275).
+
+    The member route's graceful stop, with its answers and its stop budget: one
+    server per request, recorded as ``server:admin_stop``.
+    """
+
+    server = await _stop(
+        use_case,
+        recorder,
+        ops.SERVER_ADMIN_STOP,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+        force=False,
+    )
+    return AdminServerResponse.from_entity(server)
+
+
+@router.delete(
+    "/admin/communities/{community_id}/servers/{server_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_server(
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    admin: Annotated[User, Depends(require_platform_admin)],
+    use_case: Annotated[DeleteServer, Depends(get_delete_server)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+) -> None:
+    """Delete a community's server for a platform admin, member or not (#3275).
+
+    The member route's ``DeleteServer``, so the at-rest check and the storage
+    retention of STORAGE.md Section 2.1 apply unchanged; recorded as
+    ``server:admin_delete``.
+    """
+
+    await _delete(use_case, community_id, server_id)
+    await _record(
+        recorder,
+        ops.SERVER_ADMIN_DELETE,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+    )
+
+
+def _admin_actor(admin: User) -> AuthUser:
+    """The admin as the audit trail's actor (only its id is recorded)."""
+
+    return AuthUser(
+        user_id=CommunityUserId(admin.id.value),
+        is_platform_admin=admin.is_platform_admin,
+    )
 
 
 async def _record(

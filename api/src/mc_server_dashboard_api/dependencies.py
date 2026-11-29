@@ -3168,12 +3168,20 @@ def require_permission(
     operation to a community-level grant lookup, so it raises here at
     dependency-construction time (fail-fast, before any request).
 
-    ``allow_platform_admin`` is the deliberate exception to the isolation posture
-    (issue #489): when set, a platform admin passes the gate for *any* community —
-    member or not — instead of getting the non-member 404. The admin axis does not
-    pierce community isolation in general (read/rename stay membership-scoped); the
-    one operation that opts in is community *deletion*, so an admin can clean up an
-    orphaned community no one is left to administer (WEBUI_SPEC.md Section 3).
+    ``allow_platform_admin`` is one of the two deliberate exceptions to the
+    isolation posture (docs/app/SECURITY.md Section 7): when set, a platform admin
+    passes the gate for *any* community — member or not — instead of getting the
+    non-member 404. The admin axis does not pierce community isolation in general
+    (read/rename stay membership-scoped); the one operation that opts in is
+    community *deletion* (issue #489), so an admin can clean up an orphaned
+    community no one is left to administer (WEBUI_SPEC.md Section 3). The second
+    exception does not use this flag: a community deletion is refused while the
+    community holds a server (issue #3218), so a platform admin lists, stops and
+    deletes those servers through the admin routes under
+    ``/admin/communities/{community_id}/servers`` (issue #3275), gated by
+    ``require_platform_admin``. The member server routes keep this flag off, as
+    their answers carry the server's configuration; the admin routes answer only
+    the id, name and states a stop and a delete need.
 
     Route convention: the community path segment must be named ``community_id``
     (see ``_dependency`` below); #69+ routes are expected to follow this.

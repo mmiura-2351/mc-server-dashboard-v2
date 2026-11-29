@@ -12,12 +12,15 @@ not here:
   member-without-permission -> 403; FR-COMM-3, Section 6.4). A platform admin who
   is not a member therefore gets 404 on these too — the admin axis does not pierce
   community isolation.
-- ``DELETE /communities/{community_id}`` is the one exception: it passes
+- ``DELETE /communities/{community_id}`` is the exception here: it passes
   ``allow_platform_admin=True``, so a platform admin can delete *any* community
   (member or not) to clean up an orphan, while a non-admin still goes through the
   two-layer check (issue #489; WEBUI_SPEC.md Section 3). Whoever asks, a
   community that still holds a server is not deleted: 409
-  ``community_has_servers``, the servers are deleted first (issue #3218).
+  ``community_has_servers``, the servers are deleted first (issue #3218). A
+  platform admin who is not a member stops and deletes them through the admin
+  server routes (``servers/api/servers.py``, issue #3275), the second exception
+  (docs/app/SECURITY.md Section 7).
 - ``GET /communities`` lists only the requesting user's communities (FR-MEM-4);
   the platform-admin all-communities listing is ``GET /admin/communities``
   (``admin_communities.py``).

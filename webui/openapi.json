@@ -167,6 +167,40 @@
         "title": "AdminCreateUserRequest",
         "type": "object"
       },
+      "AdminServerResponse": {
+        "description": "What a platform admin sees of a server: enough to stop and delete it.\n\n``name`` identifies the server to the admin and is the delete's typed\nconfirmation. The two states and ``worker_assigned`` decide whether a stop or\na delete applies: a delete needs the server at rest (``desired_state``\n``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker\nstill holding it, and under a stopped intent a stop applies only while one\ndoes. Nothing of the server's content (configuration, join address, crash\ndetail, backups) is here.",
+        "properties": {
+          "desired_state": {
+            "title": "Desired State",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "observed_state": {
+            "title": "Observed State",
+            "type": "string"
+          },
+          "worker_assigned": {
+            "title": "Worker Assigned",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "desired_state",
+          "observed_state",
+          "worker_assigned"
+        ],
+        "title": "AdminServerResponse",
+        "type": "object"
+      },
       "AdminUserResponse": {
         "description": "Admin view of a user (adds ``active`` and ``created_at`` to the public view).",
         "properties": {
@@ -4333,6 +4367,161 @@
           }
         ],
         "summary": "List All Communities"
+      }
+    },
+    "/api/admin/communities/{community_id}/servers": {
+      "get": {
+        "description": "List a community's servers for a platform admin, member or not (#3275).\n\nA read, so it records no audit event, like the other admin reads.",
+        "operationId": "admin_list_servers_api_admin_communities__community_id__servers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AdminServerResponse"
+                  },
+                  "title": "Response Admin List Servers Api Admin Communities  Community Id  Servers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin List Servers"
+      }
+    },
+    "/api/admin/communities/{community_id}/servers/{server_id}": {
+      "delete": {
+        "description": "Delete a community's server for a platform admin, member or not (#3275).\n\nThe member route's ``DeleteServer``, so the at-rest check and the storage\nretention of STORAGE.md Section 2.1 apply unchanged; recorded as\n``server:admin_delete``.",
+        "operationId": "admin_delete_server_api_admin_communities__community_id__servers__server_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Delete Server"
+      }
+    },
+    "/api/admin/communities/{community_id}/servers/{server_id}/stop": {
+      "post": {
+        "description": "Stop a community's server for a platform admin, member or not (#3275).\n\nThe member route's graceful stop, with its answers and its stop budget: one\nserver per request, recorded as ``server:admin_stop``.",
+        "operationId": "admin_stop_server_api_admin_communities__community_id__servers__server_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminServerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Stop Server"
       }
     },
     "/api/admin/users": {
