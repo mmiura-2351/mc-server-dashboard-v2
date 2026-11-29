@@ -17,7 +17,9 @@
 > much request body a caller without a credential can make the API read, plus
 > [Section 6](#6-minecraft-server-container-trust-model), which records what a
 > Minecraft server container is trusted to do, which of the two docker networks
-> each service is attached to, and what is reachable from where. This document
+> each service is attached to, and what is reachable from where, and
+> [Section 7](#7-platform-admin-reach-into-communities), which records the two
+> exceptions to community isolation a platform admin has. This document
 > specifies the values and their semantics; the tunable keys and their defaults
 > are carried by [`CONFIGURATION.md`](CONFIGURATION.md) Section 7 and are
 > referenced, not duplicated, here. Token issuance/verification (FR-AUTH-2) and
@@ -33,7 +35,8 @@
 4. [Trusted-proxy IP resolution](#4-trusted-proxy-ip-resolution)
 5. [Unauthenticated endpoints](#5-unauthenticated-endpoints)
 6. [Minecraft server container trust model](#6-minecraft-server-container-trust-model)
-7. [Related documents](#7-related-documents)
+7. [Platform-admin reach into communities](#7-platform-admin-reach-into-communities)
+8. [Related documents](#8-related-documents)
 
 ---
 
@@ -1145,11 +1148,86 @@ security model, and the following remain true:
 
 ---
 
-## 7. Related documents
+## 7. Platform-admin reach into communities
+
+The platform-admin axis ([`../REQUIREMENTS.md`](../REQUIREMENTS.md) FR-AUTHZ-5)
+governs the fleet and community provisioning, not what happens inside a
+community. A platform admin who is not a member of a community gets the
+non-member answer from its routes, `404` with no existence signal, as anyone
+else does. Two exceptions let an admin clean up a community that no member is
+left to clean up: an abandoned one, an abuse case, an owner who left.
+
+1. **Deleting the community** (issue #489). `DELETE /communities/{cid}` passes
+   `allow_platform_admin=True` (`require_permission` in `dependencies.py`).
+   Whoever asks, a community that still holds a server is refused `409
+   community_has_servers` (issue #3218).
+2. **Listing, stopping and deleting its servers** (issue #3275, the owner's
+   decision of 2026-11-17). Three routes on the admin axis, gated by the
+   platform-admin flag (`require_platform_admin`) rather than by membership, in
+   `servers/api/servers.py`:
+
+   | Route | Runs | Answers | Audit row |
+   |---|---|---|---|
+   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned` | none (a read) |
+   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same five fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success` |
+
+   They run the member routes' use cases and give the member routes' answers.
+   A delete needs the server at rest with no Worker still holding it (`409
+   server_not_stopped`, `409 server_assigned`) and applies the post-delete
+   retention of [`STORAGE.md`](STORAGE.md) Section 2.1. A stop is one server
+   per request, within the member stop's budget (`control.stop_timeout_seconds`,
+   600 s). Each audit row names the admin as actor and the server's community,
+   so the community's own audit log shows the intervention under a code a
+   member's stop or delete does not use.
+
+   The five fields are what the stop and delete controls read: `name`
+   identifies the server and is the delete's typed confirmation, and the two
+   states with `worker_assigned` decide whether a stop or a delete applies. The
+   member list and read answer `ServerResponse`, which carries the
+   configuration, the join address and the crash detail, so those routes keep
+   `allow_platform_admin` off.
+
+**What stays closed.** For a community it is not a member of, an admin still
+gets `404` from every other server route: start, restart, the console (`…/command`
+and the server event stream), files, backups, plugins, players, schedules,
+configuration (`PATCH …/{sid}`), export, the full server read and list, and the
+member stop and delete. The admin cannot see a server's content and cannot bring
+a server back up. What widens is bounded: before issue #3218 an admin could
+delete a non-empty community outright, and these routes destroy nothing that
+could not be destroyed then. They only work one server at a time, and each delete
+keeps the artifacts below.
+
+**The cleanup procedure.** From Admin → Communities (WEBUI_SPEC.md Section 6.12):
+
+1. Open the community's servers.
+2. Stop each server that is not at rest, and wait until it reads stopped with no
+   Worker holding it: the stop's final snapshot holds the Worker until it
+   settles. A server whose Worker is gone answers the stop `503` and is released
+   by a second stop, or by the reconciler once its grace lapses
+   ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6, "A Worker that never
+   reconnects"). A server held by a refused final snapshot is released only by
+   its Worker's return or by that grace: the release without the snapshot stays
+   membership-scoped.
+3. Delete each server.
+4. Delete the community.
+
+**What it leaves in storage.** Each server deletion keeps the server's latest
+backup archive, if any, its `final.tar.gz`, if it ever published a snapshot, and
+its generation marker under `communities/<community-id>/servers/<server-id>/`
+([`STORAGE.md`](STORAGE.md) Section 2.1). Deleting the community removes no
+storage, and nothing reclaims the `communities/<community-id>/` prefix, so those
+archives stay as operator-level artifacts with no row. An operator recovers from
+them, or deletes the tree, as STORAGE.md Section 2.1 describes.
+
+---
+
+## 8. Related documents
 
 | Doc | Covers |
 |---|---|
-| [`../REQUIREMENTS.md`](../REQUIREMENTS.md) | FR-AUTH-4 binding bullets; NFR-SCALE-1, NFR-PORT-1 |
+| [`../REQUIREMENTS.md`](../REQUIREMENTS.md) | FR-AUTH-4 binding bullets; FR-AUTHZ-5; NFR-SCALE-1, NFR-PORT-1 |
+| [`STORAGE.md`](STORAGE.md) | Section 2.1 — what a server deletion retains, referenced by Section 7 |
 | [`CONFIGURATION.md`](CONFIGURATION.md) | Section 7 — the auth-hardening knobs, defaults, and thresholds referenced here |
 | [`DATABASE.md`](DATABASE.md) | Section 4 — the core auth model and the note deferring this state to this document |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Port/adapter layering and naming for the `LoginAttemptStore` seam |

@@ -72,8 +72,11 @@ Complete endpoint list (generated from the FastAPI OpenAPI schema).
 |---|---|---|
 | GET | `/communities` | Communities the caller belongs to (membership-scoped; the admin axis does not pierce isolation). |
 | GET | `/admin/communities` `[A]` | All communities with `member_count`/`server_count` (`limit`/`offset`, returns `total`); the platform-axis listing. |
+| GET | `/admin/communities/{cid}/servers` `[A]` | A community's servers for a platform admin, member or not (#3275): per server only `id`, `name`, `desired_state`, `observed_state` and `worker_assigned`, what a stop and a delete need. Not audited. The member list and read stay membership-scoped (SECURITY.md Section 7). |
+| POST | `/admin/communities/{cid}/servers/{sid}/stop` `[A]` | The graceful stop of the member route (`StopServer`, same answers, no `force`), answering the same five fields. Recorded as `server:admin_stop`, `success`, `denied` or `error`, with the admin as actor. |
+| DELETE | `/admin/communities/{cid}/servers/{sid}` `[A]` | The member route's `DeleteServer` (same at-rest gate, same retention, same answers), `204`. Recorded as `server:admin_delete`, with the admin as actor. |
 | POST | `/communities` `[A]` | Provision a community + initial owner. |
-| GET / PATCH / DELETE | `/communities/{cid}` | Read / rename / delete. A community's name, on provision and rename, follows the server-name rule: one that is blank, shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), or carries a control character, a line or paragraph separator (U+2028, U+2029) or a lone surrogate is a `422` (`invalid_name`), and a community stored with such a name before the rule keeps it (#3988). Delete also allows a platform admin to remove any community (orphan cleanup); read/rename stay membership-scoped. Delete answers 409 `community_has_servers` while the community holds any server: its servers are deleted first. |
+| GET / PATCH / DELETE | `/communities/{cid}` | Read / rename / delete. A community's name, on provision and rename, follows the server-name rule: one that is blank, shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), or carries a control character, a line or paragraph separator (U+2028, U+2029) or a lone surrogate is a `422` (`invalid_name`), and a community stored with such a name before the rule keeps it (#3988). Delete also allows a platform admin to remove any community (orphan cleanup); read/rename stay membership-scoped. Delete answers 409 `community_has_servers` while the community holds any server: its servers are deleted first, by a platform admin who is not a member through the `/admin/communities/{cid}/servers` routes above. |
 | GET / POST | `/communities/{cid}/members` | List (with `username`, `role_names`) / add an existing user by exactly one of `user_id` or exact `username`. |
 | GET | `/communities/{cid}/me/permissions` | Caller's own effective set: community-wide codes + per-resource grants. Membership-gated only (Layer-1). |
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
@@ -1167,6 +1170,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - **Communities**: paginated table of all communities (name, id, member/server
   counts) from `GET /admin/communities`; provision dialog (name + initial owner
   user); delete a community (typed-confirm) via `DELETE /communities/{cid}`.
+  Delete is disabled, with "delete its servers first", while the row's
+  `server_count` is above zero; a 409 `community_has_servers` from a stale count
+  still says the same. A row with servers offers **View servers** (#3275): a
+  dialog listing them from `GET /admin/communities/{cid}/servers` (name, state
+  pill) with Stop and Delete per server, offered where the member controls offer
+  them: Stop as on a dashboard row (`actionApplies`), Delete held while a Worker
+  is assigned, as in the server's danger zone (6.9), and a typed confirm on the
+  server name. A stop reads `stopping` until it answers. The dialog subscribes
+  to no live stream (the community stream is membership-scoped): it refetches
+  after each stop or delete, and the counts on the page with it. The cleanup
+  procedure and what a deletion leaves in storage are in SECURITY.md Section 7.
 - **Workers**: table (id, version, status incl. draining, drivers,
   assigned/max, cpu/mem, heartbeat age); drain/undrain toggle with confirm.
 - **Versions**: per-type catalog freshness, refresh button (all or one type);
