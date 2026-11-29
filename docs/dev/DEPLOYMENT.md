@@ -973,7 +973,8 @@ add up.
   the route checks the caller's permission (a 403 or 404 comes after the whole
   part) and before an archive upload takes its slot (a 503 `upload_busy` too).
   A resource pack the upload repacks, to move its `pack.mcmeta` to the root, is
-  written there as well, and so is a pack nested in the uploaded zip.
+  written there as well, and so is a pack nested in the uploaded zip: up to four
+  such files at once for one upload, each of up to 512 MiB.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.

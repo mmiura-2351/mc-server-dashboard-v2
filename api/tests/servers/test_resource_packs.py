@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -74,7 +75,7 @@ from tests.servers.fakes import (
     FakeServerRepository,
     FakeUnitOfWork,
 )
-from tests.servers.streamed_upload import ThreadRecordingSpool
+from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 16, 12, 0, 0, tzinfo=dt.timezone.utc)
 _VALID_MCMETA = json.dumps({"pack": {"pack_format": 15, "description": "Test"}})
@@ -187,6 +188,33 @@ class TestUploadResourcePack:
         assert pack.sha256_hash == hashlib.sha256(pack_zip).hexdigest()
         assert len(spool.readers) > 3
         assert threading.get_ident() not in spool.readers
+
+    async def test_a_fault_reading_the_spool_fails_the_upload(self) -> None:
+        # The upload reads the request's spool (issue #3365), a file of the API's
+        # own. A fault on any one of its reads fails the upload with that fault,
+        # as a storage fault, and stores nothing. The zip check took one for a
+        # file that is no zip: 422 ``invalid_resource_pack`` for a valid pack.
+        clean = FaultingSpool(_ZIP_CONTENT)
+        await _make_upload()(
+            filename="pack.zip",
+            display_name="Pack",
+            content=clean,
+            uploaded_by=uuid.uuid4(),
+        )
+
+        for fault_on in range(1, clean.reads + 1):
+            uow = FakeUnitOfWork()
+            store = FakeResourcePackStore()
+            with pytest.raises(OSError) as raised:
+                await _make_upload(uow=uow, store=store)(
+                    filename="pack.zip",
+                    display_name="Pack",
+                    content=FaultingSpool(_ZIP_CONTENT, fault_on=fault_on),
+                    uploaded_by=uuid.uuid4(),
+                )
+            assert raised.value.errno == errno.EIO, fault_on
+            assert store.blobs == {}, fault_on
+            assert uow.resource_packs.packs == {}, fault_on
 
     async def test_upload_rejects_oversized(self) -> None:
         uc = _make_upload()

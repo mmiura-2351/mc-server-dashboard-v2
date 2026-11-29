@@ -447,7 +447,8 @@ receives its request.
 
 A refusal on one of the five upload routes, these 413s included, leaves one INFO
 line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
-template, the status and the reason, and nothing the request carried (issue
+template, the status and the reason, and nothing else the request carried
+beyond the correlation ID every line carries (issue
 #3365). It is not rate-limited: the access log already writes a line for every
 request, so a caller can make this one no more often than that one.
 

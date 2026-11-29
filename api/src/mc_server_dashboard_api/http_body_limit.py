@@ -84,12 +84,12 @@ INFO line on ``mc_server_dashboard_api.http_body_limit`` for every answer it
 raises: the 413 of either limit above, the 401, 403 or 404 of its own
 dependencies, a 422, and any other refusal. The line names the method, the
 route's path template as its router declares it (without the ``/api`` prefix),
-the status and the ``reason``, and nothing the request
-carried: no path parameter, query string, filename or problem ``detail``, which
-can echo an archive member's name. It is INFO, and not rate-limited, because
-the server's access log already writes one line for each request, so a client
-can make this one no more often than that one; a rate limit would drop the line
-an operator looks for to learn why one upload failed.
+the status and the ``reason``, and nothing else the request carried beyond the
+correlation ID every line carries: no path parameter, query string, filename or
+problem ``detail``, which can echo an archive member's name. It is INFO, and not
+rate-limited, because the server's access log already writes one line for each
+request, so a client can make this one no more often than that one; a rate limit
+would drop the line an operator looks for to learn why one upload failed.
 """
 
 from __future__ import annotations

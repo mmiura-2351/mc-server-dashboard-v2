@@ -9,11 +9,13 @@ counts every Python allocation of every thread from its start.
 
 The use case reads the spool on other threads, so a large part stalls no other
 request: :class:`ThreadRecordingSpool` stands in for it and records where each
-read ran.
+read ran. The spool is a file of the API's own, and :class:`FaultingSpool` fails
+one of its reads as a disk would.
 """
 
 from __future__ import annotations
 
+import errno
 import io
 import threading
 import tracemalloc
@@ -78,6 +80,24 @@ class ThreadRecordingSpool(io.BytesIO):
         if out:
             self.readers.append(threading.get_ident())
         return out
+
+
+class FaultingSpool(io.BytesIO):
+    """An upload's spool whose ``fault_on``-th read fails with ``EIO``, once.
+
+    ``reads`` counts the reads made, so a clean run tells how many there are.
+    """
+
+    def __init__(self, data: bytes, *, fault_on: int = 0) -> None:
+        super().__init__(data)
+        self.reads = 0
+        self._fault_on = fault_on
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self.reads += 1
+        if self.reads == self._fault_on:
+            raise OSError(errno.EIO, "Input/output error")
+        return super().read(size)
 
 
 async def traced_peak(request: Awaitable[_T]) -> tuple[_T, int]:

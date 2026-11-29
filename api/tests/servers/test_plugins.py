@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -74,7 +75,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
-from tests.servers.streamed_upload import ThreadRecordingSpool
+from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 15, 12, 0, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -525,6 +526,65 @@ async def test_an_install_reads_its_spool_only_off_the_event_loop() -> None:
     assert fs.files["mods/big.jar"] == jar
     assert len(spool.readers) > 3
     assert threading.get_ident() not in spool.readers
+
+
+async def _install_client_mod(
+    spool: FaultingSpool,
+) -> tuple[FakeUnitOfWork, ServerId, FakeFileStore, OSError | None]:
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+    use_case = InstallPlugin(
+        uow=uow, file_store=fs, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )
+    try:
+        await use_case(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            filename="sodium.jar",
+            display_name="Sodium",
+            content=spool,
+        )
+    except OSError as exc:
+        return uow, server.id, fs, exc
+    return uow, server.id, fs, None
+
+
+async def test_a_fault_reading_the_spool_fails_the_install() -> None:
+    # The install reads the request's spool (issue #3365), a file of the API's
+    # own. A fault on any one of its reads fails the install with that fault,
+    # as a storage fault, and installs nothing. The manifest parse took one for
+    # a jar with no manifest: this client-only mod went onto the server, its
+    # dependency lost.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "fabric.mod.json",
+            json.dumps(
+                {
+                    "id": "sodium",
+                    "version": "1",
+                    "environment": "client",
+                    "depends": {"fabric-api": "*"},
+                }
+            ),
+        )
+    jar = buf.getvalue()
+    clean = FaultingSpool(jar)
+    uow, server_id, fs, error = await _install_client_mod(clean)
+    assert error is None
+    [plugin] = await uow.plugins.list_for_server(server_id)
+    assert (plugin.side, len(plugin.dependencies), fs.files) == ("client", 1, {})
+
+    for fault_on in range(1, clean.reads + 1):
+        uow, server_id, fs, error = await _install_client_mod(
+            FaultingSpool(jar, fault_on=fault_on)
+        )
+        assert error is not None, fault_on
+        assert error.errno == errno.EIO, (fault_on, error)
+        assert await uow.plugins.list_for_server(server_id) == [], fault_on
+        assert fs.files == {}, fault_on
 
 
 # -- what an install holds while its manifest waits for the pool (issue #3912) --

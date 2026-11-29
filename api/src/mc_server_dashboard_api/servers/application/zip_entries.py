@@ -12,13 +12,18 @@ entry count the record declares, so a crafted archive can declare one entry and
 hold millions. So the declared count is checked first, and then the records are
 walked as ``ZipFile`` walks them, reading only each one's three lengths, about
 an eighth of the cost, and the walk stops one record past the cap.
+
+:func:`file_faults_kept_apart` keeps a fault reading the file an archive is in
+apart from the archive's own faults (issue #3365).
 """
 
 from __future__ import annotations
 
+import contextlib
 import struct
 import zipfile
-from typing import BinaryIO
+from collections.abc import Iterator
+from typing import BinaryIO, cast
 
 # A central-directory record: its signature, and the lengths of the name, the
 # extra field and the comment that follow its 46 fixed bytes.
@@ -31,6 +36,61 @@ _RECORD_SIGNATURE = b"PK\x01\x02"
 _ENTRIES_TOTAL = 4
 _DIRECTORY_SIZE = 5
 _RECORD_LOCATION = 9
+
+
+class _FileReadFault(Exception):
+    """A read of the file an archive is in failed with ``error``.
+
+    Not an ``OSError``, nor any type ``zipfile`` or a reader catches.
+    """
+
+    def __init__(self, error: OSError) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+class _FaultsKeptApart:
+    """``source`` as ``zipfile`` reads it, its read faults raising
+    :class:`_FileReadFault`."""
+
+    def __init__(self, source: BinaryIO) -> None:
+        self._source = source
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._source.read(size)
+        except OSError as exc:
+            raise _FileReadFault(exc) from exc
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self._source.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._source.tell()
+
+    def seekable(self) -> bool:
+        return True
+
+
+@contextlib.contextmanager
+def file_faults_kept_apart(archive: BinaryIO) -> Iterator[BinaryIO]:
+    """``archive`` to read with ``zipfile``, a fault reading its file kept apart.
+
+    ``zipfile`` raises an ``OSError`` for an archive's own bytes, a damaged
+    bzip2 member or a seek before the start, and :func:`zipfile.is_zipfile`
+    answers "no archive" for any ``OSError``. So a reader that takes those for a
+    bad archive would take a fault reading the file for one too: an upload's
+    spool, the API's own temporary file, is read where it lies (issue #3365).
+    Inside the block such a fault is a type nothing there catches, and it leaves
+    the block as the ``OSError`` it was, the answer a fault reading the spool
+    gets everywhere else. A seek is left as it is: it does no I/O, and fails only
+    for an offset the archive gave.
+    """
+
+    try:
+        yield cast(BinaryIO, _FaultsKeptApart(archive))
+    except _FileReadFault as fault:
+        raise fault.error from None
 
 
 def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:

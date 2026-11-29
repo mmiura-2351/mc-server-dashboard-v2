@@ -19,6 +19,7 @@ import zipfile
 from typing import IO, BinaryIO
 
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    file_faults_kept_apart,
     has_more_entries_than,
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidResourcePackError
@@ -61,21 +62,31 @@ def validate_and_normalize(content: BinaryIO, *, _depth: int = 0) -> BinaryIO:
     Returns the pack with ``pack.mcmeta`` at the root: ``content`` itself when
     its ``pack.mcmeta`` is there already, and otherwise a new temporary file,
     which the caller closes. Raises :class:`InvalidResourcePackError` on
-    validation failure.
+    validation failure, and the ``OSError`` itself when reading a file fails: a
+    fault reading the spool is no sign the pack is not a zip (issue #3365).
     """
     if _depth > _MAX_ZIP_IN_ZIP_DEPTH:
         raise InvalidResourcePackError("zip-in-zip depth limit exceeded")
 
+    with file_faults_kept_apart(content) as archive:
+        return _validate_and_normalize(content, archive, _depth)
+
+
+def _validate_and_normalize(
+    content: BinaryIO, archive: BinaryIO, depth: int
+) -> BinaryIO:
+    """:func:`validate_and_normalize`, reading ``content`` as ``archive``."""
+
     # Step 1: Ensure it's a valid zip.
-    if not zipfile.is_zipfile(content):
+    if not zipfile.is_zipfile(archive):
         raise InvalidResourcePackError("not a valid zip")
 
     # Safety: entry count, before the zip is opened, which builds an entry per
     # directory record (issue #3936).
-    if has_more_entries_than(content, _MAX_ENTRY_COUNT):
+    if has_more_entries_than(archive, _MAX_ENTRY_COUNT):
         raise InvalidResourcePackError("too many entries")
 
-    with zipfile.ZipFile(content) as zf:
+    with zipfile.ZipFile(archive) as zf:
         infos = zf.infolist()
 
         # Safety: path traversal and decompressed size.
@@ -93,7 +104,7 @@ def validate_and_normalize(content: BinaryIO, *, _depth: int = 0) -> BinaryIO:
         # Step 2: Check for zip-in-zip (single entry that is a .zip file).
         non_dir = [i for i in infos if not i.is_dir()]
         if len(non_dir) == 1 and non_dir[0].filename.lower().endswith(".zip"):
-            return _validate_nested(zf, non_dir[0].filename, _depth + 1)
+            return _validate_nested(zf, non_dir[0].filename, depth + 1)
 
         # Step 3: Find pack.mcmeta entries.
         mcmeta_paths = [
