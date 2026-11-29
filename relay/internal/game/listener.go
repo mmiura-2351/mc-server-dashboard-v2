@@ -305,7 +305,13 @@ func (l *Listener) resolveStatus(ctx context.Context, hs mc.Handshake, slug, ip 
 		l.cache.Put(slug, statusJSON)
 		return statusJSON
 	case ingress.DecisionStopped:
-		return mc.SynthesizedStatus(mc.StoppedMOTD(res.DisplayName))
+		// The server's own MOTD when it has one: the "offline" version name the
+		// client shows in red already says it is stopped (RELAY.md Section 7).
+		motd := res.MOTD
+		if motd == "" {
+			motd = mc.StoppedMOTD(res.DisplayName)
+		}
+		return mc.SynthesizedStatus(motd)
 	default:
 		// NOT_FOUND or unknown: drop silently.
 		return ""

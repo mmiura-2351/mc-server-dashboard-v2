@@ -140,6 +140,7 @@ class RelayServicer(RelayServiceServicer):
             return pb.ResolveJoinResponse(
                 decision=pb.JOIN_DECISION_STOPPED,
                 display_name=route.display_name,
+                motd=route.motd,
             )
         # Both STATUS and LOGIN intents dispatch TunnelDial for running servers.
         # The relay needs the tunnel even for STATUS pings (cache miss) to fetch
@@ -223,6 +224,7 @@ class RelayServicer(RelayServiceServicer):
             return pb.ResolveJoinResponse(
                 decision=pb.JOIN_DECISION_STOPPED,
                 display_name=route.display_name,
+                motd=route.motd,
             )
         token = self._token_table.mint()
         try:
@@ -241,6 +243,7 @@ class RelayServicer(RelayServiceServicer):
             return pb.ResolveJoinResponse(
                 decision=pb.JOIN_DECISION_STOPPED,
                 display_name=route.display_name,
+                motd=route.motd,
             )
         _LOG.debug(
             "ResolveJoin TUNNEL dispatched",

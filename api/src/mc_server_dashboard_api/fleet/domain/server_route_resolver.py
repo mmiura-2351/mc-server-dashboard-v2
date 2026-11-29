@@ -8,11 +8,11 @@ speaks in plain values so the fleet domain stays free of the servers domain's
 types; the adapter translates at the seam.
 
 The resolver returns only what the decision needs: the server's id (carried into
-SessionStart), its display name (the relay synthesizes the stopped-server MOTD
-from it), whether it is observed running, and its assigned worker id. The
-servicer combines these with the registry's worker-liveness view to decide
-NOT_FOUND / STOPPED / TUNNEL — worker liveness is the registry's authority, not
-the resolver's.
+SessionStart), its display name and its own MOTD (the relay synthesizes the
+stopped-server status from them), whether it is observed running, and its
+assigned worker id. The servicer combines these with the registry's
+worker-liveness view to decide NOT_FOUND / STOPPED / TUNNEL — worker liveness is
+the registry's authority, not the resolver's.
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ class ServerRoute:
 
     server_id: str
     display_name: str
+    # The server's ``motd`` override as it is written to server.properties, with
+    # its legacy section-sign codes; empty when it has none (RELAY.md Section 7).
+    motd: str
     # True when the server's cached observed state is ``running`` (the only state
     # the relay tunnels to; everything else is treated as STOPPED, RELAY.md
     # Section 7).

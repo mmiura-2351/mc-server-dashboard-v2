@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
@@ -72,7 +73,11 @@ func (a *fakeAPI) Register(_ context.Context, _ *relayv1.RegisterRequest) (*rela
 
 func (a *fakeAPI) ResolveJoin(_ context.Context, req *relayv1.ResolveJoinRequest) (*relayv1.ResolveJoinResponse, error) {
 	if req.GetSlug() == "stopped" {
-		return &relayv1.ResolveJoinResponse{Decision: relayv1.JoinDecision_JOIN_DECISION_STOPPED, DisplayName: "Stopped Server"}, nil
+		return &relayv1.ResolveJoinResponse{
+			Decision:    relayv1.JoinDecision_JOIN_DECISION_STOPPED,
+			DisplayName: "Stopped Server",
+			Motd:        stoppedMOTD,
+		}, nil
 	}
 	// Mimic the real TunnelDial side effect: tell the fake Worker to dial back.
 	// Non-blocking so a status resolve (which the test does not back with a
@@ -350,8 +355,12 @@ func TestLoginSplicePipelinedBytes(t *testing.T) {
 	}
 }
 
+// stoppedMOTD is the §-coded MOTD the fake API returns for the stopped server.
+const stoppedMOTD = "§aSakura SMP §7- §lsurvival\n§c§oClosed for tonight§r, back §ntomorrow"
+
 // TestStatusStoppedSynthesized verifies a status ping to a stopped server gets
-// the synthesized in-protocol response (no tunnel involved).
+// the synthesized in-protocol response (no tunnel involved), its description
+// the server's MOTD as a text component.
 func TestStatusStoppedSynthesized(t *testing.T) {
 	h := newHarness(t)
 
@@ -377,8 +386,31 @@ func TestStatusStoppedSynthesized(t *testing.T) {
 	if body[0] != 0x00 {
 		t.Fatalf("status response id = 0x%02x", body[0])
 	}
-	if !strings.Contains(string(body), "stopped. Start it from the dashboard.") {
-		t.Errorf("stopped MOTD missing from %q", string(body))
+	br = bufio.NewReader(bytes.NewReader(body[1:]))
+	n, err := readVarInt(br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusJSON := make([]byte, n)
+	if _, err := io.ReadFull(br, statusJSON); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("status response: %s", statusJSON)
+	var status struct {
+		Description json.RawMessage `json:"description"`
+	}
+	if err := json.Unmarshal(statusJSON, &status); err != nil {
+		t.Fatalf("status JSON %q: %v", statusJSON, err)
+	}
+	const want = `{"text":"","extra":[` +
+		`{"text":"Sakura SMP ","color":"green"},` +
+		`{"text":"- ","color":"gray"},` +
+		`{"text":"survival\n","color":"gray","bold":true},` +
+		`{"text":"Closed for tonight","color":"red","italic":true},` +
+		`{"text":", back ","color":"gray","bold":true},` +
+		`{"text":"tomorrow","color":"gray","bold":true,"underlined":true}]}`
+	if string(status.Description) != want {
+		t.Errorf("description =\n  %s\nwant\n  %s", status.Description, want)
 	}
 }
 

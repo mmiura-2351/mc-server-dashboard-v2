@@ -118,7 +118,8 @@ func ReadPing(r *bufio.Reader) (int64, error) {
 // SynthesizedStatus builds the JSON status string for a stopped or unreachable
 // server: protocol -1 so the client renders it as incompatible with the MOTD
 // visible (the standard offline-placeholder trick), zero players, and the given
-// MOTD (RELAY.md Section 7).
+// MOTD, its § formatting codes turned into a text component (RELAY.md
+// Section 7).
 func SynthesizedStatus(motd string) string {
 	payload := struct {
 		Version struct {
@@ -129,18 +130,17 @@ func SynthesizedStatus(motd string) string {
 			Max    int `json:"max"`
 			Online int `json:"online"`
 		} `json:"players"`
-		Description struct {
-			Text string `json:"text"`
-		} `json:"description"`
+		Description TextComponent `json:"description"`
 	}{}
 	payload.Version.Name = "offline"
 	payload.Version.Protocol = -1
-	payload.Description.Text = motd
+	payload.Description = LegacyText(motd)
 	b, _ := json.Marshal(payload)
 	return string(b)
 }
 
-// StoppedMOTD is the MOTD shown for a stopped server (RELAY.md Section 7).
+// StoppedMOTD is the Login Disconnect reason for a stopped server, and the MOTD
+// of its status when it has no MOTD of its own (RELAY.md Section 7).
 func StoppedMOTD(displayName string) string {
 	return fmt.Sprintf("%s — stopped. Start it from the dashboard.", displayName)
 }
