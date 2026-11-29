@@ -811,9 +811,11 @@ export interface paths {
          * Upload Backup
          * @description Upload an off-host backup archive as a new restorable backup (backup:create).
          *
-         *     The multipart body is read into memory off the event loop (over-cap -> 413);
-         *     the use case then validates the archive (opens + traversal-safe entries)
-         *     before storing it. A non-archive / unsafe member is 422 ``invalid_archive``,
+         *     The use case reads the multipart part where it was spooled, a chunk at a time
+         *     and off the event loop (issue #3365): it validates the archive (opens +
+         *     traversal-safe entries), then stores it. An archive over 8 GiB plus 8 MiB is
+         *     413 ``too_large``: no backup the platform writes is larger (issue #3932).
+         *     A non-archive / unsafe member is 422 ``invalid_archive``,
          *     whose ``detail`` names the refusal (for a member, its name and the reason; a
          *     name over 256 characters is cut to its first 256 and marked
          *     ``…(truncated, N chars)``); an over-cap archive is 413. An archive of more
@@ -859,10 +861,10 @@ export interface paths {
          *     **Only a few archive uploads at a time (issue #3843).** This route, the files
          *     upload's extract and the server import validate on one small pool, and admit
          *     at most four archive uploads at a time between them: two validating and two
-         *     waiting. One past that is 503 ``upload_busy``, refused before its body is read
-         *     into memory, with nothing stored; sending it again shortly is the remedy. Once
-         *     its body is read, an upload whose client disconnects still runs to its end and
-         *     is stored.
+         *     waiting. One past that is 503 ``upload_busy``, refused before its archive is
+         *     read, with nothing stored; sending it again shortly is the remedy. Once its
+         *     body is read, an upload whose client disconnects still runs to its end and is
+         *     stored.
          */
         post: operations["upload_backup_api_communities__community_id__servers__server_id__backups_upload_post"];
         delete?: never;
