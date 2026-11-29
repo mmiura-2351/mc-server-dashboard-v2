@@ -159,16 +159,19 @@ class ObservedState(enum.Enum):
 class CrashReason(enum.Enum):
     """Why the Worker says a server crashed (DATABASE.md Section 7 CHECK enum).
 
-    Mirrors the control-plane ``CrashReason`` (CONTROL_PLANE.md Section 6), whose
-    every classified value is a crash of the supervised Forge install. An
-    unclassified crash has no reason (``None``), not a value of its own. Stored
-    with the observed state as the last crash's reason while the server reads
+    Mirrors the control-plane ``CrashReason`` (CONTROL_PLANE.md Section 6): the
+    ``FORGE_INSTALL_*`` values are crashes of the supervised Forge install, the
+    others crashes of the server process itself (issue #3283). An unclassified
+    crash has no reason (``None``), not a value of its own. Stored with the
+    observed state as the last crash's reason while the server reads
     ``crashed`` (issue #3281).
     """
 
     FORGE_INSTALL_FAILED = "forge_install_failed"
     FORGE_INSTALL_OUT_OF_MEMORY = "forge_install_out_of_memory"
     FORGE_INSTALL_JAVA_INCOMPATIBLE = "forge_install_java_incompatible"
+    JAVA_INCOMPATIBLE = "java_incompatible"
+    OUT_OF_MEMORY = "out_of_memory"
 
 
 class FinalSnapshotRefusal(enum.Enum):
