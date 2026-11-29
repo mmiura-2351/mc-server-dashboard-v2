@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  login,
   provisionCommunity,
   registerUser,
   uniqueName,
@@ -25,11 +26,7 @@ test("a long MOTD line does not widen the dashboard", async ({
     ownerId,
     uniqueName("Motd"),
   );
-  const loggedIn = await request.post(`${API_URL}/api/auth/login`, {
-    data: { username: owner.username, password: owner.password },
-  });
-  expect(loggedIn.ok(), await loggedIn.text()).toBeTruthy();
-  const { access_token: token } = await loggedIn.json();
+  const token = await login(request, owner.username, owner.password);
   const motds = [
     "§6§lWelcome to Sakura SMP, survival and creative, open daily from 18:00 to 23:00 JST, events every weekend\n§7see you",
     "§bさくらサーバーへようこそ。サバイバルとクリエイティブを毎日十八時から二十三時まで開いています。週末にはイベントもあるので、ぜひ遊びに来てください\n§7またね",

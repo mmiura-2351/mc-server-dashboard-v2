@@ -49,16 +49,16 @@ function textBox(): HTMLTextAreaElement {
 }
 
 describe("MotdEditor", () => {
-  it("edits at the caret where equal glyphs differ in style", () => {
+  it("deletes the character at the caret where equal glyphs differ in style", () => {
     const onWrite = vi.fn();
-    const { unmount } = render(
-      <Harness initial="§c❤§4❤§c❤" onWrite={onWrite} />,
-    );
+    render(<Harness initial="§c❤§4❤§c❤" onWrite={onWrite} />);
     // Delete the middle, dark red heart: the caret ends after the first one.
     edit(textBox(), "❤❤", 1);
     expect(onWrite).toHaveBeenLastCalledWith("§c❤❤");
-    unmount();
+  });
 
+  it("types at the caret where equal glyphs differ in style", () => {
+    const onWrite = vi.fn();
     render(<Harness initial="§a=§c=" onWrite={onWrite} />);
     // Type = after the green =: it is green too.
     edit(textBox(), "===", 2);
