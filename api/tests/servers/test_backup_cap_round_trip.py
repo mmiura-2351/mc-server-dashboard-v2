@@ -55,11 +55,10 @@ from tests.storage.helpers import drain, new_scope, read_tar, stream_of, tar_str
 
 _FILES = {"server.properties": b"k=v", "world/level.dat": b"w" * 30_000}
 
-# Random bytes, which gzip cannot shrink, as it cannot a world's region files.
-_INCOMPRESSIBLE = {
-    "server.properties": b"k=v",
-    "world/noise.bin": random.Random(3932).randbytes(1024 * 1024),
-}
+# Enough random bytes, which gzip cannot shrink, as it cannot a world's region
+# files, that gzip adds more to the archive (0.0305%, 20 KiB) than the zeros at the
+# tar's end save (a few KiB).
+_INCOMPRESSIBLE_BYTES = 64 * 1024 * 1024
 
 
 class _Store:
@@ -144,17 +143,20 @@ async def test_one_byte_under_the_cap_refuses_it_everywhere(store: _Store) -> No
         )
 
 
-async def test_a_backup_of_incompressible_data_at_the_cap_uploads_again(
-    store: _Store,
-) -> None:
-    # Under the gate's production caps scaled down to this working set's, the
-    # backup the writer writes at the decompressed cap uploads again: its
-    # compressed cap holds what the writers write. The data is random, so the
-    # archive is about as long as its tar.
-    community, server, _, _, cap = await _backup_at_the_cap(store, _INCOMPRESSIBLE)
+async def test_a_backup_longer_than_its_tar_uploads_again(store: _Store) -> None:
+    # gzip writes a tar of incompressible data longer than the tar, so the
+    # backup the writer writes at the cap is longer than the cap. The gate's
+    # compressed cap allows for that: under its production caps scaled to this
+    # working set's, the backup uploads again.
+    files = {
+        "server.properties": b"k=v",
+        "world/noise.bin": random.Random(3932).randbytes(_INCOMPRESSIBLE_BYTES),
+    }
+    community, server, _, _, cap = await _backup_at_the_cap(store, files)
     storage = store.under(cap)
     key = await storage.create_backup_from_current(community, server)
     archive = await drain(storage.open_backup(community, server, key))
+    assert len(archive) > cap
     target = _at_rest()
     servers = FakeServerRepository()
     servers.seed(target)
