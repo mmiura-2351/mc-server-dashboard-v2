@@ -515,7 +515,7 @@ the writers can write: 8 GiB plus 8 MiB compressed, past which an upload is
 incompressible data, as world region files are, 0.0305% longer than it is
 (2.5 MiB at 8 GiB), so the limit allows a 1,024th more. The gate reads the
 upload where the request spooled it, a chunk at a time, and so does the store
-write (issue #3365): an upload holds a few MiB of memory however large it is.
+write (issue #3365): what an upload holds in memory does not grow with its size.
 The exception is the member-name rule (Section 6.2), which the gate holds
 every member to: a working set's names come through the snapshot ingest,
 which does not check that rule yet (issue #3975).

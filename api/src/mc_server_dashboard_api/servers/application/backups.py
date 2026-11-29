@@ -1685,14 +1685,14 @@ class UploadBackup:
 
     ``content`` is the request's spooled upload (issue #3365), which the request
     owns and closes as it ends. The validation and then the store each read it
-    from its start a chunk at a time, so an upload holds a few MiB of memory
-    however large it is.
+    from its start a chunk at a time, so what an upload holds in memory does not
+    grow with its size.
 
     Once the body is read, a client that disconnects does not cancel the request:
     the validation runs to its end and the backup is stored. Only a shutdown
     cancels the call. A cancelled call stops waiting at once and stores nothing.
-    The thread cannot be stopped: it runs on, holding its pool thread, until its
-    next read finds the spool the ended request closed.
+    The thread cannot be stopped: it runs on, holding its pool thread, to its own
+    end or until a read finds the spool closed.
 
     Empty gzip members and zero padding after the gzip stream add no
     decompressed bytes, so the caps do not see them. The gzip layer bounds what
