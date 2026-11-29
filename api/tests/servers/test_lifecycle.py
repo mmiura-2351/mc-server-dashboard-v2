@@ -8887,7 +8887,7 @@ async def test_a_snapshot_whose_release_fails_keeps_the_refusal_owed_its_frame()
     assert not refusals.pending(ServerId(server_id))
 
 
-async def test_a_late_result_for_a_row_released_since_leaves_the_refusal_owed(
+async def test_an_owed_refusal_does_not_make_a_late_result_a_retry(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # The entry owes a refusal's frame, not a release's: it stays out of the
