@@ -1883,6 +1883,12 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     ).not.toBeInTheDocument();
     expect(pruneAck()).not.toBeChecked();
     expect(createButton()).toBeDisabled();
+
+    // Granted again, the count comes back to three. The tick was dropped
+    // when the count went unknown, so it asks again.
+    view.rerenderCan(CAN_COUNT);
+    await screen.findByText(t("schedules.dialog.retentionPrune", { count: 3 }));
+    expect(pruneAck()).not.toBeChecked();
   });
 
   it("stops saying it is counting when backup:read is revoked during the read", async () => {
