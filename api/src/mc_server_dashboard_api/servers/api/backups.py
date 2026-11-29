@@ -1066,7 +1066,7 @@ async def issue_backup_download_grant(
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large"
+    MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large", upload=True
 )
 async def upload_backup(
     community_id: uuid.UUID,

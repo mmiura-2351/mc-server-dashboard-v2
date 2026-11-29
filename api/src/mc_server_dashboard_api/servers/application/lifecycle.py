@@ -2198,9 +2198,10 @@ class StopServer:
         than the record, and one read before it is not, however long the answer
         waited to be handled. A write that follows no Worker's answer is recorded
         at the instant it began, not the one it raised at (issue #3981). Either
-        way, a Worker that drops while the write fails is newer than the record,
-        which no longer keeps the short grace: the Worker may be back with a
-        working set no final snapshot has taken.
+        way, a Worker that drops after that instant, while the answer waits to
+        be handled or while the write fails, is newer than the record, which no
+        longer keeps the short grace: the Worker may be back with a working set
+        no final snapshot has taken.
         """
 
         recorded_at = self.clock.now() if answered_at is None else answered_at
@@ -2512,10 +2513,16 @@ class StopServer:
         # (the per-server pending slot), and a fast-path ``running`` already in the
         # buffered ``events`` channel is not replaced. The Worker instead has a single
         # sender per stream, so ``stopped`` follows the ``running`` it trailed in that
-        # FIFO channel and precedes the final snapshot's ``CommandResult``; and the
-        # API's strictly sequential ``_process_inbound`` (fleet/adapters/grpc_server.py)
-        # commits the ``stopped`` sink before ``_final_snapshot`` resolves and this
-        # clear fires. The convergence write therefore lands before the clear, and no
+        # FIFO channel. That it precedes the final snapshot's ``CommandResult`` rests
+        # on timing, not on order: the sender selects across the events and results
+        # channels (worker/internal/domain/session/session.go), and a ``stopped``
+        # held in the per-server pending slot waits for the channel to drain. The
+        # Worker queues ``stopped`` before it answers the stop, and the snapshot is
+        # dispatched only once the API has read that answer, so ``stopped`` has a
+        # round trip and the snapshot's run to be sent first. Read first, it is
+        # committed by the API's strictly sequential ``_process_inbound``
+        # (fleet/adapters/grpc_server.py) before ``_final_snapshot`` resolves and
+        # this clear fires. The convergence write then lands before the clear, and no
         # backlogged ``running`` can win the freshness compare after it. The
         # SERVER_NOT_FOUND paths cannot rely on this: they run precisely BECAUSE the
         # crash event was lost, so no replacing terminal report is in flight and a

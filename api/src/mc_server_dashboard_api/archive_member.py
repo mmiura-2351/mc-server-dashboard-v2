@@ -107,6 +107,16 @@ class HeaderLimitError(tarfile.ReadError):
     """
 
 
+class GzipMemberLimitError(gzip.BadGzipFile):
+    """A gzip stream with more than 10,000 members (issue #3835).
+
+    A ``BadGzipFile``, so a caller that refuses unreadable archives refuses it
+    too; its own class lets a caller name the refusal, as a
+    :class:`HeaderLimitError` is named (issue #3918). The message is built from
+    fixed text and the limit only.
+    """
+
+
 @dataclass(frozen=True)
 class HeaderLimits:
     """The header limits a walk is held to (issues #3810, #3859).
@@ -467,9 +477,9 @@ class GzipDecoder:
     a header CRC that does not match, a reserved flag bit, damaged deflate data,
     a CRC32 or ISIZE that does not match, and bytes that do not start a member
     are ``zlib.error``. Zeros after a member are padding, skipped in bulk; zeros
-    before the first member are not. A 10,001st member is ``gzip.BadGzipFile``
-    as it starts, and a stream that does not end at a member's end is
-    ``EOFError`` (:meth:`finish`).
+    before the first member are not. A 10,001st member is
+    :class:`GzipMemberLimitError` as it starts, and a stream that does not end
+    at a member's end is ``EOFError`` (:meth:`finish`).
 
     Only documented API is used (DEPENDENCIES.md Section 7). ``gzip.GzipFile``
     reads the same members, but it reads zero padding one byte at a time, pays
@@ -508,14 +518,15 @@ class GzipDecoder:
                     continue
                 self._members += 1
                 if self._members > _MAX_GZIP_MEMBERS:
-                    raise gzip.BadGzipFile(
+                    raise GzipMemberLimitError(
                         f"more than {_MAX_GZIP_MEMBERS} gzip members"
                     )
                 self._decompressor = zlib.decompressobj(_GZIP_WBITS)
             piece = self._input[:_GZIP_PIECE_BYTES]
             data = self._decompressor.decompress(piece, max_length)
             # What zlib left of the piece. At a member's end that is the bytes
-            # after it, and the tail can still hold an earlier call's.
+            # after it, in ``unused_data``: the tail then holds a copy of them
+            # only if an earlier call left a tail, and is empty otherwise.
             left = (
                 self._decompressor.unused_data
                 if self._decompressor.eof

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import io
 import os
 import threading
 import uuid
@@ -358,7 +359,7 @@ async def test_a_plugin_install_holds_no_lock_and_no_connection_while_it_parses(
             server_id=server.id,
             filename="mod.jar",
             display_name="Mod",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
     )
     try:

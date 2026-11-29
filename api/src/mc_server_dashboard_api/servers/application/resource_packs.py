@@ -13,12 +13,11 @@ the ``server.properties`` keys (``resource-pack``, ``resource-pack-sha1``,
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
@@ -29,6 +28,11 @@ from mc_server_dashboard_api.servers.application.platform_properties import (
 )
 from mc_server_dashboard_api.servers.application.resource_pack_zip import (
     validate_and_normalize,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    read_off_loop,
+    size_of,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -83,15 +87,15 @@ MAX_RESOURCE_PACK_BYTES = 256 * 1024 * 1024
 _RESOURCE_PACK_PROMPT_KEY = "resource-pack-prompt"
 
 
-async def _bytes_stream(data: bytes) -> ByteStream:
-    """Wrap ``bytes`` into an ``AsyncIterator[bytes]``."""
-
-    yield data
-
-
 @dataclass(frozen=True)
 class UploadResourcePack:
-    """Upload a resource pack: validate, hash, store blob, persist metadata."""
+    """Upload a resource pack: validate, hash, store blob, persist metadata.
+
+    ``content`` is the request's spooled upload (issue #3365), which the request
+    owns. The validation, the hashes and the store each read it, or the pack the
+    validation repacked into a temporary file, a chunk at a time, so what an
+    upload holds in memory does not grow with the pack's size.
+    """
 
     uow: UnitOfWork
     store: ResourcePackStore
@@ -102,25 +106,38 @@ class UploadResourcePack:
         *,
         filename: str,
         display_name: str,
-        content: bytes,
+        content: BinaryIO,
         uploaded_by: uuid.UUID,
     ) -> ResourcePack:
         if not is_valid_upload_filename(filename):
             raise ValueError("filename cannot name a resource pack")
         if not filename.lower().endswith(".zip"):
             raise ValueError("filename must end with .zip")
-        if len(content) > MAX_RESOURCE_PACK_BYTES:
-            raise FileTooLargeError(str(len(content)))
+        size = size_of(content)
+        if size > MAX_RESOURCE_PACK_BYTES:
+            raise FileTooLargeError(str(size))
 
         # Offloaded to a thread: zip validation/normalization and hashing are
         # CPU-bound over up to MAX_RESOURCE_PACK_BYTES (256 MiB) (issue #1620).
         # The validation decompresses every member, nested packs too, so it runs
         # on the archive-validation pool: on the default executor a few such
         # uploads would starve everything else that runs there (issue #3912).
-        content = await run_archive_validation(validate_and_normalize, content)
+        pack_file = await run_archive_validation(validate_and_normalize, content)
+        try:
+            return await self._store(pack_file, filename, display_name, uploaded_by)
+        finally:
+            if pack_file is not content:
+                pack_file.close()
 
-        sha1 = (await asyncio.to_thread(hashlib.sha1, content)).hexdigest()
-        sha256 = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
+    async def _store(
+        self,
+        pack_file: BinaryIO,
+        filename: str,
+        display_name: str,
+        uploaded_by: uuid.UUID,
+    ) -> ResourcePack:
+        sha1 = await hexdigest_off_loop(pack_file, "sha1")
+        sha256 = await hexdigest_off_loop(pack_file, "sha256")
         now = self.clock.now()
 
         pack_id = ResourcePackId.new()
@@ -131,7 +148,7 @@ class UploadResourcePack:
             description=None,
             sha1_hash=sha1,
             sha256_hash=sha256,
-            size_bytes=len(content),
+            size_bytes=size_of(pack_file),
             uploaded_by=uploaded_by,
             created_at=now,
             updated_at=now,
@@ -142,7 +159,7 @@ class UploadResourcePack:
         # next attempt mints a fresh id (issue #2458). At worst the failed attempt
         # leaves a blob under its own id that no row names, which the
         # resource-pack GC reclaims (issue #3277).
-        await self.store.put(pack_id, filename, _bytes_stream(content))
+        await self.store.put(pack_id, filename, read_off_loop(pack_file))
 
         async with self.uow:
             await self.uow.resource_packs.add(pack)

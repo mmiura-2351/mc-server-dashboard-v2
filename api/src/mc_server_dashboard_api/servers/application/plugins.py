@@ -10,14 +10,13 @@ row back when that change fails (:func:`undo_on_failure`, issue #4001).
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
-import hashlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
@@ -32,6 +31,10 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     validate_plugin_set,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    hexdigest_off_loop,
+    size_of,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -346,6 +349,11 @@ class InstallPlugin:
 
     Both hashes of the jar run off the event loop, as each takes seconds for a
     jar near the cap (issue #3936).
+
+    ``content`` is the request's spooled upload (issue #3365), which the request
+    owns. The manifest parse, the hashes, the cache and the working-set write
+    each read it a chunk at a time, so what an install holds in memory does not
+    grow with the jar's size.
     """
 
     uow: UnitOfWork
@@ -362,11 +370,12 @@ class InstallPlugin:
         server_id: ServerId,
         filename: str,
         display_name: str,
-        content: bytes,
+        content: BinaryIO,
         installed_by: uuid.UUID | None = None,
     ) -> ServerPlugin:
-        if len(content) > MAX_PLUGIN_BYTES:
-            raise FileTooLargeError(str(len(content)))
+        size = size_of(content)
+        if size > MAX_PLUGIN_BYTES:
+            raise FileTooLargeError(str(size))
         if not filename.lower().endswith(".jar"):
             raise InvalidFilePathError(filename)
         filename = sanitize_plugin_filename(filename)
@@ -399,9 +408,7 @@ class InstallPlugin:
                 else:
                     side = manifest.side
 
-                checksum = (
-                    await asyncio.to_thread(hashlib.sha512, content)
-                ).hexdigest()
+                checksum = await hexdigest_off_loop(content, "sha512")
                 now = self.clock.now()
 
                 plugin = ServerPlugin(
@@ -418,7 +425,7 @@ class InstallPlugin:
                     version_number=None,
                     checksum_sha512=checksum,
                     sha256=sha256,
-                    size_bytes=len(content),
+                    size_bytes=size,
                     enabled=True,
                     installed_by=installed_by,
                     created_at=now,
@@ -466,6 +473,7 @@ class InstallPlugin:
                         # name the route bounds to the plugin rule's 246 bytes,
                         # so the member-name rule admits it and its ``.disabled``
                         # name, and this write does not ask it (issue #4008).
+                        content.seek(0)
                         await self.file_store.write_file(
                             community_id=community_id,
                             server_id=server_id,

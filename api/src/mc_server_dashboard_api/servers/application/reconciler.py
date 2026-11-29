@@ -206,9 +206,10 @@ intent commit or Worker report supersedes it, with no ``EXPIRED`` exception, as
 does a later disconnect of the row's Worker (issue #3963). The record carries the
 instant the API read the Worker's answer its failed write follows (issue #4117),
 as a refusal's record does, or, after no answer, the instant that write began, so
-a disconnect while that write fails is later than it (issue #3981). A Worker
-report is stamped as it is read, so one read after that answer supersedes the
-record, however long the answer waited to be handled. It is not persisted, so
+a disconnect after that instant, before the write or while it fails, is later
+than it (issue #3981). A Worker report is stamped as it is read, so one read
+after that answer supersedes the record, however long the answer waited to be
+handled. It is not persisted, so
 after an API restart the full grace applies again.
 
 The record also covers a final snapshot the Worker REFUSED ``BUSY`` or
@@ -841,9 +842,9 @@ class RunReconcilerTick:
         # the drop keeps the short grace: a release of a Worker already gone. The
         # record carries the instant the API read the Worker's answer the write
         # follows (issue #4117), or, after no answer, the instant its write began
-        # (issue #3981), so a Worker that drops while that write fails is newer
-        # than it. Such a Worker, back within a full grace of the drop, still gets
-        # its final snapshot.
+        # (issue #3981), so a Worker that drops after that instant, before the
+        # write or while it fails, is newer than it. Such a Worker, back within a
+        # full grace of the drop, still gets its final snapshot.
         recorded_at = self.unrecorded_stops.recorded_at(server.id)
         if recorded_at is None:
             return False

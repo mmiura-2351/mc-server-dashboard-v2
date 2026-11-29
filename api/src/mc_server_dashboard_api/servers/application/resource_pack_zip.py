@@ -3,16 +3,23 @@
 Minecraft requires ``pack.mcmeta`` at the zip root. Common user-created zips
 wrap everything under a subdirectory. This module detects the structure and
 normalizes it so the pack works when served to clients.
+
+The pack is read from a file, the upload's spool, and a pack nested in it or
+repacked is written to a temporary file, each a chunk at a time, so no entry is
+ever held whole (issue #3365).
 """
 
 from __future__ import annotations
 
-import io
 import json
 import os
+import tempfile
+import time
 import zipfile
+from typing import IO, BinaryIO
 
 from mc_server_dashboard_api.servers.application.zip_entries import (
+    file_faults_kept_apart,
     has_more_entries_than,
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidResourcePackError
@@ -28,14 +35,14 @@ def _read_entry_chunked(
     zf: zipfile.ZipFile,
     name: str,
     cumulative: int,
-) -> tuple[bytes, int]:
+    out: IO[bytes] | None = None,
+) -> int:
     """Read a zip entry in chunks, enforcing the cumulative size cap.
 
-    Returns ``(data, new_cumulative)``.  Raises
-    :class:`InvalidResourcePackError` as soon as ``_MAX_DECOMPRESSED_BYTES``
-    is exceeded — before the full entry is materialised in memory.
+    Each chunk is written to ``out`` when one is given, and dropped otherwise.
+    Returns the new cumulative. Raises :class:`InvalidResourcePackError` as soon
+    as ``_MAX_DECOMPRESSED_BYTES`` is exceeded.
     """
-    chunks: list[bytes] = []
     with zf.open(name) as f:
         while True:
             chunk = f.read(_CHUNK_SIZE)
@@ -44,29 +51,42 @@ def _read_entry_chunked(
             cumulative += len(chunk)
             if cumulative > _MAX_DECOMPRESSED_BYTES:
                 raise InvalidResourcePackError("decompressed size exceeds limit")
-            chunks.append(chunk)
-    return b"".join(chunks), cumulative
+            if out is not None:
+                out.write(chunk)
+    return cumulative
 
 
-def validate_and_normalize(content: bytes, *, _depth: int = 0) -> bytes:
+def validate_and_normalize(content: BinaryIO, *, _depth: int = 0) -> BinaryIO:
     """Validate and normalize a resource pack zip.
 
-    Returns the (possibly repacked) bytes with ``pack.mcmeta`` at the root.
-    Raises :class:`InvalidResourcePackError` on validation failure.
+    Returns the pack with ``pack.mcmeta`` at the root: ``content`` itself when
+    its ``pack.mcmeta`` is there already, and otherwise a new temporary file,
+    which the caller closes. Raises :class:`InvalidResourcePackError` on
+    validation failure, and the ``OSError`` itself when reading a file fails: a
+    fault reading the spool is no sign the pack is not a zip (issue #3365).
     """
     if _depth > _MAX_ZIP_IN_ZIP_DEPTH:
         raise InvalidResourcePackError("zip-in-zip depth limit exceeded")
 
+    with file_faults_kept_apart(content) as archive:
+        return _validate_and_normalize(content, archive, _depth)
+
+
+def _validate_and_normalize(
+    content: BinaryIO, archive: BinaryIO, depth: int
+) -> BinaryIO:
+    """:func:`validate_and_normalize`, reading ``content`` as ``archive``."""
+
     # Step 1: Ensure it's a valid zip.
-    if not zipfile.is_zipfile(io.BytesIO(content)):
+    if not zipfile.is_zipfile(archive):
         raise InvalidResourcePackError("not a valid zip")
 
     # Safety: entry count, before the zip is opened, which builds an entry per
     # directory record (issue #3936).
-    if has_more_entries_than(content, _MAX_ENTRY_COUNT):
+    if has_more_entries_than(archive, _MAX_ENTRY_COUNT):
         raise InvalidResourcePackError("too many entries")
 
-    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+    with zipfile.ZipFile(archive) as zf:
         infos = zf.infolist()
 
         # Safety: path traversal and decompressed size.
@@ -79,13 +99,12 @@ def validate_and_normalize(content: bytes, *, _depth: int = 0) -> bytes:
             if name.startswith("/") or ".." in name.split("/"):
                 raise InvalidResourcePackError(f"path traversal: {name!r}")
             if not info.is_dir():
-                _, total_size = _read_entry_chunked(zf, name, total_size)
+                total_size = _read_entry_chunked(zf, name, total_size)
 
         # Step 2: Check for zip-in-zip (single entry that is a .zip file).
         non_dir = [i for i in infos if not i.is_dir()]
         if len(non_dir) == 1 and non_dir[0].filename.lower().endswith(".zip"):
-            inner, _ = _read_entry_chunked(zf, non_dir[0].filename, 0)
-            return validate_and_normalize(inner, _depth=_depth + 1)
+            return _validate_nested(zf, non_dir[0].filename, depth + 1)
 
         # Step 3: Find pack.mcmeta entries.
         mcmeta_paths = [
@@ -140,22 +159,54 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
         )
 
 
-def _repack_stripping_prefix(zf: zipfile.ZipFile, prefix: str) -> bytes:
+def _validate_nested(zf: zipfile.ZipFile, name: str, depth: int) -> BinaryIO:
+    """Validate and normalize the pack the entry ``name`` holds.
+
+    The entry is copied to a temporary file, which is returned if it is the pack
+    as served, and closed otherwise.
+    """
+    inner = tempfile.TemporaryFile()
+    try:
+        _read_entry_chunked(zf, name, 0, inner)
+        pack = validate_and_normalize(inner, _depth=depth)
+    except BaseException:
+        inner.close()
+        raise
+    if pack is not inner:
+        inner.close()
+    return pack
+
+
+def _repack_stripping_prefix(zf: zipfile.ZipFile, prefix: str) -> BinaryIO:
     """Create a new zip with ``prefix + '/'`` stripped from all entry paths.
 
     Entries whose path does not start with the prefix are dropped (they belong
-    to a sibling directory, not to the resource pack).
+    to a sibling directory, not to the resource pack). The zip is written to a
+    temporary file, which is returned. A file entry is written as
+    :meth:`zipfile.ZipFile.writestr` would write it, a chunk at a time.
     """
     prefix_slash = prefix + "/"
-    buf = io.BytesIO()
-    cumulative = 0
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
-        for info in zf.infolist():
-            if not info.filename.startswith(prefix_slash):
-                continue
-            new_name = info.filename[len(prefix_slash) :]
-            if not new_name:
-                continue  # skip the directory entry for the prefix itself
-            data, cumulative = _read_entry_chunked(zf, info.filename, cumulative)
-            out.writestr(new_name, data)
-    return buf.getvalue()
+    packed = tempfile.TemporaryFile()
+    try:
+        cumulative = 0
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
+            for info in zf.infolist():
+                if not info.filename.startswith(prefix_slash):
+                    continue
+                new_name = info.filename[len(prefix_slash) :]
+                if not new_name:
+                    continue  # skip the directory entry for the prefix itself
+                if info.is_dir():
+                    out.writestr(new_name, b"")
+                    continue
+                entry = zipfile.ZipInfo(new_name, time.localtime(time.time())[:6])
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.external_attr = 0o600 << 16
+                with out.open(entry, "w") as dest:
+                    cumulative = _read_entry_chunked(
+                        zf, info.filename, cumulative, dest
+                    )
+    except BaseException:
+        packed.close()
+        raise
+    return packed

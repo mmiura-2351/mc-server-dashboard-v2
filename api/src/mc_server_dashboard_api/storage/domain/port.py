@@ -27,6 +27,7 @@ import contextlib
 import datetime as dt
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
@@ -976,13 +977,17 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: RelPath,
-        data: bytes,
+        data: bytes | BinaryIO,
     ) -> None:
         """Edit one file in ``current/``, retaining the prior version first.
 
         Captures the previous content into ``versions/`` (Section 5) *before*
         overwriting, then writes atomically (temp-sibling + fsync + rename,
         Section 4.4) so a concurrent read never sees a torn file.
+
+        ``data`` is the file's bytes, or a binary file read once, from where it
+        stands to its end, a chunk at a time (issue #3365): an upload hands over
+        the part its request spooled, so the file is never all in memory.
         """
 
     @abc.abstractmethod

@@ -118,7 +118,7 @@ class _Bucket:
         )(
             filename=_FILENAME,
             display_name="Pack",
-            content=_pack_zip(),
+            content=io.BytesIO(_pack_zip()),
             uploaded_by=uuid.uuid4(),
         )
 

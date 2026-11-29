@@ -4175,7 +4175,7 @@ async def test_a_record_made_since_the_drop_keeps_the_short_grace(
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
-# --- a finished stop's failed write is stamped as it begins (issue #3981) ---
+# --- a finished stop's failed write is recorded at its answer or start (#3981) ---
 #
 # The record of a finished stop whose write failed carries the instant the
 # Worker's answer was read (issue #4117), or, for an outcome that carries none

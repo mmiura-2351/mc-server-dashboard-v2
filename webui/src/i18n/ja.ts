@@ -621,9 +621,9 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.hint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。",
   "backups.retention.keepLastHint":
-    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップは、ほかの定期バックアップだけでは保持件数に届かない場合にのみ保持されます。",
+    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になります。こうしたバックアップは、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。",
   "backups.retention.tieredHint":
-    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは「破損」と表示されていない最新のものです。そうしたものがない期間だけは、最新の「破損」のものを保持します。",
+    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になります。こうしたものは、その期間に優先されるバックアップがない場合にのみ保持されます。",
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
@@ -793,7 +793,7 @@ export const ja: Record<TranslationKey, string> = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップは、ほかの定期バックアップだけではN件に届かない場合にのみ保持されます。手動・アップロード・イベントのバックアップが削除されることはありません。",
+    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になります。こうしたバックアップは、優先されるバックアップだけではN件に届かない場合にのみ保持されます。手動・アップロード・イベントのバックアップが削除されることはありません。",
   "schedules.dialog.retentionKeepAllHint":
     "このサーバーには保持ポリシーがないため、定期バックアップは削除するか「バックアップ」タブでポリシーを設定するまで、すべて保持されます。",
   // Keep-last N prunes at once: the count of existing scheduled backups it
@@ -1372,6 +1372,21 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.op.backup:delete": "バックアップ削除",
   "communitySettings.audit.op.backup:upload": "バックアップアップロード",
   "communitySettings.audit.op.backup:download": "バックアップダウンロード",
+  "communitySettings.audit.op.backup:force_restore":
+    "破損したバックアップの復元",
+  "communitySettings.audit.op.backup:set_retention":
+    "バックアップ保持ポリシー設定",
+  "communitySettings.audit.op.backup:clear_retention":
+    "バックアップ保持ポリシー解除",
+  // The integrity check's verdicts and its repair (#744, #2374, #4107).
+  "communitySettings.audit.op.backup:quarantine":
+    "バックアップを破損としてマーク",
+  "communitySettings.audit.op.snapshot:quarantine":
+    "サーバーのスナップショットを破損としてマーク",
+  "communitySettings.audit.op.backup:mark_unreadable":
+    "バックアップを読み取り不能としてマーク",
+  "communitySettings.audit.op.backup:delete_dangling":
+    "ファイルが失われたバックアップの削除",
   "communitySettings.audit.op.file:write": "ファイル編集",
   "communitySettings.audit.op.file:rollback": "ファイルを元に戻す",
   "communitySettings.audit.op.file:upload": "ファイルアップロード",
@@ -1392,6 +1407,18 @@ export const ja: Record<TranslationKey, string> = {
     "グループからプレイヤー削除",
   "communitySettings.audit.op.group:attach": "プレイヤーグループを適用",
   "communitySettings.audit.op.group:detach": "プレイヤーグループを解除",
+  "communitySettings.audit.op.schedule:create": "スケジュール作成",
+  "communitySettings.audit.op.schedule:update": "スケジュール更新",
+  "communitySettings.audit.op.schedule:delete": "スケジュール削除",
+  "communitySettings.audit.op.schedule:run": "スケジュール実行",
+  "communitySettings.audit.op.resource_pack:upload":
+    "リソースパックアップロード",
+  "communitySettings.audit.op.resource_pack:delete": "リソースパック削除",
+  "communitySettings.audit.op.resource_pack:download":
+    "リソースパックダウンロード",
+  "communitySettings.audit.op.resource_pack:assign": "リソースパック割り当て",
+  "communitySettings.audit.op.resource_pack:unassign":
+    "リソースパック割り当て解除",
   "communitySettings.audit.targetType.community": "コミュニティ",
   "communitySettings.audit.targetType.user": "ユーザー",
   "communitySettings.audit.targetType.role": "ロール",

@@ -159,7 +159,7 @@ _FIRST_ATTEMPT_TIMEOUT_SECONDS = 3.0
 # write. A read cancelled on a stalled connection returns once SQLAlchemy has given
 # that connection 2 s to close, so the answer leaves within 12 s. The teardown of a
 # refused registration bounds its mark-unknown write by the same value (issue
-# #4091). That cancel does abandon a write: the teardown logs it as skipped, though
+# #4091). That cancel does abandon a write: the teardown logs it as abandoned, and
 # a commit already sent may still land, its status frames unpublished.
 _REGISTRATION_DATABASE_TIMEOUT_SECONDS = 10.0
 
@@ -729,7 +729,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # alive and retries, and each refusal's write would otherwise hold a
             # pool connection for the driver's bounds while the database stalls.
             # Its session carried no reports, and its next accepted registration
-            # re-establishes its state, so a write past the bound is skipped.
+            # re-establishes its state, so a write past the bound is abandoned.
             # Any other ending keeps its write unbounded: that Worker may never
             # come back, and its servers would keep reading as last reported.
             # Entering the bound does not suspend, so the write is still entered
@@ -746,7 +746,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             except TimeoutError:
                 _LOG.warning(
                     "the database did not answer the refused registration's "
-                    "mark-unknown within %.1fs; skipping it",
+                    "mark-unknown within %.1fs; abandoning it",
                     _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
                     extra={"worker_id": worker_id.value},
                 )

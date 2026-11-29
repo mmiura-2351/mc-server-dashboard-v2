@@ -445,6 +445,13 @@ anonymous limit, plus at most one chunk as the server received it, before its
 401. No route keeps a list of public routes, and no route changes how it
 receives its request.
 
+A refusal on one of the five upload routes, these 413s included, leaves one INFO
+line on `mc_server_dashboard_api.http_body_limit`: the method, the route's path
+template, the status and the reason, and nothing else the request carried
+beyond the correlation ID every line carries (issue
+#3365). It is not rate-limited: the access log already writes a line for every
+request, so a caller can make this one no more often than that one.
+
 The accepted costs (#3560):
 
 - A request without a valid credential that declares more than the limit gets

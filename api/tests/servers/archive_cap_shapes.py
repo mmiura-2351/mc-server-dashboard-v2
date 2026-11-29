@@ -95,8 +95,8 @@ def sparse_maps_past_stored_data() -> bytes:
     """A 4 MiB member, then 1000 old-GNU sparse members that store nothing.
 
     Each maps 512 bytes of data, so reading it reads on into the next header,
-    which ``tarfile`` then seeks back to. Over ``gzip.GzipFile`` a seek back
-    decompresses the stream again from its start.
+    which ``tarfile`` then seeks back to. ``EndCheckedReader`` refuses that seek
+    (issue #3798), and ``GzipReader`` beneath it cannot seek back at all.
     """
 
     big = tarfile.TarInfo(name="big.bin")

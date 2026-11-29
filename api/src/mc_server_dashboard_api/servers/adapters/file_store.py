@@ -31,6 +31,7 @@ import contextlib
 import logging
 import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
+from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
@@ -253,7 +254,7 @@ class StorageFileStoreAdapter(FileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         community, server = _scope(community_id, server_id)
         try:

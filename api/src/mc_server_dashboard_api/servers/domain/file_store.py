@@ -27,6 +27,7 @@ import abc
 import enum
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -141,9 +142,13 @@ class FileStore(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
-        """Edit one file in ``current/``, retaining the prior version (FR-FILE-3)."""
+        """Edit one file in ``current/``, retaining the prior version (FR-FILE-3).
+
+        ``content`` is the file's bytes, or a binary file read once, from where it
+        stands to its end, a chunk at a time (issue #3365).
+        """
 
     @abc.abstractmethod
     async def retain_if_changed(

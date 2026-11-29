@@ -596,7 +596,7 @@ async def create_server(
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large"
+    MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
 )
 async def import_server(
     community_id: uuid.UUID,

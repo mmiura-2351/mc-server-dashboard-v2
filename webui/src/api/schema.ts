@@ -1935,8 +1935,8 @@ export interface paths {
          *     shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
          *     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
          *     line or paragraph separator or a lone surrogate is 422
-         *     ``invalid_display_name``. Both are refused before the upload is read into
-         *     memory (Starlette has spooled it by then, issue #3922), the filename first.
+         *     ``invalid_display_name``. Both are refused before the upload is read
+         *     (Starlette has spooled it by then, issue #3922), the filename first.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;

@@ -357,7 +357,7 @@ class DatabaseSettings(_Section):
     def _enforce_lifecycle_lock_headroom(self) -> DatabaseSettings:
         # A lifecycle-gated operation holds its lock on one pooled connection and
         # opens its unit of work on another, so a one-connection pool deadlocks it
-        # until ``pool_timeout`` (issue #3536). Reject at load
+        # until ``database.pool_timeout_seconds`` (issue #3536). Reject at load
         # (CONFIGURATION.md Section 5.2, fail-fast).
         if self.pool_size + self.max_overflow < 2:
             raise ValueError(

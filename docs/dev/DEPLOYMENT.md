@@ -960,11 +960,21 @@ with the same message, and the `disk free` line is what tells the two apart; in
 `volume.list` low disk shows as `active:0`, with every volume `ReadOnly:true`.
 Raising `-volume.max` is a change to `compose.yaml`.
 
-**The API's temporary files.** On the object backend the API spools whole
-archives in its container's temporary directory. That directory and the store's
-volume are both under Docker's data root (`/var/lib/docker` by default), so on a
-single host they draw on the same free space. Concurrent spools add up.
+**The API's temporary files.** The API spools uploads, and on the object
+backend whole archives, in its container's temporary directory. That directory
+and the store's volume are both under Docker's data root (`/var/lib/docker` by
+default), so on a single host they draw on the same free space. Concurrent spools
+add up.
 
+- An upload's multipart part is spooled there as it arrives, on either backend,
+  and stays until the request ends: up to 8 GiB plus 9 MiB for a backup upload,
+  513 MiB for a files upload, a server import or a plugin, and 257 MiB for a
+  resource pack. It is written for any caller with a valid access token, before
+  the route checks the caller's permission (a 403 or 404 comes after the whole
+  part) and before an archive upload takes its slot (a 503 `upload_busy` too).
+  A resource pack the upload repacks, to move its `pack.mcmeta` to the root, is
+  written there as well, and so is a pack nested in the uploaded zip: up to four
+  such files at once for one upload, each of up to 512 MiB.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.
