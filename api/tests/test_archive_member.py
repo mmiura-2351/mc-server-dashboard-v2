@@ -22,10 +22,12 @@ import gzip
 import io
 import shutil
 import subprocess
+import sys
 import tarfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from types import CodeType
 
 import pytest
 
@@ -35,6 +37,7 @@ from mc_server_dashboard_api.archive_member import (
     CapExceededError,
     CappedReader,
     EndCheckedReader,
+    GzipDecoder,
     GzipReader,
     HeaderLimitError,
     HeaderLimits,
@@ -1137,12 +1140,34 @@ def test_a_stream_holds_at_most_10000_gzip_members(members: int, refused: bool) 
 
 
 def test_zero_padding_is_read_in_bulk() -> None:
-    # gzip.GzipFile reads zero padding after a member one byte at a time.
+    # gzip.GzipFile reads zero padding after a member one byte at a time. So
+    # would a skip that steps over the bytes already fed one at a time, at a
+    # turn of the decoder's loop per byte (#3918): its lines are counted, not
+    # timed. sys.monitoring counts them without touching a coverage tracer.
     source = _Recording(_TAR_GZ + bytes(4 * _MIB))
     reader = GzipReader(source)
+    monitoring, tool = sys.monitoring, sys.monitoring.PROFILER_ID
+    decompress = GzipDecoder.decompress.__code__
+    lines = 0
 
-    assert b"".join(iter(lambda: reader.read(_MIB), b"")) == _AB
+    def _count(_code: CodeType, _line: int) -> None:
+        nonlocal lines
+        lines += 1
+
+    monitoring.use_tool_id(tool, "test_zero_padding_is_read_in_bulk")
+    monitoring.register_callback(tool, monitoring.events.LINE, _count)
+    monitoring.set_local_events(tool, decompress, monitoring.events.LINE)
+    try:
+        data = b"".join(iter(lambda: reader.read(_MIB), b""))
+    finally:
+        monitoring.set_local_events(tool, decompress, monitoring.events.NO_EVENTS)
+        monitoring.register_callback(tool, monitoring.events.LINE, None)
+        monitoring.free_tool_id(tool)
+
+    assert data == _AB
     assert len(source.sizes) <= 64
+    # About 2,000 at 16 KiB a step; a byte at a time takes millions.
+    assert lines <= 10_000
 
 
 _FIRST, _SECOND = gzip_shapes.in_members(_AB, [_B_END])
