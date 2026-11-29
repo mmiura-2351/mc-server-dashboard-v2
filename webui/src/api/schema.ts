@@ -696,7 +696,17 @@ export interface paths {
          *     port change, which is audited as a success (issue #3448). A storage failure
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
          *     after the commit (#1705), so the row carries the new port while the file does
-         *     not, and the retry direction is to re-issue the rewrite.
+         *     not.
+         *
+         *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
+         *     rewrites ``server.properties`` to what the row says for what the edit
+         *     carries, wherever the file says otherwise, changed or not: a ``game_port``
+         *     or a ``config`` the tracked port, and a ``config`` the overrides when it
+         *     changes them or equals the stored config. So re-sending the request that
+         *     answered 503 ``seed_failed`` writes what it did not. A ``config`` that
+         *     changes only other keys, such as the memory limit, leaves the file's
+         *     overrides alone. An override the failed request removed stays in the file,
+         *     where the files API can remove it.
          */
         patch: operations["update_server_api_communities__community_id__servers__server_id__patch"];
         trace?: never;
@@ -806,7 +816,9 @@ export interface paths {
          *     before storing it. A non-archive / unsafe member is 422 ``invalid_archive``,
          *     whose ``detail`` names the refusal (for a member, its name and the reason; a
          *     name over 256 characters is cut to its first 256 and marked
-         *     ``…(truncated, N chars)``); an over-cap archive is 413.
+         *     ``…(truncated, N chars)``); an over-cap archive is 413. An archive of more
+         *     than 1,000,000 members, files and directories, is ``invalid_archive``
+         *     (issue #3932): no backup the platform writes holds more.
          *     The archive is read to its gzip end (issue #3778), so a damaged one is
          *     ``invalid_archive`` too: a header past the first that does not read, no
          *     end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE
@@ -819,7 +831,8 @@ export interface paths {
          *     ``detail`` names the limit: more than 1 MiB of headers before a member,
          *     extended headers included, or members that hold more than 32 PAX records
          *     each, global ones included, or more than 8 Mi characters of names, link
-         *     names and PAX records in all (issue #3810).
+         *     names and PAX records plus 16 Ki a member (issues #3810, #3932), the limits
+         *     restore holds a backup to.
          *
          *     **No directory may stand at the root ``server.properties`` path (issue
          *     #2869).** A restore republishes the archive's members verbatim as the working

@@ -402,8 +402,9 @@ async def create_backup(
         raise _integrity_error("working_set_corrupt") from exc
     except BackupTooLargeError as exc:
         # The working set's archive would be past the decompressed-size cap that
-        # restore and the upload gate hold a backup to (issue #3859), so no backup
-        # was written: one past it could be neither restored nor uploaded again.
+        # restore and the upload gate hold a backup to (issue #3859), or past the
+        # upload gate's entry cap (issue #3932), so no backup was written: one
+        # past either could not be uploaded again, nor one past the first restored.
         await _record_failure(
             recorder,
             ops.BACKUP_CREATE,
@@ -1090,7 +1091,9 @@ async def upload_backup(
     before storing it. A non-archive / unsafe member is 422 ``invalid_archive``,
     whose ``detail`` names the refusal (for a member, its name and the reason; a
     name over 256 characters is cut to its first 256 and marked
-    ``…(truncated, N chars)``); an over-cap archive is 413.
+    ``…(truncated, N chars)``); an over-cap archive is 413. An archive of more
+    than 1,000,000 members, files and directories, is ``invalid_archive``
+    (issue #3932): no backup the platform writes holds more.
     The archive is read to its gzip end (issue #3778), so a damaged one is
     ``invalid_archive`` too: a header past the first that does not read, no
     end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE
@@ -1103,7 +1106,8 @@ async def upload_backup(
     ``detail`` names the limit: more than 1 MiB of headers before a member,
     extended headers included, or members that hold more than 32 PAX records
     each, global ones included, or more than 8 Mi characters of names, link
-    names and PAX records in all (issue #3810).
+    names and PAX records plus 16 Ki a member (issues #3810, #3932), the limits
+    restore holds a backup to.
 
     **No directory may stand at the root ``server.properties`` path (issue
     #2869).** A restore republishes the archive's members verbatim as the working

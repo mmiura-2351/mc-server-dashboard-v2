@@ -69,7 +69,7 @@ from pathlib import PurePosixPath
 from typing import IO
 
 from mc_server_dashboard_api.archive_member import (
-    UPLOAD_HEADER_LIMITS,
+    STORAGE_HEADER_LIMITS,
     CapExceededError,
     CappedReader,
     EndCheckedReader,
@@ -91,7 +91,6 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.application.files import (
     _TAR_GZ_READ_ERRORS,
-    MAX_ARCHIVE_ENTRIES,
     MAX_DECOMPRESSED_BYTES,
     MAX_UPLOAD_BYTES,
     _refuse_dir_at_root_properties,
@@ -191,6 +190,16 @@ _PROPERTIES_REL_PATH = "server.properties"
 # PAX long name compresses to almost nothing, so an unbounded echo would amplify a
 # tiny upload into a huge 422 body.
 _MAX_ECHOED_NAME_CHARS = 256
+
+# The most members an uploaded backup may hold, files and directories (issue
+# #3932). Both backup writers write no backup of more, so a backup the platform
+# writes uploads again: a working set of more is refused at create, 409
+# ``working_set_too_large``. It is far above the files upload's 10,000, since a
+# backup holds a member for every file of the working set, a map plugin's tiles
+# included. The gate walks a member in about 40 to 70 us, so a million take about
+# a minute; with no cap, 8 GiB of 512-byte headers would be 16 Mi members. Restore
+# has no entry cap, so this bounds how many files an uploaded backup restores.
+MAX_BACKUP_ENTRIES = 1_000_000
 
 # How long a backup cancelled before its row's COMMIT spends deleting its
 # archive (issue #4109). A store that does not answer holds the backup, and an
@@ -1687,7 +1696,7 @@ class UploadBackup:
     backup_store: BackupArchiveStore
     clock: Clock
     max_bytes: int = MAX_UPLOAD_BYTES
-    max_entries: int = MAX_ARCHIVE_ENTRIES
+    max_entries: int = MAX_BACKUP_ENTRIES
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
@@ -1955,11 +1964,15 @@ def _validate_backup_archive(
     extended-header data, skipped member data, padding and the read past the
     end-of-archive marker count as member data does, and a walk that seeks back,
     which would decompress the stream again, is refused. So is one over the
-    header limits, with the limit as the message: more than 1 MiB of headers
-    between two members, since ``tarfile`` holds extended-header data whole, or
-    members that hold more than 32 PAX records each or 8 Mi characters of names,
-    link names and PAX records in all. ``tarfile`` is opened not to keep the
-    members it hands out (``stream=True``, issue #3931). So is a chain of
+    header limits restore and the health check hold a backup to
+    (``STORAGE_HEADER_LIMITS``, issue #3932), with the limit as the message: more
+    than 1 MiB of headers between two members, since ``tarfile`` holds
+    extended-header data whole, or members that hold more than 32 PAX records
+    each or 8 Mi characters of names, link names and PAX records plus 16 Ki a
+    member. A backup the platform writes holds a member for every file, so the
+    gate's own 8 Mi would refuse one of many files. ``tarfile`` is opened not to
+    keep the members it hands out (``stream=True``, issue #3931), so the
+    allowance costs no memory. So is a chain of
     extended headers too long for ``tarfile`` to read. Each
     file member's body is drained too, and what it holds counts toward the same
     cap on its own: for a sparse member that includes holes restore writes but
@@ -1996,7 +2009,7 @@ def _validate_backup_archive(
                 fileobj=(
                     stream := EndCheckedReader(
                         CappedReader(gz, max_decompressed_bytes),
-                        header_limits=UPLOAD_HEADER_LIMITS,
+                        header_limits=STORAGE_HEADER_LIMITS,
                     )
                 ),
                 mode="r",

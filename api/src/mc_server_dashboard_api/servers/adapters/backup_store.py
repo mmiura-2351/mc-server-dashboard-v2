@@ -14,7 +14,8 @@ and ``ArchiveUnreadableError`` -> :class:`BackupUnreadableError` (#2371), as is
 ``ArchiveTooLargeError`` (#3237): an archive past the decompressed-size cap can
 never be restored either, override or not. At create, ``ArchiveTooLargeError``
 -> :class:`BackupTooLargeError` instead (#3859): the working set is too large to
-archive, and nothing was written.
+archive, past the decompressed-size cap or the backup entry cap (#3932), and
+nothing was written.
 
 The ``StorageUnavailableError`` translation covers every method that reaches the
 store, so one outage yields one storage type at the seam and one status at the edge
@@ -112,7 +113,8 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             ) from exc
         except ArchiveTooLargeError as exc:
             # The working set's archive would be past the decompressed-size cap
-            # restore and the upload gate hold it to (#3859): none was written.
+            # restore and the upload gate hold it to (#3859), or the upload gate's
+            # entry cap (#3932): none was written.
             raise BackupTooLargeError(str(server_id.value)) from exc
         except StorageUnavailableError as exc:
             # The object store surfaced a transport/backend failure during the archive

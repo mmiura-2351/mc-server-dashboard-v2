@@ -34,10 +34,12 @@ var (
 	wantForgeLaunch = []string{"@/data/" + forgeArgsRel, "nogui"}
 )
 
-// planForge plans the Forge launch of the working set at dir through the
-// driver's resolver, returning the plan, what the resolver logged and the error.
+// planForge plans the Forge launch of the working set at dir, with a completed
+// install recorded, through the driver's resolver, returning the plan, what the
+// resolver logged and the error. The install outputs then decide the plan.
 func planForge(t *testing.T, dir string) (execution.LaunchPlan, string, error) {
 	t.Helper()
+	plant(t, filepath.Join(dir, execution.ForgeInstalledMarker), "")
 	logged := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logged, nil)).With("server_id", "s1")
 	plan, err := execution.BuildLaunchPlan(forgeSpec(dir), containerPathResolver(dir, logger))
@@ -424,9 +426,11 @@ func (f *forgeFakeDocker) created() []CreateSpec {
 // The retry of a failed install runs the installer, whatever the first attempt
 // left in the working set. Planted during attempt 0, a link to an outside tree
 // holding an args file — or a directory called unix_args.txt, which the cleanup
-// leaves in place — used to make the re-plan say "installed", so the retry
-// container was created with no installer command at all (`java
-// -Duser.home=/tmp`) and the start died on Java's usage text (issue #3352).
+// leaves in place — used to make the retry's re-plan say "installed", so the
+// retry container was created with no installer command at all (`java
+// -Duser.home=/tmp`) and the start died on Java's usage text (issue #3352). The
+// retry now runs the start's installer step without planning again (issue
+// #3355); its cleanup still warns about what it passes over.
 func TestForgeInstallRetryRunsTheInstallerOverAPlantedArgsFile(t *testing.T) {
 	cases := map[string]func(t *testing.T, dir, outside string){
 		"versions directory linked outside": func(t *testing.T, dir, outside string) {
@@ -435,18 +439,6 @@ func TestForgeInstallRetryRunsTheInstallerOverAPlantedArgsFile(t *testing.T) {
 		},
 		"args file is a directory": func(t *testing.T, dir, _ string) {
 			mkdir(t, filepath.Join(dir, filepath.FromSlash(forgeArgsRel)))
-		},
-		"args file linked outside": func(t *testing.T, dir, outside string) {
-			plant(t, filepath.Join(outside, "unix_args.txt"), outsideArgs)
-			args := filepath.Join(dir, filepath.FromSlash(forgeArgsRel))
-			mkdir(t, filepath.Dir(args))
-			// Planted after the retry's cleanup, which would unlink it, and before
-			// its re-plan — as a process still writing the working set could.
-			beforeLaunchOpen(t, "libraries", func() {
-				if err := os.Symlink(filepath.Join(outside, "unix_args.txt"), args); err != nil {
-					t.Error(err)
-				}
-			})
 		},
 	}
 	for name, tamper := range cases {
@@ -496,52 +488,6 @@ func TestForgeInstallRetryRunsTheInstallerOverAPlantedArgsFile(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A retry whose working set still holds a real args file — the cleanup could not
-// remove it — has no installer command to run. It fails with that reason, logged
-// against the server, instead of creating a container with an empty command.
-func TestForgeInstallRetryRefusesToRunWithoutAnInstallerCommand(t *testing.T) {
-	prev := installRetryBackoff
-	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { installRetryBackoff = prev })
-	orig := forgeCleanUnlinkAt
-	t.Cleanup(func() { forgeCleanUnlinkAt = orig })
-	forgeCleanUnlinkAt = func(int, string, int) error { return unix.EACCES }
-
-	dir := t.TempDir()
-	docker := newForgeFakeDocker()
-	installID := "mcsd-s1-install"
-	docker.waitGates[installID] = make(chan waitResult, 1)
-	docker.waitGates[installID] <- waitResult{code: 1}
-	// The failed attempt "wrote" its args file before it died.
-	docker.onCreateHook = func(CreateSpec) { writeArgsfile(t, dir) }
-
-	d, logged := forgeLoggingDriver(docker)
-	inst, err := d.Start(context.Background(), forgeSpec(dir))
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	ev := drainToEvent(t, inst.Events(), execution.StateCrashed)
-	if !strings.Contains(ev.Detail, "forge install retry failed") || !strings.Contains(ev.Detail, "no installer command") {
-		t.Fatalf("crash detail = %q, want the retry refused for want of an installer command", ev.Detail)
-	}
-	if got := docker.created(); len(got) != 1 {
-		t.Fatalf("created %d containers, want only the first install attempt", len(got))
-	}
-	if log := logged.String(); !strings.Contains(log, "level=WARN") || !strings.Contains(log, "no installer command") || !strings.Contains(log, "server_id=s1") {
-		t.Fatalf("worker log = %q, want a warning naming the server and the reason", log)
-	}
-	// The cleanup failure that explains the refusal is logged too, as Start logs
-	// its own (issue #3354). Start found nothing to clean in the empty working set,
-	// so this line can only be the retry's.
-	for _, line := range strings.Split(logged.String(), "\n") {
-		if strings.Contains(line, "level=WARN") && strings.Contains(line, "failed to clean stale Forge artifacts before install") &&
-			strings.Contains(line, "server_id=s1") && strings.Contains(line, unix.EACCES.Error()) {
-			return
-		}
-	}
-	t.Fatalf("worker log = %q, want the retry's cleanup failure warned about against the server", logged.String())
 }
 
 // The cleanup's warnings about what it left alone name the server, so a tampered

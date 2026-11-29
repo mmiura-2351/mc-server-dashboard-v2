@@ -397,12 +397,12 @@ func writeArgsfile(t *testing.T, dir string) {
 	}
 }
 
-// A Forge start with the args file already present launches one container (the
+// A Forge start with the install already completed launches one container (the
 // launch container, deterministic name), reaching running, with no install
 // container created (issue #305).
 func TestForgeContainerArgsfilePresentLaunches(t *testing.T) {
 	dir := t.TempDir()
-	writeArgsfile(t, dir)
+	writeInstalled(t, dir)
 	docker := newForgeFakeDocker()
 	d := forgeDriver(docker)
 
@@ -818,6 +818,11 @@ func TestInstallWaitTransportErrorContainerGoneButArgsfileExistsLaunches(t *test
 	drainTo(t, inst.Events(), execution.StateRunning)
 	if inst.Status() != execution.StateRunning {
 		t.Fatalf("Status = %v, want running after install transport error with argsfile present", inst.Status())
+	}
+	// Nothing says the install completed, so it is not recorded as complete and
+	// the next start installs again (issue #3355).
+	if _, err := os.Lstat(filepath.Join(dir, execution.ForgeInstalledMarker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("install record: %v, want none for an install whose exit status was lost", err)
 	}
 	docker.exit("mcsd-s1", 0, nil)
 	drainClosed(inst.Events())

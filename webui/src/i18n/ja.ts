@@ -467,7 +467,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.settings.configAdd": "上書きを追加",
   "serverDetail.settings.configRemove": "削除",
   "serverDetail.settings.configHint":
-    "値はJSONとして解釈されます: 12 は数値、true は真偽値、それ以外は文字列です。",
+    "値はJSONとして解釈されます: 12 は数値、true は真偽値、それ以外は文字列です。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。",
   // Per-server memory limit (issue #709).
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
   "serverDetail.settings.memoryLimitDefault": "既定値",
@@ -702,7 +702,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.tooLarge":
     "ファイルサイズが512 MiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
-    "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
+    "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
 
   // Schedules tab (WEBUI_SPEC.md 6.13, issue #1842).

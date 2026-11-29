@@ -1409,7 +1409,7 @@ def test_validate_refuses_members_that_hold_too_much(
     # production one: only that bound can refuse this archive.
     with pytest.raises(InvalidBackupArchiveError) as refused:
         _validate_backup_archive(build(), max_entries=10_000)
-    assert str(refused.value) == detail
+    assert str(refused.value) == archive_cap_shapes.backup_detail(detail)
 
 
 @pytest.mark.parametrize("build", archive_cap_shapes.EXTENDED_HEADER_CHAINS)
