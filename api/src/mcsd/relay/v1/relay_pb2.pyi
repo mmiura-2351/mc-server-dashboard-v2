@@ -271,6 +271,7 @@ class ResolveJoinResponse(_message.Message):
     TOKEN_FIELD_NUMBER: _builtins.int
     DISPLAY_NAME_FIELD_NUMBER: _builtins.int
     SERVER_ID_FIELD_NUMBER: _builtins.int
+    MOTD_FIELD_NUMBER: _builtins.int
     decision: Global___JoinDecision.ValueType
     """decision is the routing outcome. RELAY.md Section 6."""
     token: _builtins.str
@@ -288,6 +289,13 @@ class ResolveJoinResponse(_message.Message):
     the relay carries into SessionStart.server_id (the relay cannot resolve
     slug→server itself). Set only when decision is TUNNEL. RELAY.md Section 8.
     """
+    motd: _builtins.str
+    """motd is the server's own MOTD: the `motd` override in its config, as it is
+    written to server.properties, with Minecraft's legacy § formatting codes.
+    Empty when the server has none. The relay shows it, formatted, in the
+    stopped-server status response. Set only when decision is STOPPED.
+    RELAY.md Section 7.
+    """
     def __init__(
         self,
         *,
@@ -295,10 +303,11 @@ class ResolveJoinResponse(_message.Message):
         token: _builtins.str = ...,
         display_name: _builtins.str = ...,
         server_id: _builtins.str = ...,
+        motd: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["decision", b"decision", "display_name", b"display_name", "server_id", b"server_id", "token", b"token"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["decision", b"decision", "display_name", b"display_name", "motd", b"motd", "server_id", b"server_id", "token", b"token"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

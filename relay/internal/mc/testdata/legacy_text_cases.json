@@ -1,0 +1,153 @@
+[
+  {
+    "name": "plain text is one run",
+    "input": "A Minecraft Server",
+    "extra": [{ "text": "A Minecraft Server" }]
+  },
+  {
+    "name": "colour codes start new runs",
+    "input": "§aSakura SMP §7- survival",
+    "extra": [
+      { "text": "Sakura SMP ", "color": "green" },
+      { "text": "- survival", "color": "gray" }
+    ]
+  },
+  {
+    "name": "the 16 colours",
+    "input": "§00§11§22§33§44§55§66§77§88§99§aa§bb§cc§dd§ee§ff",
+    "extra": [
+      { "text": "0", "color": "black" },
+      { "text": "1", "color": "dark_blue" },
+      { "text": "2", "color": "dark_green" },
+      { "text": "3", "color": "dark_aqua" },
+      { "text": "4", "color": "dark_red" },
+      { "text": "5", "color": "dark_purple" },
+      { "text": "6", "color": "gold" },
+      { "text": "7", "color": "gray" },
+      { "text": "8", "color": "dark_gray" },
+      { "text": "9", "color": "blue" },
+      { "text": "a", "color": "green" },
+      { "text": "b", "color": "aqua" },
+      { "text": "c", "color": "red" },
+      { "text": "d", "color": "light_purple" },
+      { "text": "e", "color": "yellow" },
+      { "text": "f", "color": "white" }
+    ]
+  },
+  {
+    "name": "the five formats add up",
+    "input": "§lB§oI§nU§mS§kO",
+    "extra": [
+      { "text": "B", "bold": true },
+      { "text": "I", "bold": true, "italic": true },
+      { "text": "U", "bold": true, "italic": true, "underlined": true },
+      {
+        "text": "S",
+        "bold": true,
+        "italic": true,
+        "underlined": true,
+        "strikethrough": true
+      },
+      {
+        "text": "O",
+        "bold": true,
+        "italic": true,
+        "underlined": true,
+        "strikethrough": true,
+        "obfuscated": true
+      }
+    ]
+  },
+  {
+    "name": "a colour clears the formats before it",
+    "input": "§l§aX",
+    "extra": [{ "text": "X", "color": "green" }]
+  },
+  {
+    "name": "a format after a colour keeps the colour",
+    "input": "§a§lX",
+    "extra": [{ "text": "X", "color": "green", "bold": true }]
+  },
+  {
+    "name": "a colour mid-text clears the formats",
+    "input": "§a§lA§bB",
+    "extra": [
+      { "text": "A", "color": "green", "bold": true },
+      { "text": "B", "color": "aqua" }
+    ]
+  },
+  {
+    "name": "§r resets colour and formats",
+    "input": "§c§nA§rB",
+    "extra": [
+      { "text": "A", "color": "red", "underlined": true },
+      { "text": "B" }
+    ]
+  },
+  {
+    "name": "codes are case-insensitive",
+    "input": "§AX§LY",
+    "extra": [
+      { "text": "X", "color": "green" },
+      { "text": "Y", "color": "green", "bold": true }
+    ]
+  },
+  {
+    "name": "an unknown code is dropped with its § and changes nothing",
+    "input": "§aA§zB",
+    "extra": [{ "text": "AB", "color": "green" }]
+  },
+  {
+    "name": "a § after a § is an unknown code",
+    "input": "A§§aB",
+    "extra": [{ "text": "AaB" }]
+  },
+  {
+    "name": "a hex colour is not read: §x is unknown and its digits are colour codes",
+    "input": "§x§f§f§0§0§0§0Hex",
+    "extra": [{ "text": "Hex", "color": "black" }]
+  },
+  {
+    "name": "a trailing § is dropped",
+    "input": "§aEnd§",
+    "extra": [{ "text": "End", "color": "green" }]
+  },
+  {
+    "name": "a lone § is nothing",
+    "input": "§",
+    "extra": []
+  },
+  {
+    "name": "empty text is nothing",
+    "input": "",
+    "extra": []
+  },
+  {
+    "name": "codes with no text after them make no run",
+    "input": "§a§l§r",
+    "extra": []
+  },
+  {
+    "name": "a line break is kept and the next line starts its own run",
+    "input": "§aLine one\n§bLine two",
+    "extra": [
+      { "text": "Line one\n", "color": "green" },
+      { "text": "Line two", "color": "aqua" }
+    ]
+  },
+  {
+    "name": "a style carries over a line break",
+    "input": "§cA\nB",
+    "extra": [{ "text": "A\nB", "color": "red" }]
+  },
+  {
+    "name": "a repeated style does not split the run",
+    "input": "§aA§aB",
+    "extra": [{ "text": "AB", "color": "green" }]
+  },
+  {
+    "name": "non-ASCII text",
+    "input": "§6日本語のサーバー",
+    "extra": [{ "text": "日本語のサーバー", "color": "gold" }]
+  }
+]
