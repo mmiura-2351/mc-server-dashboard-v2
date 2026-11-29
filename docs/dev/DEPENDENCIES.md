@@ -200,14 +200,34 @@ Version-update grouping and PR rules:
   upstream migration notes.
 - Open PRs are capped at 5 per ecosystem.
 
+**Held updates on the `/api` entries.** Three `ignore` rules hold back updates
+the API cannot take:
+
+- `pip` ignores `protobuf` semver-major version updates (#1147). The protobuf
+  runtime is bounded to the major its generator emits code for: `grpcio-tools`
+  1.85 emits protobuf-7 code and requires `protobuf<8`. A protobuf major
+  therefore moves only together with `grpcio-tools`, as both did in #4219.
+- `docker` ignores `python` versions `>=3.14` (#1147), since `requires-python`
+  in `api/pyproject.toml` is `>=3.13,<3.14`. The rule lists versions, not
+  update types, because Dependabot counts a `3.13` to `3.14` image tag as a
+  minor update.
+- `docker` ignores `node` versions `~> 25.0` (#2701), in the Bundler syntax a
+  docker `versions` entry takes (#3475). The WebUI build stage stays on the
+  Node LTS line (`node:24-slim`): 25 is the non-LTS "Current" line, and the
+  next LTS, 26, still gets a PR.
+
 **TypeScript majors are held for the OpenAPI codegen tool:** the
-`/webui/tools/openapi` entry ignores `typescript` semver-major updates.
-`openapi-typescript` uses the classic TypeScript compiler API and declares
-`peer typescript@^5.x`, so the tool stays on TypeScript 5 while the app runs
-TypeScript 7 (#1900), and a major bump can neither install nor run (#4090).
-Upstream is frozen in maintenance mode, security fixes included
-(openapi-ts/openapi-typescript#2874), so the hold stays until the generator is
-replaced. Minor and patch updates still arrive.
+`/webui/tools/openapi` entry ignores `typescript` semver-major version updates
+(#4099). `openapi-typescript` uses the classic TypeScript compiler API and
+declares `peer typescript@^5.x`, so the tool stays on TypeScript 5 while the
+app runs TypeScript 7 (#1900), and a major bump can neither install nor run
+(#4090). Upstream is frozen in maintenance mode and ships no further updates,
+not even security fixes (openapi-ts/openapi-typescript#2874), so the hold stays
+until the generator is replaced. TypeScript minor and patch updates still
+arrive.
+
+Dependabot applies an `update-types` ignore to version updates only, so a
+security advisory can still open a `protobuf` or `typescript` major PR.
 
 All Dependabot PRs carry the `dependencies` label and use the
 `chore(deps):` commit-message prefix.
