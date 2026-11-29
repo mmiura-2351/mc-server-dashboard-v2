@@ -1467,27 +1467,54 @@ events such as a heartbeat).
 
 `CrashReason` classifies a `CRASHED` transition, so a client can show a specific
 message and offer the matching diagnostics without parsing `detail`. It is
-`UNSPECIFIED` for every other state and for a crash the Worker does not classify
-(a runtime crash of the server process); every other value is a crash of the
-supervised Forge install, whose output is in `logs/forge-install.log`:
+`UNSPECIFIED` for every other state and for a crash the Worker does not classify.
+The `FORGE_INSTALL_*` values are crashes of the supervised Forge install, whose
+output is in `logs/forge-install.log`; the others are crashes of the server
+process itself:
 
 | `CrashReason` | When the Worker reports it | Retried by the Worker |
 |---|---|---|
 | `FORGE_INSTALL_FAILED` | The installer kept exiting non-zero, or the install left nothing launchable (no args file, no legacy jar). | Yes — a non-zero exit is retried twice before the crash is reported, since it may be a transient download failure. |
 | `FORGE_INSTALL_OUT_OF_MEMORY` | The daemon recorded an OOM kill of the install container (`State.OOMKilled`; exit 137 alone is not enough), or the installer's output carries `java.lang.OutOfMemoryError`. | No — the same memory limit fails the next attempt the same way. |
 | `FORGE_INSTALL_JAVA_INCOMPATIBLE` | The installer's output carries `java.lang.UnsupportedClassVersionError`: the Java runtime selected for the Minecraft version (FR-EXE-5) is older than the installer needs. | No — the same runtime refuses the same classes. |
+| `JAVA_INCOMPATIBLE` | The server's container exited before the server printed its startup-complete line, and its output carries the JVM's own report that the runtime is too old (below). | — (a crash of the server process is never retried by the Worker) |
+| `OUT_OF_MEMORY` | The daemon recorded an OOM kill of the server's container (`State.OOMKilled`; exit 137 alone is not enough), at any point in its run. | — |
 
-The two specific reasons are reported only for a **failed** install, and only on
-those signals: a failure the Worker cannot attribute stays
-`FORGE_INSTALL_FAILED`. The API relays the reason and `detail` to subscribers
-on the live event, and stores a crash's pair with the server's observed state
-until the server next reports another state ([`DATABASE.md`](DATABASE.md)
-Section 7), so the server read and the status snapshot carry them too. Its
-reconciler does not restart a crash the Worker does not retry
+The two specific install reasons are reported only for a **failed** install, and
+only on those signals: a failure the Worker cannot attribute stays
+`FORGE_INSTALL_FAILED`. A crash of the server process is classified only on the
+signals above and otherwise stays unclassified, whatever its exit code (Paper
+exits 0 on a Java it cannot run on). `JAVA_INCOMPATIBLE` takes the report only in
+one of the forms a JVM or launcher gives up with, as real vanilla, Paper and Forge
+servers printed them on too old a Java:
+
+- `Error: LinkageError occurred while loading main class …` followed by
+  `java.lang.UnsupportedClassVersionError` (the Java 9+ launcher);
+- `Exception in thread "…"` with `java.lang.UnsupportedClassVersionError` on that
+  line or on a `Caused by:` line of its trace (an uncaught exception);
+- `Error occurred during initialization of boot layer` followed by
+  `java.lang.module.InvalidModuleDescriptorException: Unsupported major.minor
+  version …` (the module system, Forge 1.17+ on Java 11);
+- Paper's launcher refusing the runtime:
+  `Minecraft … requires running the server with Java N or above`.
+
+The same error logged under a server's logger line, as Paper does for a plugin
+built for a newer Java, is not taken: the server goes on to start. A server that
+printed its startup-complete line ran on its Java, so a later crash is never
+`JAVA_INCOMPATIBLE`. The `detail` names the Minecraft version, the image and,
+when the report gives the refused class's file version, the Java it needs
+(`class file version N` is Java N−44); the number Paper's launcher names is not
+used, as it can be lower than what the server needs.
+
+The API relays the reason and `detail` to subscribers on the live event, and
+stores a crash's pair with the server's observed state until the server next
+reports another state ([`DATABASE.md`](DATABASE.md) Section 7), so the server read and the status snapshot carry them too. Its
+reconciler does not restart an install crash the Worker does not retry
 (`FORGE_INSTALL_OUT_OF_MEMORY`, `FORGE_INSTALL_JAVA_INCOMPATIBLE`): the next
 attempt would fail the same way, so the server stays crashed until an operator
-stops it and starts it again. An unclassified crash and `FORGE_INSTALL_FAILED`
-are restarted as before ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6).
+stops it and starts it again. An unclassified crash, `FORGE_INSTALL_FAILED`,
+`JAVA_INCOMPATIBLE` and `OUT_OF_MEMORY` are restarted as before
+([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6).
 
 `ServerState` enumerates the observed states. REQUIREMENTS.md FR-SRV-4 names
 running / stopped / starting / crashed; the contract adds the transient
