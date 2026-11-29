@@ -10,10 +10,9 @@ types; the adapter translates at the seam.
 The resolver returns only what the decision needs: the server's id (carried into
 SessionStart), its display name and its own MOTD (the relay synthesizes the
 stopped-server status from them), whether it is observed running, and its
-assigned worker id. The
-servicer combines these with the registry's worker-liveness view to decide
-NOT_FOUND / STOPPED / TUNNEL — worker liveness is the registry's authority, not
-the resolver's.
+assigned worker id. The servicer combines these with the registry's
+worker-liveness view to decide NOT_FOUND / STOPPED / TUNNEL — worker liveness is
+the registry's authority, not the resolver's.
 """
 
 from __future__ import annotations
