@@ -144,6 +144,29 @@ describe("DashboardPage list", () => {
     expect(screen.getAllByText(t("dashboard.state.running"))).toHaveLength(1);
   });
 
+  it("shows the server's formatted MOTD under its name, and none without one (#1655)", async () => {
+    mockApi.get.mockResolvedValue([
+      server({ config: { motd: "§aSakura §lSMP\n§7open daily" } }),
+      server({ id: "s2", name: "creative", game_port: 25566 }),
+    ]);
+    renderPage();
+
+    await screen.findByText("survival");
+    const cardOf = (name: string) =>
+      screen.getByRole("link", { name }).closest(".server-card") as HTMLElement;
+    const card = cardOf("survival");
+    const plain = cardOf("creative");
+    const lines = Array.from(card.querySelectorAll(".motd .motd-line"));
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Sakura SMP",
+      "open daily",
+    ]);
+    const [sakura, smp] = Array.from(lines[0].children) as HTMLElement[];
+    expect(sakura.style.color).toBe("#55FF55");
+    expect(smp.style.fontWeight).toBe("700");
+    expect(plain.querySelector(".motd")).toBeNull();
+  });
+
   it("shows the unknown pill for an unrecognised observed state", async () => {
     mockApi.get.mockResolvedValue([server({ observed_state: "bogus" })]);
     renderPage();

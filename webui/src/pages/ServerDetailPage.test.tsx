@@ -2206,6 +2206,65 @@ describe("ServerDetailPage settings", () => {
     });
   });
 
+  it("edits the motd override in the MOTD editor and saves it (#1655)", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        config: { motd: "§aSakura SMP\n§7open daily", "white-list": true },
+      },
+    });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    // The motd row's value is the MOTD editor, not a one-line input.
+    expect(screen.getByDisplayValue("motd")).toBeInTheDocument();
+    const box = screen.getByRole("textbox", {
+      name: t("motd.label"),
+    }) as HTMLTextAreaElement;
+    expect(box).toHaveValue("Sakura SMP\nopen daily");
+    box.setSelectionRange(7, 10);
+    fireEvent.select(box);
+    fireEvent.click(screen.getByRole("button", { name: t("motd.color.gold") }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
+      config: { motd: "§aSakura §6SMP§r\n§7open daily", "white-list": true },
+    });
+  });
+
+  it("leaves an untouched MOTD out of the PATCH body (#1655, #2825)", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        config: { motd: "§a§aSakura§r" },
+      },
+    });
+    mockApi.patch.mockResolvedValue(server());
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    // Viewing it in either mode writes nothing back.
+    fireEvent.click(screen.getByRole("button", { name: t("motd.raw") }));
+    fireEvent.click(screen.getByRole("button", { name: t("motd.raw") }));
+    fireEvent.change(screen.getByDisplayValue("survival"), {
+      target: { value: "renamed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+    );
+
+    await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
+      name: "renamed",
+    });
+  });
+
   it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
     // A port in the body makes the edit one that needs the server at rest, so
     // an unchanged port is left out, as an unchanged name is: a safe-keys-only

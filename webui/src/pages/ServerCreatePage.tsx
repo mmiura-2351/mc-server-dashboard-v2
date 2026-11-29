@@ -10,10 +10,12 @@ import {
 import { apiPath } from "../api/path.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
+import { MotdEditor } from "../components/MotdEditor.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgress } from "../components/UploadProgress.tsx";
 import { useUploadProgress } from "../components/useUploadProgress.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
+import { MOTD_KEY } from "../motd.ts";
 import { useActiveCommunity } from "../permissions/ActiveCommunityProvider.tsx";
 import { useCanCode } from "../permissions/useCan.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -575,7 +577,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             )}
           </div>
 
-          <PropsEditor props={props} onChange={setProps} />
+          <PropsEditor props={props} serverName={name} onChange={setProps} />
 
           <div className="field">
             <label className="checkbox">
@@ -646,9 +648,11 @@ function StepRail({ step }: { step: number }) {
 
 function PropsEditor({
   props,
+  serverName,
   onChange,
 }: {
   props: PropOverride[];
+  serverName: string;
   onChange: (next: PropOverride[]) => void;
 }) {
   return (
@@ -656,45 +660,54 @@ function PropsEditor({
       {/* A group heading for the override rows, not a control label. */}
       <span className="group-label">{t("serverCreate.propsHeading")}</span>
       <div className="hint">{t("serverCreate.propsHint")}</div>
-      {props.map((row, i) => (
-        // The list is positional and user-built; the index is a stable enough key.
-        // biome-ignore lint/suspicious/noArrayIndexKey: positional override rows
-        <div key={i} className="prop-row">
-          <input
-            type="text"
-            aria-label={t("serverCreate.propKeyPlaceholder")}
-            placeholder={t("serverCreate.propKeyPlaceholder")}
-            value={row.key}
-            onChange={(e) =>
-              onChange(
-                props.map((p, j) =>
-                  j === i ? { ...p, key: e.target.value } : p,
-                ),
-              )
-            }
-          />
-          <input
-            type="text"
-            aria-label={t("serverCreate.propValuePlaceholder")}
-            placeholder={t("serverCreate.propValuePlaceholder")}
-            value={row.value}
-            onChange={(e) =>
-              onChange(
-                props.map((p, j) =>
-                  j === i ? { ...p, value: e.target.value } : p,
-                ),
-              )
-            }
-          />
-          <button
-            type="button"
-            className="btn sm ghost"
-            onClick={() => onChange(props.filter((_, j) => j !== i))}
-          >
-            {t("serverCreate.propRemove")}
-          </button>
-        </div>
-      ))}
+      {props.map((row, i) => {
+        const setValue = (value: string) =>
+          onChange(props.map((p, j) => (j === i ? { ...p, value } : p)));
+        // The `motd` row edits its value in the MOTD editor (issue #1655).
+        const motd = row.key.trim() === MOTD_KEY;
+        return (
+          // The list is positional and user-built; the index is a stable enough key.
+          // biome-ignore lint/suspicious/noArrayIndexKey: positional override rows
+          <div key={i} className={motd ? "prop-row motd-row" : "prop-row"}>
+            <input
+              type="text"
+              aria-label={t("serverCreate.propKeyPlaceholder")}
+              placeholder={t("serverCreate.propKeyPlaceholder")}
+              value={row.key}
+              onChange={(e) =>
+                onChange(
+                  props.map((p, j) =>
+                    j === i ? { ...p, key: e.target.value } : p,
+                  ),
+                )
+              }
+            />
+            {!motd && (
+              <input
+                type="text"
+                aria-label={t("serverCreate.propValuePlaceholder")}
+                placeholder={t("serverCreate.propValuePlaceholder")}
+                value={row.value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            )}
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() => onChange(props.filter((_, j) => j !== i))}
+            >
+              {t("serverCreate.propRemove")}
+            </button>
+            {motd && (
+              <MotdEditor
+                value={row.value}
+                serverName={serverName}
+                onChange={setValue}
+              />
+            )}
+          </div>
+        );
+      })}
       <button
         type="button"
         className="btn sm"
@@ -702,6 +715,15 @@ function PropsEditor({
       >
         {t("serverCreate.propAdd")}
       </button>
+      {!props.some((row) => row.key.trim() === MOTD_KEY) && (
+        <button
+          type="button"
+          className="btn sm"
+          onClick={() => onChange([...props, { key: MOTD_KEY, value: "" }])}
+        >
+          {t("motd.add")}
+        </button>
+      )}
     </div>
   );
 }
