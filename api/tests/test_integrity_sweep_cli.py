@@ -402,16 +402,18 @@ def test_main_reports_a_refused_database_connection_cleanly(
     first query with exit 3 and one line (issue #3942). asyncpg raises the refused
     connect as a raw ``OSError``; the command's engines type it."""
 
-    with socket.socket() as probe:  # a free port, then nothing listens on it
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    monkeypatch.setenv(
-        "MCD_API_DATABASE__URL", f"postgresql+asyncpg://u:p@127.0.0.1:{port}/app"
-    )
-    monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
-    monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
+    # A port bound and never listened on refuses every connection, and no other
+    # process can take it while the sweep runs.
+    with socket.socket() as bound:
+        bound.bind(("127.0.0.1", 0))
+        port = bound.getsockname()[1]
+        monkeypatch.setenv(
+            "MCD_API_DATABASE__URL", f"postgresql+asyncpg://u:p@127.0.0.1:{port}/app"
+        )
+        monkeypatch.setenv("MCD_API_STORAGE__BACKEND", "fs")
+        monkeypatch.setenv("MCD_API_STORAGE__FS__ROOT", str(tmp_path))
 
-    assert integrity_sweep_cli.main([]) == 3
+        assert integrity_sweep_cli.main([]) == 3
 
     err = capsys.readouterr().err
     assert err.count("\n") == 1

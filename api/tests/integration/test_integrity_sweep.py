@@ -510,7 +510,12 @@ class _Forwarder:
                 client, _ = self._listener.accept()
             except OSError:
                 return  # killed
-            upstream = socket.create_connection(self._upstream)
+            try:
+                upstream = socket.create_connection(self._upstream)
+            except OSError:
+                # The client sees the database refuse it; the next one is served.
+                client.close()
+                continue
             with self._lock:
                 self._sockets += [client, upstream]
             for src, dst in ((client, upstream), (upstream, client)):
