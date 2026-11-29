@@ -200,20 +200,44 @@ def test_a_store_fault_exits_2_without_a_traceback(
     assert "Traceback" not in err
 
 
+@pytest.mark.parametrize(
+    ("config_file", "line"),
+    [
+        # The database URL is a required key, so the settings do not load. The
+        # line names the first failing key and how many failed, not pydantic's
+        # message.
+        pytest.param(None, "database: Field required (1 error)", id="invalid-settings"),
+        # A config file that cannot be read or parsed is its error's type and
+        # message (issue #3994): exit 1 would mean a refusal.
+        pytest.param(
+            "absent.toml",
+            "FileNotFoundError: [Errno 2] No such file or directory: ",
+            id="missing-config-file",
+        ),
+        pytest.param(
+            "", "IsADirectoryError: [Errno 21] Is a directory: ", id="unreadable-config"
+        ),
+        pytest.param("bad.toml", "TOMLDecodeError: ", id="malformed-config-file"),
+    ],
+)
 def test_a_configuration_fault_exits_2_in_one_line(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    config_file: str | None,
+    line: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # The database URL is a required key, so the settings do not load. The line
-    # names the first failing key and how many failed, not pydantic's message.
-    monkeypatch.delenv("MCD_API_DATABASE__URL")
+    if config_file is None:
+        monkeypatch.delenv("MCD_API_DATABASE__URL")
+    else:
+        (tmp_path / "bad.toml").write_text("[database\n")
+        monkeypatch.setenv("MCD_API_CONFIG_FILE", str(tmp_path / config_file))
 
     assert store_claim_cli.main([]) == 2
 
     err = capsys.readouterr().err
-    assert err == (
-        "store claim failed: invalid configuration: database: Field required "
-        "(1 error)\n"
-    )
+    assert err.count("\n") == 1
+    assert err.startswith(f"store claim failed: invalid configuration: {line}")
 
 
 def test_a_bad_argument_exits_2_before_the_configuration_is_read(
