@@ -13,6 +13,12 @@ The same holds for every ``StartServer``'s ``start_intent_lock=`` (issue #3741):
 a start on a private lock can commit its intent between a failed start's check
 and its revert, and the revert then undoes it.
 
+And for the in-memory records of a stop's outcome (issues #2478, #3441, #4152):
+the composition root's ``StopServer`` s, the late-snapshot sink and the
+reconciler share the app's one ``stop_dispatch_refusals``, ``unrecorded_stops``
+and ``unannounced_refusals`` (issue #4179). One left on a private default
+records what the one that reads the record never sees.
+
 The scan matches bare-name calls only (``StartServer(...)``). A qualified call
 (``lifecycle.StartServer(...)``), an ``import ... as`` alias, a subclass or a
 ``functools.partial`` escapes it, and nothing checks the lifespan sites at
@@ -22,6 +28,7 @@ runtime behind it. ``src`` has no such construction today; keep it that way.
 from __future__ import annotations
 
 import ast
+from collections.abc import Collection
 from pathlib import Path
 
 _SRC = Path(__file__).resolve().parent.parent / "src" / "mc_server_dashboard_api"
@@ -34,24 +41,46 @@ _USERS = {"StartServer", "StopServer", "StopServersAssignedToWorker"}
 _PRIVATE_BY_DESIGN = {Path("servers/adapters/late_snapshot_result_sink.py")}
 
 
-def _constructions(path: Path) -> list[tuple[str, ast.Call]]:
-    """Each bare-name construction of a ``_USERS`` use case, with its name."""
+# Each holder of a stop's records, with the records it takes: keyword, and the
+# app.state attribute that holds the app's one instance.
+_RECORD_HOLDERS: dict[str, dict[str, str]] = {
+    "StopServer": {
+        "stop_refusals": "stop_dispatch_refusals",
+        "unrecorded_stops": "unrecorded_stops",
+        "unannounced_refusals": "unannounced_refusals",
+    },
+    "ServersLateSnapshotResultSink": {
+        "unrecorded_stops": "unrecorded_stops",
+        "unannounced_refusals": "unannounced_refusals",
+    },
+    "RunReconcilerTick": {
+        "stop_refusals": "stop_dispatch_refusals",
+        "unrecorded_stops": "unrecorded_stops",
+    },
+}
+
+
+def _constructions(
+    path: Path, names: Collection[str] = _USERS
+) -> list[tuple[str, ast.Call]]:
+    """Each bare-name construction of one of ``names``, with its name."""
 
     return [
         (node.func.id, node)
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id in _USERS
+        and node.func.id in names
     ]
 
 
-def _passes_app_state(call: ast.Call, name: str) -> bool:
-    # ``name=app.state.<name>`` or ``name=request.app.state.<name>``.
+def _passes_app_state(call: ast.Call, name: str, attr: str | None = None) -> bool:
+    # ``name=app.state.<attr>`` or ``name=request.app.state.<attr>``; ``attr`` is
+    # ``name`` unless given.
     value = next((kw.value for kw in call.keywords if kw.arg == name), None)
     return (
         isinstance(value, ast.Attribute)
-        and value.attr == name
+        and value.attr == (attr or name)
         and isinstance(value.value, ast.Attribute)
         and value.value.attr == "state"
     )
@@ -84,6 +113,32 @@ def test_every_start_gets_the_app_start_intent_lock() -> None:
         "(or request.app.state.start_intent_lock), so a failed start's revert "
         "cannot undo another start's intent:\n" + "\n".join(offenders)
     )
+
+
+def test_every_holder_of_a_stops_records_gets_the_apps() -> None:
+    root = (_SRC / "app.py", _SRC / "dependencies.py")
+    found = [
+        (path, name, call)
+        for path in root
+        for name, call in _constructions(path, _RECORD_HOLDERS)
+    ]
+    offenders = [
+        f"{path.relative_to(_SRC)}:{call.lineno}: {name}({keyword}=...)"
+        for path, name, call in found
+        for keyword, attr in _RECORD_HOLDERS[name].items()
+        if not _passes_app_state(call, keyword, attr)
+    ]
+    assert not offenders, (
+        "Pass the app's one record, as <keyword>=app.state.<record> (or "
+        "request.app.state.<record>), so what a stop records is what the "
+        "reconciler and the late-snapshot sink read:\n" + "\n".join(offenders)
+    )
+    # Not vacuous: each holder is found, and the schedule runner's, the
+    # reconciler's and the HTTP StopServer at least. A new site only raises the
+    # count.
+    names = [name for _, name, _ in found]
+    assert set(names) == set(_RECORD_HOLDERS)
+    assert names.count("StopServer") >= 3
 
 
 def test_the_scan_sees_the_constructions_it_guards() -> None:

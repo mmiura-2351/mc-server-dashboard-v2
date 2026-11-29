@@ -24,6 +24,7 @@ from mc_server_dashboard_api.core.adapters.database import (
     create_engine,
     is_database_timeout,
     is_transient_database_error,
+    translate_connect_outages,
 )
 from tests.core.fakes import interface_error, server_error
 
@@ -215,6 +216,43 @@ async def test_an_unreachable_database_raises_a_transient_error() -> None:
     finally:
         await engine.dispose()
     assert is_transient_database_error(caught.value) is True
+
+
+@pytest.mark.parametrize(
+    ("error", "outage"),
+    [
+        pytest.param(ConnectionRefusedError(111, "refused"), True, id="refused"),
+        pytest.param(
+            asyncpg.InvalidPasswordError("password authentication failed"),
+            False,
+            id="credentials-refused",
+        ),
+    ],
+)
+async def test_the_connect_hook_types_an_outage_alone(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, outage: bool
+) -> None:
+    # The hook raises an outage at connect as DatabaseConnectError, caused by
+    # the driver's error, and any other failure as it was (issue #3994).
+    engine = create_engine("postgresql+asyncpg://u:p@127.0.0.1:5/none")
+    translate_connect_outages(engine)
+
+    def _connect(*_args: object, **_kwargs: object) -> object:
+        raise error
+
+    monkeypatch.setattr(engine.dialect, "connect", _connect)
+    try:
+        with pytest.raises(Exception) as caught:
+            async with engine.connect():
+                pass
+    finally:
+        await engine.dispose()
+
+    if outage:
+        assert type(caught.value) is DatabaseConnectError
+        assert caught.value.__cause__ is error
+    else:
+        assert caught.value is error
 
 
 def _connect_error(cause: Exception) -> DatabaseConnectError:

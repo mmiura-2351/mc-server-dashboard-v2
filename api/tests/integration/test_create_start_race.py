@@ -34,6 +34,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import BinaryIO
 
+import asyncpg
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -94,7 +95,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
-from tests.core.fakes import RecordingSleep
+from tests.core.fakes import RecordingSleep, server_error
 from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeControlPlane,
@@ -190,24 +191,36 @@ class _FailingFileStore(StorageFileStoreAdapter):
 
 class _EndCommitFails(ServersUnitOfWork):
     """Fails ``times`` of the creation's commits from its second, the ones that
-    end it, with an outage (issue #4088).
+    end it, with ``error``, an outage unless given (issue #4088). With
+    ``landed``, each of them commits first, so only its answer is lost (issue
+    #4114).
 
     The creations below sleep on a fake that returns for one wait more than the
     retry makes, so an extra attempt fails a test instead of parking it.
     """
 
     def __init__(
-        self, session_factory: async_sessionmaker[AsyncSession], *, times: int
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        times: int,
+        error: Exception | None = None,
+        landed: bool = False,
     ) -> None:
         super().__init__(session_factory, InProcessRealTimeEvents())
         self.commits = 0
         self._times = times
+        self._error = error
+        self._landed = landed
 
     async def commit(self) -> None:
         self.commits += 1
-        if 2 <= self.commits < 2 + self._times:
-            raise OSError("connection reset")
-        await super().commit()
+        if not 2 <= self.commits < 2 + self._times:
+            await super().commit()
+            return
+        if self._landed:
+            await super().commit()
+        raise self._error or OSError("connection reset")
 
 
 class _HydrateRecorder(FakeControlPlane):
@@ -539,15 +552,20 @@ async def test_a_start_after_a_failed_creation_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    "landed", [False, True], ids=["before-the-commit", "answer-lost"]
+)
 async def test_a_creation_whose_end_met_an_outage_once_can_start(
-    engine: AsyncEngine, tmp_path: Path
+    engine: AsyncEngine, tmp_path: Path, landed: bool
 ) -> None:
     # Issue #4088: the commit that ends the creation is retried in a new unit
-    # of work after an outage, so the whole working set is startable.
+    # of work after an outage, so the whole working set is startable. A commit
+    # that landed with its answer lost leaves the retry nothing to update, and
+    # it still ends the creation (issue #4114).
     storage = FsStorage(tmp_path)
     lock = PgLifecycleLock(engine)
     community_id = await _seed_community(engine)
-    uow = _EndCommitFails(create_session_factory(engine), times=1)
+    uow = _EndCommitFails(create_session_factory(engine), times=1, landed=landed)
     create = CreateServer(
         uow=uow,
         clock=_FixedClock(),
@@ -573,3 +591,38 @@ async def test_a_creation_whose_end_met_an_outage_once_can_start(
     started = await start(community_id=community_id, server_id=server.id)
 
     assert started.desired_state is DesiredState.RUNNING
+
+
+async def test_a_creation_whose_end_failed_otherwise_is_attempted_once(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    # The unit of work's own classification (issue #4114): a failure that is
+    # not an outage, here a column the server does not know, is no better on a
+    # retry, so the creation answers it after one attempt.
+    error = server_error(
+        asyncpg.UndefinedColumnError('column "creation_incomplete" does not exist')
+    )
+    uow = _EndCommitFails(create_session_factory(engine), times=3, error=error)
+    create = CreateServer(
+        uow=uow,
+        clock=_FixedClock(),
+        version_validator=FakeVersionValidator(),
+        file_store=StorageFileStoreAdapter(storage=FsStorage(tmp_path)),
+        port_range=PortRange(start=25565, end=25664),
+        lifecycle_lock=PgLifecycleLock(engine),
+        sleep=RecordingSleep(returns=3),
+    )
+
+    with pytest.raises(WorkingSetSeedFailedError) as exc_info:
+        await create(
+            community_id=await _seed_community(engine),
+            name="survival",
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type="vanilla",
+            config={},
+            accept_eula=True,
+        )
+
+    assert exc_info.value.__cause__ is error
+    assert uow.commits == 2

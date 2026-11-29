@@ -20,6 +20,7 @@ import errno
 import gzip
 import io
 import logging
+import lzma
 import random
 import shutil
 import struct
@@ -4410,9 +4411,53 @@ _UNREADABLE_ARCHIVES = [
 ]
 
 
-@pytest.mark.parametrize(("filename", "content"), _UNREADABLE_ARCHIVES)
+# What each archive's reader raises, by its id (issue #3793), so that a fixture
+# drifting to another failure, of a sibling member or of another layer, no
+# longer passes for its own. A message is pinned only where it is the project's.
+_END_MARKER = "the archive does not end at its end-of-archive marker"
+_CUT_GZIP = "the gzip stream ended before the end of a member"
+_UNREADABLE_ARCHIVE_CAUSES: dict[str, tuple[type[Exception], str]] = {
+    "truncated-zip": (zipfile.BadZipFile, ""),
+    "garbage-zip": (zipfile.BadZipFile, ""),
+    "damaged-zip": (zlib.error, ""),
+    "encrypted-zip": (RuntimeError, ""),
+    "zip64-offset": (OverflowError, ""),
+    "damaged-bzip2-zip": (OSError, ""),
+    "damaged-lzma-zip": (lzma.LZMAError, ""),
+    "short-zip": (EOFError, ""),
+    "non-utf8-zip": (UnicodeDecodeError, ""),
+    "truncated-tar-gz": (EOFError, _CUT_GZIP),
+    "garbage-tar-gz": (tarfile.ReadError, ""),
+    "damaged-tar-gz": (zlib.error, ""),
+    "bad-gzip-member": (tarfile.ReadError, ""),
+    "bad-sparse-tar-gz": (ValueError, ""),
+    "bad-crc": (zlib.error, ""),
+    "bad-isize": (zlib.error, ""),
+    "flipped-stored-byte": (zlib.error, ""),
+    "cut-in-the-trailer": (EOFError, _CUT_GZIP),
+    "damaged-second-header": (tarfile.ReadError, _END_MARKER),
+    "damaged-last-header": (tarfile.ReadError, _END_MARKER),
+    "no-end-marker": (tarfile.ReadError, _END_MARKER),
+    "cut-end-marker": (tarfile.ReadError, _END_MARKER),
+    "data-past-the-end-marker": (
+        tarfile.ReadError,
+        "data past the end-of-archive marker",
+    ),
+    "garbage-past-the-gzip-end": (zlib.error, ""),
+}
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "cause", "message"),
+    [
+        pytest.param(
+            *case.values, *_UNREADABLE_ARCHIVE_CAUSES[str(case.id)], id=case.id
+        )
+        for case in _UNREADABLE_ARCHIVES
+    ],
+)
 async def test_upload_extract_of_an_unreadable_archive_writes_nothing(
-    filename: str, content: bytes
+    filename: str, content: bytes, cause: type[Exception], message: str
 ) -> None:
     # The archive reader's own failure is a verdict about the upload, not a
     # server fault. It fires in the validate-first pass, so nothing is written,
@@ -4421,7 +4466,7 @@ async def test_upload_extract_of_an_unreadable_archive_writes_nothing(
     store = FakeFileStore()
     use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
 
-    with pytest.raises(UnreadableArchiveError):
+    with pytest.raises(UnreadableArchiveError) as refused:
         await use_case(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -4431,6 +4476,8 @@ async def test_upload_extract_of_an_unreadable_archive_writes_nothing(
             extract=True,
         )
     assert store.writes == []
+    assert type(refused.value.__cause__) is cause
+    assert message in str(refused.value.__cause__)
 
 
 # A first member over this cap, then damage the reader reaches only after it.

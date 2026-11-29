@@ -1089,7 +1089,8 @@ def test_a_lifecycle_503_names_the_worker_state(
 ) -> None:
     # A Worker that is not connected gets no automatic recovery, while one that
     # did not answer in time may still finish the command, so the WebUI words
-    # the two apart from this member. The reason stays worker_unavailable.
+    # the two apart from this member. The reason stays worker_unavailable. Only
+    # a held stop's 503 carries a detail, which the WebUI words it by (#4160).
     use_case = _FakeUseCase(
         error=WorkerUnavailableError("x", worker_state=worker_state)
     )
@@ -1101,6 +1102,7 @@ def test_a_lifecycle_503_names_the_worker_state(
     assert resp.status_code == 503
     assert resp.json()["reason"] == "worker_unavailable"
     assert resp.json()["worker_state"] == member
+    assert "detail" not in resp.json()
 
 
 @pytest.mark.parametrize("action", ["start", "stop", "restart"])

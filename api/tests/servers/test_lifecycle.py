@@ -8835,6 +8835,88 @@ async def test_a_late_refusal_announces_a_refusal_whose_commit_answer_was_lost()
     assert not refusals.pending(ServerId(server_id))
 
 
+class _StaleReleaseFailsOnce(RefusalWriteFailsRepository):
+    """The stale-stop arm's release fails once, as an outage."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._failed = False
+
+    async def clear_stale_assignment(
+        self,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        *,
+        observed_at: dt.datetime | None,
+    ) -> bool:
+        if not self._failed:
+            self._failed = True
+            raise DatabaseOutageError("connection closed mid-operation")
+        return await super().clear_stale_assignment(
+            server_id, worker_id, observed_at=observed_at
+        )
+
+
+async def test_a_snapshot_whose_release_fails_keeps_the_refusal_owed_its_frame() -> (
+    None
+):
+    # The entry is forgotten once a release lands, not once a snapshot answers
+    # (issue #4152, the first tradeoff of PR #4177): the release's write fails,
+    # so the row is still held with the refusal, and its frame is still owed.
+    # The refused attempt after it writes the refusal as a retry.
+    community, server_id, worker = _ids()
+    repo = _StaleReleaseFailsOnce()
+    repo.seed(_held(community, server_id, worker, refusal=FinalSnapshotRefusal.BUSY))
+    refusals = UnannouncedRefusals()
+    refusals.record(ServerId(server_id))
+    stop = StopServer(
+        uow=FakeUnitOfWork(servers=repo),
+        control_plane=_ScriptedSnapshots(
+            [CommandOutcome(status=CommandStatus.OK), _refused(CommandStatus.BUSY)],
+            stop=CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND),
+        ),
+        clock=FakeClock(_NOW),
+        unannounced_refusals=refusals,
+    )
+
+    await _refused_stale_stops(
+        stop, community, server_id, DatabaseOutageError, FinalSnapshotRefusedError
+    )
+
+    assert repo.refusal_retries == [True]
+    assert not refusals.pending(ServerId(server_id))
+
+
+async def test_an_owed_refusal_does_not_make_a_late_result_a_retry(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The entry owes a refusal's frame, not a release's: it stays out of the
+    # late path's unassigned-row guard and out of its clear's retry (issue
+    # #4152). So a late success that finds the row released since, by a
+    # release whose commit answer was lost, is no held retry, and announces no
+    # release.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_held(community, server_id, worker, refusal=None))
+    uow.servers.by_id[ServerId(server_id)].assigned_worker_id = None
+    refusals = UnannouncedRefusals()
+    refusals.record(ServerId(server_id))
+
+    with caplog.at_level(logging.INFO):
+        await StopServer(
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
+            unannounced_refusals=refusals,
+        ).clear_assignment_after_late_snapshot(
+            server_id=ServerId(server_id),
+            worker_id=WorkerId(worker),
+            outcome=CommandOutcome(status=CommandStatus.OK),
+        )
+
+    assert not [r for r in caplog.records if "released worker" in r.getMessage()]
+
+
 @pytest.mark.parametrize(
     "observed",
     # A drop rewrites the held row to unknown, but a crashed one stays crashed;
