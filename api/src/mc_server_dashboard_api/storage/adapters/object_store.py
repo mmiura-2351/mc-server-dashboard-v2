@@ -3202,21 +3202,36 @@ async def _fileobj_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[b
 
 
 async def _put_file(client: S3Client, key: str, data: bytes | BinaryIO) -> None:
-    """Write a file's ``data`` to ``key``: bytes in one PUT, a binary file in parts.
+    """Write a file's ``data`` to ``key``: bytes in one PUT, a longer file in parts.
 
     The file is read once, from where it stands to its end, a part at a time and
-    each read off the loop, so it is never all in memory (issue #3365).
+    each read off the loop, so it is never all in memory (issue #3365). A file
+    that ends within its first part goes out in one PUT too, as its bytes would:
+    an extract writes thousands of small members, and a multipart upload costs
+    three requests where a PUT costs one.
     """
 
     if isinstance(data, bytes):
         await client.put_object(key, data)
         return
+    first = await asyncio.to_thread(data.read, _PART)
+    second = await asyncio.to_thread(data.read, _PART) if first else b""
+    if not second:
+        await client.put_object(key, first)
+        return
+    read = [first, second]
+    del first, second
+    await client.upload_multipart(key, _parts_after(read, data))
 
-    async def parts() -> AsyncIterator[bytes]:
-        while chunk := await asyncio.to_thread(data.read, _PART):
-            yield chunk
 
-    await client.upload_multipart(key, parts())
+async def _parts_after(read: list[bytes], data: BinaryIO) -> AsyncIterator[bytes]:
+    """The parts already ``read``, each let go of as it is sent, then the rest of
+    ``data``, a part at a time and each read off the loop."""
+
+    while read:
+        yield read.pop(0)
+    while chunk := await asyncio.to_thread(data.read, _PART):
+        yield chunk
 
 
 async def _file_parts(spool: Path) -> AsyncIterator[bytes]:

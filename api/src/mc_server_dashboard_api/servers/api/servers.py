@@ -662,12 +662,12 @@ async def import_server(
     archive on the small pool the backup upload and the files upload's extract
     validate on, and counts toward the limit they share: at most four archive
     uploads at a time across the three routes. One past that is 503
-    ``upload_busy``, refused before its body is read into memory, with no server
+    ``upload_busy``, refused before its body is read, with no server
     created; sending it again shortly is the remedy.
 
     **The name is checked first (issue #3988).** A ``name`` the server-name rule
     refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-    is read into memory.
+    is read.
 
     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
     whose ``filename`` the upload rule refuses once sanitized, or whose
@@ -684,11 +684,10 @@ async def import_server(
     try:
         ServerName(name)
         with admission.slot():
-            content = await _read_capped_upload(file)
             server = await use_case(
                 community_id=CommunityId(community_id),
                 name=name,
-                content=content,
+                content=file.file,
             )
     except UploadBusyError as exc:
         raise _service_unavailable("upload_busy") from exc
@@ -1722,23 +1721,6 @@ async def _record_denied(
             target_id=server_id,
         )
     )
-
-
-async def _read_capped_upload(file: UploadFile) -> bytes:
-    """Read the multipart part whole, refusing it with 413 past the upload cap.
-
-    One read, which Starlette runs on its thread pool for a part spooled to disk
-    (every part past 1 MiB), so copying up to 512 MiB never runs on the event loop
-    (issue #3912). A part of at most 1 MiB is still in memory and is copied on the
-    loop. The route's request body limit already bounds the part to the cap plus
-    the multipart envelope, so the read never holds more than that. The use case
-    re-checks the cap.
-    """
-
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise _too_large()
-    return content
 
 
 # Failed lifecycle/command attempts worth a row (issue #131): a refused state

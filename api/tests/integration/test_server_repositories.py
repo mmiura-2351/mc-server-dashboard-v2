@@ -802,7 +802,7 @@ async def test_import_racing_a_taken_game_port_reports_port_taken(
         await _importer(factory)(
             community_id=CommunityId(community_id),
             name="imported",
-            content=_export_archive(),
+            content=io.BytesIO(_export_archive()),
         )
 
 
@@ -826,5 +826,5 @@ async def test_import_racing_a_taken_slug_reports_slug_taken(
         await _importer(factory)(
             community_id=CommunityId(community_id),
             name="imported",
-            content=_export_archive(),
+            content=io.BytesIO(_export_archive()),
         )

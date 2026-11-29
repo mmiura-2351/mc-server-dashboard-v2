@@ -821,8 +821,8 @@ async def upload_file(
     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
     route and the backup upload validate on one small pool, and admit at most four
     archive uploads at a time between them: two validating and two waiting. One
-    past that is 503 ``upload_busy``, refused before its body is read into memory,
-    with nothing written; sending it again shortly is the remedy. An upload without
+    past that is 503 ``upload_busy``, refused before its body is read, with
+    nothing written; sending it again shortly is the remedy. An upload without
     ``extract`` is never refused this way.
 
     **A name no file can carry (issue #3922).** The part's filename names the file
@@ -830,7 +830,7 @@ async def upload_file(
     line or paragraph separator (issue #3988), a lone surrogate or a Unicode
     noncharacter, contains ``/`` or ``\\``, or is over 255 bytes in UTF-8 is 422
     ``invalid_filename``, refused before a slot is taken
-    or the upload is read into memory (Starlette has spooled it by then). The path
+    or the upload is read (Starlette has spooled it by then). The path
     rules above still apply to the name that passes.
     """
 
@@ -839,13 +839,12 @@ async def upload_file(
         raise _unprocessable("invalid_filename")
     try:
         with admission.slot() if extract else nullcontext():
-            content = await _read_capped_upload(file)
             await use_case(
                 community_id=CommunityId(community_id),
                 server_id=ServerId(server_id),
                 dir_path=path,
                 filename=filename,
-                content=content,
+                content=file.file,
                 extract=extract,
             )
     except UploadBusyError as exc:
@@ -1526,24 +1525,6 @@ async def search_files(
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_SEARCH, authorized, community_id, server_id)
     return SearchResponse(paths=result.paths, truncated=result.truncated)
-
-
-async def _read_capped_upload(file: UploadFile) -> bytes:
-    """Read the multipart part whole, refusing it with 413 past the upload cap.
-
-    Starlette spools the part to a temp file as it parses the request. One read
-    pulls it into memory, and Starlette runs that read on its thread pool for a
-    part spooled to disk (every part past 1 MiB), so copying up to 512 MiB never
-    runs on the event loop (issue #3843). A part of at most 1 MiB is still in
-    memory and is copied on the loop. The route's request body limit already
-    bounds the part to the cap plus the multipart envelope, so the read never
-    holds more than that. The use case re-checks the cap.
-    """
-
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise _too_large()
-    return content
 
 
 async def _record_file(

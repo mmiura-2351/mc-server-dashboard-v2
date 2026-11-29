@@ -39,17 +39,20 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import io
 import logging
 import lzma
+import os
 import tarfile
+import tempfile
+import threading
 import uuid
 import zipfile
 import zlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, cast
+from typing import IO, BinaryIO, cast
 
 from mc_server_dashboard_api.archive_member import (
     UPLOAD_HEADER_LIMITS,
@@ -72,6 +75,10 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     dispatch_failure,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.zip_entries import (
+    file_faults_kept_apart,
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
@@ -213,10 +220,10 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # and ``OverflowError`` for a zip64 offset past any seekable position (2**63 and
 # up). Catching the builtins is safe only because no I/O fault can hide among
 # them, and because the extraction's own refusals are ``ServerError`` s, never one
-# of these. The zip readers and the files upload's tar.gz reader run over an
-# in-memory ``BytesIO``; the backup upload's runs over the request's spool (issue
-# #3365), whose read faults are plain ``OSError`` s, which the tar.gz tuple does
-# not hold.
+# of these. Every reader runs over the request's spool (issue #3365), and a fault
+# reading it, or writing the spill an extract decompresses into, is kept apart
+# from these (``zip_entries.file_faults_kept_apart``): it is the ``OSError`` it
+# was, never an archive that does not read.
 _TAR_GZ_READ_ERRORS: tuple[type[Exception], ...] = (
     tarfile.TarError,
     EOFError,
@@ -995,9 +1002,18 @@ def _join(dir_path: str, name: str) -> str:
 
 
 def _archive_entries(
-    filename: str, content: bytes, *, max_bytes: int, max_entries: int
-) -> Iterator[tuple[str, bytes]]:
-    """Yield ``(entry_path, bytes)`` for a zip / tar.gz upload, validated per entry.
+    filename: str,
+    content: BinaryIO,
+    *,
+    max_bytes: int,
+    max_entries: int,
+    out: IO[bytes] | None = None,
+) -> Iterator[tuple[str, int]]:
+    """Yield ``(entry_path, size)`` for a zip / tar.gz upload, validated per entry.
+
+    Each member's bytes are written to ``out`` as they decompress, one member
+    after another, when ``out`` is given, and dropped otherwise: no member is held
+    whole (issue #3365). ``content`` is read from its start.
 
     Per-entry defences (FR-FILE-4, the zip-slip class): every member path must be
     relative with no ``..`` component (a hostile entry like ``../../etc/passwd``
@@ -1026,9 +1042,10 @@ def _archive_entries(
 
     This is the SAME generator both the validate pass and the write pass run over,
     so the per-entry checks are defined once (no duplication). The validate pass
-    (:func:`_validate_archive`) drains it without writing; the write pass consumes
-    it again and persists each member. The archive bytes are already in memory
-    (bounded by ``MAX_UPLOAD_BYTES``), so a second pass is cheap.
+    (:func:`_validate_archive`) drains it; the write pass reads it again into an
+    :class:`ArchiveSpill`, from which each member is written. A fault reading
+    ``content`` or writing ``out`` is the ``OSError`` it was (the comment on
+    ``_TAR_GZ_READ_ERRORS``).
     """
 
     if filename.endswith(".zip"):
@@ -1037,18 +1054,24 @@ def _archive_entries(
         entries, read_errors = _tar_gz_entries, _TAR_GZ_READ_ERRORS
     else:
         raise InvalidFilePathError(filename)
-    try:
-        yield from entries(content, max_bytes=max_bytes, max_entries=max_entries)
-    except (HeaderLimitError, GzipMemberLimitError) as exc:
-        raise UnreadableArchiveError(filename, refusal=str(exc)) from exc
-    except read_errors as exc:
-        raise UnreadableArchiveError(filename) from exc
-    except CapExceededError as exc:
-        raise FileTooLargeError(str(exc)) from exc
+    with (
+        file_faults_kept_apart(content) as archive,
+        nullcontext(None) if out is None else file_faults_kept_apart(out) as sink,
+    ):
+        try:
+            yield from entries(
+                archive, max_bytes=max_bytes, max_entries=max_entries, out=sink
+            )
+        except (HeaderLimitError, GzipMemberLimitError) as exc:
+            raise UnreadableArchiveError(filename, refusal=str(exc)) from exc
+        except read_errors as exc:
+            raise UnreadableArchiveError(filename) from exc
+        except CapExceededError as exc:
+            raise FileTooLargeError(str(exc)) from exc
 
 
 def _validate_archive(
-    filename: str, content: bytes, *, max_bytes: int, max_entries: int
+    filename: str, content: BinaryIO, *, max_bytes: int, max_entries: int
 ) -> None:
     """Dry-run the hardened extraction so a rejection happens before any write.
 
@@ -1063,10 +1086,113 @@ def _validate_archive(
     #269), and on import it fires before the server row is committed (issue #277).
     """
 
-    for _entry_path, _data in _archive_entries(
+    for _entry_path, _size in _archive_entries(
         filename, content, max_bytes=max_bytes, max_entries=max_entries
     ):
         pass
+
+
+@dataclass(frozen=True)
+class SpilledMember:
+    """An archive member in an :class:`ArchiveSpill`: its path, and where its
+    bytes lie in the spill."""
+
+    path: str
+    offset: int
+    size: int
+
+
+@dataclass
+class ArchiveSpill:
+    """An archive's members, decompressed one after another into one temporary file.
+
+    The extract and the import read an archive on the archive-validation pool,
+    the whole of it before the first write, and write each member from elsewhere:
+    the fs backend under the server's lock, the object backend a part at a time.
+    So the read decompresses every member into this file (:meth:`fill`), and each
+    write is handed a view of its member's bytes there (:meth:`open`), which it
+    reads without decompressing anything (issue #3365). One file holds all the
+    members, so an archive of thousands of them takes one descriptor. It lies in
+    the API's temporary directory, and is gone once the spill is closed.
+
+    A write reads its view on a thread of its own, which runs on past a
+    cancelled request, and so past the close. By then the spill's descriptor
+    may name another file, another request's spool say, so the close and each
+    read of a view take one lock, and a view of a closed spill reads nothing.
+    """
+
+    members: list[SpilledMember] = field(default_factory=list)
+    _file: IO[bytes] = field(default_factory=lambda: tempfile.TemporaryFile())
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __enter__(self) -> ArchiveSpill:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        with self._lock:
+            self._file.close()
+
+    def fill(
+        self, filename: str, content: BinaryIO, *, max_bytes: int, max_entries: int
+    ) -> None:
+        """Decompress the members of ``content`` into the spill, in archive order."""
+
+        offset = 0
+        for path, size in _archive_entries(
+            filename,
+            content,
+            max_bytes=max_bytes,
+            max_entries=max_entries,
+            out=self._file,
+        ):
+            self.members.append(SpilledMember(path, offset, size))
+            offset += size
+        self._file.flush()
+
+    def open(self, member: SpilledMember) -> BinaryIO:
+        """``member``'s bytes as a file, read from its start to its end."""
+
+        return cast(BinaryIO, _SpilledBytes(self, member))
+
+    def read(self, member: SpilledMember, limit: int | None = None) -> bytes:
+        """``member``'s bytes, or the first ``limit`` of them."""
+
+        return _SpilledBytes(self, member).read(-1 if limit is None else limit)
+
+    def read_at(self, offset: int, size: int) -> bytes:
+        """Up to ``size`` bytes of the spill from ``offset``.
+
+        ``os.pread`` leaves the spill's own position alone, so the read of one
+        member never moves another's. A closed spill is ``ValueError``, as a
+        closed file is.
+        """
+
+        with self._lock:
+            if self._file.closed:
+                raise ValueError("read of a closed archive spill")
+            return os.pread(self._file.fileno(), size, offset)
+
+
+class _SpilledBytes:
+    """A spilled member's bytes, read from the spill at their offset."""
+
+    def __init__(self, spill: ArchiveSpill, member: SpilledMember) -> None:
+        self._spill = spill
+        self._member = member
+        self._read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        left = self._member.size - self._read
+        wanted = left if size < 0 else min(size, left)
+        chunks: list[bytes] = []
+        while wanted > 0:
+            chunk = self._spill.read_at(self._member.offset + self._read, wanted)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            self._read += len(chunk)
+            wanted -= len(chunk)
+        return b"".join(chunks)
 
 
 def _judge_extract_target(
@@ -1096,7 +1222,9 @@ def _check_entry_path(name: str) -> None:
         raise InvalidFilePathError(name)
 
 
-def _read_capped(reader: IO[bytes], total: int, max_bytes: int) -> bytes:
+def _read_capped(
+    reader: IO[bytes], total: int, max_bytes: int, out: IO[bytes] | None
+) -> int:
     """Drain a member stream in chunks, raising once the cumulative cap is crossed.
 
     ``total`` is the bytes already accounted for across prior members; the running
@@ -1107,26 +1235,27 @@ def _read_capped(reader: IO[bytes], total: int, max_bytes: int) -> bytes:
     delivers more than the member's parsed size. ``tarfile`` stops at
     ``member.size`` (for a GNU sparse member, the declared real size, not the
     header's size field). ``zipfile`` stops at the central directory's
-    ``file_size`` and ignores the local header's sizes.
+    ``file_size`` and ignores the local header's sizes. Each chunk is written to
+    ``out`` when one is given, and dropped otherwise. Returns the new total.
     """
 
-    out = bytearray()
     while True:
         chunk = reader.read(_DECOMPRESS_CHUNK_BYTES)
         if not chunk:
-            return bytes(out)
+            return total
         total += len(chunk)
         if total > max_bytes:
             raise FileTooLargeError(str(total))
-        out += chunk
+        if out is not None:
+            out.write(chunk)
 
 
 def _zip_entries(
-    content: bytes, *, max_bytes: int, max_entries: int
-) -> Iterator[tuple[str, bytes]]:
+    content: BinaryIO, *, max_bytes: int, max_entries: int, out: IO[bytes] | None
+) -> Iterator[tuple[str, int]]:
     total = 0
     count = 0
-    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+    with zipfile.ZipFile(content) as zf:
         for info in zf.infolist():
             if info.is_dir():
                 continue
@@ -1146,18 +1275,19 @@ def _zip_entries(
             # entry could OOM the process before the cap trips. Counting actual
             # decompressed bytes as they arrive bounds a single-entry bomb too.
             with zf.open(info) as reader:
-                data = _read_capped(reader, total, max_bytes)
-            total += len(data)
-            yield info.filename, data
+                read = _read_capped(reader, total, max_bytes, out)
+            size, total = read - total, read
+            yield info.filename, size
 
 
 def _tar_gz_entries(
-    content: bytes, *, max_bytes: int, max_entries: int
-) -> Iterator[tuple[str, bytes]]:
+    content: BinaryIO, *, max_bytes: int, max_entries: int, out: IO[bytes] | None
+) -> Iterator[tuple[str, int]]:
     total = 0
     count = 0
+    content.seek(0)
     with (
-        GzipReader(io.BytesIO(content)) as gz,
+        GzipReader(content, close_source=False) as gz,
         tarfile.TarFile(
             fileobj=(
                 stream := EndCheckedReader(
@@ -1184,9 +1314,11 @@ def _tar_gz_entries(
             # The CappedReader counts what is decompressed. This counts what is
             # extracted, which for a sparse member includes the holes tarfile
             # fills with zeros and never decompresses.
-            data = b"" if handle is None else _read_capped(handle, total, max_bytes)
-            total += len(data)
-            yield member.name, data
+            read = (
+                total if handle is None else _read_capped(handle, total, max_bytes, out)
+            )
+            size, total = read - total, read
+            yield member.name, size
         for _chunk in stream.read_past_end_marker():
             pass
 
@@ -1209,6 +1341,13 @@ class UploadFile:
     therefore captures N versions — one per member; the simpler sequential
     write_file composition is chosen over a snapshot-level commit because it
     reuses the proven write path with no new Storage plumbing.
+
+    ``content`` is the request's spooled upload (issue #3365), which the request
+    owns. A plain upload is written from it a chunk at a time. An extract reads
+    it on the archive pool, and decompresses its members into an
+    :class:`ArchiveSpill`, from which each is written. So what an upload holds in
+    memory does not grow with its size. Only an upload landing on the root
+    ``server.properties`` is read, up to the guard's cap, for that guard.
     """
 
     uow: UnitOfWork
@@ -1228,11 +1367,12 @@ class UploadFile:
         server_id: ServerId,
         dir_path: str,
         filename: str,
-        content: bytes,
+        content: BinaryIO,
         extract: bool,
     ) -> None:
-        if len(content) > self.max_bytes:
-            raise FileTooLargeError(str(len(content)))
+        size = size_of(content)
+        if size > self.max_bytes:
+            raise FileTooLargeError(str(size))
         self.file_store.validate_rel_path(dir_path)
         _check_entry_path(filename)
 
@@ -1269,76 +1409,97 @@ class UploadFile:
                 # the content directory (issue #1337), a directory at the root
                 # server.properties (issue #2846), the reserved marker name (issue
                 # #3433) and the name rule (issue #3973). The scan runs on the
-                # pool too, with the read that lists the entries: it is per member,
-                # and on the event loop it would block every other request.
+                # pool too, with the read that spills the entries: it is per
+                # member, and on the event loop it would block every other request.
                 server_type = server.server_type
+                with ArchiveSpill() as spill:
 
-                def judged_entries() -> list[tuple[str, bytes]]:
-                    listed = list(
-                        _archive_entries(
+                    def judged_entries() -> None:
+                        spill.fill(
                             filename,
                             content,
                             max_bytes=self.max_bytes,
                             max_entries=self.max_entries,
                         )
-                    )
-                    for entry_path, _data in listed:
-                        _judge_extract_target(
-                            self.file_store, server_type, _join(dir_path, entry_path)
-                        )
-                    return listed
-
-                entries = await run_archive_validation(judged_entries)
-                # A member landing on the root server.properties is a write of that
-                # file, so it faces the same platform-key guard (issue #2809) — in
-                # this same pre-write scan, against ONE baseline read taken before
-                # any write, so an offending member refuses the whole archive with
-                # nothing written (the #269 atomicity posture).
-                properties_baseline: bytes | None = None
-                for entry_path, data in entries:
-                    target = _join(dir_path, entry_path)
-                    if _is_root_server_properties(target):
-                        if properties_baseline is None:
-                            properties_baseline = await _current_properties(
-                                self.file_store, community_id, server_id
+                        for member in spill.members:
+                            _judge_extract_target(
+                                self.file_store,
+                                server_type,
+                                _join(dir_path, member.path),
                             )
-                        await _refuse_platform_key_change(properties_baseline, data)
-                # Duplicate entry names (two members with the same path) are written
-                # in archive order, so the last occurrence wins — the same last-write
-                # semantics a sequence of plain writes would have. Left as-is (no
-                # de-dup / reject) for M2; an archive with colliding names is
-                # malformed and the resulting authoritative copy is well-defined.
-                for entry_path, data in entries:
-                    # Each member's write relies on the lifecycle lock (issue
-                    # #3927); a loss stops the rest.
-                    await lock.ensure_held()
-                    await self.file_store.write_file(
-                        community_id=community_id,
-                        server_id=server_id,
-                        rel_path=_join(dir_path, entry_path),
-                        content=data,
-                    )
+
+                    await run_archive_validation(judged_entries)
+                    # A member landing on the root server.properties is a write of
+                    # that file, so it faces the same platform-key guard (issue
+                    # #2809) — in this same pre-write scan, against ONE baseline read
+                    # taken before any write, so an offending member refuses the
+                    # whole archive with nothing written (the #269 atomicity
+                    # posture). The guard refuses more than MAX_EDIT_BYTES, so no
+                    # more than that and one byte is read.
+                    properties_baseline: bytes | None = None
+                    for member in spill.members:
+                        target = _join(dir_path, member.path)
+                        if _is_root_server_properties(target):
+                            if properties_baseline is None:
+                                properties_baseline = await _current_properties(
+                                    self.file_store, community_id, server_id
+                                )
+                            incoming = await asyncio.to_thread(
+                                spill.read, member, MAX_EDIT_BYTES + 1
+                            )
+                            await _refuse_platform_key_change(
+                                properties_baseline, incoming
+                            )
+                    # Duplicate entry names (two members with the same path) are
+                    # written in archive order, so the last occurrence wins — the
+                    # same last-write semantics a sequence of plain writes would
+                    # have. Left as-is (no de-dup / reject) for M2; an archive with
+                    # colliding names is malformed and the resulting authoritative
+                    # copy is well-defined.
+                    for member in spill.members:
+                        # Each member's write relies on the lifecycle lock (issue
+                        # #3927); a loss stops the rest.
+                        await lock.ensure_held()
+                        await self.file_store.write_file(
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=_join(dir_path, member.path),
+                            content=spill.open(member),
+                        )
                 return
             _refuse_dir_at_root_properties(
                 str(PurePosixPath(_join(dir_path, filename)).parent)
             )
             _refuse_reserved_root_name(_join(dir_path, filename))
             _refuse_unnamable(_join(dir_path, filename), is_dir=False)
-            await _guard_at_rest_properties(
-                self.file_store,
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=_join(dir_path, filename),
-                incoming=content,
-            )
+            if _is_root_server_properties(_join(dir_path, filename)):
+                # The guard refuses more than MAX_EDIT_BYTES, so no more than that
+                # and one byte is read.
+                await _guard_at_rest_properties(
+                    self.file_store,
+                    community_id=community_id,
+                    server_id=server_id,
+                    rel_path=_join(dir_path, filename),
+                    incoming=await asyncio.to_thread(
+                        _read_head, content, MAX_EDIT_BYTES + 1
+                    ),
+                )
             # The write relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
+            content.seek(0)
             await self.file_store.write_file(
                 community_id=community_id,
                 server_id=server_id,
                 rel_path=_join(dir_path, filename),
                 content=content,
             )
+
+
+def _read_head(content: BinaryIO, size: int) -> bytes:
+    """The first ``size`` bytes of ``content``, or all of it if shorter."""
+
+    content.seek(0)
+    return content.read(size)
 
 
 def file_download_grant_resource(

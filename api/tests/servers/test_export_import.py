@@ -23,18 +23,21 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import io
 import json
+import random
 import threading
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
+from types import ModuleType
 from typing import Any, BinaryIO
 
 import pytest
 
-from mc_server_dashboard_api.servers.application import export_import
+from mc_server_dashboard_api.servers.application import export_import, files
 from mc_server_dashboard_api.servers.application.export_import import (
     EXPORT_FORMAT_VERSION,
     EXPORT_METADATA_FILENAME,
@@ -93,6 +96,7 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     FakeVersionValidator,
 )
+from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
 from tests.servers.test_files import (
     _compressed_zip,
     _with_a_damaged_member,
@@ -288,7 +292,7 @@ async def test_export_then_import_round_trips_files_and_metadata() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
 
     # The metadata-driven fields match the source; the name comes from the request.
@@ -326,7 +330,7 @@ async def test_import_enforces_rcon_on_disabled_properties() -> None:
     await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     props = dict(
         line.split("=", 1)
@@ -358,7 +362,7 @@ async def test_import_preserves_existing_non_empty_rcon_password() -> None:
     await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     props = dict(
         line.split("=", 1)
@@ -382,7 +386,7 @@ async def test_import_seeds_rcon_when_archive_has_no_properties() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     props = dict(
         line.split("=", 1)
@@ -414,7 +418,11 @@ async def test_import_does_not_add_the_new_server_sync_chunk_writes(
         create_server=_create_server(dst_uow, dst_store), file_store=dst_store
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), **members})
-    await imp(community_id=CommunityId(uuid.uuid4()), name="fresh", content=archive)
+    await imp(
+        community_id=CommunityId(uuid.uuid4()),
+        name="fresh",
+        content=io.BytesIO(archive),
+    )
     assert "sync-chunk-writes" not in _parse_properties(
         dst_store.files["server.properties"]
     )
@@ -451,7 +459,9 @@ async def test_import_republishes_the_db_game_port_over_the_archives() -> None:
         file_store=dst_store,
     )
     server = await imp(
-        community_id=CommunityId(community), name="imported", content=archive
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
     )
 
     assert server.game_port == 26590
@@ -491,7 +501,11 @@ async def test_import_clears_the_archives_resource_pack_keys() -> None:
     imp = ImportServer(
         create_server=_create_server(dst_uow, dst_store), file_store=dst_store
     )
-    await imp(community_id=CommunityId(community), name="imported", content=archive)
+    await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
 
     props = _parse_properties(dst_store.files["server.properties"])
     assert "resource-pack" not in props
@@ -549,7 +563,7 @@ async def test_import_of_an_unreadable_archive_creates_nothing(content: bytes) -
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=content,
+            content=io.BytesIO(content),
         )
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
@@ -564,7 +578,7 @@ async def test_import_rejects_missing_metadata() -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=_zip({"server.properties": b"motd=hi"}),
+            content=io.BytesIO(_zip({"server.properties": b"motd=hi"})),
         )
 
 
@@ -578,7 +592,7 @@ async def test_import_rejects_wrong_format_version() -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=bad,
+            content=io.BytesIO(bad),
         )
 
 
@@ -592,7 +606,7 @@ async def test_import_rejects_malformed_json() -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="x",
-            content=bad,
+            content=io.BytesIO(bad),
         )
 
 
@@ -606,9 +620,56 @@ async def test_import_assigns_game_port() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert _PORT_RANGE.start <= server.game_port <= _PORT_RANGE.end  # type: ignore[operator]
+
+
+async def test_import_reads_its_spool_only_off_the_event_loop() -> None:
+    # The import reads the request's spooled part itself (issue #3365), every
+    # read on the archive pool, so a large import stalls no other request.
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    region = random.randbytes(3 * 1024 * 1024)
+    spool = ThreadRecordingSpool(
+        _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/region.bin": region})
+    )
+
+    await imp(community_id=CommunityId(uuid.uuid4()), name="fresh", content=spool)
+
+    assert ("world/region.bin", region) in dst_store.writes
+    assert spool.readers
+    assert threading.get_ident() not in spool.readers
+
+
+async def test_a_fault_reading_the_spool_fails_the_import() -> None:
+    # The import reads the request's spool (issue #3365), a file of the API's
+    # own. A fault on any one of its reads fails the import with that fault, as
+    # a storage fault, before the server row is created. The zip reader's own
+    # error handling took it for an archive that does not read: 422
+    # invalid_archive.
+    archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"level"})
+    clean = FaultingSpool(archive)
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    await ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )(community_id=CommunityId(uuid.uuid4()), name="fresh", content=clean)
+
+    for fault_on in range(1, clean.reads + 1):
+        dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+        imp = ImportServer(
+            create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+        )
+        with pytest.raises(OSError) as raised:
+            await imp(
+                community_id=CommunityId(uuid.uuid4()),
+                name="fresh",
+                content=FaultingSpool(archive, fault_on=fault_on),
+            )
+        assert raised.value.errno == errno.EIO, fault_on
+        assert len(dst_uow.servers.by_id) == 0, fault_on
 
 
 async def test_import_oversized_is_too_large() -> None:
@@ -631,7 +692,7 @@ async def test_import_oversized_is_too_large() -> None:
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     # The validate-first pass (#277) rejects the hostile archive BEFORE the row is
     # created: a 413 leaves no server row behind, unlike the seed-failure posture.
@@ -651,7 +712,7 @@ async def test_import_zip_slip_entry_creates_no_row() -> None:
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
@@ -685,7 +746,7 @@ async def test_import_publish_failure_is_seed_failed() -> None:
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     # The row was created before the publish failed, and it stays.
     assert len(dst_uow.servers.by_id) == 1
@@ -762,7 +823,9 @@ async def test_an_import_whose_publish_failed_cannot_start(fail_at: str) -> None
 
     with pytest.raises(WorkingSetSeedFailedError) as exc_info:
         await imp(
-            community_id=community, name="fresh", content=_zip(_STARTABLE_ARCHIVE)
+            community_id=community,
+            name="fresh",
+            content=io.BytesIO(_zip(_STARTABLE_ARCHIVE)),
         )
 
     server_id = ServerId(uuid.UUID(exc_info.value.server_id))
@@ -807,7 +870,11 @@ async def test_a_cancelled_import_cannot_start() -> None:
     store = _ParkingStore()
     imp = ImportServer(create_server=_create_server(uow, store), file_store=store)
     importing = asyncio.create_task(
-        imp(community_id=community, name="fresh", content=_zip(_STARTABLE_ARCHIVE))
+        imp(
+            community_id=community,
+            name="fresh",
+            content=io.BytesIO(_zip(_STARTABLE_ARCHIVE)),
+        )
     )
     await parked.wait()
     importing.cancel()
@@ -836,7 +903,9 @@ async def test_a_finished_import_can_start(plugins: str | None) -> None:
     )
 
     server = await imp(
-        community_id=CommunityId(community), name="imported", content=archive
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
     )
 
     assert server.creation_incomplete is False
@@ -847,15 +916,18 @@ async def test_a_finished_import_can_start(plugins: str | None) -> None:
 
 
 @pytest.mark.parametrize(
-    ("reader", "slow_call"),
+    ("module", "reader"),
     [
-        pytest.param("_parse_metadata", 1, id="the-metadata-read"),
-        pytest.param("_archive_entries", 1, id="the-dry-run"),
-        pytest.param("_archive_entries", 2, id="the-read-of-the-entries-to-publish"),
+        pytest.param(export_import, "_parse_metadata", id="the-metadata-read"),
+        pytest.param(export_import, "_archive_entries", id="the-dry-run"),
+        # The read of the entries to publish spills them (issue #3365).
+        pytest.param(
+            files, "_archive_entries", id="the-read-of-the-entries-to-publish"
+        ),
     ],
 )
 async def test_imports_reading_together_leave_the_default_executor_free(
-    monkeypatch: pytest.MonkeyPatch, reader: str, slow_call: int
+    monkeypatch: pytest.MonkeyPatch, module: ModuleType, reader: str
 ) -> None:
     # An import reads the archive three times: the metadata, the dry run before
     # the row is created, and the read of the entries to publish. A crafted
@@ -864,20 +936,13 @@ async def test_imports_reading_together_leave_the_default_executor_free(
     # minutes would take every worker from the fs Storage calls, the sweep and
     # everything else that runs there.
     in_flight = InFlight()
-    real = getattr(export_import, reader)
-    calls: dict[bytes, int] = {}
-    counting = threading.Lock()
+    real = getattr(module, reader)
 
     def read(*args: object, **kwargs: object) -> object:
-        content = next(arg for arg in args if isinstance(arg, bytes))
-        with counting:
-            calls[content] = calls.get(content, 0) + 1
-            this_call = calls[content]
-        if this_call == slow_call:
-            in_flight.block()
+        in_flight.block()
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(export_import, reader, read)
+    monkeypatch.setattr(module, reader, read)
     stores = [FakeFileStore() for _ in range(IN_FLIGHT)]
     imports = []
     for n, store in enumerate(stores):
@@ -892,7 +957,7 @@ async def test_imports_reading_together_leave_the_default_executor_free(
                 use_case(
                     community_id=CommunityId(uuid.uuid4()),
                     name=f"imported-{n}",
-                    content=archive,
+                    content=io.BytesIO(archive),
                 )
             )
         )
@@ -1032,7 +1097,7 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
 
     # The imported server should have the plugin record.
@@ -1067,7 +1132,7 @@ async def test_import_old_archive_without_plugins_succeeds() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     imported_plugins = await dst_uow.plugins.list_for_server(server.id)
     assert imported_plugins == []
@@ -1091,7 +1156,7 @@ async def test_import_refuses_the_name_before_reading_the_archive(
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="a\x00b",
-            content=_zip({EXPORT_METADATA_FILENAME: _metadata()}),
+            content=io.BytesIO(_zip({EXPORT_METADATA_FILENAME: _metadata()})),
         )
     assert len(dst_uow.servers.by_id) == 0
 
@@ -1117,8 +1182,14 @@ async def _imported_plugin(entry: dict[str, object]) -> ServerPlugin:
     server = await imp(
         community_id=CommunityId(uuid.uuid4()),
         name="imported",
-        content=_zip(
-            {EXPORT_METADATA_FILENAME: _metadata(server_type="fabric", plugins=[entry])}
+        content=io.BytesIO(
+            _zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(
+                        server_type="fabric", plugins=[entry]
+                    )
+                }
+            )
         ),
     )
     [plugin] = await dst_uow.plugins.list_for_server(server.id)
@@ -1278,12 +1349,14 @@ async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="imported",
-            content=_zip(
-                {
-                    EXPORT_METADATA_FILENAME: _metadata(
-                        server_type="fabric", plugins=[entry]
-                    )
-                }
+            content=io.BytesIO(
+                _zip(
+                    {
+                        EXPORT_METADATA_FILENAME: _metadata(
+                            server_type="fabric", plugins=[entry]
+                        )
+                    }
+                )
             ),
         )
     assert len(dst_uow.servers.by_id) == 0
@@ -1302,12 +1375,14 @@ async def test_import_refuses_two_plugin_entries_with_one_rel_path() -> None:
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="imported",
-            content=_zip(
-                {
-                    EXPORT_METADATA_FILENAME: _metadata(
-                        server_type="fabric", plugins=entries
-                    )
-                }
+            content=io.BytesIO(
+                _zip(
+                    {
+                        EXPORT_METADATA_FILENAME: _metadata(
+                            server_type="fabric", plugins=entries
+                        )
+                    }
+                )
             ),
         )
     assert len(dst_uow.servers.by_id) == 0
@@ -1325,12 +1400,14 @@ async def test_import_refuses_plugin_entries_on_a_server_type_without_plugins() 
         await imp(
             community_id=CommunityId(uuid.uuid4()),
             name="imported",
-            content=_zip(
-                {
-                    EXPORT_METADATA_FILENAME: _metadata(
-                        server_type="vanilla", plugins=[_plugin_entry()]
-                    )
-                }
+            content=io.BytesIO(
+                _zip(
+                    {
+                        EXPORT_METADATA_FILENAME: _metadata(
+                            server_type="vanilla", plugins=[_plugin_entry()]
+                        )
+                    }
+                )
             ),
         )
     assert len(dst_uow.servers.by_id) == 0
@@ -1364,12 +1441,14 @@ async def test_import_takes_a_plugin_entry_as_exported(
     server = await imp(
         community_id=CommunityId(uuid.uuid4()),
         name="imported",
-        content=_zip(
-            {
-                EXPORT_METADATA_FILENAME: _metadata(
-                    server_type=server_type, plugins=[entry]
-                )
-            }
+        content=io.BytesIO(
+            _zip(
+                {
+                    EXPORT_METADATA_FILENAME: _metadata(
+                        server_type=server_type, plugins=[entry]
+                    )
+                }
+            )
         ),
     )
     [plugin] = await dst_uow.plugins.list_for_server(server.id)
@@ -1424,7 +1503,7 @@ async def test_import_with_geyser_allocates_bedrock_port() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert dst_uow.servers.by_id[server.id].bedrock_port == 19132
 
@@ -1442,7 +1521,7 @@ async def test_import_without_geyser_does_not_allocate_bedrock_port() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert dst_uow.servers.by_id[server.id].bedrock_port is None
 
@@ -1461,7 +1540,7 @@ async def test_import_geyser_without_gate_leaves_port_unset() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert dst_uow.servers.by_id[server.id].bedrock_port is None
     imported_plugins = await dst_uow.plugins.list_for_server(server.id)
@@ -1490,7 +1569,7 @@ async def test_import_geyser_exhausted_bedrock_window_is_seed_failed() -> None:
         await imp(
             community_id=CommunityId(community),
             name="imported",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     # The row and its working set are already committed by the time the plugin
     # import runs (two commits, from create_server: the row, and the end of its
@@ -1534,7 +1613,7 @@ async def test_import_geyser_port_racer_is_seed_failed() -> None:
         await imp(
             community_id=CommunityId(community),
             name="imported",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     # Same abort signal as the exhaustion test: the plugin-import transaction
     # never reaches its own commit (count stays at 2, from create_server); the
@@ -1584,7 +1663,7 @@ async def test_import_geyser_does_not_clobber_concurrent_patch() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
 
     stored = dst_uow.servers.by_id[server.id]
@@ -1626,7 +1705,7 @@ async def test_import_plugins_takes_lifecycle_lock() -> None:
     server = await imp(
         community_id=CommunityId(community),
         name="imported",
-        content=archive,
+        content=io.BytesIO(archive),
     )
 
     # The plugin insert falls strictly between acquire and release: a mutation
@@ -1656,7 +1735,11 @@ async def test_import_plugins_that_lost_the_lock_commits_no_plugin_rows() -> Non
             ),
             file_store=dst_store,
             bedrock_port_range=_BEDROCK_RANGE,
-        )(community_id=CommunityId(community), name="imported", content=archive)
+        )(
+            community_id=CommunityId(community),
+            name="imported",
+            content=io.BytesIO(archive),
+        )
 
     held_uow = FakeUnitOfWork()
     await _import(held_uow, FakeLifecycleLock())
@@ -1697,7 +1780,7 @@ async def test_import_publishes_inside_the_lock_its_create_took() -> None:
     )
 
     server = await imp(
-        community_id=CommunityId(community), name="fresh", content=archive
+        community_id=CommunityId(community), name="fresh", content=io.BytesIO(archive)
     )
 
     ev = lock.events
@@ -1730,11 +1813,13 @@ async def test_import_reads_its_entries_before_the_lock_and_the_row(
     dst_uow.servers.events = lock.events
     reads_done_at: list[int] = []
 
-    def entries(*args: Any, **kwargs: Any) -> Iterator[tuple[str, bytes]]:
+    def entries(*args: Any, **kwargs: Any) -> Iterator[tuple[str, int]]:
         yield from _archive_entries(*args, **kwargs)
         reads_done_at.append(len(lock.events))
 
+    # The dry run, and the read that spills the entries (issue #3365).
     monkeypatch.setattr(export_import, "_archive_entries", entries)
+    monkeypatch.setattr(files, "_archive_entries", entries)
     imp = ImportServer(
         create_server=replace(_create_server(dst_uow, dst_store), lifecycle_lock=lock),
         file_store=dst_store,
@@ -1742,7 +1827,7 @@ async def test_import_reads_its_entries_before_the_lock_and_the_row(
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"x"})
 
     server = await imp(
-        community_id=CommunityId(community), name="fresh", content=archive
+        community_id=CommunityId(community), name="fresh", content=io.BytesIO(archive)
     )
 
     # The dry run and the read of the entries to publish, both before acquire.
@@ -1767,7 +1852,11 @@ async def test_import_that_lost_the_lock_before_its_publish_writes_no_member() -
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "world/level.dat": b"x"})
 
     with pytest.raises(WorkingSetSeedFailedError) as exc_info:
-        await imp(community_id=CommunityId(community), name="fresh", content=archive)
+        await imp(
+            community_id=CommunityId(community),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
 
     assert isinstance(exc_info.value.__cause__, LifecycleLockLostError)
     assert set(dst_store.files) == {"server.properties"}
@@ -1801,7 +1890,7 @@ async def test_import_member_under_root_properties_creates_no_row() -> None:
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     assert caught.value.reason == "platform_managed_path"
     # Refused BEFORE the row is created, like every other archive property
@@ -1829,7 +1918,7 @@ async def test_import_member_under_a_nested_properties_dir_is_published() -> Non
     await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert dst_store.files["backups/server.properties/notes.txt"] == b"X"
 
@@ -1860,7 +1949,7 @@ async def test_import_member_at_the_reserved_marker_name_creates_no_row(
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     assert caught.value.reason == "reserved_name"
     assert len(dst_uow.servers.by_id) == 0
@@ -1884,7 +1973,7 @@ async def test_import_directory_member_at_the_reserved_marker_name_creates_no_ro
         await imp(
             community_id=CommunityId(community),
             name="fresh",
-            content=archive,
+            content=io.BytesIO(archive),
         )
     assert caught.value.reason == "reserved_name"
     assert len(dst_uow.servers.by_id) == 0
@@ -1910,7 +1999,7 @@ async def test_import_nested_directory_member_with_the_marker_name_is_accepted()
     await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert len(dst_uow.servers.by_id) == 1
     assert dst_store.files["world/level.dat"] == b"L"
@@ -1929,7 +2018,7 @@ async def test_import_member_under_a_nested_marker_name_is_published() -> None:
     await imp(
         community_id=CommunityId(community),
         name="fresh",
-        content=archive,
+        content=io.BytesIO(archive),
     )
     assert dst_store.files["world/.mcsd_generation"] == b"X"
 
@@ -1974,7 +2063,11 @@ async def test_import_member_the_rule_refuses_creates_no_row(
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b"X"})
 
     with pytest.raises(InvalidFilePathError) as caught:
-        await imp(community_id=CommunityId(community), name="fresh", content=archive)
+        await imp(
+            community_id=CommunityId(community),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
     assert caught.value.reason == reason
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
@@ -1992,7 +2085,11 @@ async def test_import_member_naming_the_root_creates_no_row(member: str) -> None
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), "a.txt": b"A", member: b"X"})
 
     with pytest.raises(UnnamableImportMemberError):
-        await imp(community_id=CommunityId(community), name="fresh", content=archive)
+        await imp(
+            community_id=CommunityId(community),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
 
@@ -2008,5 +2105,7 @@ async def test_import_member_the_rule_admits_is_published(member: str) -> None:
     )
     archive = _zip({EXPORT_METADATA_FILENAME: _metadata(), member: b"X"})
 
-    await imp(community_id=CommunityId(community), name="fresh", content=archive)
+    await imp(
+        community_id=CommunityId(community), name="fresh", content=io.BytesIO(archive)
+    )
     assert dst_store.files[member] == b"X"

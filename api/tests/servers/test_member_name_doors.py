@@ -158,7 +158,7 @@ class _Doors:
             server_id=self.server,
             dir_path=dir_path,
             filename=filename,
-            content=content,
+            content=io.BytesIO(content),
             extract=extract,
         )
 

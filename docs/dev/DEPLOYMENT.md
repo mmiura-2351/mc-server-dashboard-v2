@@ -975,6 +975,10 @@ add up.
   A resource pack the upload repacks, to move its `pack.mcmeta` to the root, is
   written there as well, and so is a pack nested in the uploaded zip: up to four
   such files at once for one upload, each of up to 512 MiB.
+- A files upload's extract and a server import decompress the archive's members
+  there, into one file that stays until the request ends: up to 512 MiB, the
+  cap on what an archive may extract to. They take an archive-upload slot
+  first, so at most four archive uploads hold one at once.
 - A backup's `.tar.gz` is built there whole, uploaded, then deleted: a backup of
   N bytes needs about 2N free while it is made, and N afterwards. A server
   delete packs its `final.tar.gz` the same way.

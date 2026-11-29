@@ -452,7 +452,7 @@ async def test_upload_file_takes_lock_around_its_work() -> None:
         server_id=server.id,
         dir_path="",
         filename="a.txt",
-        content=b"x",
+        content=io.BytesIO(b"x"),
         extract=False,
     )
 
@@ -1391,7 +1391,7 @@ async def test_file_writes_that_lost_the_lock_change_nothing() -> None:
             server_id=server.id,
             dir_path="",
             filename="c.txt",
-            content=b"x",
+            content=io.BytesIO(b"x"),
             extract=False,
         ),
         lambda: DeleteFile(uow=uow, file_store=store, lifecycle_lock=lock)(
@@ -1485,7 +1485,7 @@ async def test_extracting_upload_checks_the_lock_before_each_member() -> None:
             server_id=server.id,
             dir_path="",
             filename="a.zip",
-            content=_zip({"a.txt": b"a", "b.txt": b"b"}),
+            content=io.BytesIO(_zip({"a.txt": b"a", "b.txt": b"b"})),
             extract=True,
         )
 

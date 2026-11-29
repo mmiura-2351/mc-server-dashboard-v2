@@ -21,12 +21,15 @@ import asyncio
 import base64
 import datetime as dt
 import errno
+import io
 import os
+import random
 import tarfile
 import uuid
+import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
 import httpx2
@@ -83,7 +86,6 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
 )
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
-from mc_server_dashboard_api.servers.api import files as files_api
 from mc_server_dashboard_api.servers.api.files import (
     MAX_EDIT_BASE64_CHARS,
     MAX_WRITE_BODY_BYTES,
@@ -147,6 +149,7 @@ from tests.identity.fakes import FakeClock, make_user
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
 from tests.servers.fakes import FakeFileStore, FakeUnitOfWork
+from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_files import _UNREADABLE_ARCHIVES
 from tests.servers.upload_filenames import (
     accepted_filenames,
@@ -155,6 +158,7 @@ from tests.servers.upload_filenames import (
 )
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -225,7 +229,7 @@ class _FakeUpload:
         server_id: ServerScopeId,
         dir_path: str,
         filename: str,
-        content: bytes,
+        content: BinaryIO,
         extract: bool,
     ) -> None:
         self.calls.append(
@@ -234,7 +238,8 @@ class _FakeUpload:
                 "server_id": server_id,
                 "dir_path": dir_path,
                 "filename": filename,
-                "content": content,
+                # The request's spool, closed once the request ends.
+                "content": content.read(),
                 "extract": extract,
             }
         )
@@ -1384,30 +1389,6 @@ def test_download_unicode_filename_does_not_500() -> None:
     assert "%E3%83" in cd  # UTF-8 percent-encoding of the kana
 
 
-# --- upload streaming cap (413 before full buffer) -------------------------
-
-
-def test_upload_over_cap_body_is_413_before_use_case(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The route counts the multipart body in chunks and aborts past the cap
-    # before the use case is invoked. Patch the cap small so the fixture stays
-    # tiny; the streamed loop trips on it.
-    import mc_server_dashboard_api.servers.api.files as files_module
-
-    monkeypatch.setattr(files_module, "MAX_UPLOAD_BYTES", 16)
-    upload = _FakeUpload()
-    app = _app(member=True, allow=True, upload=upload)
-    client = _client(app)
-    resp = client.post(
-        _url(uuid.uuid4(), uuid.uuid4(), "/upload"),
-        files={"file": ("big.bin", b"x" * 1024, "application/octet-stream")},
-    )
-    assert resp.status_code == 413
-    assert resp.json()["reason"] == "file_too_large"
-    assert upload.calls == []  # aborted before the use case ran
-
-
 # --- only a few extracts at a time (issue #3843) ----------------------------
 #
 # The files extract and the backup upload validate on one small pool, so they
@@ -1429,16 +1410,7 @@ def _post_upload(client: TestClient, *, extract: bool) -> httpx2.Response:
     )
 
 
-def test_extract_while_every_admission_slot_is_held_is_503_upload_busy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b""
-
-    monkeypatch.setattr(files_api, "_read_capped_upload", read)
+def test_extract_while_every_admission_slot_is_held_is_503_upload_busy() -> None:
     upload = _FakeUpload()
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, upload=upload)
@@ -1451,7 +1423,6 @@ def test_extract_while_every_admission_slot_is_held_is_503_upload_busy(
     assert resp.json()["reason"] == "upload_busy"
     # Nothing knows when a slot frees, so no number is invented.
     assert "Retry-After" not in resp.headers
-    assert reads == []
     assert upload.calls == []
 
 
@@ -1485,7 +1456,7 @@ class _SlotProbingUpload(_FakeUpload):
         server_id: ServerScopeId,
         dir_path: str,
         filename: str,
-        content: bytes,
+        content: BinaryIO,
         extract: bool,
     ) -> None:
         try:
@@ -1563,16 +1534,8 @@ def test_upload_accepts_a_unicode_filename(filename: str) -> None:
     assert [call["filename"] for call in upload.calls] == [filename]
 
 
-def test_upload_refuses_the_filename_before_reading_the_body(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b""
-
-    monkeypatch.setattr(files_api, "_read_capped_upload", read)
+def test_upload_refuses_the_filename_before_reading_the_body() -> None:
+    # The use case is what reads the part (issue #3365).
     upload = _FakeUpload()
     app = _app(member=True, allow=True, upload=upload)
     resp = post_raw_upload(
@@ -1580,7 +1543,7 @@ def test_upload_refuses_the_filename_before_reading_the_body(
     )
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_filename"
-    assert reads == []
+    assert upload.calls == []
 
 
 def test_extract_refuses_the_filename_before_taking_a_slot() -> None:
@@ -3764,3 +3727,83 @@ async def test_download_releases_the_store_when_the_audit_write_fails() -> None:
         assert resp.status_code == 500
         assert storage._leases == {}
         assert faults.open_clients == 0
+
+
+# --- an upload read from its spool (issue #3365) ----------------------------
+#
+# The upload reads the part where the request spooled it, a chunk at a time, and
+# an extract decompresses each member into one temporary file and writes it
+# from there. The route used to read the whole part into memory first, and an
+# extract each member whole. The member holds random bytes, so the upload is as
+# large as what it holds.
+
+_STREAMED_BYTES = 48 * 1024 * 1024
+# The most the upload may hold at once: a few of its 1 MiB reads, the archive
+# readers' buffers, and the multipart parser's own buffer.
+_STREAMED_PEAK = 12 * 1024 * 1024
+
+
+def _as_is(payload: Path, data: bytes) -> None:
+    payload.write_bytes(data)
+
+
+def _zipped(payload: Path, data: bytes) -> None:
+    with zipfile.ZipFile(payload, "w") as zf:
+        zf.writestr("big.bin", data)
+
+
+def _tar_gzipped(payload: Path, data: bytes) -> None:
+    info = tarfile.TarInfo("big.bin")
+    info.size = len(data)
+    with tarfile.open(payload, "w:gz", compresslevel=1) as tf:
+        tf.addfile(info, io.BytesIO(data))
+
+
+@pytest.mark.parametrize(
+    ("filename", "build", "extract"),
+    [
+        pytest.param("big.bin", _as_is, False, id="file"),
+        pytest.param("big.zip", _zipped, True, id="zip-extract"),
+        pytest.param("big.tar.gz", _tar_gzipped, True, id="tar-gz-extract"),
+    ],
+)
+async def test_an_upload_is_written_from_its_spool(
+    filename: str,
+    build: Callable[[Path, bytes], None],
+    extract: bool,
+    shared_app: FastAPI,
+    body_credential: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path / "store"))
+    upload = UploadFile(uow=uow, file_store=file_store)
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_upload_file] = lambda: upload
+    data = random.randbytes(_STREAMED_BYTES)
+    payload = tmp_path / filename
+    build(payload, data)
+    headers, body = multipart_from(payload, filename=filename)
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(
+                app,
+                "POST",
+                _url(community, server, "/upload"),
+                body,
+                headers={**headers, **body_credential},
+                query=f"extract={str(extract).lower()}",
+            )
+        )
+
+    assert result.status == 204, result.body
+    assert peak < _STREAMED_PEAK, peak
+    written = await file_store.read_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="big.bin",
+    )
+    assert written == data
