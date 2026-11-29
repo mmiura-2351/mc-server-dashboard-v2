@@ -76,7 +76,7 @@ func TestLoginDisconnectPacket(t *testing.T) {
 }
 
 func TestSynthesizedStatus(t *testing.T) {
-	js := SynthesizedStatus(StoppedMOTD("My Server"))
+	js := SynthesizedStatus("§aSakura SMP §7- survival\n§lOpen daily")
 	var payload struct {
 		Version struct {
 			Protocol int `json:"protocol"`
@@ -85,9 +85,7 @@ func TestSynthesizedStatus(t *testing.T) {
 			Max    int `json:"max"`
 			Online int `json:"online"`
 		} `json:"players"`
-		Description struct {
-			Text string `json:"text"`
-		} `json:"description"`
+		Description json.RawMessage `json:"description"`
 	}
 	if err := json.Unmarshal([]byte(js), &payload); err != nil {
 		t.Fatalf("synthesized status is not valid JSON: %v", err)
@@ -98,11 +96,26 @@ func TestSynthesizedStatus(t *testing.T) {
 	if payload.Players.Online != 0 || payload.Players.Max != 0 {
 		t.Errorf("players = %d/%d, want 0/0", payload.Players.Online, payload.Players.Max)
 	}
-	if !strings.Contains(payload.Description.Text, "stopped. Start it from the dashboard.") {
-		t.Errorf("MOTD = %q", payload.Description.Text)
+	const want = `{"text":"","extra":[` +
+		`{"text":"Sakura SMP ","color":"green"},` +
+		`{"text":"- survival\n","color":"gray"},` +
+		`{"text":"Open daily","color":"gray","bold":true}]}`
+	if string(payload.Description) != want {
+		t.Errorf("description =\n  %s\nwant\n  %s", payload.Description, want)
 	}
-	if !strings.HasPrefix(payload.Description.Text, "My Server") {
-		t.Errorf("MOTD should embed the display name, got %q", payload.Description.Text)
+}
+
+// TestSynthesizedStatusEmptyMOTD pins that a MOTD with no text carries no extra
+// at all: Minecraft's text-component codec refuses an empty extra list.
+func TestSynthesizedStatusEmptyMOTD(t *testing.T) {
+	var payload struct {
+		Description json.RawMessage `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(SynthesizedStatus("§a")), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(payload.Description); got != `{"text":""}` {
+		t.Errorf("description = %s, want {\"text\":\"\"}", got)
 	}
 }
 

@@ -381,8 +381,9 @@ class ServerResponse(BaseModel):
     observed_at: UtcDatetime | None
     assigned_worker_id: str | None
     # The last crash's reason (``forge_install_failed`` /
-    # ``forge_install_out_of_memory`` / ``forge_install_java_incompatible``)
-    # and the Worker's detail (issue #3281). Both are ``None`` unless the
+    # ``forge_install_out_of_memory`` / ``forge_install_java_incompatible`` /
+    # ``java_incompatible`` / ``out_of_memory``) and the Worker's detail
+    # (issue #3281). Both are ``None`` unless the
     # server reads ``crashed``; the reason is ``None`` for an unclassified
     # crash too. ``crash_not_restarted`` says the reconciler leaves the crash
     # alone, as the next attempt fails the same way

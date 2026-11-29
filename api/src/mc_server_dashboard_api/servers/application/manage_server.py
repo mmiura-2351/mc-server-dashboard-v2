@@ -219,7 +219,7 @@ def _changed_config_keys(current: dict[str, Any], incoming: dict[str, Any]) -> s
     }
 
 
-def _properties_overrides(config: dict[str, Any]) -> dict[str, str]:
+def properties_overrides(config: dict[str, Any]) -> dict[str, str]:
     """Extract the server.properties key-value pairs from a config dict (#1209).
 
     Everything in the config dict that is not a reserved platform key is treated
@@ -542,7 +542,7 @@ class CreateServer:
                 b"", game_port=game_port, rcon_password=password, resource_pack=None
             )
         )
-        overrides = _properties_overrides(config)
+        overrides = properties_overrides(config)
         if overrides:
             properties = apply_overrides(properties, overrides)
         seeds: list[tuple[str, bytes]] = [
@@ -822,8 +822,8 @@ class UpdateServer:
                 overrides: dict[str, str] | None = None
                 removed_overrides: AbstractSet[str] = frozenset()
                 if config is not None:
-                    old_overrides = _properties_overrides(server.config)
-                    new_overrides = _properties_overrides(config)
+                    old_overrides = properties_overrides(server.config)
+                    new_overrides = properties_overrides(config)
                     # The overrides are written when this edit changes them, or
                     # when it sends the config the row already holds, as the
                     # retry of a failed edit does (issue #2825). An edit that

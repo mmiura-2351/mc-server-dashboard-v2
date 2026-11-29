@@ -18,6 +18,9 @@ from mc_server_dashboard_api.fleet.domain.server_route_resolver import (
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
 )
+from mc_server_dashboard_api.servers.application.manage_server import (
+    properties_overrides,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import ObservedState
 
 
@@ -36,6 +39,7 @@ class ServersServerRouteResolver(ServerRouteResolver):
         return ServerRoute(
             server_id=str(server.id.value),
             display_name=server.name.value,
+            motd=properties_overrides(server.config).get("motd", ""),
             is_running=server.observed_state is ObservedState.RUNNING,
             assigned_worker_id=(
                 None

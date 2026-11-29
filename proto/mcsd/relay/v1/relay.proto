@@ -152,6 +152,13 @@ message ResolveJoinResponse {
   // the relay carries into SessionStart.server_id (the relay cannot resolve
   // slug→server itself). Set only when decision is TUNNEL. RELAY.md Section 8.
   string server_id = 4;
+
+  // motd is the server's own MOTD: the `motd` override in its config, as it is
+  // written to server.properties, with Minecraft's legacy § formatting codes.
+  // Empty when the server has none. The relay shows it, formatted, in the
+  // stopped-server status response. Set only when decision is STOPPED.
+  // RELAY.md Section 7.
+  string motd = 5;
 }
 
 // ---------------------------------------------------------------------------

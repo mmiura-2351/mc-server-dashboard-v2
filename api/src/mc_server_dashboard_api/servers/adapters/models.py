@@ -47,6 +47,8 @@ _CRASH_REASONS = (
     "forge_install_failed",
     "forge_install_out_of_memory",
     "forge_install_java_incompatible",
+    "java_incompatible",
+    "out_of_memory",
 )
 _FINAL_SNAPSHOT_REFUSALS = ("busy", "unavailable")
 

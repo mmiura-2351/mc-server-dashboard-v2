@@ -107,6 +107,8 @@ _CRASH_REASON_BY_PROTO: dict[int, str] = {
     pb.CRASH_REASON_FORGE_INSTALL_JAVA_INCOMPATIBLE: (
         "forge_install_java_incompatible"
     ),
+    pb.CRASH_REASON_JAVA_INCOMPATIBLE: "java_incompatible",
+    pb.CRASH_REASON_OUT_OF_MEMORY: "out_of_memory",
 }
 
 # Metadata key carrying the shared Worker credential (NFR-SEC-1). gRPC lowercases

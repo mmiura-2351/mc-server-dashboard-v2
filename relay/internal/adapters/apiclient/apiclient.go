@@ -69,6 +69,7 @@ func (c *Client) ResolveJoin(ctx context.Context, slug, playerIP string, intent 
 		Token:       resp.GetToken(),
 		ServerID:    resp.GetServerId(),
 		DisplayName: resp.GetDisplayName(),
+		MOTD:        resp.GetMotd(),
 	}, nil
 }
 
