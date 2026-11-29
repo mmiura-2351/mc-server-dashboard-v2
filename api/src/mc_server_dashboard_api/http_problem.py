@@ -205,8 +205,17 @@ async def http_exception_handler(
     status phrase, not a machine code. The reason is derived from the status.
     """
 
-    reason = _STATUS_REASON.get(exc.status_code, _generic_reason(exc.status_code))
-    return problem_response(exc.status_code, reason, headers=exc.headers)
+    return problem_response(exc.status_code, problem_reason(exc), headers=exc.headers)
+
+
+def problem_reason(exc: StarletteHTTPException | RequestValidationError) -> str:
+    """The ``reason`` the problem handlers answer ``exc`` with."""
+
+    if isinstance(exc, RequestValidationError):
+        return VALIDATION_REASON
+    if isinstance(exc, ProblemException):
+        return exc.reason
+    return _STATUS_REASON.get(exc.status_code, _generic_reason(exc.status_code))
 
 
 async def validation_exception_handler(

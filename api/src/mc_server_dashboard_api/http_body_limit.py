@@ -77,22 +77,40 @@ So, when a response starts:
 
 A request with no body -- neither ``Content-Length`` nor ``Transfer-Encoding``,
 or a length of zero -- has nothing unread, and its response is never touched.
+
+**An upload route's refusals are logged** (issue #3365). A route that declares
+its limit with ``upload=True`` -- the five multipart upload routes -- leaves one
+INFO line on ``mc_server_dashboard_api.http_body_limit`` for every answer it
+raises: the 413 of either limit above, the 401, 403 or 404 of its own
+dependencies, a 422, and any other refusal. The line names the method, the
+route's path template as its router declares it (without the ``/api`` prefix),
+the status and the ``reason``, and nothing the request
+carried: no path parameter, query string, filename or problem ``detail``, which
+can echo an archive member's name. It is INFO, and not rate-limited, because
+the server's access log already writes one line for each request, so a client
+can make this one no more often than that one; a rate limit would drop the line
+an operator looks for to learn why one upload failed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from fastapi import status
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mc_server_dashboard_api.http_problem import problem
+from mc_server_dashboard_api.http_problem import problem, problem_reason
+
+_logger = logging.getLogger(__name__)
 
 # The limit of a route that declares none: every JSON route. The largest
 # legitimate JSON body is a server's ``config`` blob, itself capped at 64 KiB
@@ -146,10 +164,12 @@ _Endpoint = TypeVar("_Endpoint", bound=Callable[..., Any])
 
 @dataclass(frozen=True)
 class RequestBodyLimit:
-    """The most body a route reads, and the 413 ``reason`` past it."""
+    """The most body a route reads, the 413 ``reason`` past it, and whether the
+    route takes an upload, whose refusals are logged (module docstring)."""
 
     max_bytes: int
     reason: str
+    upload: bool = False
 
 
 _DEFAULT = RequestBodyLimit(DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_REASON)
@@ -161,18 +181,19 @@ CredentialCheck = Callable[[Request], Awaitable[bool]]
 
 
 def request_body_limit(
-    max_bytes: int, *, reason: str = DEFAULT_REASON
+    max_bytes: int, *, reason: str = DEFAULT_REASON, upload: bool = False
 ) -> Callable[[_Endpoint], _Endpoint]:
     """Declare a route's request-body limit, in place of the default.
 
     ``reason`` is the problem reason of the 413; a route that already refuses an
     over-size payload names the same reason here, so a client sees one answer
-    however far past the cap its body was.
+    however far past the cap its body was. ``upload`` marks a route that takes an
+    upload, whose refusals are logged (module docstring).
     """
 
     if max_bytes <= 0:
         raise ValueError("a request body limit must be positive")
-    limit = RequestBodyLimit(max_bytes, reason)
+    limit = RequestBodyLimit(max_bytes, reason, upload)
 
     def declare(endpoint: _Endpoint) -> _Endpoint:
         setattr(endpoint, _ATTRIBUTE, limit)
@@ -220,12 +241,31 @@ class RequestBodyLimitRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
         limit = self._request_body_limit
+        path = self.path
 
         async def handle(request: Request) -> Response:
             setattr(request.state, STATE_ATTRIBUTE, limit)
-            return await handler(request)
+            if not limit.upload:
+                return await handler(request)
+            try:
+                return await handler(request)
+            except (StarletteHTTPException, RequestValidationError) as exc:
+                _logger.info(
+                    "upload refused: %s %s answered %d %s",
+                    request.method,
+                    path,
+                    _status_of(exc),
+                    problem_reason(exc),
+                )
+                raise
 
         return handle
+
+
+def _status_of(exc: StarletteHTTPException | RequestValidationError) -> int:
+    if isinstance(exc, RequestValidationError):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT
+    return exc.status_code
 
 
 def _declared_length(headers: dict[bytes, bytes]) -> int | None:

@@ -470,7 +470,7 @@ async def list_plugins(
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_PLUGIN_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large"
+    MAX_PLUGIN_BYTES + MULTIPART_OVERHEAD_BYTES, reason="file_too_large", upload=True
 )
 async def install_plugin(
     community_id: uuid.UUID,

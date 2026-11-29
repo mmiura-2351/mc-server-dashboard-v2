@@ -59,7 +59,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
-import io
 import logging
 import tarfile
 import uuid
@@ -107,6 +106,10 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import (
+    read_off_loop,
+    size_of,
 )
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
@@ -178,9 +181,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 _LOG = logging.getLogger(__name__)
 
-# How much of the uploaded archive is read at a time, both to drain a member and
-# to hand the archive to Storage: one bounded block in flight, never the whole
-# archive (issue #3365).
+# How much of an uploaded archive's member is drained at a time: one bounded
+# block in flight, never the whole member.
 _UPLOAD_STREAM_CHUNK = 1024 * 1024
 
 # The working-set path of the file whose platform-managed keys a restore re-applies.
@@ -1720,7 +1722,7 @@ class UploadBackup:
     ) -> Backup:
         # The checks below are verdicts about the body alone, so they run before
         # the lock and never extend its hold.
-        size = content.seek(0, io.SEEK_END)
+        size = size_of(content)
         if size > self.max_bytes:
             raise FileTooLargeError(str(size))
         # Decompression is CPU-bound (see the docstring for what the caps leave
@@ -1767,7 +1769,7 @@ class UploadBackup:
             await self.backup_store.store(
                 community_id=community_id,
                 server_id=server_id,
-                stream=_read_off_loop(content),
+                stream=read_off_loop(content),
                 storage_ref=storage_ref,
             )
             commit_sent = False
@@ -1941,14 +1943,6 @@ def _aggregate(rows: list[Backup]) -> BackupStatistics:
         newest=max(times) if times else None,
         oldest=min(times) if times else None,
     )
-
-
-async def _read_off_loop(content: BinaryIO) -> AsyncIterator[bytes]:
-    """``content`` from its start, a chunk at a time, each read off the loop."""
-
-    content.seek(0)
-    while chunk := await asyncio.to_thread(content.read, _UPLOAD_STREAM_CHUNK):
-        yield chunk
 
 
 def _validate_backup_archive(

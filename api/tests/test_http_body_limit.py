@@ -844,27 +844,39 @@ def test_a_limit_must_be_positive() -> None:
 
 # --- the wiring: every body-accepting route's limit ---------------------------
 
-# The routes whose limit is not the default, as (method, path) -> (bytes, reason).
-# Each is the route's own cap plus what its envelope adds, so the route's own
-# check still decides at the cap; the limit only stops a body far past it from
-# being buffered or spooled first.
+# The routes whose limit is not the default, as (method, path) -> (bytes, reason,
+# upload). Each is the route's own cap plus what its envelope adds, so the route's
+# own check still decides at the cap; the limit only stops a body far past it from
+# being buffered or spooled first. The five multipart upload routes are uploads,
+# whose refusals are logged (issue #3365).
 _API = "/api/communities/{community_id}/servers"
 _UPLOAD_LIMIT = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
-_EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str]] = {
-    ("PUT", f"{_API}/{{server_id}}/files"): (MAX_WRITE_BODY_BYTES, "file_too_large"),
-    ("POST", f"{_API}/{{server_id}}/files/upload"): (_UPLOAD_LIMIT, "file_too_large"),
-    ("POST", f"{_API}/import"): (_UPLOAD_LIMIT, "file_too_large"),
+_EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str, bool]] = {
+    ("PUT", f"{_API}/{{server_id}}/files"): (
+        MAX_WRITE_BODY_BYTES,
+        "file_too_large",
+        False,
+    ),
+    ("POST", f"{_API}/{{server_id}}/files/upload"): (
+        _UPLOAD_LIMIT,
+        "file_too_large",
+        True,
+    ),
+    ("POST", f"{_API}/import"): (_UPLOAD_LIMIT, "file_too_large", True),
     ("POST", f"{_API}/{{server_id}}/backups/upload"): (
         MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
         "too_large",
+        True,
     ),
     ("POST", f"{_API}/{{server_id}}/plugins"): (
         MAX_PLUGIN_BYTES + MULTIPART_OVERHEAD_BYTES,
         "file_too_large",
+        True,
     ),
     ("POST", "/api/resource-packs"): (
         MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES,
         "too_large",
+        True,
     ),
     (
         "POST",
@@ -872,6 +884,7 @@ _EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str]] = {
     ): (
         50 * 1024 * 1024 * 1024,
         "snapshot_too_large",
+        False,
     ),
 }
 
@@ -890,7 +903,7 @@ async def test_every_route_has_the_limit_the_inventory_says(
     # authentication. Any other answer, or a byte read, means a route did work.
     declared = EARLY_ANSWER_DISCARD_BYTES + 1
     assert declared > ANONYMOUS_MAX_REQUEST_BODY_BYTES
-    limits: dict[tuple[str, str], tuple[int, str] | None] = {}
+    limits: dict[tuple[str, str], tuple[int, str, bool] | None] = {}
     worked: list[tuple[str, str, int, int]] = []
     async with shared_app.router.lifespan_context(shared_app):
         for path, operations in shared_app.openapi()["paths"].items():
@@ -906,7 +919,9 @@ async def test_every_route_has_the_limit_the_inventory_says(
                     worked.append((method, path, result.status, result.consumed))
                 limit = getattr(Request(result.scope).state, STATE_ATTRIBUTE, None)
                 limits[(method.upper(), path)] = (
-                    None if limit is None else (limit.max_bytes, limit.reason)
+                    None
+                    if limit is None
+                    else (limit.max_bytes, limit.reason, limit.upload)
                 )
 
     assert worked == []
@@ -914,7 +929,7 @@ async def test_every_route_has_the_limit_the_inventory_says(
     overrides = {
         operation: limit
         for operation, limit in limits.items()
-        if limit != (DEFAULT_MAX_REQUEST_BODY_BYTES, "request_too_large")
+        if limit != (DEFAULT_MAX_REQUEST_BODY_BYTES, "request_too_large", False)
     }
     assert overrides == _EXPECTED_OVERRIDES
 

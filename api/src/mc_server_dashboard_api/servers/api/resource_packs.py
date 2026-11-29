@@ -160,7 +160,7 @@ def _public_base_url(request: Request) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large"
+    MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large", upload=True
 )
 async def upload_resource_pack(
     file: UploadFile,
