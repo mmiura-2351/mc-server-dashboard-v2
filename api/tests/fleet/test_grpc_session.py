@@ -4220,7 +4220,15 @@ async def test_a_retry_slower_than_the_first_attempt_deadline_still_lands(
 
 class _RealWriteSink(FakeServerStateSink):
     """Registers the Worker as the fake does, and writes its reports through the
-    real sink."""
+    real sink.
+
+    The teardown's mark-unknown stays on the fake. Its users test a report's
+    write, and a real mark-unknown would add a write of its own as the session
+    ends, against the database they hold in a chosen state: a host that does not
+    answer here, one pooled connection in ``test_pool_timeout.py``. The real
+    sink's mark-unknown at a teardown is tested in ``test_stale_teardown_write.py``
+    and ``test_registration_bound.py``.
+    """
 
     def __init__(self, real: ServersServerStateSink) -> None:
         super().__init__()
