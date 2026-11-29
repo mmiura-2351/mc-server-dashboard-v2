@@ -5,15 +5,17 @@ the same cap: every byte of the archive's decompressed stream (#3859). The
 backup writers count it too, as they write, and write no backup past it. So a
 backup written at the cap restores, is healthy and uploads again, and one byte
 less is refused by all four. The writers count their members toward the gate's
-entry cap the same way, and the gate holds a backup to the character limits
-restore does (#3932). Each test runs on both backends, under a cap taken from
-the archive the writer writes for a small working set.
+entry cap the same way, the gate holds a backup to the character limits restore
+does, and its compressed cap holds what the writers write (#3932). Each test runs
+on both backends, under a cap taken from the archive the writer writes for a
+small working set.
 """
 
 from __future__ import annotations
 
 import gzip
 import io
+import random
 import tarfile
 from pathlib import Path
 
@@ -41,10 +43,23 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from tests.servers.fakes import (
+    FakeBackupArchiveStore,
+    FakeClock,
+    FakeServerRepository,
+    FakeUnitOfWork,
+)
+from tests.servers.test_backups import _COMMUNITY, _NOW, _at_rest
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.helpers import drain, new_scope, read_tar, stream_of, tar_stream
 
 _FILES = {"server.properties": b"k=v", "world/level.dat": b"w" * 30_000}
+
+# Random bytes, which gzip cannot shrink, as it cannot a world's region files.
+_INCOMPRESSIBLE = {
+    "server.properties": b"k=v",
+    "world/noise.bin": random.Random(3932).randbytes(1024 * 1024),
+}
 
 
 class _Store:
@@ -73,15 +88,15 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> _Store:
 
 
 async def _backup_at_the_cap(
-    store: _Store,
+    store: _Store, files: dict[str, bytes] = _FILES
 ) -> tuple[CommunityId, ServerId, BackupKey, bytes, int]:
-    """Publish :data:`_FILES` and back them up: the scope, the backup, its
-    archive, and the length of its decompressed stream, which is the cap."""
+    """Publish ``files`` and back them up: the scope, the backup, its archive,
+    and the length of its decompressed stream, which is the cap."""
 
     storage = store.under(1 << 30)
     community, server = new_scope()
     handle = await storage.begin_snapshot(community, server)
-    await storage.write_snapshot(handle, tar_stream(_FILES))
+    await storage.write_snapshot(handle, tar_stream(files, chunk=64 * 1024))
     await storage.commit_snapshot(handle)
     key = await storage.create_backup_from_current(community, server)
     archive = await drain(storage.open_backup(community, server, key))
@@ -127,6 +142,35 @@ async def test_one_byte_under_the_cap_refuses_it_everywhere(store: _Store) -> No
             max_entries=MAX_BACKUP_ENTRIES,
             max_decompressed_bytes=cap - 1,
         )
+
+
+async def test_a_backup_of_incompressible_data_at_the_cap_uploads_again(
+    store: _Store,
+) -> None:
+    # Under the gate's production caps scaled down to this working set's, the
+    # backup the writer writes at the decompressed cap uploads again: its
+    # compressed cap holds what the writers write. The data is random, so the
+    # archive is about as long as its tar.
+    community, server, _, _, cap = await _backup_at_the_cap(store, _INCOMPRESSIBLE)
+    storage = store.under(cap)
+    key = await storage.create_backup_from_current(community, server)
+    archive = await drain(storage.open_backup(community, server, key))
+    target = _at_rest()
+    servers = FakeServerRepository()
+    servers.seed(target)
+    upload = UploadBackup(
+        uow=FakeUnitOfWork(servers=servers),
+        backup_store=FakeBackupArchiveStore(),
+        clock=FakeClock(_NOW),
+        max_bytes=cap * UploadBackup.max_bytes // UploadBackup.max_decompressed_bytes,
+        max_decompressed_bytes=cap,
+    )
+
+    backup = await upload(
+        community_id=_COMMUNITY, server_id=target.id, content=io.BytesIO(archive)
+    )
+
+    assert backup.size_bytes == len(archive)
 
 
 def _members(archive: bytes) -> list[tarfile.TarInfo]:
