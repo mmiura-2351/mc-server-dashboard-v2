@@ -2402,8 +2402,12 @@ function Viewer({
           }),
         },
       ),
-    onSuccess: () => {
+    onSuccess: (_saved, { text, charset }) => {
       showToast(t("files.saved"), "success");
+      queryClient.setQueryData<FileContent>(contentKey, (cached) => ({
+        path: cached?.path ?? path,
+        content_base64: encodeTextBase64(text, charset),
+      }));
       queryClient.invalidateQueries({ queryKey: contentKey });
       setDraft(null);
     },

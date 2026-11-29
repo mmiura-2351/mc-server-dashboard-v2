@@ -434,6 +434,32 @@ describe("ServerFilesTab listing", () => {
 });
 
 describe("ServerFilesTab viewer / editor", () => {
+  it("keeps the saved text in the cache until the refetch matches", async () => {
+    const original = "old text\n";
+    const saved = "saved text\n";
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "server.properties", kind: "file" }]),
+      content: {
+        path: "server.properties",
+        content_base64: encodeUtf8Base64(original),
+      },
+    });
+    mockApi.put.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/server\.properties/));
+    const editor = (await screen.findByLabelText(
+      t("files.editorLabel"),
+    )) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: saved } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    await waitFor(() => expect(editor.value).toBe(saved));
+    expect(editor.value).not.toBe(original);
+  });
+
   it("opens a text file in an editor and round-trips a unicode save (base64 PUT)", async () => {
     const original = "motd=ようこそ 🐉\n";
     routeGet({
