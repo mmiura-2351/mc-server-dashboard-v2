@@ -15,16 +15,22 @@ function RaiseErrors() {
   return null;
 }
 
-// A dialog whose body overflows and holds no enabled control, so the trap
-// lists the body as a scroller, over the page, with one error toast up.
-function renderOverflowingDialog(footer?: ReactNode) {
+// A dialog whose body overflows and holds no control that takes Tab, a
+// disabled one unless `row` says otherwise, so the trap lists the body as a
+// scroller, over the page, with one error toast up.
+function renderOverflowingDialog(
+  footer?: ReactNode,
+  row: ReactNode = (
+    <button type="button" disabled>
+      Row
+    </button>
+  ),
+) {
   render(
     <ToastProvider>
       <RaiseErrors />
       <Modal open={true} title="Title" onClose={() => {}} footer={footer}>
-        <button type="button" disabled>
-          Row
-        </button>
+        {row}
       </Modal>
       <button type="button">Behind</button>
     </ToastProvider>,
@@ -69,6 +75,22 @@ it("takes a Tab from a dialog with no enabled control past a scroller that takes
 
   // Left to the browser, as the body is listed: past the body it lands on
   // the page behind.
+  expect(await tab(screen.getByRole("button", { name: "Behind" }))).toBe(true);
+
+  expect(document.activeElement).toBe(toast());
+});
+
+it("lists a body whose only control is out of the Tab order as a scroller", async () => {
+  // A control with tabindex -1 takes no Tab (#4180), so the body overflowing
+  // round it is a stop, as Chromium makes it (#4198).
+  renderOverflowingDialog(
+    undefined,
+    <button type="button" tabIndex={-1}>
+      Row
+    </button>,
+  );
+
+  // Left to the browser, as the body is listed.
   expect(await tab(screen.getByRole("button", { name: "Behind" }))).toBe(true);
 
   expect(document.activeElement).toBe(toast());

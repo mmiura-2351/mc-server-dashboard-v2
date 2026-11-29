@@ -364,6 +364,32 @@ func (d *heldLaunchDriver) Start(ctx context.Context, _ execution.InstanceSpec) 
 	return nil, d.err
 }
 
+// expiringContext is a context that passes its deadline when the test calls
+// expire, not on the wall clock: Done closes and Err is DeadlineExceeded, as a
+// timed-out context's are. A real deadline could pass on a loaded host before
+// the resync the test must run first (issue #4178).
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func newExpiringContext() *expiringContext {
+	return &expiringContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *expiringContext) expire() { close(c.done) }
+
 // A launch whose `starting` a resync reported and that then ends without
 // registering an instance — failed, cancelled or past its deadline — reports the
 // server `stopped` (issue #3302). Nothing else would: the failed launch emits no
@@ -384,10 +410,11 @@ func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.
 					held = newHeldLaunchDriver(nil)
 				}
 				ctx, cancel := context.WithCancel(context.Background())
-				if end == "deadline" {
-					ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
-				}
 				defer cancel()
+				expiring := newExpiringContext()
+				if end == "deadline" {
+					ctx = expiring
+				}
 				cmd := startCmd()
 				if verb == "RestartServer" {
 					startHeld(t, m)
@@ -412,6 +439,8 @@ func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.
 					close(held.release)
 				case "cancelled":
 					cancel()
+				case "deadline":
+					expiring.expire()
 				}
 				if res := <-done; res.Success {
 					t.Fatalf("%s = %+v, want the launch's failure", verb, res)
