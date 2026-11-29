@@ -1161,15 +1161,19 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Minecraft's legacy `§` codes, and saved as any other override: an edit is a
   change to `config`, and only viewing it changes nothing. The editor has:
   - a text box that shows the text without its codes. Text kept by an edit
-    keeps its style, and new text takes the style of the text it joins. A
-    typed `§` is dropped.
+    keeps its style, and new text takes the style of the text it joins. The
+    edit is placed at the cursor, so where equal letters of different styles
+    meet, the one at the cursor changes. An input method's text is written
+    when its composition ends. A typed `§` is dropped.
   - a toolbar of the 16 colours, the five formats (bold, italic, underline,
     strikethrough, obfuscated) and Reset. It styles the selection, or, with
     nothing selected, the text typed next. Each button is labelled, and a
     format shows as pressed when the selection has it. An edit here writes
     the whole value again from the styles, with a `§r` before each line
     break, so that every line starts unstyled. Codes it does not show are
-    not kept, such as a `§x` hex colour (no hex in this editor).
+    not kept, such as a `§x` hex colour (no hex in this editor). When the
+    value has such codes, the editor says so under the text box and points
+    to raw mode.
   - a raw mode that shows and edits the value with its codes, all of them
     kept. There, each button inserts its code at the cursor.
   - a preview: the server name and the MOTD's first two lines, on black,
