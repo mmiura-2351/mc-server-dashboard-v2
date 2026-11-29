@@ -120,13 +120,15 @@ class HeaderLimits:
     characters_a_member: int
 
 
-# The upload gates' limits (issue #3810). Their entry cap is what keeps the
-# 8 Mi characters out of a real archive's reach.
+# The files upload's extract and the server import's limits (issue #3810). Their
+# entry cap, 10,000, is what keeps the 8 Mi characters out of a real archive's
+# reach.
 UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 
 # The limits restore and the health check hold a backup's walk to (issue #3859),
-# and the snapshot ingest a snapshot's (issue #3931). They have no entry cap: a
-# backup the platform writes, and a snapshot the Worker packs, hold a member for
+# the snapshot ingest a snapshot's (issue #3931), and the backup upload gate an
+# uploaded backup's, so a backup the platform writes uploads again (issue #3932).
+# A backup the platform writes, and a snapshot the Worker packs, hold a member for
 # every file of the working set, however many. Such a member holds its name
 # twice, as the name and as its PAX ``path`` record, and a few short records
 # (``mtime``, and ``size``, ``uid``, ``gid``, ``uname`` or ``gname`` when out of
@@ -237,10 +239,11 @@ class EndCheckedReader(io.RawIOBase):
     ``r|`` ``tarfile`` reads the file in whole records, so where its walk stopped
     cannot be seen from here.
 
-    The walk is also held to ``header_limits`` (:class:`HeaderLimits`): the
-    upload gates pass :data:`UPLOAD_HEADER_LIMITS` (issue #3810), restore, the
-    health check and the snapshot ingest :data:`STORAGE_HEADER_LIMITS` (issues
-    #3859, #3931). No walk goes without (issue #3931).
+    The walk is also held to ``header_limits`` (:class:`HeaderLimits`): the files
+    upload's extract and the server import pass :data:`UPLOAD_HEADER_LIMITS`
+    (issue #3810), restore, the health check, the snapshot ingest and the backup
+    upload gate :data:`STORAGE_HEADER_LIMITS` (issues #3859, #3931, #3932). No
+    walk goes without (issue #3931).
 
     - The same count bounds what the walk reads between handing out one member
       and the next to 1 MiB: the next member's header blocks and extended
