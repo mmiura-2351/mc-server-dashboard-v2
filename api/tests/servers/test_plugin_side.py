@@ -147,7 +147,7 @@ async def test_install_client_mod_is_not_deployed() -> None:
         server_id=server.id,
         filename="clientmod.jar",
         display_name="Client Mod",
-        content=content,
+        content=io.BytesIO(content),
     )
 
     assert plugin.side == "client"
@@ -171,7 +171,7 @@ async def test_install_server_mod_is_deployed() -> None:
         server_id=server.id,
         filename="servermod.jar",
         display_name="Server Mod",
-        content=_fabric_jar("servermod", "server"),
+        content=io.BytesIO(_fabric_jar("servermod", "server")),
     )
 
     assert plugin.side == "server"
@@ -192,7 +192,7 @@ async def test_install_both_mod_is_deployed() -> None:
         server_id=server.id,
         filename="both.jar",
         display_name="Both",
-        content=_fabric_jar("bothmod", "*"),
+        content=io.BytesIO(_fabric_jar("bothmod", "*")),
     )
 
     assert plugin.side == "both"
@@ -781,7 +781,7 @@ async def test_paper_install_forces_side_server() -> None:
         server_id=server.id,
         filename="worldguard.jar",
         display_name="WorldGuard",
-        content=b"jar-bytes",
+        content=io.BytesIO(b"jar-bytes"),
     )
     assert plugin.side == "server"
 
@@ -944,6 +944,6 @@ async def test_fabric_install_respects_manifest_side() -> None:
         server_id=server.id,
         filename="clientmod.jar",
         display_name="Client Mod",
-        content=content,
+        content=io.BytesIO(content),
     )
     assert plugin.side == "client"

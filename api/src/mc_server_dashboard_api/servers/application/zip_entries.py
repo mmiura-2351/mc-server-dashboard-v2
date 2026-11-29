@@ -16,9 +16,9 @@ an eighth of the cost, and the walk stops one record past the cap.
 
 from __future__ import annotations
 
-import io
 import struct
 import zipfile
+from typing import BinaryIO
 
 # A central-directory record: its signature, and the lengths of the name, the
 # extra field and the comment that follow its 46 fixed bytes.
@@ -33,25 +33,27 @@ _DIRECTORY_SIZE = 5
 _RECORD_LOCATION = 9
 
 
-def has_more_entries_than(content: bytes, cap: int) -> bool:
-    """Whether ``ZipFile`` would build more than ``cap`` entries for ``content``.
+def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
+    """Whether ``ZipFile`` would build more than ``cap`` entries for ``archive``.
 
-    ``content`` is an archive :func:`zipfile.is_zipfile` accepts. Its end record
+    ``archive`` is an archive :func:`zipfile.is_zipfile` accepts. Its end record
     is read with zipfile's own reader, so the directory walked is the one
     ``ZipFile`` parses: a zip64 record overrides the classic one, and data
     prepended to the archive shifts it. That reader is private and untyped;
     ``pyproject.toml`` pins Python 3.13. A directory that is malformed where the
-    walk stops is refused by ``ZipFile`` at the same record.
+    walk stops is refused by ``ZipFile`` at the same record. The directory is
+    read whole, as ``ZipFile`` then reads it.
     """
 
-    end = zipfile._EndRecData(io.BytesIO(content))  # type: ignore[attr-defined]
+    end = zipfile._EndRecData(archive)  # type: ignore[attr-defined]
     if end[_ENTRIES_TOTAL] > cap:
         return True
     size: int = end[_DIRECTORY_SIZE]
     start = end[_RECORD_LOCATION] - size
     if start < 0:
         return False
-    directory = memoryview(content)[start : start + size]
+    archive.seek(start)
+    directory = archive.read(size)
     walked = 0
     entries = 0
     while walked < size:

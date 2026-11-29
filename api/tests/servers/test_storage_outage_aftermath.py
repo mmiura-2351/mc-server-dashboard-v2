@@ -103,10 +103,14 @@ def _generation_bump(op: str, key: str) -> bool:
 
 
 def _working_set_put(name: str) -> Any:
-    """The step that replaces ``name`` in the live working set."""
+    """The step that replaces ``name`` in the live working set: one PUT of its
+    bytes, or the multipart upload of a file such as an upload's spool (issue
+    #3365)."""
 
     return lambda op, key: (
-        op == "put_object" and "/snapshots/" in key and key.endswith("/" + name)
+        op in ("put_object", "upload_multipart")
+        and "/snapshots/" in key
+        and key.endswith("/" + name)
     )
 
 
@@ -405,7 +409,10 @@ def _install(rig: _Rig) -> InstallPlugin:
 
 async def _install_mod(rig: _Rig) -> Any:
     return await _install(rig)(
-        **rig.scope, filename="mod.jar", display_name="Mod", content=b"jar-bytes"
+        **rig.scope,
+        filename="mod.jar",
+        display_name="Mod",
+        content=io.BytesIO(b"jar-bytes"),
     )
 
 

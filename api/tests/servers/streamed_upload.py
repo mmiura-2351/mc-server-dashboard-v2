@@ -6,10 +6,16 @@ a server delivers one, a chunk at a time, and the test must not hold the payload
 either. :func:`multipart_from` frames a file on disk as a multipart body read
 lazily, and :func:`traced_peak` runs the request under ``tracemalloc``, which
 counts every Python allocation of every thread from its start.
+
+The use case reads the spool on other threads, so a large part stalls no other
+request: :class:`ThreadRecordingSpool` stands in for it and records where each
+read ran.
 """
 
 from __future__ import annotations
 
+import io
+import threading
 import tracemalloc
 import uuid
 from collections.abc import Awaitable, Iterator
@@ -58,6 +64,20 @@ def multipart_from(
         "content-length": str(len(head) + payload.stat().st_size + len(tail)),
     }
     return headers, chunks()
+
+
+class ThreadRecordingSpool(io.BytesIO):
+    """An upload's spool, recording the thread of each read that returns bytes."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.readers: list[int] = []
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        out = super().read(size)
+        if out:
+            self.readers.append(threading.get_ident())
+        return out
 
 
 async def traced_peak(request: Awaitable[_T]) -> tuple[_T, int]:

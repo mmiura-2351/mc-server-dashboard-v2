@@ -502,8 +502,8 @@ async def install_plugin(
     shows as empty (no character outside Unicode ``Cf``, ``Zs``, ``Zl`` and
     ``Zp``, issue #4002), over 200 characters, or carries a control character, a
     line or paragraph separator or a lone surrogate is 422
-    ``invalid_display_name``. Both are refused before the upload is read into
-    memory (Starlette has spooled it by then, issue #3922), the filename first.
+    ``invalid_display_name``. Both are refused before the upload is read
+    (Starlette has spooled it by then, issue #3922), the filename first.
     """
 
     filename = file.filename or ""
@@ -512,14 +512,13 @@ async def install_plugin(
     stored_name = checked_display_name(display_name)
     if stored_name is None:
         raise _unprocessable("invalid_display_name")
-    content = await _read_capped_upload(file)
     try:
         plugin = await use_case(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
             filename=filename,
             display_name=stored_name,
-            content=content,
+            content=file.file,
             installed_by=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
@@ -1505,21 +1504,6 @@ def _client_modpack_headers() -> dict[str, str]:
         # not this one today) (issue #2519).
         "Cache-Control": "no-store",
     }
-
-
-async def _read_capped_upload(file: UploadFile) -> bytes:
-    """Read the multipart part whole, refusing it with 413 past the upload cap.
-
-    One read, which Starlette runs on its thread pool for a part spooled to disk
-    (every part past 1 MiB), so copying a jar of up to 512 MiB never runs on the
-    event loop (issue #3912). The route's request body limit already bounds the
-    part to the cap plus the multipart envelope.
-    """
-
-    content = await file.read()
-    if len(content) > MAX_PLUGIN_BYTES:
-        raise _too_large()
-    return content
 
 
 async def _record_plugin(

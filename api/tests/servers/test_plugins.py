@@ -5,17 +5,21 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import io
+import json
+import random
 import threading
 import uuid
+import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
 
-from mc_server_dashboard_api.servers.application import (
-    plugin_cache as plugin_cache_module,
-)
 from mc_server_dashboard_api.servers.application import plugins as plugins_module
+from mc_server_dashboard_api.servers.application import (
+    spooled_upload as spooled_upload_module,
+)
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
@@ -31,6 +35,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileTooLargeError,
     InvalidFilePathError,
     LifecycleLockLostError,
     PluginAlreadyExistsError,
@@ -69,6 +74,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
+from tests.servers.streamed_upload import ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 15, 12, 0, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -293,7 +299,7 @@ async def test_install_fabric_mod() -> None:
         server_id=server.id,
         filename="fabric-api.jar",
         display_name="Fabric API",
-        content=content,
+        content=io.BytesIO(content),
     )
     assert plugin.filename == "fabric-api.jar"
     assert plugin.rel_path == "mods/fabric-api.jar"
@@ -303,6 +309,29 @@ async def test_install_fabric_mod() -> None:
     assert plugin.size_bytes == len(content)
     assert plugin.checksum_sha512 is not None
     assert "mods/fabric-api.jar" in fs.files
+
+
+async def test_install_refuses_a_jar_past_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The route hands over the part as it was spooled, so the use case refuses
+    # one past the cap, before it loads the server. The cap is patched small so
+    # the jar stays tiny.
+    monkeypatch.setattr(plugins_module, "MAX_PLUGIN_BYTES", 16)
+    uow = FakeUnitOfWork()
+    fs = FakeFileStore()
+    uc = InstallPlugin(
+        uow=uow, file_store=fs, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )
+    with pytest.raises(FileTooLargeError):
+        await uc(
+            community_id=_COMMUNITY,
+            server_id=ServerId.new(),
+            filename="big.jar",
+            display_name="Big",
+            content=io.BytesIO(b"x" * 17),
+        )
+    assert fs.files == {}
 
 
 async def test_install_parses_manifest_metadata() -> None:
@@ -341,7 +370,7 @@ async def test_install_parses_manifest_metadata() -> None:
         server_id=server.id,
         filename="sodium.jar",
         display_name="Sodium",
-        content=jar,
+        content=io.BytesIO(jar),
     )
     assert plugin.mod_identifier == "sodium"
     assert plugin.provides == ["sodium-extra"]
@@ -368,7 +397,7 @@ async def test_install_unreadable_jar_stores_empty_manifest() -> None:
         server_id=server.id,
         filename="weird.jar",
         display_name="Weird",
-        content=b"not a zip",
+        content=io.BytesIO(b"not a zip"),
     )
     assert plugin.mod_identifier is None
     assert plugin.dependencies == []
@@ -408,7 +437,7 @@ async def test_installs_parsing_together_leave_the_default_executor_free(
                     server_id=server.id,
                     filename="mod.jar",
                     display_name="Mod",
-                    content=f"jar {n}".encode(),
+                    content=io.BytesIO(f"jar {n}".encode()),
                 )
             )
         )
@@ -423,28 +452,24 @@ async def test_installs_parsing_together_leave_the_default_executor_free(
 
 
 class _ThreadRecordingHashlib:
-    """``hashlib``'s two jar hashes, recording the thread each one runs on."""
+    """``hashlib``'s jar hashes, recording the thread each one runs on."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, int]] = []
 
-    def sha256(self, data: bytes) -> hashlib._Hash:
-        self.calls.append(("sha256", threading.get_ident()))
-        return hashlib.sha256(data)
-
-    def sha512(self, data: bytes) -> hashlib._Hash:
-        self.calls.append(("sha512", threading.get_ident()))
-        return hashlib.sha512(data)
+    def new(self, name: str) -> hashlib._Hash:
+        self.calls.append((name, threading.get_ident()))
+        return hashlib.new(name)
 
 
 async def test_an_install_hashes_the_jar_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Each hash of a jar near the 512 MiB cap takes seconds (issue #3936), and on
-    # the event loop that would stall every other request meanwhile.
+    # the event loop that would stall every other request meanwhile. The jar is
+    # the request's spool, hashed as it is read (issue #3365).
     recorder = _ThreadRecordingHashlib()
-    monkeypatch.setattr(plugins_module, "hashlib", recorder)
-    monkeypatch.setattr(plugin_cache_module, "hashlib", recorder)
+    monkeypatch.setattr(spooled_upload_module, "hashlib", recorder)
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
@@ -460,7 +485,7 @@ async def test_an_install_hashes_the_jar_off_the_event_loop(
         server_id=server.id,
         filename="mod.jar",
         display_name="Mod",
-        content=b"jar",
+        content=io.BytesIO(b"jar"),
     )
 
     loop_thread = threading.get_ident()
@@ -468,6 +493,38 @@ async def test_an_install_hashes_the_jar_off_the_event_loop(
     assert all(thread != loop_thread for _, thread in recorder.calls)
     assert plugin.sha256 == hashlib.sha256(b"jar").hexdigest()
     assert plugin.checksum_sha512 == hashlib.sha512(b"jar").hexdigest()
+
+
+async def test_an_install_reads_its_spool_only_off_the_event_loop() -> None:
+    # The install reads the request's spooled part itself (issue #3365): the
+    # manifest parse on the archive pool, the hashes, the cache and the
+    # working-set write a chunk at a time, every read on another thread, so a
+    # large jar stalls no other request.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("fabric.mod.json", json.dumps({"id": "big", "version": "1"}))
+        zf.writestr("assets/big.bin", random.randbytes(3 * 1024 * 1024))
+    jar = buf.getvalue()
+    spool = ThreadRecordingSpool(jar)
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+
+    plugin = await InstallPlugin(
+        uow=uow, file_store=fs, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        filename="big.jar",
+        display_name="Big",
+        content=spool,
+    )
+
+    assert plugin.mod_identifier == "big"
+    assert fs.files["mods/big.jar"] == jar
+    assert len(spool.readers) > 3
+    assert threading.get_ident() not in spool.readers
 
 
 # -- what an install holds while its manifest waits for the pool (issue #3912) --
@@ -532,7 +589,7 @@ async def test_an_install_holds_no_lock_and_no_unit_of_work_while_it_parses(
             server_id=server.id,
             filename="mod.jar",
             display_name="Mod",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
     )
     try:
@@ -576,7 +633,7 @@ async def test_a_server_that_leaves_rest_during_the_parse_is_unsettled(
             server_id=server.id,
             filename="mod.jar",
             display_name="Mod",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
     )
     try:
@@ -623,7 +680,7 @@ async def test_a_server_deleted_during_the_parse_is_not_found(
             server_id=server.id,
             filename="mod.jar",
             display_name="Mod",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
     )
     try:
@@ -693,7 +750,7 @@ async def test_an_install_the_server_refuses_never_waits_for_the_parse(
             server_id=server.id,
             filename="mod.jar",
             display_name="Mod",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
     assert parses == []
 
@@ -734,7 +791,7 @@ async def test_a_vanilla_server_is_refused_without_waiting_for_the_pool(
                     server_id=server.id,
                     filename="mod.jar",
                     display_name="Mod",
-                    content=b"jar",
+                    content=io.BytesIO(b"jar"),
                 ),
                 5,
             )
@@ -773,7 +830,7 @@ async def test_install_jar_with_unreadable_manifest_stores_empty_manifest() -> N
         server_id=server.id,
         filename="sodium.jar",
         display_name="Sodium",
-        content=bytes(jar),
+        content=io.BytesIO(bytes(jar)),
     )
     assert plugin.mod_identifier is None
     assert plugin.dependencies == []
@@ -794,7 +851,7 @@ async def test_install_paper_plugin() -> None:
         server_id=server.id,
         filename="worldguard.jar",
         display_name="WorldGuard",
-        content=b"jar",
+        content=io.BytesIO(b"jar"),
     )
     assert plugin.rel_path == "plugins/worldguard.jar"
     assert plugin.loader_type is LoaderType.PLUGIN
@@ -816,7 +873,7 @@ async def test_install_rejects_non_jar() -> None:
             server_id=server.id,
             filename="bad.txt",
             display_name="Bad",
-            content=b"data",
+            content=io.BytesIO(b"data"),
         )
 
 
@@ -836,7 +893,7 @@ async def test_install_accepts_uppercase_jar_extension() -> None:
         server_id=server.id,
         filename="MyPlugin.JAR",
         display_name="My Plugin",
-        content=b"jar-bytes",
+        content=io.BytesIO(b"jar-bytes"),
     )
     assert plugin.filename == "MyPlugin.JAR"
 
@@ -860,7 +917,7 @@ async def test_install_requires_at_rest() -> None:
             server_id=server.id,
             filename="test.jar",
             display_name="Test",
-            content=b"jar",
+            content=io.BytesIO(b"jar"),
         )
 
 
@@ -892,7 +949,7 @@ async def test_a_plugin_door_refuses_a_server_a_worker_still_holds(
                 server_id=server.id,
                 filename="other.jar",
                 display_name="Other",
-                content=b"other-jar",
+                content=io.BytesIO(b"other-jar"),
             )
         elif door == "remove":
             await RemovePlugin(uow=uow, file_store=fs, clock=clock)(
@@ -1081,7 +1138,7 @@ async def test_install_duplicate_raises_already_exists() -> None:
         server_id=server.id,
         filename="fabric-api.jar",
         display_name="Fabric API",
-        content=b"jar-bytes",
+        content=io.BytesIO(b"jar-bytes"),
     )
     with pytest.raises(PluginAlreadyExistsError):
         await uc(
@@ -1089,7 +1146,7 @@ async def test_install_duplicate_raises_already_exists() -> None:
             server_id=server.id,
             filename="fabric-api.jar",
             display_name="Fabric API v2",
-            content=b"other-jar-bytes",
+            content=io.BytesIO(b"other-jar-bytes"),
         )
 
 
@@ -1112,7 +1169,7 @@ async def test_install_same_name_blocked_when_existing_is_disabled() -> None:
         server_id=server.id,
         filename="collide.jar",
         display_name="Collide",
-        content=b"jar-bytes",
+        content=io.BytesIO(b"jar-bytes"),
     )
     # Disable it: rel_path becomes mods/collide.jar.disabled.
     disabled = await toggle(
@@ -1130,7 +1187,7 @@ async def test_install_same_name_blocked_when_existing_is_disabled() -> None:
             server_id=server.id,
             filename="collide.jar",
             display_name="Collide v2",
-            content=b"other-jar-bytes",
+            content=io.BytesIO(b"other-jar-bytes"),
         )
 
 
@@ -1203,7 +1260,7 @@ async def test_install_stores_sha256_and_caches_blob() -> None:
         server_id=server.id,
         filename="fabric-api.jar",
         display_name="Fabric API",
-        content=content,
+        content=io.BytesIO(content),
     )
     assert plugin.sha256 == expected_sha256
     cached = b"".join([chunk async for chunk in cache.open(expected_sha256)])
@@ -1235,14 +1292,14 @@ async def test_install_identical_content_dedups_blob() -> None:
         server_id=server_a.id,
         filename="lib.jar",
         display_name="Lib",
-        content=content,
+        content=io.BytesIO(content),
     )
     plugin_b = await uc(
         community_id=_COMMUNITY,
         server_id=server_b.id,
         filename="lib.jar",
         display_name="Lib",
-        content=content,
+        content=io.BytesIO(content),
     )
 
     assert plugin_a.sha256 == sha256
@@ -1300,7 +1357,7 @@ async def _install_geyser(
         server_id=server.id,
         filename=filename,
         display_name="Geyser",
-        content=_geyser_jar(),
+        content=io.BytesIO(_geyser_jar()),
     )
 
 
@@ -1338,7 +1395,7 @@ async def test_install_non_geyser_does_not_allocate() -> None:
         server_id=server.id,
         filename="worldguard.jar",
         display_name="WorldGuard",
-        content=b"jar",
+        content=io.BytesIO(b"jar"),
     )
     assert uow.servers.by_id[server.id].bedrock_port is None
 
@@ -1461,7 +1518,7 @@ async def test_install_failed_commit_leaves_no_orphan_jar() -> None:
             server_id=server.id,
             filename="fabric-api.jar",
             display_name="Fabric API",
-            content=b"jar-bytes",
+            content=io.BytesIO(b"jar-bytes"),
         )
     # The jar must NOT have been written to the working set.
     assert fs.files == {}
@@ -1563,7 +1620,7 @@ async def test_install_that_lost_the_lifecycle_lock_commits_and_writes_nothing()
             server_id=server.id,
             filename="fabric-api.jar",
             display_name="Fabric API",
-            content=b"fake-jar-bytes",
+            content=io.BytesIO(b"fake-jar-bytes"),
         )
 
     assert uow.commits == 0
@@ -1602,7 +1659,7 @@ async def test_install_confirms_the_lock_after_the_cache_ingest() -> None:
         server_id=server.id,
         filename="fabric-api.jar",
         display_name="Fabric API",
-        content=b"fake-jar-bytes",
+        content=io.BytesIO(b"fake-jar-bytes"),
     )
 
     assert lock.events == [

@@ -11,6 +11,8 @@ import hashlib
 import io
 import json
 import logging
+import random
+import threading
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -72,6 +74,7 @@ from tests.servers.fakes import (
     FakeServerRepository,
     FakeUnitOfWork,
 )
+from tests.servers.streamed_upload import ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 16, 12, 0, 0, tzinfo=dt.timezone.utc)
 _VALID_MCMETA = json.dumps({"pack": {"pack_format": 15, "description": "Test"}})
@@ -112,7 +115,7 @@ class TestUploadResourcePack:
         pack = await uc(
             filename="my-pack.zip",
             display_name="My Pack",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -135,7 +138,7 @@ class TestUploadResourcePack:
             await uc(
                 filename="my-pack.tar.gz",
                 display_name="Bad",
-                content=b"data",
+                content=io.BytesIO(b"data"),
                 uploaded_by=uuid.uuid4(),
             )
 
@@ -155,11 +158,35 @@ class TestUploadResourcePack:
             await uc(
                 filename=filename,
                 display_name="Bad",
-                content=_ZIP_CONTENT,
+                content=io.BytesIO(_ZIP_CONTENT),
                 uploaded_by=uuid.uuid4(),
             )
         assert store.calls == []
         assert uow.resource_packs.packs == {}
+
+    async def test_upload_reads_its_spool_only_off_the_event_loop(self) -> None:
+        # The upload reads the request's spooled part itself (issue #3365): the
+        # validation on the archive pool, the hashes and the store a chunk at a
+        # time, every read on another thread, so a large pack stalls no other
+        # request.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("pack.mcmeta", _VALID_MCMETA)
+            zf.writestr("assets/big.ogg", random.randbytes(3 * 1024 * 1024))
+        pack_zip = buf.getvalue()
+        spool = ThreadRecordingSpool(pack_zip)
+        store = FakeResourcePackStore()
+
+        pack = await _make_upload(store=store)(
+            filename="big.zip",
+            display_name="Big",
+            content=spool,
+            uploaded_by=uuid.uuid4(),
+        )
+
+        assert pack.sha256_hash == hashlib.sha256(pack_zip).hexdigest()
+        assert len(spool.readers) > 3
+        assert threading.get_ident() not in spool.readers
 
     async def test_upload_rejects_oversized(self) -> None:
         uc = _make_upload()
@@ -168,7 +195,7 @@ class TestUploadResourcePack:
             await uc(
                 filename="big.zip",
                 display_name="Too Big",
-                content=big,
+                content=io.BytesIO(big),
                 uploaded_by=uuid.uuid4(),
             )
 
@@ -179,7 +206,7 @@ class TestUploadResourcePack:
             await uc(
                 filename="bad.zip",
                 display_name="Bad",
-                content=b"this is not a zip",
+                content=io.BytesIO(b"this is not a zip"),
                 uploaded_by=uuid.uuid4(),
             )
 
@@ -198,7 +225,7 @@ class TestUploadResourcePack:
         pack = await uc(
             filename="mypack.zip",
             display_name="My Pack",
-            content=wrapped,
+            content=io.BytesIO(wrapped),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -235,7 +262,7 @@ class TestUploadResourcePack:
             await uc(
                 filename="my-pack.zip",
                 display_name="My Pack",
-                content=_ZIP_CONTENT,
+                content=io.BytesIO(_ZIP_CONTENT),
                 uploaded_by=uuid.uuid4(),
             )
 
@@ -248,7 +275,7 @@ class TestUploadResourcePack:
         pack = await uc(
             filename="my-pack.zip",
             display_name="My Pack",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -276,7 +303,7 @@ class TestUploadResourcePack:
                 _make_upload(store=store)(
                     filename=f"pack-{n}.zip",
                     display_name=f"Pack {n}",
-                    content=f"pack {n}".encode(),
+                    content=io.BytesIO(f"pack {n}".encode()),
                     uploaded_by=uuid.uuid4(),
                 )
             )
@@ -307,13 +334,13 @@ class TestListResourcePacks:
         await upload_uc(
             filename="a.zip",
             display_name="Alpha",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
         await upload_uc(
             filename="b.zip",
             display_name="Beta",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -335,7 +362,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="del.zip",
             display_name="Delete Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -362,7 +389,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="del.zip",
             display_name="Delete Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uploader_id,
         )
 
@@ -383,7 +410,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="del.zip",
             display_name="Mine",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -416,7 +443,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="in-use.zip",
             display_name="In Use",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -452,7 +479,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="order.zip",
             display_name="Order Test",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -499,7 +526,7 @@ class TestDeleteResourcePack:
         pack = await upload_uc(
             filename="fail-blob.zip",
             display_name="Fail Blob",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -538,7 +565,7 @@ class TestDeleteResourcePack:
         pack = await _make_upload(uow=uow, store=store)(
             filename="outage.zip",
             display_name="Outage",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=user_id,
         )
 
@@ -572,7 +599,7 @@ class TestDownloadResourcePack:
         pack = await upload_uc(
             filename="dl.zip",
             display_name="Download Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -594,7 +621,7 @@ class TestDownloadResourcePack:
         pack = await upload_uc(
             filename="dl.zip",
             display_name="Download Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
         store.blobs[(pack.id, pack.filename)] = b"x" * (pack.size_bytes + 3)
@@ -625,7 +652,7 @@ class TestDownloadResourcePack:
         pack = await upload_uc(
             filename="orphan.zip",
             display_name="Orphan",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
         store.blobs.pop((pack.id, pack.filename))
@@ -643,7 +670,7 @@ class TestDownloadResourcePack:
         pack = await upload_uc(
             filename="dl.zip",
             display_name="Download Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
 
@@ -667,7 +694,7 @@ class TestDownloadResourcePack:
         pack = await upload_uc(
             filename="dl.zip",
             display_name="Download Me",
-            content=_ZIP_CONTENT,
+            content=io.BytesIO(_ZIP_CONTENT),
             uploaded_by=uuid.uuid4(),
         )
         store.calls.clear()

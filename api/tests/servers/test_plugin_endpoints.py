@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import random
 import uuid
+import zipfile
 from collections.abc import AsyncIterator
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO, cast
 
 import pytest
 from fastapi import FastAPI
@@ -56,10 +59,12 @@ from mc_server_dashboard_api.dependencies import (
     get_update_plugin,
     get_validate_plugin_set,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import (
+    StorageFileStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
     ObjectPluginCacheStore,
 )
-from mc_server_dashboard_api.servers.api import plugins as plugins_api
 from mc_server_dashboard_api.servers.application.catalog import (
     InstallFromCatalog,
     PluginDependencyInfo,
@@ -123,6 +128,16 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    RelPath,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
@@ -133,6 +148,7 @@ from tests.servers.fakes import (
     FakePluginCacheStore,
     FakeUnitOfWork,
 )
+from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.upload_display_names import (
     accepted_display_names,
     refused_display_names,
@@ -143,6 +159,7 @@ from tests.servers.upload_filenames import (
     refused_filenames,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
+from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -222,7 +239,7 @@ class _FakeInstall:
         server_id: ServerId,
         filename: str,
         display_name: str,
-        content: bytes,
+        content: BinaryIO,
         installed_by: uuid.UUID | None = None,
     ) -> object:
         self.calls.append(
@@ -441,28 +458,6 @@ def test_install_plugin_too_large_is_413() -> None:
     assert resp.json()["reason"] == "file_too_large"
 
 
-def test_install_plugin_over_cap_body_is_413_before_use_case(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The route checks the body it read against the cap before the use case
-    # runs. Patch the cap small so the fixture stays tiny; the request body
-    # limit was fixed when the route was declared, so only the route's own check
-    # trips.
-    import mc_server_dashboard_api.servers.api.plugins as plugins_api
-
-    monkeypatch.setattr(plugins_api, "MAX_PLUGIN_BYTES", 16)
-    install = _FakeInstall()
-    app = _app(member=True, allow=True, install=install)
-    resp = _client(app).post(
-        _url(uuid.uuid4(), uuid.uuid4()),
-        data={"display_name": "Test"},
-        files={"file": ("big.jar", b"x" * 1024, "application/java-archive")},
-    )
-    assert resp.status_code == 413
-    assert resp.json()["reason"] == "file_too_large"
-    assert install.calls == []  # refused before the use case ran
-
-
 def test_install_plugin_already_exists_is_409() -> None:
     app = _app(
         member=True,
@@ -568,29 +563,6 @@ def test_install_plugin_names_the_filename_before_the_display_name() -> None:
     assert resp.json()["reason"] == "invalid_filename"
 
 
-def test_install_plugin_refuses_the_display_name_before_reading_the_body(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b"jar-bytes"
-
-    monkeypatch.setattr(plugins_api, "_read_capped_upload", read)
-    install = _FakeInstall(result=_plugin())
-    app = _app(member=True, allow=True, install=install)
-    resp = post_raw_upload(
-        _client(app),
-        _url(uuid.uuid4(), uuid.uuid4()),
-        b'"test.jar"',
-        fields={"display_name": b"a\nb"},
-    )
-    assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_display_name"
-    assert reads == []
-
-
 # The jar's name becomes a file name in the server's content directory, so an
 # install refuses one no file can carry, as the resource-pack upload does (issue
 # #3922). Disabling the plugin renames its file ``<name>.disabled``, which must
@@ -629,29 +601,6 @@ def test_install_plugin_accepts_a_unicode_filename(filename: str) -> None:
     )
     assert resp.status_code == 201
     assert [call["filename"] for call in install.calls] == [filename]
-
-
-def test_install_plugin_refuses_the_filename_before_reading_the_body(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b"jar-bytes"
-
-    monkeypatch.setattr(plugins_api, "_read_capped_upload", read)
-    install = _FakeInstall(result=_plugin())
-    app = _app(member=True, allow=True, install=install)
-    resp = post_raw_upload(
-        _client(app),
-        _url(uuid.uuid4(), uuid.uuid4()),
-        b'"a\nb.jar"',
-        fields={"display_name": b"Test"},
-    )
-    assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_filename"
-    assert reads == []
 
 
 # --- remove plugin ---------------------------------------------------------
@@ -1858,3 +1807,97 @@ def test_a_working_set_path_the_store_refuses_is_a_named_422(
     assert resp.status_code == 422
     assert resp.json()["reason"] == reason
     assert rig.state() == before
+
+
+# --- the install reads the jar as a stream (issue #3365) --------------------
+#
+# The install reads the part where the request spooled it, a chunk at a time,
+# to parse its manifest, hash it, cache it and write it into the working set. It
+# used to read the whole part into memory first. The jar stores random bytes,
+# so it is as large as what it holds.
+
+_STREAMED_BYTES = 48 * 1024 * 1024
+# The most the install may hold at once: a few of its 1 MiB reads and the
+# multipart parser's own buffer.
+_STREAMED_PEAK = 12 * 1024 * 1024
+
+
+class _HashingPluginCache(FakePluginCacheStore):
+    """A cache that hashes each jar it is handed, a chunk at a time, and keeps
+    none of it, as the object adapter uploads it in parts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.digests: dict[str, str] = {}
+
+    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+        digest = hashlib.sha256()
+        async for chunk in stream:
+            digest.update(chunk)
+        self.digests[sha256] = digest.hexdigest()
+
+
+async def test_an_install_is_parsed_cached_and_written_from_its_spool(
+    shared_app: FastAPI, body_credential: dict[str, str], tmp_path: Path
+) -> None:
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        Server(
+            id=ServerId(server_id),
+            community_id=ServersCommunityId(community_id),
+            name=ServerName("survival"),
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type=ServerType.PAPER,
+            config={},
+            desired_state=DesiredState.STOPPED,
+            observed_state=ObservedState.STOPPED,
+            observed_at=_NOW,
+            assigned_worker_id=None,
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+    )
+    storage = FsStorage(tmp_path / "store")
+    cache = _HashingPluginCache()
+    install = InstallPlugin(
+        uow=uow,
+        file_store=StorageFileStoreAdapter(storage=storage),
+        cache=cache,
+        clock=FakeClock(_NOW),
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_install_plugin] = lambda: install
+    payload = tmp_path / "big.jar"
+    with zipfile.ZipFile(payload, "w") as jar:
+        jar.writestr("plugin.yml", "name: Big\nversion: 1.0.0\nmain: big.Big\n")
+        jar.writestr("big.bin", random.randbytes(_STREAMED_BYTES))
+    headers, body = multipart_from(
+        payload, filename="big.jar", fields={"display_name": "Big"}
+    )
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(
+                app,
+                "POST",
+                _url(community_id, server_id),
+                body,
+                headers={**headers, **body_credential},
+            )
+        )
+
+    assert result.status == 201, result.body
+    assert peak < _STREAMED_PEAK, peak
+    jar_sha256 = hashlib.sha256(payload.read_bytes()).hexdigest()
+    [plugin] = await uow.plugins.list_for_server(ServerId(server_id))
+    assert plugin.mod_identifier is not None
+    assert plugin.size_bytes == payload.stat().st_size
+    assert cache.digests == {jar_sha256: jar_sha256}
+    written = await storage.read_file(
+        StorageCommunityId(community_id),
+        StorageServerId(server_id),
+        RelPath("plugins/big.jar"),
+    )
+    assert hashlib.sha256(written).hexdigest() == jar_sha256

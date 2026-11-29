@@ -12,9 +12,14 @@ cases faked (NFR-TEST-1, no database). Verifies:
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
+import random
 import uuid
+import zipfile
 from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import cast
 from urllib.parse import quote, urlsplit
 
 import pytest
@@ -40,11 +45,11 @@ from mc_server_dashboard_api.http_streaming import ShortResponseBodyError
 from mc_server_dashboard_api.servers.adapters.resource_pack_store import (
     ObjectResourcePackStore,
 )
-from mc_server_dashboard_api.servers.api import resource_packs as packs_api
 from mc_server_dashboard_api.servers.application.resource_packs import (
     DeleteResourcePack,
     DownloadResourcePack,
     ListResourcePacks,
+    UploadResourcePack,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
@@ -66,7 +71,8 @@ from mc_server_dashboard_api.servers.domain.resource_pack import (
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.identity.fakes import make_user
-from tests.servers.fakes import FakeResourcePackStore, FakeUnitOfWork
+from tests.servers.fakes import FakeClock, FakeResourcePackStore, FakeUnitOfWork
+from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.upload_display_names import (
     accepted_display_names,
     refused_display_names,
@@ -77,6 +83,7 @@ from tests.servers.upload_filenames import (
     refused_filenames,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
+from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 16, 12, 0, 0, tzinfo=dt.timezone.utc)
 _PACK_ID = ResourcePackId(uuid.UUID("11111111-1111-1111-1111-111111111111"))
@@ -290,28 +297,6 @@ class TestUploadEndpoint:
             )
         assert resp.status_code == 413
 
-    def test_upload_over_cap_body_is_413_before_use_case(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # The route checks the body it read against the cap before the use case
-        # runs. Patch the cap small so the fixture stays tiny; the request body
-        # limit was fixed when the route was declared, so only the route's own
-        # check trips.
-        import mc_server_dashboard_api.servers.api.resource_packs as packs_api
-
-        monkeypatch.setattr(packs_api, "MAX_RESOURCE_PACK_BYTES", 16)
-        uc = _FakeUseCase()
-        app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = client.post(
-                "/api/resource-packs",
-                data={"display_name": "Big"},
-                files={"file": ("big.zip", io.BytesIO(b"x" * 1024), "application/zip")},
-            )
-        assert resp.status_code == 413
-        assert resp.json()["reason"] == "too_large"
-        assert uc.calls == []  # refused before the use case ran
-
     def test_upload_storage_outage_is_503(self) -> None:
         # The blob goes to the store before the row is inserted, so an outage there
         # creates no pack and the upload is safe to send again (issue #2458):
@@ -388,31 +373,6 @@ class TestUploadFilename:
         assert resp.status_code == 201
         assert [call["filename"] for call in uc.calls] == [filename]
 
-    def test_refuses_the_filename_before_reading_the_body(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # The check is on the name alone, so it costs no copy of the body into
-        # memory (issue #3922).
-        reads: list[object] = []
-
-        async def read(file: object) -> bytes:
-            reads.append(file)
-            return b"PK\x03\x04"
-
-        monkeypatch.setattr(packs_api, "_read_capped_upload", read)
-        uc = _FakeUseCase(result=_pack())
-        app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                b'"a\nb.zip"',
-                fields={"display_name": b"My Pack"},
-            )
-        assert resp.status_code == 422
-        assert resp.json()["reason"] == "invalid_filename"
-        assert reads == []
-
 
 class TestUploadDisplayName:
     """The display name is shown in the library and typed to confirm a delete, so
@@ -452,29 +412,6 @@ class TestUploadDisplayName:
             )
         assert resp.status_code == 201
         assert [call["display_name"] for call in uc.calls] == [stored]
-
-    def test_refuses_the_display_name_before_reading_the_body(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        reads: list[object] = []
-
-        async def read(file: object) -> bytes:
-            reads.append(file)
-            return b"PK\x03\x04"
-
-        monkeypatch.setattr(packs_api, "_read_capped_upload", read)
-        uc = _FakeUseCase(result=_pack())
-        app = _app(upload=uc)
-        with TestClient(app) as client:  # type: ignore[arg-type]
-            resp = post_raw_upload(
-                client,
-                _UPLOAD_URL,
-                b'"pack.zip"',
-                fields={"display_name": b"a\nb"},
-            )
-        assert resp.status_code == 422
-        assert resp.json()["reason"] == "invalid_display_name"
-        assert reads == []
 
 
 def _legacy_pack(filename: str) -> tuple[FakeUnitOfWork, FakeResourcePackStore]:
@@ -1478,3 +1415,75 @@ class TestGetAssignmentEndpoint:
         with TestClient(app) as client:  # type: ignore[arg-type]
             resp = client.get(_ASSIGN_PATH)
         assert resp.status_code == 404
+
+
+# --- the upload reads the pack as a stream (issue #3365) --------------------
+#
+# The upload reads the part where the request spooled it, a chunk at a time, to
+# validate it, repack it when its pack.mcmeta is not at the root, hash it and
+# store it. It used to read the whole part into memory first, then each entry
+# whole, then the repacked pack whole. The pack wraps everything in a folder, so
+# it is repacked, and stores random bytes, so it is as large as what it holds.
+
+_STREAMED_BYTES = 48 * 1024 * 1024
+# The most the upload may hold at once: a few of its 1 MiB reads, the zip
+# readers' and writer's buffers, and the multipart parser's own buffer.
+_STREAMED_PEAK = 12 * 1024 * 1024
+
+
+class _DiskPackStore(FakeResourcePackStore):
+    """A pack store that writes each pack to disk a chunk at a time, as the object
+    adapter uploads it in parts, and keeps none of it in memory."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__()
+        self.root = root
+        self.stored: list[Path] = []
+
+    async def put(
+        self, pack_id: ResourcePackId, filename: str, stream: AsyncIterator[bytes]
+    ) -> None:
+        path = self.root / f"{pack_id.value}-{filename}"
+        with path.open("wb") as out:
+            async for chunk in stream:
+                out.write(chunk)
+        self.stored.append(path)
+
+
+async def test_an_upload_is_validated_repacked_and_stored_from_its_spool(
+    shared_app: FastAPI, body_credential: dict[str, str], tmp_path: Path
+) -> None:
+    uow = FakeUnitOfWork()
+    store = _DiskPackStore(tmp_path)
+    upload = UploadResourcePack(uow=uow, store=store, clock=FakeClock(_NOW))
+    app = cast(FastAPI, _app())
+    app.dependency_overrides[get_upload_resource_pack] = lambda: upload
+    payload = tmp_path / "upload.zip"
+    sound = random.randbytes(_STREAMED_BYTES)
+    with zipfile.ZipFile(payload, "w") as pack:
+        pack.writestr("MyPack/pack.mcmeta", '{"pack": {"pack_format": 15}}')
+        pack.writestr("MyPack/assets/minecraft/sounds/big.ogg", sound)
+    headers, body = multipart_from(
+        payload, filename="my-pack.zip", fields={"display_name": "My Pack"}
+    )
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(
+                app,
+                "POST",
+                _UPLOAD_URL,
+                body,
+                headers={**headers, **body_credential},
+            )
+        )
+
+    assert result.status == 201, result.body
+    assert peak < _STREAMED_PEAK, peak
+    [stored] = store.stored
+    [row] = uow.resource_packs.packs.values()
+    assert row.sha256_hash == hashlib.sha256(stored.read_bytes()).hexdigest()
+    assert row.size_bytes == stored.stat().st_size
+    with zipfile.ZipFile(stored) as served:
+        assert served.namelist() == ["pack.mcmeta", "assets/minecraft/sounds/big.ogg"]
+        assert served.read("assets/minecraft/sounds/big.ogg") == sound
