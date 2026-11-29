@@ -403,6 +403,26 @@ async def test_assign_role_is_idempotent() -> None:
     assert uow.commits == 0
 
 
+async def test_assign_role_holds_only_the_recipient_account() -> None:
+    # The recipient's account is held, never also the actor's, as in
+    # CreateGrant: two accounts whose lock keys collide share one account write
+    # lock, which cannot close a wait cycle only because no transaction takes
+    # it for two accounts (#3881).
+    uow = FakeAuthzUnitOfWork()
+    community = _seed_community(uow)
+    user = UserId(uuid.uuid4())
+    actor = UserId(uuid.uuid4())
+    uow._membership_for(user, community.id)
+    role = _seed_owner_role(uow, community.id)
+    uow._membership_for(actor, community.id)
+
+    await AssignRole(uow=uow)(
+        community_id=community.id, user_id=user, role_id=role.id, actor_id=actor
+    )
+
+    assert uow.users.checked == [user]
+
+
 async def test_assign_role_to_non_member_raises_not_found() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
