@@ -800,6 +800,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Grid of server cards: name, type/version badge, backend badge, observed
   state pill (color-coded: running=green, starting/stopping/restarting=amber,
   crashed=red, stopped=gray, unknown=striped), game port, assigned worker.
+  Under the name, a server with a `motd` override shows it formatted, its
+  first two lines as the Minecraft server list shows them (6.9). The card
+  reads it from the server's `config` in the list response, so a `motd`
+  changed only in `server.properties` (the Files tab) is not shown.
 - Live updates over `WS /communities/{cid}/events` (status stream, and the
   `servers` frames of a server created or deleted elsewhere); on WS
   loss fall back to 10s polling of `GET …/servers` with a "live degraded"
@@ -813,7 +817,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    from `GET /versions/{type}` (latest preselected).
 2. **Config & EULA** — name, game port (direct-mode only: auto-suggest from
    `GET /ports/available`, validate via `GET /ports/check/{port}` on blur),
-   optional `server.properties` overrides (key editor), EULA checkbox
+   optional `server.properties` overrides (key editor, with the MOTD editor
+   for the `motd` row and an "Add MOTD" button, 6.9), EULA checkbox
    (required to start later; create allows deferred acceptance — surfaced as
    a warning).
 3. Create → navigate to server detail. Alternative path: "Import ZIP" tab on
@@ -1150,6 +1155,32 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   key made in the Files tab or by the console (`/whitelist` writes
   `white-list`) is reverted; a save that does not change them leaves the
   file's values alone. The overrides hint says so.
+- **MOTD editor** (#1655). The `motd` row's value is edited in a MOTD editor
+  instead of a one-line input, here and in the create wizard (6.3). "Add MOTD"
+  adds the row when there is none. The value is stored as written, with
+  Minecraft's legacy `§` codes, and saved as any other override: an edit is a
+  change to `config`, and only viewing it changes nothing. The editor has:
+  - a text box that shows the text without its codes. Text kept by an edit
+    keeps its style, and new text takes the style of the text it joins. A
+    typed `§` is dropped.
+  - a toolbar of the 16 colours, the five formats (bold, italic, underline,
+    strikethrough, obfuscated) and Reset. It styles the selection, or, with
+    nothing selected, the text typed next. Each button is labelled, and a
+    format shows as pressed when the selection has it. An edit here writes
+    the whole value again from the styles, with a `§r` before each line
+    break, so that every line starts unstyled.
+  - a raw mode that shows and edits the value with its codes. There, each
+    button inserts its code at the cursor.
+  - a preview: the server name and the MOTD's first two lines, on black,
+    with text that has no colour in the list's grey. Obfuscated text cycles
+    random glyphs (it stays still under reduced motion), and a screen
+    reader gets the text itself. Where it wraps a long line is close to the
+    client's, not the same: the font differs.
+
+  The codes are read by the relay's rules ([`../app/RELAY.md`](../app/RELAY.md)
+  Section 7), and one case table pins both readers. The API writes the
+  value into `server.properties` as `\uXXXX` escapes, which pre-1.20 and
+  1.20+ servers read alike.
 - Danger zone: delete server (typed confirm; held while a Worker is assigned,
   6.4), export ZIP (needs the server at rest, and held with the release
   reason while a Worker is still assigned, 6.4).
