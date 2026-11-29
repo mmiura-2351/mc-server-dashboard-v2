@@ -76,8 +76,9 @@ func dialRelay(t *testing.T) net.Conn {
 }
 
 // TestStoppedServerStatus pings a stopped server's hostname and asserts the relay
-// answers in-protocol with the synthesized stopped response: protocol -1 and the
-// "stopped. Start it from the dashboard." MOTD (RELAY.md Section 7).
+// answers in-protocol with the synthesized stopped response: protocol -1 and,
+// since the seeded server has no MOTD of its own, the "stopped. Start it from
+// the dashboard." MOTD (RELAY.md Section 7).
 func TestStoppedServerStatus(t *testing.T) {
 	requireStack(t)
 	slug := os.Getenv("MCD_RELAY_E2E_STOPPED_SLUG")
@@ -104,7 +105,9 @@ func TestStoppedServerStatus(t *testing.T) {
 			Protocol int `json:"protocol"`
 		} `json:"version"`
 		Description struct {
-			Text string `json:"text"`
+			Extra []struct {
+				Text string `json:"text"`
+			} `json:"extra"`
 		} `json:"description"`
 	}
 	if err := json.Unmarshal([]byte(statusJSON), &parsed); err != nil {
@@ -113,8 +116,12 @@ func TestStoppedServerStatus(t *testing.T) {
 	if parsed.Version.Protocol != -1 {
 		t.Errorf("stopped status protocol = %d, want -1", parsed.Version.Protocol)
 	}
-	if !strings.Contains(parsed.Description.Text, "stopped. Start it from the dashboard.") {
-		t.Errorf("stopped MOTD missing from %q", parsed.Description.Text)
+	var motd strings.Builder
+	for _, run := range parsed.Description.Extra {
+		motd.WriteString(run.Text)
+	}
+	if !strings.Contains(motd.String(), "stopped. Start it from the dashboard.") {
+		t.Errorf("stopped MOTD missing from %q", statusJSON)
 	}
 }
 

@@ -207,9 +207,12 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # (as its ``NotImplementedError`` subclass) for an unsupported compression method,
 # ``ValueError`` (``UnicodeDecodeError`` among them) for a corrupt offset or name,
 # and ``OverflowError`` for a zip64 offset past any seekable position (2**63 and
-# up). Catching the builtins is safe only because the readers run over an
-# in-memory ``BytesIO``, so no I/O fault can hide among them, and because the
-# extraction's own refusals are ``ServerError`` s, never one of these.
+# up). Catching the builtins is safe only because no I/O fault can hide among
+# them, and because the extraction's own refusals are ``ServerError`` s, never one
+# of these. The zip readers and the files upload's tar.gz reader run over an
+# in-memory ``BytesIO``; the backup upload's runs over the request's spool (issue
+# #3365), whose read faults are plain ``OSError`` s, which the tar.gz tuple does
+# not hold.
 _TAR_GZ_READ_ERRORS: tuple[type[Exception], ...] = (
     tarfile.TarError,
     EOFError,

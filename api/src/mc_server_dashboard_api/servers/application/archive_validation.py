@@ -14,9 +14,11 @@ So the three doors validate on :data:`ARCHIVE_VALIDATION_WORKERS` threads of
 their own, as the password KDF does on its own pool (issue #1696). They admit at
 most :data:`ADMITTED_ARCHIVE_UPLOADS` archive uploads at a time between them
 through one :class:`ArchiveUploadAdmission`: as many as the pool validates at
-once, and as many again waiting for it. Each admitted upload holds its body in
-memory, so that also bounds the memory the doors hold at once. Both sizes are
-constants, as the KDF pool's and the data-plane transfer limit's are.
+once, and as many again waiting for it. The files upload's extract and the
+server import hold an admitted upload's body in memory, so that also bounds the
+memory those two hold at once; the backup upload reads its body where the request
+spooled it (issue #3365). Both sizes are constants, as the KDF pool's and the
+data-plane transfer limit's are.
 
 More zip reads run on this pool, without an admission. Every read of a plugin
 jar's manifest, which parses the jar's whole zip directory: the plugin upload's

@@ -77,6 +77,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.backups import (
+    MAX_BACKUP_UPLOAD_BYTES,
     ClearBackupRetention,
     CreateBackup,
     DeleteBackup,
@@ -94,7 +95,6 @@ from mc_server_dashboard_api.servers.application.backups import (
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     WORKER_UNAVAILABLE_REASON,
 )
-from mc_server_dashboard_api.servers.application.files import MAX_UPLOAD_BYTES
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupId,
@@ -1065,7 +1065,9 @@ async def issue_backup_download_grant(
     "/communities/{community_id}/servers/{server_id}/backups/upload",
     status_code=status.HTTP_201_CREATED,
 )
-@request_body_limit(MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large")
+@request_body_limit(
+    MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large"
+)
 async def upload_backup(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
@@ -1086,9 +1088,11 @@ async def upload_backup(
 ) -> BackupResponse:
     """Upload an off-host backup archive as a new restorable backup (backup:create).
 
-    The multipart body is read into memory off the event loop (over-cap -> 413);
-    the use case then validates the archive (opens + traversal-safe entries)
-    before storing it. A non-archive / unsafe member is 422 ``invalid_archive``,
+    The use case reads the multipart part where it was spooled, a chunk at a time
+    and off the event loop (issue #3365): it validates the archive (opens +
+    traversal-safe entries), then stores it. An archive over 8 GiB plus 8 MiB is
+    413 ``too_large``: no backup the platform writes is larger (issue #3932).
+    A non-archive / unsafe member is 422 ``invalid_archive``,
     whose ``detail`` names the refusal (for a member, its name and the reason; a
     name over 256 characters is cut to its first 256 and marked
     ``…(truncated, N chars)``); an over-cap archive is 413. An archive of more
@@ -1134,19 +1138,18 @@ async def upload_backup(
     **Only a few archive uploads at a time (issue #3843).** This route, the files
     upload's extract and the server import validate on one small pool, and admit
     at most four archive uploads at a time between them: two validating and two
-    waiting. One past that is 503 ``upload_busy``, refused before its body is read
-    into memory, with nothing stored; sending it again shortly is the remedy. Once
-    its body is read, an upload whose client disconnects still runs to its end and
-    is stored.
+    waiting. One past that is 503 ``upload_busy``, refused before its archive is
+    read, with nothing stored; sending it again shortly is the remedy. Once its
+    body is read, an upload whose client disconnects still runs to its end and is
+    stored.
     """
 
     try:
         with admission.slot():
-            content = await _read_capped_upload(file)
             backup = await use_case(
                 community_id=CommunityId(community_id),
                 server_id=ServerId(server_id),
-                content=content,
+                content=file.file,
                 created_by=authorized.user_id.value,
             )
     except UploadBusyError as exc:
@@ -1232,23 +1235,6 @@ async def global_backup_statistics(
 
     stats = await use_case()
     return BackupStatisticsResponse.from_stats(stats)
-
-
-async def _read_capped_upload(file: UploadFile) -> bytes:
-    """Read the multipart part whole, refusing it with 413 past the upload cap.
-
-    One read, which Starlette runs on its thread pool for a part spooled to disk
-    (every part past 1 MiB), so copying up to 512 MiB never runs on the event loop
-    (issue #3843). A part of at most 1 MiB is still in memory and is copied on the
-    loop. The route's request body limit already bounds the part to the cap plus
-    the multipart envelope, so the read never holds more than that. The use case
-    re-checks the cap.
-    """
-
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise _too_large()
-    return content
 
 
 def _download_headers(

@@ -74,7 +74,7 @@ def test_the_gate_refuses_a_member_the_rule_refuses(
     member: tarfile.TarInfo, reason: str
 ) -> None:
     with pytest.raises(InvalidBackupArchiveError) as caught:
-        _validate_backup_archive(_targz(member), max_entries=10)
+        _validate_backup_archive(io.BytesIO(_targz(member)), max_entries=10)
 
     assert str(caught.value).startswith("unsafe member: ")
     assert str(caught.value).endswith(f" ({reason})")
@@ -95,17 +95,19 @@ def test_the_gate_refuses_a_member_the_rule_refuses(
     ids=["file", "directory", "name", "path", "backslash", "c1", "noncharacter"],
 )
 def test_the_gate_admits_a_member_the_rule_admits(member: tarfile.TarInfo) -> None:
-    _validate_backup_archive(_targz(member), max_entries=10)
+    _validate_backup_archive(io.BytesIO(_targz(member)), max_entries=10)
 
 
 def test_a_name_that_is_not_utf8_is_measured_in_its_own_bytes() -> None:
     # tarfile hands a byte that is not UTF-8 over as a surrogate escape. 255 such
     # bytes are a 255-byte component, as the Worker counts it, not a refusal and
     # not an archive the gate cannot read.
-    _validate_backup_archive(_targz(_file("\udcff" * 255)), max_entries=10)
+    _validate_backup_archive(io.BytesIO(_targz(_file("\udcff" * 255))), max_entries=10)
 
     with pytest.raises(InvalidBackupArchiveError) as caught:
-        _validate_backup_archive(_targz(_file("\udcff" * 256)), max_entries=10)
+        _validate_backup_archive(
+            io.BytesIO(_targz(_file("\udcff" * 256))), max_entries=10
+        )
     assert str(caught.value).endswith(" (name_too_long)")
 
 
@@ -124,4 +126,4 @@ async def test_a_backup_of_names_a_door_refuses_uploads_again(
     key = await storage.create_backup_from_current(community, server)
     archive = await drain(storage.open_backup(community, server, key))
 
-    _validate_backup_archive(archive, max_entries=MAX_ARCHIVE_ENTRIES)
+    _validate_backup_archive(io.BytesIO(archive), max_entries=MAX_ARCHIVE_ENTRIES)

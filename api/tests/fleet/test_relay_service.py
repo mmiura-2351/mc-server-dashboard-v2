@@ -78,6 +78,7 @@ _CREDENTIAL = "shared-relay-secret"
 _BASE_DOMAIN = "mc.example.com"
 _WORKER_ID = "33333333-3333-3333-3333-333333333333"
 _SERVER_ID = "44444444-4444-4444-4444-444444444444"
+_MOTD = "§aSakura SMP\n§7survival"
 
 
 class FakeResolver(ServerRouteResolver):
@@ -94,6 +95,7 @@ def _running_route(
     return ServerRoute(
         server_id=server_id,
         display_name="My Server",
+        motd=_MOTD,
         is_running=True,
         assigned_worker_id=worker_id,
     )
@@ -376,6 +378,7 @@ async def test_resolve_join_stopped_when_not_running(
     route = ServerRoute(
         server_id=_SERVER_ID,
         display_name="My Server",
+        motd=_MOTD,
         is_running=False,
         assigned_worker_id=_WORKER_ID,
     )
@@ -388,6 +391,7 @@ async def test_resolve_join_stopped_when_not_running(
         )
         assert resp.decision == pb.JOIN_DECISION_STOPPED
         assert resp.display_name == "My Server"
+        assert resp.motd == _MOTD
     finally:
         await harness.stop()
 
@@ -398,6 +402,7 @@ async def test_resolve_join_stopped_when_no_worker(
     route = ServerRoute(
         server_id=_SERVER_ID,
         display_name="My Server",
+        motd=_MOTD,
         is_running=True,
         assigned_worker_id=None,
     )
@@ -450,6 +455,7 @@ async def test_resolve_join_stopped_when_no_relay_registered(
         )
         assert resp.decision == pb.JOIN_DECISION_STOPPED
         assert resp.display_name == "My Server"
+        assert resp.motd == _MOTD
     finally:
         await harness.stop()
 
@@ -475,6 +481,7 @@ async def test_resolve_join_stopped_when_worker_not_connected(
         )
         assert resp.decision == pb.JOIN_DECISION_STOPPED
         assert resp.display_name == "My Server"
+        assert resp.motd == _MOTD
     finally:
         await harness.stop()
 

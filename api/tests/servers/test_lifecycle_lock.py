@@ -575,7 +575,7 @@ async def test_upload_backup_takes_lock_around_its_work() -> None:
         backup_store=archive,
         clock=FakeClock(_NOW),
         lifecycle_lock=lock,
-    )(community_id=_COMMUNITY, server_id=server.id, content=_targz())
+    )(community_id=_COMMUNITY, server_id=server.id, content=io.BytesIO(_targz()))
 
     _assert_around(lock.events, server.id, "add-row", "store-archive")
 
@@ -1134,7 +1134,7 @@ async def test_upload_backup_that_lost_the_lock_writes_no_row_and_no_archive() -
             backup_store=archive,
             clock=FakeClock(_NOW),
             lifecycle_lock=lock,
-        )(community_id=_COMMUNITY, server_id=server.id, content=_targz())
+        )(community_id=_COMMUNITY, server_id=server.id, content=io.BytesIO(_targz()))
 
     assert backups.by_id == {}
     assert (server.id, "store-archive") not in lock.events
@@ -1154,7 +1154,7 @@ async def test_upload_backup_confirms_the_lock_right_before_its_archive_and_row(
         backup_store=archive,
         clock=FakeClock(_NOW),
         lifecycle_lock=lock,
-    )(community_id=_COMMUNITY, server_id=server.id, content=_targz())
+    )(community_id=_COMMUNITY, server_id=server.id, content=io.BytesIO(_targz()))
 
     _assert_checked_right_before(lock.events, server.id, "store-archive", "add-row")
 
@@ -1171,7 +1171,7 @@ async def test_upload_backup_that_lost_the_lock_mid_store_deletes_it() -> None:
             backup_store=archive,
             clock=FakeClock(_NOW),
             lifecycle_lock=lock,
-        )(community_id=_COMMUNITY, server_id=server.id, content=_targz())
+        )(community_id=_COMMUNITY, server_id=server.id, content=io.BytesIO(_targz()))
 
     assert backups.by_id == {}
     assert archive.stored == [server.id]

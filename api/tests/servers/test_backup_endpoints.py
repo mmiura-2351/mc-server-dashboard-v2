@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import errno
+import hashlib
 import io
 import logging
 import os
@@ -26,7 +27,7 @@ import tarfile
 import uuid
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, cast
 
 import httpx2
 import pytest
@@ -84,7 +85,6 @@ from mc_server_dashboard_api.servers.adapters.backup_store import (
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
-from mc_server_dashboard_api.servers.api import backups as backups_api
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -156,6 +156,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
     ObjectStorage,
 )
 from mc_server_dashboard_api.storage.domain.port import Storage
+from mc_server_dashboard_api.storage.domain.value_objects import BackupKey
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -177,6 +178,7 @@ from tests.servers.fakes import (
 )
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
+from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_files import (
     _DAMAGE_ONLY_THE_GZIP_END_SHOWS,
     _TAR_GZ_PRODUCERS,
@@ -193,6 +195,7 @@ from tests.storage.helpers import (
     stream_of,
     tar_stream,
 )
+from tests.test_http_body_limit import _request
 
 if TYPE_CHECKING:
     from mc_server_dashboard_api.servers.application.backups import DownloadBackup
@@ -3064,9 +3067,21 @@ def test_member_without_permission_gets_403_on_upload() -> None:
     assert resp.status_code == 403
 
 
+class _ReadingUpload(_FakeUseCase):
+    """An upload use case that records the bytes of the part it is handed.
+
+    The part is the request's spool, which the request closes as it ends.
+    """
+
+    async def __call__(self, **kwargs: object) -> object:
+        content = cast(BinaryIO, kwargs["content"])
+        content.seek(0)
+        return await super().__call__(**{**kwargs, "content": content.read()})
+
+
 def test_upload_returns_201_and_passes_actor() -> None:
     server = ServerId(uuid.uuid4())
-    use_case = _FakeUseCase(
+    use_case = _ReadingUpload(
         result=Backup(
             id=BackupId(uuid.uuid4()),
             server_id=server,
@@ -3135,7 +3150,7 @@ def test_upload_storage_unavailable_is_503_with_reason() -> None:
 #
 # The backup upload and the files extract validate on one small pool, so they
 # admit only a few archive uploads at a time between them and refuse the rest
-# at once, before the body is read into memory.
+# at once, before the archive is read.
 
 
 def _uploaded_backup() -> Backup:
@@ -3157,16 +3172,7 @@ def _with_admission(app: object, admission: ArchiveUploadAdmission) -> None:
     )
 
 
-def test_upload_while_every_admission_slot_is_held_is_503_upload_busy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b""
-
-    monkeypatch.setattr(backups_api, "_read_capped_upload", read)
+def test_upload_while_every_admission_slot_is_held_is_503_upload_busy() -> None:
     use_case = _FakeUseCase(result=_uploaded_backup())
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, upload=use_case)
@@ -3182,7 +3188,6 @@ def test_upload_while_every_admission_slot_is_held_is_503_upload_busy(
     assert resp.json()["reason"] == "upload_busy"
     # Nothing knows when a slot frees, so no number is invented.
     assert "Retry-After" not in resp.headers
-    assert reads == []
     assert use_case.calls == []
 
 
@@ -3267,6 +3272,65 @@ def test_upload_while_the_server_lock_is_held_is_409_server_busy() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/upload"), files=files)
     assert resp.status_code == 409
     assert resp.json()["reason"] == "server_busy"
+
+
+# --- the upload is read as a stream (issue #3365) ---------------------------
+#
+# The upload reads the part where the request spooled it, a chunk at a time, to
+# validate it and then to store it. It used to read the whole part into memory
+# first: a 512 MiB upload peaked at 1,689 MB. The archive holds random bytes,
+# which gzip cannot shrink, so the upload is as large as what it holds.
+
+_STREAMED_BYTES = 48 * archive_cap_shapes.MIB
+# The most the upload may hold at once: a few of its 1 MiB reads, of the spool
+# and of the decompressed stream, and the multipart parser's own buffer.
+_STREAMED_PEAK = 12 * archive_cap_shapes.MIB
+
+
+async def test_an_upload_is_validated_and_stored_from_its_spool(
+    shared_app: FastAPI, body_credential: dict[str, str], tmp_path: Path
+) -> None:
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    servers.seed(_stopped_server(community_id, server_id))
+    backups = FakeBackupRepository()
+    storage = FsStorage(tmp_path / "store")
+    upload = UploadBackup(
+        uow=ServersFakeUnitOfWork(servers=servers, backups=backups),
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        clock=ServersFakeClock(_NOW),
+    )
+    app = _app(member=True, allow=True)
+    cast(FastAPI, app).dependency_overrides[get_upload_backup] = lambda: upload
+    payload = tmp_path / "backup.tar.gz"
+    with tarfile.open(payload, "w:gz", compresslevel=1) as tar:
+        info = tarfile.TarInfo("world/region/r.0.0.mca")
+        info.size = _STREAMED_BYTES
+        tar.addfile(info, io.BytesIO(random.randbytes(_STREAMED_BYTES)))
+    headers, body = multipart_from(payload, filename="backup.tar.gz")
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(
+                app,
+                "POST",
+                _url(community_id, server_id, "/upload"),
+                body,
+                headers={**headers, **body_credential},
+            )
+        )
+
+    assert result.status == 201, result.body
+    assert peak < _STREAMED_PEAK, peak
+    [row] = await backups.list_for_server(ServerId(server_id))
+    stored = hashlib.sha256()
+    async for chunk in storage.open_backup(
+        StorageCommunityId(community_id),
+        StorageServerId(server_id),
+        BackupKey(row.storage_ref),
+    ):
+        stored.update(chunk)
+    assert stored.digest() == hashlib.sha256(payload.read_bytes()).digest()
 
 
 # --- the upload gate applies the storage member rule (issue #3579) ----------

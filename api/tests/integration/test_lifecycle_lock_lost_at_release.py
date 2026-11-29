@@ -200,7 +200,7 @@ async def test_an_upload_is_returned_although_its_session_ended_after_the_archiv
         backup_store=archive,
         clock=FakeClock(_NOW),
         lifecycle_lock=lock,
-    )(community_id=_COMMUNITY, server_id=server.id, content=_targz())
+    )(community_id=_COMMUNITY, server_id=server.id, content=io.BytesIO(_targz()))
 
     assert lock.ended == 1
     assert list(backups.by_id) == [backup.id]

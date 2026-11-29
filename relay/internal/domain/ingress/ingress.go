@@ -58,6 +58,9 @@ type ResolveResult struct {
 	ServerID string
 	// DisplayName is the server's name, set only when Decision is Stopped.
 	DisplayName string
+	// MOTD is the server's own §-coded MOTD, set only when Decision is Stopped
+	// and the server has one.
+	MOTD string
 }
 
 // SessionStart and SessionEnd are the session lifecycle events the relay

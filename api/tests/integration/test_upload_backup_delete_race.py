@@ -260,7 +260,9 @@ async def test_server_delete_in_the_upload_window_waits_for_the_publication(
     store.on_store = _delete_server_in_window
 
     backup = await _upload(factory, store, lock)(
-        community_id=server.community_id, server_id=server.id, content=_archive()
+        community_id=server.community_id,
+        server_id=server.id,
+        content=io.BytesIO(_archive()),
     )
     await deletes[0]
 
@@ -292,7 +294,9 @@ async def test_an_upload_in_its_window_has_no_row_for_a_backup_delete(
     store.on_store = _rows_in_window
 
     backup = await _upload(factory, store, lock)(
-        community_id=server.community_id, server_id=server.id, content=_archive()
+        community_id=server.community_id,
+        server_id=server.id,
+        content=io.BytesIO(_archive()),
     )
 
     assert in_window == [[]]
@@ -331,7 +335,7 @@ async def test_upload_behind_a_server_delete_is_refused_as_not_found(
         _upload(factory, store, lock)(
             community_id=server.community_id,
             server_id=server.id,
-            content=_archive(),
+            content=io.BytesIO(_archive()),
         )
     )
     await asyncio.wait({upload_task}, timeout=_WINDOW_SECONDS)
