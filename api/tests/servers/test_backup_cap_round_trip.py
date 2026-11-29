@@ -104,7 +104,7 @@ async def test_a_backup_written_at_the_cap_restores_and_uploads_again(
         _FILES
     )
     _validate_backup_archive(
-        archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap
+        io.BytesIO(archive), max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap
     )
 
 
@@ -123,7 +123,9 @@ async def test_one_byte_under_the_cap_refuses_it_everywhere(store: _Store) -> No
         await storage.check_backup_health(community, server, key)
     with pytest.raises(InvalidBackupArchiveError, match="decompressed size"):
         _validate_backup_archive(
-            archive, max_entries=MAX_BACKUP_ENTRIES, max_decompressed_bytes=cap - 1
+            io.BytesIO(archive),
+            max_entries=MAX_BACKUP_ENTRIES,
+            max_decompressed_bytes=cap - 1,
         )
 
 
@@ -150,7 +152,7 @@ async def test_a_backup_written_at_the_entry_cap_restores_and_uploads_again(
     assert read_tar(await drain(storage.open_hydrate_source(community, server))) == (
         _FILES
     )
-    _validate_backup_archive(archive, max_entries=entries)
+    _validate_backup_archive(io.BytesIO(archive), max_entries=entries)
 
 
 async def test_one_entry_under_the_cap_refuses_it_at_create_and_at_upload(
@@ -164,7 +166,7 @@ async def test_one_entry_under_the_cap_refuses_it_at_create_and_at_upload(
             community, server
         )
     with pytest.raises(InvalidBackupArchiveError, match="too many entries"):
-        _validate_backup_archive(archive, max_entries=entries - 1)
+        _validate_backup_archive(io.BytesIO(archive), max_entries=entries - 1)
 
 
 def _held(archive: bytes) -> list[int]:
@@ -202,7 +204,7 @@ async def test_the_gate_holds_a_backup_to_the_character_limits_restore_does(
         monkeypatch.setattr(archive_member, "_HELD_CHARACTERS", base)
         assert (await storage.check_backup_health(community, server, key)).healthy
         await storage.restore_backup(community, server, key)
-        _validate_backup_archive(archive, max_entries=len(held))
+        _validate_backup_archive(io.BytesIO(archive), max_entries=len(held))
 
     monkeypatch.setattr(archive_member, "_HELD_CHARACTERS", least - 1)
     with pytest.raises(ArchiveUnreadableError):
@@ -210,7 +212,7 @@ async def test_the_gate_holds_a_backup_to_the_character_limits_restore_does(
     with pytest.raises(ArchiveUnreadableError):
         await storage.restore_backup(community, server, key)
     with pytest.raises(InvalidBackupArchiveError, match="characters of names"):
-        _validate_backup_archive(archive, max_entries=len(held))
+        _validate_backup_archive(io.BytesIO(archive), max_entries=len(held))
 
 
 def test_the_upload_gate_and_both_backends_hold_backups_to_one_cap() -> None:

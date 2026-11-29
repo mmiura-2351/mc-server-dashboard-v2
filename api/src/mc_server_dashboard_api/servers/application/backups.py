@@ -66,7 +66,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO
+from typing import IO, BinaryIO
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -92,7 +92,6 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.files import (
     _TAR_GZ_READ_ERRORS,
     MAX_DECOMPRESSED_BYTES,
-    MAX_UPLOAD_BYTES,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
 )
@@ -179,8 +178,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 
 _LOG = logging.getLogger(__name__)
 
-# How much to stream per chunk when handing the uploaded archive to Storage; one
-# bounded block in flight, never the whole archive re-buffered.
+# How much of the uploaded archive is read at a time, both to drain a member and
+# to hand the archive to Storage: one bounded block in flight, never the whole
+# archive (issue #3365).
 _UPLOAD_STREAM_CHUNK = 1024 * 1024
 
 # The working-set path of the file whose platform-managed keys a restore re-applies.
@@ -200,6 +200,13 @@ _MAX_ECHOED_NAME_CHARS = 256
 # a minute; with no cap, 8 GiB of 512-byte headers would be 16 Mi members. Restore
 # has no entry cap, so this bounds how many files an uploaded backup restores.
 MAX_BACKUP_ENTRIES = 1_000_000
+
+# The most an uploaded backup may hold compressed (issue #3932): what the backup
+# writers can write. They hold a backup's tar to ``MAX_DECOMPRESSED_BYTES``, and
+# gzip writes a tar of incompressible data, as world region files are, 0.0305%
+# longer than it is: 5 bytes a 16 KiB stored block, and 2.5 MiB at 8 GiB. So the
+# cap allows a 1,024th more, 8 MiB, and a backup the platform wrote uploads again.
+MAX_BACKUP_UPLOAD_BYTES = MAX_DECOMPRESSED_BYTES + MAX_DECOMPRESSED_BYTES // 1024
 
 # How long a backup cancelled before its row's COMMIT spends deleting its
 # archive (issue #4109). A store that does not answer holds the backup, and an
@@ -1650,8 +1657,9 @@ class DownloadBackup:
 class UploadBackup:
     """Store an off-host backup archive as a new restorable backup (issue #281).
 
-    The archive is VALIDATED before it is stored: bounded by ``max_bytes``
-    (:class:`FileTooLargeError` -> 413) and proven to open as a gzip tar whose
+    The archive is VALIDATED before it is stored: bounded by ``max_bytes``, what
+    the backup writers can write (:data:`MAX_BACKUP_UPLOAD_BYTES`, issue #3932;
+    :class:`FileTooLargeError` -> 413), and proven to open as a gzip tar whose
     every member is a traversal-safe relative path
     (:class:`InvalidBackupArchiveError` -> 422). Only then is it streamed into
     Storage verbatim (no recompression), its size recorded, and a ``source=uploaded``
@@ -1673,15 +1681,18 @@ class UploadBackup:
     late while it validates: the validating thread holds the GIL as it
     decompresses, and with one such thread a 1 ms loop tick was measured late by
     up to 29 ms at the 99th percentile and 100 ms at most (several threads were
-    not measured). The thread reads ``content``, the bytes the route read out of
-    the request's spooled part, and never the spool, so the spool may close
-    whenever the request ends.
+    not measured).
+
+    ``content`` is the request's spooled upload (issue #3365), which the request
+    owns and closes as it ends. The validation and then the store each read it
+    from its start a chunk at a time, so an upload holds a few MiB of memory
+    however large it is.
 
     Once the body is read, a client that disconnects does not cancel the request:
     the validation runs to its end and the backup is stored. Only a shutdown
     cancels the call. A cancelled call stops waiting at once and stores nothing.
-    The thread cannot be stopped: it runs on to its own end, holding ``content``
-    and its pool thread until then.
+    The thread cannot be stopped: it runs on, holding its pool thread, until its
+    next read finds the spool the ended request closed.
 
     Empty gzip members and zero padding after the gzip stream add no
     decompressed bytes, so the caps do not see them. The gzip layer bounds what
@@ -1695,7 +1706,7 @@ class UploadBackup:
     uow: UnitOfWork
     backup_store: BackupArchiveStore
     clock: Clock
-    max_bytes: int = MAX_UPLOAD_BYTES
+    max_bytes: int = MAX_BACKUP_UPLOAD_BYTES
     max_entries: int = MAX_BACKUP_ENTRIES
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
@@ -1705,13 +1716,14 @@ class UploadBackup:
         *,
         community_id: CommunityId,
         server_id: ServerId,
-        content: bytes,
+        content: BinaryIO,
         created_by: uuid.UUID | None = None,
     ) -> Backup:
         # The checks below are verdicts about the body alone, so they run before
         # the lock and never extend its hold.
-        if len(content) > self.max_bytes:
-            raise FileTooLargeError(str(len(content)))
+        size = content.seek(0, io.SEEK_END)
+        if size > self.max_bytes:
+            raise FileTooLargeError(str(size))
         # Decompression is CPU-bound (see the docstring for what the caps leave
         # unbounded): on the event loop it would stall every other request on the
         # process (issue #3801), and on the default executor a few such uploads
@@ -1741,7 +1753,7 @@ class UploadBackup:
                 id=BackupId.new(),
                 server_id=server_id,
                 storage_ref=storage_ref,
-                size_bytes=len(content),
+                size_bytes=size,
                 source=BackupSource.UPLOADED,
                 # An off-host archive bypasses the create-direction integrity gate,
                 # so its structural health is unknown until the sweep (#744) checks
@@ -1756,7 +1768,7 @@ class UploadBackup:
             await self.backup_store.store(
                 community_id=community_id,
                 server_id=server_id,
-                stream=_chunked(content),
+                stream=_read_off_loop(content),
                 storage_ref=storage_ref,
             )
             commit_sent = False
@@ -1932,13 +1944,16 @@ def _aggregate(rows: list[Backup]) -> BackupStatistics:
     )
 
 
-async def _chunked(content: bytes) -> AsyncIterator[bytes]:
-    for start in range(0, len(content), _UPLOAD_STREAM_CHUNK):
-        yield content[start : start + _UPLOAD_STREAM_CHUNK]
+async def _read_off_loop(content: BinaryIO) -> AsyncIterator[bytes]:
+    """``content`` from its start, a chunk at a time, each read off the loop."""
+
+    content.seek(0)
+    while chunk := await asyncio.to_thread(content.read, _UPLOAD_STREAM_CHUNK):
+        yield chunk
 
 
 def _validate_backup_archive(
-    content: bytes,
+    content: BinaryIO,
     *,
     max_entries: int,
     max_decompressed_bytes: int = MAX_DECOMPRESSED_BYTES,
@@ -1956,6 +1971,9 @@ def _validate_backup_archive(
     The rule runs here so an archive restore would refuse is refused BEFORE it
     lands in the store, rather than failing later as unreadable. A ``..`` between
     backslashes is refused here as well, on top of that rule.
+
+    ``content`` is read from its start and left open: the store reads it again
+    (issue #3365).
 
     The compressed body is already capped, but a gzip member can expand ~1000x, so
     the DECOMPRESSED byte count is bounded by ``max_decompressed_bytes`` (#287).
@@ -2002,9 +2020,10 @@ def _validate_backup_archive(
     nested ``backups/server.properties/…`` member is ordinary user data.
     """
 
+    content.seek(0)
     try:
         with (
-            GzipReader(io.BytesIO(content)) as gz,
+            GzipReader(content, close_source=False) as gz,
             tarfile.TarFile(
                 fileobj=(
                     stream := EndCheckedReader(

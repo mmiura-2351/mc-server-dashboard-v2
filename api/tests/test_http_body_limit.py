@@ -60,6 +60,9 @@ from mc_server_dashboard_api.servers.api.files import (
     MAX_EDIT_BASE64_CHARS,
     MAX_WRITE_BODY_BYTES,
 )
+from mc_server_dashboard_api.servers.application.backups import (
+    MAX_BACKUP_UPLOAD_BYTES,
+)
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
     MAX_UPLOAD_BYTES,
@@ -851,7 +854,10 @@ _EXPECTED_OVERRIDES: dict[tuple[str, str], tuple[int, str]] = {
     ("PUT", f"{_API}/{{server_id}}/files"): (MAX_WRITE_BODY_BYTES, "file_too_large"),
     ("POST", f"{_API}/{{server_id}}/files/upload"): (_UPLOAD_LIMIT, "file_too_large"),
     ("POST", f"{_API}/import"): (_UPLOAD_LIMIT, "file_too_large"),
-    ("POST", f"{_API}/{{server_id}}/backups/upload"): (_UPLOAD_LIMIT, "too_large"),
+    ("POST", f"{_API}/{{server_id}}/backups/upload"): (
+        MAX_BACKUP_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES,
+        "too_large",
+    ),
     ("POST", f"{_API}/{{server_id}}/plugins"): (
         MAX_PLUGIN_BYTES + MULTIPART_OVERHEAD_BYTES,
         "file_too_large",

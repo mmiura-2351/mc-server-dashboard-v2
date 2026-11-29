@@ -22,13 +22,14 @@ import datetime as dt
 import gzip
 import io
 import logging
+import random
 import tarfile
 import threading
 import tracemalloc
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -1219,7 +1220,7 @@ async def test_upload_validates_stores_and_records_uploaded_row() -> None:
     backup = await UploadBackup(uow=uow, backup_store=archive, clock=FakeClock(_NOW))(
         community_id=_COMMUNITY,
         server_id=server.id,
-        content=content,
+        content=io.BytesIO(content),
         created_by=actor,
     )
 
@@ -1244,7 +1245,7 @@ async def test_upload_rejects_non_archive_before_storing() -> None:
         await UploadBackup(uow=uow, backup_store=archive, clock=FakeClock(_NOW))(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=b"not a tar.gz",
+            content=io.BytesIO(b"not a tar.gz"),
             created_by=uuid.uuid4(),
         )
     assert archive.stored == []
@@ -1260,7 +1261,7 @@ async def test_upload_rejects_traversal_member_before_storing() -> None:
         await UploadBackup(uow=uow, backup_store=archive, clock=FakeClock(_NOW))(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=_hostile_targz(),
+            content=io.BytesIO(_hostile_targz()),
             created_by=uuid.uuid4(),
         )
     assert archive.stored == []
@@ -1279,7 +1280,7 @@ async def test_upload_over_cap_is_rejected_before_storing() -> None:
         )(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=content,
+            content=io.BytesIO(content),
             created_by=uuid.uuid4(),
         )
     assert archive.stored == []
@@ -1302,7 +1303,7 @@ def test_validate_rejects_absolute_member_name() -> None:
     info.size = 1
     content = _targz_with_member(info, b"x")
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 def test_validate_rejects_symlink_member() -> None:
@@ -1313,7 +1314,7 @@ def test_validate_rejects_symlink_member() -> None:
     info.linkname = "/etc/passwd"
     content = _targz_with_member(info)
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 def test_validate_rejects_hardlink_member() -> None:
@@ -1324,7 +1325,7 @@ def test_validate_rejects_hardlink_member() -> None:
     info.linkname = "world/level.dat"
     content = _targz_with_member(info)
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 def test_validate_rejects_device_member() -> None:
@@ -1336,13 +1337,13 @@ def test_validate_rejects_device_member() -> None:
     info.devminor = 3
     content = _targz_with_member(info)
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 def test_validate_rejects_too_many_entries() -> None:
     content = _targz({f"f{i}": b"x" for i in range(5)})
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=3)
+        _validate_backup_archive(io.BytesIO(content), max_entries=3)
 
 
 def test_validate_rejects_decompression_bomb_member() -> None:
@@ -1350,7 +1351,9 @@ def test_validate_rejects_decompression_bomb_member() -> None:
     # store, even though the compressed archive is tiny (gzip-bomb amplification).
     content = _targz({"bomb": b"\x00" * 4096})
     with pytest.raises(InvalidBackupArchiveError):
-        _validate_backup_archive(content, max_entries=10, max_decompressed_bytes=1024)
+        _validate_backup_archive(
+            io.BytesIO(content), max_entries=10, max_decompressed_bytes=1024
+        )
 
 
 def test_validate_counts_the_zeros_past_the_end_marker_toward_the_cap() -> None:
@@ -1364,7 +1367,7 @@ def test_validate_counts_the_zeros_past_the_end_marker_toward_the_cap() -> None:
     content = gzip.compress(buf.getvalue() + bytes(64 * 1024))
     with pytest.raises(InvalidBackupArchiveError):
         _validate_backup_archive(
-            content, max_entries=10, max_decompressed_bytes=32 * 1024
+            io.BytesIO(content), max_entries=10, max_decompressed_bytes=32 * 1024
         )
 
 
@@ -1373,7 +1376,9 @@ def test_validate_accepts_safe_archive_within_caps() -> None:
     # No raise: a benign archive within both the entry and decompressed caps. The
     # cap covers the zeros past the end-of-archive marker too (issue #3778), and
     # ``tarfile`` pads its archive to a 10 KiB record.
-    _validate_backup_archive(content, max_entries=10, max_decompressed_bytes=10 * 1024)
+    _validate_backup_archive(
+        io.BytesIO(content), max_entries=10, max_decompressed_bytes=10 * 1024
+    )
 
 
 @pytest.mark.parametrize("build", archive_cap_shapes.OVER_CAP)
@@ -1384,7 +1389,9 @@ def test_validate_counts_what_tarfile_reads_outside_member_data(
     # as member data is, so they count toward the same cap (issue #3810).
     with pytest.raises(InvalidBackupArchiveError, match="exceeds cap"):
         _validate_backup_archive(
-            build(), max_entries=10, max_decompressed_bytes=archive_cap_shapes.CAP
+            io.BytesIO(build()),
+            max_entries=10,
+            max_decompressed_bytes=archive_cap_shapes.CAP,
         )
 
 
@@ -1396,7 +1403,7 @@ def test_validate_refuses_extended_headers_over_the_budget(
     # between two members is bounded (issue #3810). The cap is the production
     # one: only that bound can refuse this archive.
     with pytest.raises(InvalidBackupArchiveError) as refused:
-        _validate_backup_archive(build(), max_entries=10)
+        _validate_backup_archive(io.BytesIO(build()), max_entries=10)
     assert str(refused.value) == archive_cap_shapes.OVER_THE_BUDGET_DETAIL
 
 
@@ -1408,7 +1415,7 @@ def test_validate_refuses_members_that_hold_too_much(
     # records, so what they hold is bounded (issue #3810). The cap is the
     # production one: only that bound can refuse this archive.
     with pytest.raises(InvalidBackupArchiveError) as refused:
-        _validate_backup_archive(build(), max_entries=10_000)
+        _validate_backup_archive(io.BytesIO(build()), max_entries=10_000)
     assert str(refused.value) == archive_cap_shapes.backup_detail(detail)
 
 
@@ -1419,7 +1426,7 @@ def test_validate_refuses_a_chain_of_extended_headers(
     # tarfile recurses once per extended header, so a long chain of them raised
     # RecursionError, a 500 (issue #3810).
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
-        _validate_backup_archive(build(), max_entries=10)
+        _validate_backup_archive(io.BytesIO(build()), max_entries=10)
 
 
 @pytest.mark.parametrize("slack", [0, -1], ids=["at-the-cap", "one-byte-under"])
@@ -1431,10 +1438,12 @@ def test_validate_holds_an_archive_to_its_cap_to_the_byte(slack: int) -> None:
     if slack:
         with pytest.raises(InvalidBackupArchiveError, match="exceeds cap"):
             _validate_backup_archive(
-                content, max_entries=10, max_decompressed_bytes=cap
+                io.BytesIO(content), max_entries=10, max_decompressed_bytes=cap
             )
     else:
-        _validate_backup_archive(content, max_entries=10, max_decompressed_bytes=cap)
+        _validate_backup_archive(
+            io.BytesIO(content), max_entries=10, max_decompressed_bytes=cap
+        )
 
 
 def test_validate_counts_a_sparse_members_holes_toward_the_cap() -> None:
@@ -1449,7 +1458,7 @@ def test_validate_counts_a_sparse_members_holes_toward_the_cap() -> None:
 
     with pytest.raises(InvalidBackupArchiveError, match="exceeds cap"):
         _validate_backup_archive(
-            gzip.compress(header + bytes(512) + bytes(1024)),
+            io.BytesIO(gzip.compress(header + bytes(512) + bytes(1024))),
             max_entries=10,
             max_decompressed_bytes=archive_cap_shapes.MIB,
         )
@@ -1462,14 +1471,17 @@ def test_validate_refuses_an_archive_that_seeks_back() -> None:
     # from where it did not seek back would be refused too, later.
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar") as refused:
         _validate_backup_archive(
-            archive_cap_shapes.sparse_maps_past_stored_data(), max_entries=10_000
+            io.BytesIO(archive_cap_shapes.sparse_maps_past_stored_data()),
+            max_entries=10_000,
         )
     assert str(refused.value.__cause__) == "a member's data runs past the member"
 
 
 def test_validate_counts_directory_members_toward_the_entry_cap() -> None:
     with pytest.raises(InvalidBackupArchiveError, match="too many entries"):
-        _validate_backup_archive(archive_cap_shapes.directories(5), max_entries=5)
+        _validate_backup_archive(
+            io.BytesIO(archive_cap_shapes.directories(5)), max_entries=5
+        )
 
 
 def test_validate_keeps_no_member_it_walked_past() -> None:
@@ -1481,7 +1493,7 @@ def test_validate_keeps_no_member_it_walked_past() -> None:
 
     tracemalloc.start()
     try:
-        _validate_backup_archive(content, max_entries=10_000)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10_000)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -1503,7 +1515,7 @@ def test_validate_keeps_no_member_it_walked_past() -> None:
 def test_validate_rejects_member_under_root_properties() -> None:
     content = _targz({"server.properties/notes.txt": b"X"})
     with pytest.raises(InvalidFilePathError) as caught:
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
     assert caught.value.reason == "platform_managed_path"
 
 
@@ -1514,7 +1526,7 @@ def test_validate_rejects_a_directory_member_at_root_properties() -> None:
     info.type = tarfile.DIRTYPE
     content = _targz_with_member(info)
     with pytest.raises(InvalidFilePathError) as caught:
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
     assert caught.value.reason == "platform_managed_path"
 
 
@@ -1523,7 +1535,7 @@ def test_validate_accepts_a_member_under_a_nested_properties_dir() -> None:
     # the tree is ordinary user data and must still restore.
     content = _targz({"backups/server.properties/notes.txt": b"X"})
     # No raise.
-    _validate_backup_archive(content, max_entries=10)
+    _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 # --- the generation marker's name is reserved at the root (issue #3433) -----
@@ -1540,7 +1552,7 @@ def test_validate_accepts_a_member_under_a_nested_properties_dir() -> None:
 def test_validate_rejects_a_member_at_the_reserved_marker_name(member: str) -> None:
     content = _targz({member: b"X"})
     with pytest.raises(InvalidFilePathError) as caught:
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
     assert caught.value.reason == "reserved_name"
 
 
@@ -1551,14 +1563,14 @@ def test_validate_rejects_a_directory_member_at_the_reserved_marker_name() -> No
     info.type = tarfile.DIRTYPE
     content = _targz_with_member(info)
     with pytest.raises(InvalidFilePathError) as caught:
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
     assert caught.value.reason == "reserved_name"
 
 
 def test_validate_accepts_a_nested_marker_name() -> None:
     content = _targz({"world/.mcsd_generation/stray.txt": b"X"})
     # No raise.
-    _validate_backup_archive(content, max_entries=10)
+    _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 async def test_upload_rejects_member_under_root_properties_before_storing() -> None:
@@ -1571,7 +1583,7 @@ async def test_upload_rejects_member_under_root_properties_before_storing() -> N
         await UploadBackup(uow=uow, backup_store=archive, clock=FakeClock(_NOW))(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=_targz({"server.properties/notes.txt": b"X"}),
+            content=io.BytesIO(_targz({"server.properties/notes.txt": b"X"})),
             created_by=uuid.uuid4(),
         )
     assert caught.value.reason == "platform_managed_path"
@@ -1594,7 +1606,7 @@ async def test_upload_rejects_decompression_bomb_before_storing() -> None:
         )(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=content,
+            content=io.BytesIO(content),
             created_by=uuid.uuid4(),
         )
     assert archive.stored == []
@@ -1615,7 +1627,7 @@ class _BlockingValidator:
     release: threading.Event = field(default_factory=threading.Event)
     finished: threading.Event = field(default_factory=threading.Event)
 
-    def __call__(self, content: bytes, **_caps: int) -> None:
+    def __call__(self, content: BinaryIO, **_caps: int) -> None:
         self.entered.set()
         try:
             if not self.release.wait(10):
@@ -1632,7 +1644,7 @@ def _upload_task(
         upload(
             community_id=_COMMUNITY,
             server_id=server.id,
-            content=_valid_tar_gz(),
+            content=io.BytesIO(_valid_tar_gz()),
             created_by=uuid.uuid4(),
         )
     )
@@ -1684,6 +1696,42 @@ async def test_cancelling_an_upload_mid_validation_stores_nothing(
 
     assert archive.stored == []
     assert await uow.backups.list_for_server(server.id) == []
+
+
+class _ThreadRecordingSpool(io.BytesIO):
+    """An upload's spool, recording the thread of each read that returns bytes."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.readers: list[int] = []
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        out = super().read(size)
+        if out:
+            self.readers.append(threading.get_ident())
+        return out
+
+
+async def test_upload_reads_its_spool_only_off_the_event_loop() -> None:
+    # The upload reads the request's spooled part itself (issue #3365): the
+    # validation on the archive pool and the store write a chunk at a time, every
+    # read on another thread, so a large part stalls no other request.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    archive = FakeBackupArchiveStore()
+    content = _targz({"world/region/r.0.0.mca": random.randbytes(3 * 1024 * 1024)})
+    spool = _ThreadRecordingSpool(content)
+
+    backup = await UploadBackup(
+        uow=FakeUnitOfWork(servers=repo), backup_store=archive, clock=FakeClock(_NOW)
+    )(community_id=_COMMUNITY, server_id=server.id, content=spool)
+
+    assert archive.bytes_by_ref[backup.storage_ref] == content
+    # Several reads, from the validation and the store: not one of them made on
+    # the loop.
+    assert len(spool.readers) > 3
+    assert threading.get_ident() not in spool.readers
 
 
 async def test_uploads_validating_together_leave_the_default_executor_free(
@@ -1752,7 +1800,7 @@ def test_validate_accepts_a_tar_split_across_gzip_members_with_zero_padding() ->
     )
 
     # No raise.
-    _validate_backup_archive(content, max_entries=10)
+    _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 # The gzip layer gives one verdict at every gzip read site (issues #3835,
@@ -1767,7 +1815,7 @@ _GZIP_REFUSED = gzip_shapes.refused(_RAW_TAR)
 )
 def test_validate_accepts_a_gzip_stream_the_gzip_layer_takes(content: bytes) -> None:
     # No raise.
-    _validate_backup_archive(content, max_entries=10)
+    _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 @pytest.mark.parametrize(
@@ -1775,7 +1823,7 @@ def test_validate_accepts_a_gzip_stream_the_gzip_layer_takes(content: bytes) -> 
 )
 def test_validate_rejects_a_gzip_stream_the_gzip_layer_refuses(content: bytes) -> None:
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar archive"):
-        _validate_backup_archive(content, max_entries=10)
+        _validate_backup_archive(io.BytesIO(content), max_entries=10)
 
 
 async def test_server_statistics_aggregates_count_bytes_and_bounds() -> None:
@@ -2129,7 +2177,9 @@ async def test_upload_stores_its_archive_before_its_row() -> None:
     archive.events = uow.backups.events
 
     await _upload_of(uow, archive)(
-        community_id=_COMMUNITY, server_id=server.id, content=_valid_tar_gz()
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        content=io.BytesIO(_valid_tar_gz()),
     )
 
     assert uow.backups.events == [
@@ -2145,7 +2195,9 @@ async def test_upload_whose_cleanup_cannot_reach_the_database_leaves_no_row() ->
 
     with pytest.raises(BackupStorageUnavailableError):
         await _upload_of(uow, archive)(
-            community_id=_COMMUNITY, server_id=server.id, content=_valid_tar_gz()
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            content=io.BytesIO(_valid_tar_gz()),
         )
 
     assert uow.backups.by_id == {}
@@ -2163,7 +2215,7 @@ async def test_an_upload_cancelled_mid_store_leaves_no_row() -> None:
             upload(
                 community_id=_COMMUNITY,
                 server_id=server.id,
-                content=_valid_tar_gz(),
+                content=io.BytesIO(_valid_tar_gz()),
             )
         ),
         archive.entered,
@@ -2179,7 +2231,9 @@ async def test_upload_whose_row_cannot_be_recorded_deletes_its_archive() -> None
 
     with pytest.raises(DatabaseOutageError):
         await _upload_of(uow, archive)(
-            community_id=_COMMUNITY, server_id=server.id, content=_valid_tar_gz()
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            content=io.BytesIO(_valid_tar_gz()),
         )
 
     assert uow.backups.by_id == {}
@@ -2241,7 +2295,9 @@ async def _back_up(
             community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL
         )
     return await _upload_of(uow, archive)(
-        community_id=_COMMUNITY, server_id=server.id, content=_valid_tar_gz()
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        content=io.BytesIO(_valid_tar_gz()),
     )
 
 
