@@ -43,8 +43,8 @@ so a converter can be written later.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
-import io
 import json
 import logging
 import uuid
@@ -52,7 +52,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import get_args
+from typing import BinaryIO, get_args
 
 from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.servers.application.archive_validation import (
@@ -62,6 +62,7 @@ from mc_server_dashboard_api.servers.application.files import (
     _ZIP_READ_ERRORS,
     MAX_ARCHIVE_ENTRIES,
     MAX_UPLOAD_BYTES,
+    ArchiveSpill,
     _archive_entries,
     _refuse_dir_at_root_properties,
     _refuse_reserved_root_name,
@@ -70,6 +71,10 @@ from mc_server_dashboard_api.servers.application.files import (
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
+)
+from mc_server_dashboard_api.servers.application.spooled_upload import size_of
+from mc_server_dashboard_api.servers.application.zip_entries import (
+    file_faults_kept_apart,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
@@ -172,7 +177,7 @@ _PLUGIN_STORED_FIELDS = (
 
 
 def _validate_import_archive(
-    file_store: FileStore, content: bytes, *, max_bytes: int, max_entries: int
+    file_store: FileStore, content: BinaryIO, *, max_bytes: int, max_entries: int
 ) -> None:
     """Dry-run the import archive, refusing every member before the row commits.
 
@@ -205,7 +210,7 @@ def _validate_import_archive(
     :class:`UnnamableImportMemberError` too (issue #4002).
     """
 
-    for entry_path, _data in _archive_entries(
+    for entry_path, _size in _archive_entries(
         EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
         content,
         max_bytes=max_bytes,
@@ -235,7 +240,9 @@ def _validate_import_archive(
         _refuse_unstorable(entry_path, is_dir=False)
     # ``_archive_entries`` skips directory headers, so a directory-only member at
     # the marker's name never reaches the loop above; refuse it the same way.
-    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+    # A fault reading the spool is the OSError it was: ``zipfile`` takes one
+    # for a file that is no zip (issue #3365).
+    with file_faults_kept_apart(content) as archive, zipfile.ZipFile(archive) as zf:
         for info in zf.infolist():
             if info.is_dir():
                 _refuse_reserved_root_name(info.filename)
@@ -392,6 +399,13 @@ class ImportServer:
     issue #3912), so a crafted import can hold a thread of that pool but none of
     the default executor's.
 
+    ``content`` is the request's spooled upload (issue #3365), which the request
+    owns. Each read takes it where it lies, and the read of the entries to
+    publish decompresses them into an :class:`~.files.ArchiveSpill`, from which
+    the publish writes each one. So what an import holds in memory does not grow
+    with its size, but for the archive's ``server.properties``, read whole to
+    re-apply the platform's keys.
+
     On publish, the imported ``server.properties`` has every platform-managed key
     re-applied (issue #2621) via :func:`apply_platform_properties`: the archive
     carries the SOURCE server's values and nothing downstream re-applies this
@@ -442,13 +456,14 @@ class ImportServer:
         *,
         community_id: CommunityId,
         name: str,
-        content: bytes,
+        content: BinaryIO,
     ) -> Server:
         # The name is refused before the archive is read, as an update refuses it
         # first (issue #3988).
         ServerName(name)
-        if len(content) > self.max_bytes:
-            raise FileTooLargeError(str(len(content)))
+        size = size_of(content)
+        if size > self.max_bytes:
+            raise FileTooLargeError(str(size))
 
         # Every read of the archive runs on the archive-validation pool: on the
         # event loop it would stall every other request (issue #1620), and on the
@@ -470,18 +485,35 @@ class ImportServer:
             max_bytes=self.max_bytes,
             max_entries=self.max_entries,
         )
-        # Materialize the entries the publish writes, on the same pool and before
-        # the row's lifecycle lock is taken, so the lock is not held while this
-        # waits for a thread of that pool (issue #3912).
-        entries = await run_archive_validation(
-            lambda: list(
-                _archive_entries(
-                    EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
-                    content,
-                    max_bytes=self.max_bytes,
-                    max_entries=self.max_entries,
-                )
+        with ArchiveSpill() as spill:
+            return await self._create_from(
+                community_id=community_id,
+                name=name,
+                content=content,
+                spill=spill,
+                metadata=metadata,
+                plugin_dicts=plugin_dicts,
             )
+
+    async def _create_from(
+        self,
+        *,
+        community_id: CommunityId,
+        name: str,
+        content: BinaryIO,
+        spill: ArchiveSpill,
+        metadata: _Metadata,
+        plugin_dicts: list[dict[str, object]],
+    ) -> Server:
+        # Spill the entries the publish writes, on the same pool and before the
+        # row's lifecycle lock is taken, so the lock is not held while this waits
+        # for a thread of that pool (issue #3912).
+        await run_archive_validation(
+            spill.fill,
+            EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
+            content,
+            max_bytes=self.max_bytes,
+            max_entries=self.max_entries,
         )
 
         async def populate(server: Server, lock: HeldLifecycleLock) -> None:
@@ -489,7 +521,7 @@ class ImportServer:
                 community_id=community_id,
                 server_id=server.id,
                 game_port=server.game_port,
-                entries=entries,
+                spill=spill,
                 lock=lock,
             )
 
@@ -617,14 +649,14 @@ class ImportServer:
         community_id: CommunityId,
         server_id: ServerId,
         game_port: int | None,
-        entries: list[tuple[str, bytes]],
+        spill: ArchiveSpill,
         lock: HeldLifecycleLock,
     ) -> None:
         """Write the archive members into the new server's first published version.
 
         Runs only after :meth:`__call__`'s pre-commit validate pass has cleared the
-        whole archive, so ``entries`` (the SAME hardened extraction,
-        ``_archive_entries``, materialized before the row) are already known-safe,
+        whole archive, so the members in ``spill`` (the SAME hardened extraction,
+        ``_archive_entries``, spilled before the row) are already known-safe,
         each name judged there by the path rule and the member-name rule (issue
         #4008); the metadata member is skipped so it never lands in the working
         set. The archive-property cap/path rejections (413/422) cannot fire here (the
@@ -637,10 +669,11 @@ class ImportServer:
         """
 
         try:
-            for entry_path, data in entries:
-                if entry_path == EXPORT_METADATA_FILENAME:
+            for member in spill.members:
+                if member.path == EXPORT_METADATA_FILENAME:
                     continue
-                if entry_path == _PROPERTIES_FILENAME:
+                data: bytes | BinaryIO = spill.open(member)
+                if member.path == _PROPERTIES_FILENAME:
                     # Re-apply every platform-managed key to the archive's
                     # server.properties (#2623's key set, issue #2621) before it is
                     # published: the archive carries the SOURCE server's values, and
@@ -655,7 +688,7 @@ class ImportServer:
                     # CreateServer's injected token generator so it is a fresh secret
                     # (and deterministic under test).
                     data = apply_platform_properties(
-                        data,
+                        await asyncio.to_thread(spill.read, member),
                         game_port=game_port,
                         rcon_password=self.create_server.token_generator(),
                         resource_pack=None,
@@ -666,7 +699,7 @@ class ImportServer:
                 await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
-                    rel_path=entry_path,
+                    rel_path=member.path,
                     content=data,
                 )
         except (FileTooLargeError, InvalidFilePathError, UnreadableArchiveError):
@@ -763,7 +796,7 @@ class _Metadata:
     plugins: list[dict[str, object]] = field(default_factory=list)
 
 
-def _parse_metadata(content: bytes) -> _Metadata:
+def _parse_metadata(content: BinaryIO) -> _Metadata:
     """Read and validate ``export_metadata.json`` from the zip's root.
 
     Raises :class:`InvalidExportMetadataError` (422) for a missing or oversized
@@ -776,27 +809,30 @@ def _parse_metadata(content: bytes) -> _Metadata:
     shared create path (the #267 validator), so this only shape-checks them.
     """
 
-    try:
-        with zipfile.ZipFile(io.BytesIO(content)) as zf:
-            try:
-                info = zf.getinfo(EXPORT_METADATA_FILENAME)
-            except KeyError as exc:
-                raise InvalidExportMetadataError("missing metadata") from exc
-            # Read the descriptor in bounded chunks rather than ``zf.read`` so a
-            # decompression-bomb metadata member cannot be fully materialized in
-            # memory before a size check (the same defence the working-set
-            # extraction applies). The descriptor is tiny by design.
-            raw = bytearray()
-            with zf.open(info) as reader:
-                while True:
-                    chunk = reader.read(_METADATA_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    raw += chunk
-                    if len(raw) > _MAX_METADATA_BYTES:
-                        raise InvalidExportMetadataError("metadata too large")
-    except _ZIP_READ_ERRORS as exc:
-        raise UnreadableArchiveError("server import archive") from exc
+    # A fault reading the spool is the OSError it was, never an archive that
+    # does not read (issue #3365).
+    with file_faults_kept_apart(content) as archive:
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                try:
+                    info = zf.getinfo(EXPORT_METADATA_FILENAME)
+                except KeyError as exc:
+                    raise InvalidExportMetadataError("missing metadata") from exc
+                # Read the descriptor in bounded chunks rather than ``zf.read`` so
+                # a decompression-bomb metadata member cannot be fully materialized
+                # in memory before a size check (the same defence the working-set
+                # extraction applies). The descriptor is tiny by design.
+                raw = bytearray()
+                with zf.open(info) as reader:
+                    while True:
+                        chunk = reader.read(_METADATA_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        raw += chunk
+                        if len(raw) > _MAX_METADATA_BYTES:
+                            raise InvalidExportMetadataError("metadata too large")
+        except _ZIP_READ_ERRORS as exc:
+            raise UnreadableArchiveError("server import archive") from exc
 
     try:
         parsed = json.loads(raw)

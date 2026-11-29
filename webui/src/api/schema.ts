@@ -683,12 +683,12 @@ export interface paths {
          *     archive on the small pool the backup upload and the files upload's extract
          *     validate on, and counts toward the limit they share: at most four archive
          *     uploads at a time across the three routes. One past that is 503
-         *     ``upload_busy``, refused before its body is read into memory, with no server
+         *     ``upload_busy``, refused before its body is read, with no server
          *     created; sending it again shortly is the remedy.
          *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
          *     refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-         *     is read into memory.
+         *     is read.
          *
          *     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
          *     whose ``filename`` the upload rule refuses once sanitized, or whose
@@ -1843,8 +1843,8 @@ export interface paths {
          *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
          *     route and the backup upload validate on one small pool, and admit at most four
          *     archive uploads at a time between them: two validating and two waiting. One
-         *     past that is 503 ``upload_busy``, refused before its body is read into memory,
-         *     with nothing written; sending it again shortly is the remedy. An upload without
+         *     past that is 503 ``upload_busy``, refused before its body is read, with
+         *     nothing written; sending it again shortly is the remedy. An upload without
          *     ``extract`` is never refused this way.
          *
          *     **A name no file can carry (issue #3922).** The part's filename names the file
@@ -1852,7 +1852,7 @@ export interface paths {
          *     line or paragraph separator (issue #3988), a lone surrogate or a Unicode
          *     noncharacter, contains ``/`` or ``\``, or is over 255 bytes in UTF-8 is 422
          *     ``invalid_filename``, refused before a slot is taken
-         *     or the upload is read into memory (Starlette has spooled it by then). The path
+         *     or the upload is read (Starlette has spooled it by then). The path
          *     rules above still apply to the name that passes.
          */
         post: operations["upload_file_api_communities__community_id__servers__server_id__files_upload_post"];
