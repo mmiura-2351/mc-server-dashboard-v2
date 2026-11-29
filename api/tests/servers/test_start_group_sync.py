@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Sequence
+from typing import BinaryIO
 
 import pytest
 
@@ -98,7 +99,7 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         await super().write_file(
             community_id=community_id,

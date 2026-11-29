@@ -17,6 +17,7 @@ import hashlib
 import io
 import os
 import tarfile
+import tempfile
 import threading
 import tracemalloc
 import zlib
@@ -2959,6 +2960,38 @@ async def test_write_file_overwrites_and_retains_prior_version(
         )
         == b"v1"
     )
+
+
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(12 * 10 + 30)
+@pytest.mark.parametrize("published", [True, False], ids=["published", "unpublished"])
+async def test_write_file_writes_a_file_read_to_its_end(
+    harness: StorageHarness, published: bool
+) -> None:
+    """A binary file is written as its bytes are, read from where it stands to its
+    end (issue #3365): an upload hands over the part its request spooled. It is
+    past one 8 MiB part, so the object backend uploads it in parts. A write on a
+    server never published publishes the first version, and retains none."""
+
+    community, server = new_scope()
+    if published:
+        await harness.publish(community, server, {"mods/a.jar": b"v1"})
+    data = os.urandom(9 * 1024 * 1024)
+    with tempfile.TemporaryFile() as spool:
+        spool.write(b"skipped" + data)
+        spool.seek(len(b"skipped"))
+        await harness.storage.write_file(
+            community, server, RelPath("mods/a.jar"), spool
+        )
+
+    assert (
+        await harness.storage.read_file(community, server, RelPath("mods/a.jar"))
+        == data
+    )
+    versions = await harness.storage.list_file_versions(
+        community, server, RelPath("mods/a.jar")
+    )
+    assert len(versions) == (1 if published else 0)
 
 
 async def test_a_255_byte_name_is_written_on_both_backends(

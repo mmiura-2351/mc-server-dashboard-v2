@@ -160,7 +160,7 @@ def _public_base_url(request: Request) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 @request_body_limit(
-    MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large"
+    MAX_RESOURCE_PACK_BYTES + MULTIPART_OVERHEAD_BYTES, reason="too_large", upload=True
 )
 async def upload_resource_pack(
     file: UploadFile,
@@ -181,7 +181,7 @@ async def upload_resource_pack(
 
     # The name goes into the object key, the public download URL and the GC's
     # log lines, so one none of them can carry is refused before the upload is
-    # read into memory (issues #3907, #3922). A part with no ``filename=``
+    # read (issues #3907, #3922). A part with no ``filename=``
     # parameter never gets here: FastAPI answers it 422 ``validation_error``, so
     # the ``or ""`` only narrows the type.
     filename = file.filename or ""
@@ -193,13 +193,11 @@ async def upload_resource_pack(
     if stored_name is None:
         raise _unprocessable("invalid_display_name")
 
-    content = await _read_capped_upload(file)
-
     try:
         pack = await use_case(
             filename=filename,
             display_name=stored_name,
-            content=content,
+            content=file.file,
             uploaded_by=user.id.value,
         )
     except InvalidResourcePackError as exc:
@@ -555,21 +553,6 @@ def _public_download_headers(pack: ResourcePack, *, size_bytes: int) -> dict[str
         # the join storm that makes edge caching worth having.
         "Cache-Control": "public, max-age=3600, immutable",
     }
-
-
-async def _read_capped_upload(file: UploadFile) -> bytes:
-    """Read the multipart part whole, refusing it with 413 past the cap.
-
-    One read, which Starlette runs on its thread pool for a part spooled to disk
-    (every part past 1 MiB), so copying a pack of up to 256 MiB never runs on the
-    event loop (issue #3912). The route's request body limit already bounds the
-    part to the cap plus the multipart envelope.
-    """
-
-    content = await file.read()
-    if len(content) > MAX_RESOURCE_PACK_BYTES:
-        raise _too_large()
-    return content
 
 
 def _not_found() -> ProblemException:

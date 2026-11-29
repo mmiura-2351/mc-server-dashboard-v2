@@ -21,6 +21,13 @@ from mc_server_dashboard_api.servers.domain.errors import InvalidResourcePackErr
 _VALID_MCMETA = json.dumps({"pack": {"pack_format": 15, "description": "Test"}})
 
 
+def _normalized(content: bytes) -> bytes:
+    """The pack :func:`validate_and_normalize` makes of ``content``, read whole."""
+    with validate_and_normalize(io.BytesIO(content)) as pack:
+        pack.seek(0)
+        return pack.read()
+
+
 def _make_zip(entries: dict[str, str | bytes]) -> bytes:
     """Build a zip in memory from {path: content} pairs."""
     buf = io.BytesIO()
@@ -38,7 +45,7 @@ class TestValidPackAtRoot:
                 "assets/minecraft/textures/block/stone.png": b"PNG",
             }
         )
-        result = validate_and_normalize(content)
+        result = _normalized(content)
         # Verify pack.mcmeta is at root in the result
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             assert "pack.mcmeta" in zf.namelist()
@@ -54,7 +61,7 @@ class TestFolderWrappedSingleLevel:
                 "SomePack/assets/minecraft/textures/block/stone.png": b"PNG",
             }
         )
-        result = validate_and_normalize(content)
+        result = _normalized(content)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             names = zf.namelist()
             assert "pack.mcmeta" in names
@@ -71,7 +78,7 @@ class TestDeepNested:
                 "a/b/c/assets/test.png": b"PNG",
             }
         )
-        result = validate_and_normalize(content)
+        result = _normalized(content)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             names = zf.namelist()
             assert "pack.mcmeta" in names
@@ -87,7 +94,7 @@ class TestZipInZip:
             }
         )
         outer = _make_zip({"inner.zip": inner})
-        result = validate_and_normalize(outer)
+        result = _normalized(outer)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             assert "pack.mcmeta" in zf.namelist()
 
@@ -101,7 +108,7 @@ class TestZipInZip:
         )
         middle = _make_zip({"innermost.zip": innermost})
         outer = _make_zip({"middle.zip": middle})
-        result = validate_and_normalize(outer)
+        result = _normalized(outer)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             assert "pack.mcmeta" in zf.namelist()
 
@@ -111,31 +118,31 @@ class TestZipInZip:
         for i in range(4):
             z = _make_zip({f"level{i}.zip": z})
         with pytest.raises(InvalidResourcePackError, match="depth"):
-            validate_and_normalize(z)
+            _normalized(z)
 
 
 class TestNotAZip:
     def test_random_bytes_rejected(self) -> None:
         with pytest.raises(InvalidResourcePackError, match="not a valid zip"):
-            validate_and_normalize(b"this is not a zip file")
+            _normalized(b"this is not a zip file")
 
     def test_empty_bytes_rejected(self) -> None:
         with pytest.raises(InvalidResourcePackError, match="not a valid zip"):
-            validate_and_normalize(b"")
+            _normalized(b"")
 
 
 class TestNoPackMcmeta:
     def test_no_mcmeta_rejected(self) -> None:
         content = _make_zip({"assets/test.png": b"PNG"})
         with pytest.raises(InvalidResourcePackError, match="pack.mcmeta not found"):
-            validate_and_normalize(content)
+            _normalized(content)
 
 
 class TestInvalidPackMcmeta:
     def test_not_json(self) -> None:
         content = _make_zip({"pack.mcmeta": "not json {"})
         with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
-            validate_and_normalize(content)
+            _normalized(content)
 
     def test_missing_pack_format(self) -> None:
         content = _make_zip(
@@ -144,7 +151,7 @@ class TestInvalidPackMcmeta:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
-            validate_and_normalize(content)
+            _normalized(content)
 
     def test_pack_format_not_int(self) -> None:
         content = _make_zip(
@@ -153,7 +160,7 @@ class TestInvalidPackMcmeta:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
-            validate_and_normalize(content)
+            _normalized(content)
 
     def test_missing_pack_key(self) -> None:
         content = _make_zip(
@@ -162,7 +169,7 @@ class TestInvalidPackMcmeta:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
-            validate_and_normalize(content)
+            _normalized(content)
 
 
 class TestMultiplePackMcmeta:
@@ -176,7 +183,7 @@ class TestMultiplePackMcmeta:
                 "top/assets/test.png": b"PNG",
             }
         )
-        result = validate_and_normalize(content)
+        result = _normalized(content)
         with zipfile.ZipFile(io.BytesIO(result)) as zf:
             mcmeta = json.loads(zf.read("pack.mcmeta"))
             # The shallowest (top/pack.mcmeta with format 15) should be used
@@ -190,7 +197,7 @@ class TestMultiplePackMcmeta:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="ambiguous"):
-            validate_and_normalize(content)
+            _normalized(content)
 
 
 class TestZipBomb:
@@ -208,7 +215,7 @@ class TestZipBomb:
         mod._MAX_DECOMPRESSED_BYTES = 100  # artificially low
         try:
             with pytest.raises(InvalidResourcePackError, match="decompressed size"):
-                validate_and_normalize(content)
+                _normalized(content)
         finally:
             mod._MAX_DECOMPRESSED_BYTES = original
 
@@ -233,7 +240,7 @@ class TestZipBomb:
         mod._MAX_DECOMPRESSED_BYTES = 100  # artificially low
         try:
             with pytest.raises(InvalidResourcePackError, match="decompressed size"):
-                validate_and_normalize(content)
+                _normalized(content)
         finally:
             mod._MAX_DECOMPRESSED_BYTES = original
 
@@ -259,7 +266,7 @@ class TestZipBomb:
         mod._MAX_DECOMPRESSED_BYTES = 100 * 1024  # 100 KiB
         try:
             with pytest.raises(InvalidResourcePackError, match="decompressed size"):
-                validate_and_normalize(content)
+                _normalized(content)
         finally:
             mod._MAX_DECOMPRESSED_BYTES = original_max
 
@@ -270,7 +277,7 @@ class TestZipBomb:
             for i in range(10_001):
                 zf.writestr(f"assets/file_{i}.txt", "x")
         with pytest.raises(InvalidResourcePackError, match="too many entries"):
-            validate_and_normalize(buf.getvalue())
+            _normalized(buf.getvalue())
 
     @pytest.mark.parametrize("declared", ["every-entry", "one-entry"])
     def test_too_many_entries_are_refused_before_the_directory_is_parsed(
@@ -296,7 +303,7 @@ class TestZipBomb:
         monkeypatch.setattr(zipfile, "ZipFile", opened)
 
         with pytest.raises(InvalidResourcePackError, match="too many entries"):
-            validate_and_normalize(pack)
+            _normalized(pack)
 
 
 class TestPathTraversal:
@@ -308,7 +315,7 @@ class TestPathTraversal:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="path traversal"):
-            validate_and_normalize(content)
+            _normalized(content)
 
     def test_absolute_path_rejected(self) -> None:
         content = _make_zip(
@@ -318,7 +325,7 @@ class TestPathTraversal:
             }
         )
         with pytest.raises(InvalidResourcePackError, match="path traversal"):
-            validate_and_normalize(content)
+            _normalized(content)
 
     def test_the_member_name_is_escaped_in_the_message(self) -> None:
         # The name comes from the uploaded zip, so it may carry a control
@@ -330,5 +337,5 @@ class TestPathTraversal:
             }
         )
         with pytest.raises(InvalidResourcePackError) as excinfo:
-            validate_and_normalize(content)
+            _normalized(content)
         assert str(excinfo.value) == "path traversal: '../a\\nb'"

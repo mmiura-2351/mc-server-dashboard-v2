@@ -11,7 +11,8 @@ so a backend that violates one is caught before it ships as the default:
    objects server-side; a copy that round-trips bytes would still pass here, but a
    copy that silently no-ops or corrupts would not.
 3. **Multipart upload + prefix ListObjectsV2** — every working-set member is
-   uploaded via multipart and listed by prefix.
+   uploaded via multipart and listed by prefix. So is a file written from an
+   upload's spool (issue #3365).
 
 4. **Backup readability probe** — the sweep's per-backup health check pulls every
    archive byte back out of the store (issue #2371), so a sound archive must read
@@ -32,6 +33,7 @@ contract tests".
 from __future__ import annotations
 
 import os
+import tempfile
 import uuid
 from collections.abc import AsyncIterator
 
@@ -173,6 +175,25 @@ async def test_full_publish_hydrate_cycle() -> None:
         await storage.read_file(community, server, RelPath("server.properties"))
         == b"x=1\n"
     )
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def test_a_file_written_from_a_spool_reads_back() -> None:
+    # The plugin install writes its jar from the upload's spool, which the
+    # adapter uploads in 8 MiB parts (issue #3365). A file past one part reads
+    # back whole, written on a server never published and then over itself.
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    data = os.urandom(9 * 1024 * 1024)
+    for _ in range(2):
+        with tempfile.TemporaryFile() as spool:
+            spool.write(data)
+            spool.seek(0)
+            await storage.write_file(community, server, RelPath("plugins/a.jar"), spool)
+        assert (
+            await storage.read_file(community, server, RelPath("plugins/a.jar")) == data
+        )
 
     await storage.prune_to_final_snapshot(community, server)
 

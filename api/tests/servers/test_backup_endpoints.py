@@ -34,6 +34,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from mc_server_dashboard_api import http_body_limit
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
 from mc_server_dashboard_api.community.domain.permission_checker import (
@@ -70,6 +71,10 @@ from mc_server_dashboard_api.dependencies import (
     get_upload_backup,
 )
 from mc_server_dashboard_api.download_cookie import DOWNLOAD_COOKIE_NAME
+from mc_server_dashboard_api.http_body_limit import (
+    ANONYMOUS_MAX_REQUEST_BODY_BYTES,
+    ANONYMOUS_REASON,
+)
 from mc_server_dashboard_api.http_streaming import ShortResponseBodyError
 from mc_server_dashboard_api.identity.adapters.token_service import JwtTokenService
 from mc_server_dashboard_api.identity.application.authenticate_download_grant import (
@@ -3144,6 +3149,65 @@ def test_upload_storage_unavailable_is_503_with_reason() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/upload"), files=_multipart())
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
+
+
+# --- an upload's refusal is logged (issue #3365) ----------------------------
+#
+# A refusal on an upload route left only the server's access line. Each now
+# leaves one INFO line naming the route and the reason, and nothing the request
+# carried: the sentinel rides in the filename, the query string and, for the
+# 422, a member name the problem's ``detail`` echoes.
+
+_SENTINEL = "sentinel-7c1f"
+_UPLOAD_TEMPLATE = "/communities/{community_id}/servers/{server_id}/backups/upload"
+
+
+@pytest.mark.parametrize(
+    ("credentialled", "body", "status_code", "reason"),
+    [
+        pytest.param(False, b"x", 401, "invalid_token", id="no-credential"),
+        pytest.param(
+            False,
+            b"x" * (ANONYMOUS_MAX_REQUEST_BODY_BYTES + 1),
+            413,
+            ANONYMOUS_REASON,
+            id="body-past-the-anonymous-limit",
+        ),
+        pytest.param(True, b"x", 422, "invalid_archive", id="invalid-archive"),
+    ],
+)
+def test_an_upload_refusal_leaves_one_log_line_without_the_request(
+    caplog: pytest.LogCaptureFixture,
+    body_credential: dict[str, str],
+    credentialled: bool,
+    body: bytes,
+    status_code: int,
+    reason: str,
+) -> None:
+    use_case = _FakeUseCase(
+        error=InvalidBackupArchiveError(f"unsafe member: '{_SENTINEL}' is a symlink")
+    )
+    app = cast(FastAPI, _app(member=True, allow=True, upload=use_case))
+    if not credentialled:
+        # The route's own authentication answers, as it does for a real caller.
+        del app.dependency_overrides[get_current_user]
+    client = _client(app)
+    caplog.set_level(logging.INFO, logger=http_body_limit.__name__)
+
+    resp = client.post(
+        _url(uuid.uuid4(), uuid.uuid4(), f"/upload?{_SENTINEL}=1"),
+        files={"file": (f"{_SENTINEL}.tar.gz", body, "application/gzip")},
+        headers=body_credential if credentialled else {},
+    )
+
+    assert resp.status_code == status_code
+    assert resp.json()["reason"] == reason
+    [record] = [r for r in caplog.records if r.name == http_body_limit.__name__]
+    assert record.levelno == logging.INFO
+    assert record.getMessage() == (
+        f"upload refused: POST {_UPLOAD_TEMPLATE} answered {status_code} {reason}"
+    )
+    assert _SENTINEL not in repr(vars(record))
 
 
 # --- only a few archive uploads at a time (issue #3843) --------------------

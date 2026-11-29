@@ -12,7 +12,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import asyncpg
 import pytest
@@ -1034,7 +1034,7 @@ class _FailingWriteStore(FakeFileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if rel_path == self.fail_at:
             raise OSError("forced storage write failure")

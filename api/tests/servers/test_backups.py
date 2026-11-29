@@ -99,6 +99,7 @@ from tests.servers.fakes import (
     OutageUnitOfWork,
     SessionTrackingUnitOfWork,
 )
+from tests.servers.streamed_upload import ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -1698,20 +1699,6 @@ async def test_cancelling_an_upload_mid_validation_stores_nothing(
     assert await uow.backups.list_for_server(server.id) == []
 
 
-class _ThreadRecordingSpool(io.BytesIO):
-    """An upload's spool, recording the thread of each read that returns bytes."""
-
-    def __init__(self, data: bytes) -> None:
-        super().__init__(data)
-        self.readers: list[int] = []
-
-    def read(self, size: int | None = -1, /) -> bytes:
-        out = super().read(size)
-        if out:
-            self.readers.append(threading.get_ident())
-        return out
-
-
 async def test_upload_reads_its_spool_only_off_the_event_loop() -> None:
     # The upload reads the request's spooled part itself (issue #3365): the
     # validation on the archive pool and the store write a chunk at a time, every
@@ -1721,7 +1708,7 @@ async def test_upload_reads_its_spool_only_off_the_event_loop() -> None:
     repo.seed(server)
     archive = FakeBackupArchiveStore()
     content = _targz({"world/region/r.0.0.mca": random.randbytes(3 * 1024 * 1024)})
-    spool = _ThreadRecordingSpool(content)
+    spool = ThreadRecordingSpool(content)
 
     backup = await UploadBackup(
         uow=FakeUnitOfWork(servers=repo), backup_store=archive, clock=FakeClock(_NOW)

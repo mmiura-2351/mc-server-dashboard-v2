@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
+from typing import BinaryIO
 
 import pytest
 
@@ -516,7 +517,7 @@ class _MiddleFailFileStore(FakeFileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if server_id == self._fail_for:
             raise RuntimeError("forced storage write failure")

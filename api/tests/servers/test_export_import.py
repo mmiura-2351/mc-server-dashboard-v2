@@ -30,7 +30,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -704,7 +704,7 @@ class _FailingWriteStore(FakeFileStore):
         community_id: CommunityId,
         server_id: ServerId,
         rel_path: str,
-        content: bytes,
+        content: bytes | BinaryIO,
     ) -> None:
         if rel_path == self._fail_at:
             raise OSError("forced storage write failure")
@@ -792,7 +792,7 @@ async def test_a_cancelled_import_cannot_start() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             rel_path: str,
-            content: bytes,
+            content: bytes | BinaryIO,
         ) -> None:
             if rel_path == "world/region/r.0.0.mca":
                 parked.set()
