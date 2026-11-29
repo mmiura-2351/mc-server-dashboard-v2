@@ -366,7 +366,9 @@ def _begin_creation(
         return task, file_store, True
     importer = ImportServer(create_server=create, file_store=file_store)
     task = asyncio.create_task(
-        importer(community_id=community_id, name="survival", content=_archive())
+        importer(
+            community_id=community_id, name="survival", content=io.BytesIO(_archive())
+        )
     )
     return task, file_store, False
 
@@ -520,7 +522,7 @@ async def test_a_start_after_a_failed_creation_is_refused(
     )
     creation = (
         ImportServer(create_server=create, file_store=file_store)(
-            community_id=community_id, name="survival", content=_archive()
+            community_id=community_id, name="survival", content=io.BytesIO(_archive())
         )
         if failure == "import"
         else create(

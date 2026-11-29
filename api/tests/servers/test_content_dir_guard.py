@@ -401,7 +401,7 @@ async def test_upload_to_content_dir_rejected() -> None:
             server_id=server.id,
             dir_path="mods",
             filename="evil.jar",
-            content=b"payload",
+            content=io.BytesIO(b"payload"),
             extract=False,
         )
 
@@ -418,7 +418,7 @@ async def test_upload_allows_outside_content_dir() -> None:
         server_id=server.id,
         dir_path="config",
         filename="data.txt",
-        content=b"config data",
+        content=io.BytesIO(b"config data"),
         extract=False,
     )
     assert fs.files["config/data.txt"] == b"config data"
@@ -454,7 +454,7 @@ async def test_upload_extract_rejects_entry_targeting_content_dir() -> None:
             server_id=server.id,
             dir_path="",
             filename="pack.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     # No entries should have been written (fail-early semantics).
@@ -476,7 +476,7 @@ async def test_upload_extract_allows_entries_outside_content_dir() -> None:
         server_id=server.id,
         dir_path="",
         filename="safe.zip",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert fs.files["config/a.yml"] == b"A"
@@ -497,7 +497,7 @@ async def test_upload_non_extract_outside_content_dir_succeeds() -> None:
         server_id=server.id,
         dir_path="backups",
         filename="world.zip",
-        content=b"archive-bytes",
+        content=io.BytesIO(b"archive-bytes"),
         extract=False,
     )
     assert fs.files["backups/world.zip"] == b"archive-bytes"

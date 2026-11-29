@@ -240,7 +240,7 @@ async def test_an_import_is_returned_although_its_session_ended_after_the_plugin
         create_server=replace(_create_server(uow, store), lifecycle_lock=lock),
         file_store=store,
         bedrock_port_range=_BEDROCK_RANGE,
-    )(community_id=CommunityId(community), name="imported", content=archive)
+    )(community_id=CommunityId(community), name="imported", content=io.BytesIO(archive))
 
     assert lock.ended == 1
     assert [p.server_id for p in uow.plugins.by_id.values()] == [server.id]

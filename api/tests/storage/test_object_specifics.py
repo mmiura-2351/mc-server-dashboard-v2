@@ -190,6 +190,30 @@ async def test_multipart_upload_consumes_parts_chunk_wise(
     assert store.multipart_parts[jar_key] > 1
 
 
+@pytest.mark.parametrize(
+    ("size", "multipart_uploads"),
+    [(0, 0), (100, 0), (4096, 0), (4097, 1)],
+)
+async def test_a_file_of_one_part_is_written_in_one_put(
+    monkeypatch: pytest.MonkeyPatch, size: int, multipart_uploads: int
+) -> None:
+    """A file written whole within its first part goes out in one PUT, as its
+    bytes would (issue #3365): an extract writes each of its members from a file,
+    and a multipart upload costs three requests where a PUT costs one."""
+
+    monkeypatch.setattr(object_store_mod, "_PART", 4096)
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    await _publish(storage, community, server, {"f": b"F"})
+    data = b"m" * size
+
+    await storage.write_file(community, server, RelPath("m.bin"), io.BytesIO(data))
+
+    [key] = [key for key in store.objects if key.endswith("/m.bin")]
+    assert store.objects[key] == data
+    assert store.upload_calls.get(key, 0) == multipart_uploads
+
+
 @pytest.mark.parametrize("phase", [PublishPhase.AFTER_STAGE, PublishPhase.AFTER_MOVE])
 async def test_crash_before_pointer_flip_keeps_old_prefix_live(
     phase: PublishPhase,

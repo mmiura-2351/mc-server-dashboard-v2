@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import gzip
 import io
 import logging
@@ -25,15 +26,23 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import tempfile
 import threading
 import tracemalloc
 import uuid
 import zipfile
 import zlib
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Buffer,
+    Callable,
+    Iterable,
+    Iterator,
+)
 from dataclasses import replace
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 import pytest
 
@@ -108,6 +117,7 @@ from tests.servers.executor_starvation import (
     assert_default_executor_free,
 )
 from tests.servers.fakes import FakeControlPlane, FakeUnitOfWork
+from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -3325,7 +3335,7 @@ async def test_upload_at_rest_writes_single_file() -> None:
         server_id=ServerId(server_id),
         dir_path="plugins",
         filename="mod.jar",
-        content=b"jar-bytes",
+        content=io.BytesIO(b"jar-bytes"),
         extract=False,
     )
     assert store.files["plugins/mod.jar"] == b"jar-bytes"
@@ -3341,7 +3351,7 @@ async def test_upload_root_dir_joins_filename_only() -> None:
         server_id=ServerId(server_id),
         dir_path=".",
         filename="server.properties",
-        content=b"x",
+        content=io.BytesIO(b"x"),
         extract=False,
     )
     assert store.files["server.properties"] == b"x"
@@ -3358,7 +3368,7 @@ async def test_upload_running_is_unsettled() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="f",
-            content=b"x",
+            content=io.BytesIO(b"x"),
             extract=False,
         )
     assert store.files == {}
@@ -3375,7 +3385,7 @@ async def test_upload_traversal_dir_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path="../escape",
             filename="f",
-            content=b"x",
+            content=io.BytesIO(b"x"),
             extract=False,
         )
 
@@ -3391,7 +3401,7 @@ async def test_upload_traversal_filename_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="../escape",
-            content=b"x",
+            content=io.BytesIO(b"x"),
             extract=False,
         )
 
@@ -3407,7 +3417,7 @@ async def test_upload_over_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="big.bin",
-            content=b"x" * (MAX_UPLOAD_BYTES + 1),
+            content=io.BytesIO(b"x" * (MAX_UPLOAD_BYTES + 1)),
             extract=False,
         )
 
@@ -3423,7 +3433,7 @@ async def test_upload_extract_zip_writes_each_entry() -> None:
         server_id=ServerId(server_id),
         dir_path="datapacks",
         filename="pack.zip",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert store.files["datapacks/a.txt"] == b"A"
@@ -3441,11 +3451,143 @@ async def test_upload_extract_tar_gz_writes_each_entry() -> None:
         server_id=ServerId(server_id),
         dir_path=".",
         filename="pack.tar.gz",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert store.files["a.txt"] == b"A"
     assert store.files["nested/b.txt"] == b"B"
+
+
+_SPOOLED_MEMBER = random.randbytes(3 * 1024 * 1024)
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "extract"),
+    [
+        pytest.param("big.bin", _SPOOLED_MEMBER, False, id="file"),
+        pytest.param(
+            "big.zip", _zip_bytes({"big.bin": _SPOOLED_MEMBER}), True, id="zip"
+        ),
+        pytest.param(
+            "big.tar.gz",
+            _tar_gz_bytes({"big.bin": _SPOOLED_MEMBER}),
+            True,
+            id="tar-gz",
+        ),
+    ],
+)
+async def test_upload_reads_its_spool_only_off_the_event_loop(
+    filename: str, content: bytes, extract: bool
+) -> None:
+    # The upload reads the request's spooled part itself (issue #3365): an
+    # extract on the archive pool, a file as the store writes it, every read on
+    # another thread, so a large upload stalls no other request.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+    spool = ThreadRecordingSpool(content)
+
+    await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        dir_path=".",
+        filename=filename,
+        content=spool,
+        extract=extract,
+    )
+
+    assert store.files["big.bin"] == _SPOOLED_MEMBER
+    assert spool.readers
+    assert threading.get_ident() not in spool.readers
+
+
+async def test_a_fault_reading_the_spool_fails_the_extract() -> None:
+    # The extract reads the request's spool (issue #3365), a file of the API's
+    # own. A fault on any one of its reads fails the upload with that fault, as
+    # a storage fault, and writes nothing. The zip reader's own error handling
+    # took it for an archive that does not read: 422 invalid_archive.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    filename, archive = "pack.zip", _zip_bytes({"a.txt": b"A", "b/c.txt": b"C"})
+    clean = FaultingSpool(archive)
+    await UploadFile(
+        uow=_stopped_uow(community, server_id), file_store=FakeFileStore()
+    )(
+        community_id=CommunityId(community),
+        server_id=ServerId(server_id),
+        dir_path=".",
+        filename=filename,
+        content=clean,
+        extract=True,
+    )
+
+    for fault_on in range(1, clean.reads + 1):
+        store = FakeFileStore()
+        use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+        with pytest.raises(OSError) as raised:
+            await use_case(
+                community_id=CommunityId(community),
+                server_id=ServerId(server_id),
+                dir_path=".",
+                filename=filename,
+                content=FaultingSpool(archive, fault_on=fault_on),
+                extract=True,
+            )
+        assert raised.value.errno == errno.EIO, fault_on
+        assert store.writes == [], fault_on
+
+
+class _FullDisk(io.BytesIO):
+    """A temporary file on a full disk: every write fails with ``ENOSPC``."""
+
+    def write(self, buffer: Buffer, /) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+async def test_a_fault_writing_the_spill_fails_the_extract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The extract decompresses the members into a temporary file of the API's
+    # own (issue #3365). A fault writing it, a full disk say, fails the upload
+    # with that fault, as a storage fault, and writes nothing: it is no fault of
+    # the archive's.
+    monkeypatch.setattr(tempfile, "TemporaryFile", _FullDisk)
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    with pytest.raises(OSError) as raised:
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="pack.zip",
+            content=io.BytesIO(_zip_bytes({"a.txt": b"A"})),
+            extract=True,
+        )
+    assert raised.value.errno == errno.ENOSPC
+    assert store.writes == []
+
+
+def test_a_spilled_member_reads_nothing_once_the_spill_is_closed() -> None:
+    # A write reads its member on a thread of its own, which runs on past a
+    # cancelled request and so past the spill's close (issue #3365). The
+    # spill's descriptor may name another file by then: the read fails rather
+    # than write that file's bytes into the working set.
+    with files.ArchiveSpill() as spill:
+        spill.fill(
+            "pack.zip",
+            io.BytesIO(_zip_bytes({"a.txt": b"A" * 64})),
+            max_bytes=1024,
+            max_entries=10,
+        )
+        [member] = spill.members
+        view = spill.open(member)
+
+    with tempfile.TemporaryFile() as other:
+        other.write(b"B" * 64)
+        other.flush()
+        with pytest.raises(ValueError):
+            view.read()
 
 
 async def test_upload_extract_zip_slip_entry_is_invalid_path() -> None:
@@ -3460,7 +3602,7 @@ async def test_upload_extract_zip_slip_entry_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="evil.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3487,7 +3629,7 @@ async def test_upload_extract_rejection_at_entry_n_writes_nothing() -> None:
             server_id=ServerId(server_id),
             dir_path="datapacks",
             filename="evil.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.files == {}
@@ -3525,7 +3667,7 @@ async def test_upload_extract_size_cap_rejection_writes_nothing() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bomb.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.files == {}
@@ -3550,7 +3692,7 @@ async def test_upload_extract_entry_count_cap_rejection_writes_nothing() -> None
             server_id=ServerId(server_id),
             dir_path=".",
             filename="many.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.files == {}
@@ -3574,7 +3716,7 @@ async def test_upload_extract_zip_symlink_entry_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="evil.zip",
-            content=buf.getvalue(),
+            content=io.BytesIO(buf.getvalue()),
             extract=True,
         )
 
@@ -3608,7 +3750,7 @@ async def test_upload_extract_over_size_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bomb.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3634,7 +3776,7 @@ async def test_upload_extract_tar_over_size_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bomb.tar.gz",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3666,7 +3808,7 @@ async def test_upload_extract_single_entry_bomb_aborts_mid_decompression() -> No
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bomb.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.files == {}  # nothing written before the guard tripped
@@ -3697,7 +3839,7 @@ async def test_upload_extract_tar_single_member_over_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="big.tar.gz",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3732,7 +3874,7 @@ async def test_upload_extract_tar_gnu_sparse_bomb_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="sparse.tar.gz",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3755,7 +3897,7 @@ async def test_upload_extract_over_entry_count_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="many.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3776,7 +3918,7 @@ async def test_upload_extract_tar_over_entry_count_cap_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="many.tar.gz",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -3803,7 +3945,7 @@ async def test_upload_extract_counts_what_tarfile_reads_outside_member_data(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=content,
+            content=io.BytesIO(content),
             extract=True,
         )
     assert store.writes == []
@@ -3826,7 +3968,7 @@ async def test_upload_extract_refuses_extended_headers_over_the_budget(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=build(),
+            content=io.BytesIO(build()),
             extract=True,
         )
     assert refused.value.refusal == archive_cap_shapes.OVER_THE_BUDGET_DETAIL
@@ -3850,7 +3992,7 @@ async def test_upload_extract_refuses_members_that_hold_too_much(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=build(),
+            content=io.BytesIO(build()),
             extract=True,
         )
     assert refused.value.refusal == detail
@@ -3873,7 +4015,7 @@ async def test_upload_extract_refuses_a_chain_of_extended_headers(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=build(),
+            content=io.BytesIO(build()),
             extract=True,
         )
     assert refused.value.refusal is None
@@ -3898,7 +4040,7 @@ async def test_upload_extract_holds_a_tar_gz_to_its_cap_to_the_byte(
         server_id=ServerId(server_id),
         dir_path=".",
         filename="pack.tar.gz",
-        content=content,
+        content=io.BytesIO(content),
         extract=True,
     )
 
@@ -3926,7 +4068,7 @@ async def test_upload_extract_tar_that_seeks_back_writes_nothing() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=archive_cap_shapes.sparse_maps_past_stored_data(),
+            content=io.BytesIO(archive_cap_shapes.sparse_maps_past_stored_data()),
             extract=True,
         )
     assert str(refused.value.__cause__) == "a member's data runs past the member"
@@ -3950,7 +4092,7 @@ async def test_upload_extract_tar_counts_directory_members_toward_the_entry_cap(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="dirs.tar.gz",
-            content=archive_cap_shapes.directories(5),
+            content=io.BytesIO(archive_cap_shapes.directories(5)),
             extract=True,
         )
     assert store.writes == []
@@ -3973,7 +4115,7 @@ async def test_upload_extract_tar_keeps_no_member_it_walked_past() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="dirs.tar.gz",
-            content=content,
+            content=io.BytesIO(content),
             extract=True,
         )
         _, peak = tracemalloc.get_traced_memory()
@@ -4003,7 +4145,7 @@ async def test_upload_extract_tar_symlink_member_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="evil.tar.gz",
-            content=buf.getvalue(),
+            content=io.BytesIO(buf.getvalue()),
             extract=True,
         )
     assert store.files == {}
@@ -4020,7 +4162,7 @@ async def test_upload_extract_unknown_archive_type_is_invalid_path() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="not-an-archive.bin",
-            content=b"x",
+            content=io.BytesIO(b"x"),
             extract=True,
         )
 
@@ -4330,7 +4472,7 @@ async def test_upload_extract_of_an_unreadable_archive_writes_nothing(
             server_id=ServerId(server_id),
             dir_path=".",
             filename=filename,
-            content=content,
+            content=io.BytesIO(content),
             extract=True,
         )
     assert store.writes == []
@@ -4380,7 +4522,7 @@ async def test_upload_extract_cap_breach_before_the_damage_stays_too_large(
             server_id=ServerId(server_id),
             dir_path=".",
             filename=filename,
-            content=content,
+            content=io.BytesIO(content),
             extract=True,
         )
 
@@ -4403,7 +4545,9 @@ async def test_upload_extract_counts_the_zeros_past_the_end_marker_toward_the_ca
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=gzip.compress(_pax_tar_bytes({"a.txt": b"A"}) + bytes(2 * _CAP)),
+            content=io.BytesIO(
+                gzip.compress(_pax_tar_bytes({"a.txt": b"A"}) + bytes(2 * _CAP))
+            ),
             extract=True,
         )
 
@@ -4483,7 +4627,7 @@ async def test_upload_extract_writes_every_member_of_a_tar_gz_from_each_producer
         server_id=ServerId(server_id),
         dir_path=".",
         filename="pack.tar.gz",
-        content=produce(tmp_path),
+        content=io.BytesIO(produce(tmp_path)),
         extract=True,
     )
 
@@ -4514,7 +4658,7 @@ async def test_upload_extract_writes_every_member_of_a_gzip_stream_the_layer_tak
         server_id=ServerId(server_id),
         dir_path=".",
         filename="pack.tar.gz",
-        content=content,
+        content=io.BytesIO(content),
         extract=True,
     )
 
@@ -4535,7 +4679,7 @@ async def test_upload_extract_of_a_gzip_stream_the_layer_refuses_writes_nothing(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="pack.tar.gz",
-            content=_GZIP_REFUSED[shape],
+            content=io.BytesIO(_GZIP_REFUSED[shape]),
             extract=True,
         )
     assert refused.value.refusal == _GZIP_REFUSAL.get(shape)
@@ -5715,7 +5859,9 @@ async def test_upload_overwriting_root_properties_changing_a_key_is_refused() ->
             server_id=ServerId(server_id),
             dir_path=".",
             filename="server.properties",
-            content=_CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=evil"),
+            content=io.BytesIO(
+                _CURRENT_PROPS.replace(b"rcon.password=tok", b"rcon.password=evil")
+            ),
             extract=False,
         )
     assert excinfo.value.key == "rcon.password"
@@ -5734,7 +5880,7 @@ async def test_upload_root_properties_leaving_keys_identical_is_allowed() -> Non
         server_id=ServerId(server_id),
         dir_path=".",
         filename="server.properties",
-        content=incoming,
+        content=io.BytesIO(incoming),
         extract=False,
     )
     assert store.writes == [("server.properties", incoming)]
@@ -5762,7 +5908,7 @@ async def test_upload_extract_offending_properties_member_writes_nothing() -> No
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bundle.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert excinfo.value.key == "server-port"
@@ -5783,7 +5929,7 @@ async def test_upload_extract_into_a_subdir_leaves_the_root_file_unguarded() -> 
         server_id=ServerId(server_id),
         dir_path="backups",
         filename="bundle.zip",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert store.writes == [("backups/server.properties", b"server-port=25999\n")]
@@ -5848,7 +5994,7 @@ async def test_upload_oversized_root_properties_is_too_large() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="server.properties",
-            content=b"x" * (MAX_EDIT_BYTES + 1),
+            content=io.BytesIO(b"x" * (MAX_EDIT_BYTES + 1)),
             extract=False,
         )
     assert store.writes == []
@@ -5871,7 +6017,7 @@ async def test_upload_extract_oversized_properties_member_writes_nothing() -> No
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bundle.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.writes == []
@@ -5891,7 +6037,7 @@ async def test_upload_oversized_non_root_properties_is_written() -> None:
         server_id=ServerId(server_id),
         dir_path="backups",
         filename="server.properties",
-        content=payload,
+        content=io.BytesIO(payload),
         extract=False,
     )
     assert store.files["backups/server.properties"] == payload
@@ -6017,18 +6163,27 @@ async def test_extracts_validating_together_leave_the_default_executor_free(
     # extracts validating for minutes would take every worker from the fs
     # Storage calls, the sweep and everything else that runs there.
     in_flight = InFlight()
-    passes: dict[bytes, int] = {}
+    passes: dict[int, int] = {}
     counting = threading.Lock()
 
     def entries(
-        filename: str, content: bytes, *, max_bytes: int, max_entries: int
-    ) -> Iterator[tuple[str, bytes]]:
+        filename: str,
+        content: BinaryIO,
+        *,
+        max_bytes: int,
+        max_entries: int,
+        out: IO[bytes] | None = None,
+    ) -> Iterator[tuple[str, int]]:
         with counting:
-            passes[content] = passes.get(content, 0) + 1
-            this_pass = passes[content]
+            passes[id(content)] = passes.get(id(content), 0) + 1
+            this_pass = passes[id(content)]
         if this_pass == slow_pass:
             in_flight.block()
-        return iter([("a.txt", content)])
+        content.seek(0)
+        data = content.read()
+        if out is not None:
+            out.write(data)
+        return iter([("a.txt", len(data))])
 
     monkeypatch.setattr(files, "_archive_entries", entries)
     stores = [FakeFileStore() for _ in range(IN_FLIGHT)]
@@ -6043,7 +6198,7 @@ async def test_extracts_validating_together_leave_the_default_executor_free(
                     server_id=ServerId(server_id),
                     dir_path=".",
                     filename="pack.zip",
-                    content=f"archive {n}".encode(),
+                    content=io.BytesIO(f"archive {n}".encode()),
                     extract=True,
                 )
             )
@@ -6261,7 +6416,7 @@ async def test_upload_extract_member_under_root_properties_is_refused() -> None:
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bundle.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert caught.value.reason == "platform_managed_path"
@@ -6283,7 +6438,7 @@ async def test_upload_into_a_path_under_root_properties_is_refused() -> None:
             server_id=ServerId(server_id),
             dir_path="server.properties",
             filename="notes.txt",
-            content=b"X",
+            content=io.BytesIO(b"X"),
             extract=False,
         )
     assert caught.value.reason == "platform_managed_path"
@@ -6304,7 +6459,7 @@ async def test_upload_extract_member_under_a_nested_properties_dir_is_allowed() 
         server_id=ServerId(server_id),
         dir_path="backups",
         filename="bundle.zip",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert store.writes == [("backups/server.properties/notes.txt", b"X")]
@@ -6413,7 +6568,7 @@ async def test_upload_at_the_reserved_marker_name_is_refused(
             server_id=ServerId(server_id),
             dir_path=dir_path,
             filename=filename,
-            content=b"X",
+            content=io.BytesIO(b"X"),
             extract=False,
         )
     assert caught.value.reason == "reserved_name"
@@ -6435,7 +6590,7 @@ async def test_upload_extract_member_at_the_reserved_marker_name_is_refused(
             server_id=ServerId(server_id),
             dir_path=".",
             filename="bundle.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert caught.value.reason == "reserved_name"
@@ -6454,7 +6609,7 @@ async def test_upload_extract_of_a_nested_marker_name_is_allowed() -> None:
         server_id=ServerId(server_id),
         dir_path="world",
         filename="bundle.zip",
-        content=archive,
+        content=io.BytesIO(archive),
         extract=True,
     )
     assert store.writes == [(f"world/{_MARKER}/stray.txt", b"X")]
@@ -6607,7 +6762,7 @@ async def _door_upload(
         server_id=s,
         dir_path=".",
         filename="notes.txt",
-        content=b"x",
+        content=io.BytesIO(b"x"),
         extract=False,
     )
 
@@ -6620,7 +6775,7 @@ async def _door_upload_extract(
         server_id=s,
         dir_path=".",
         filename="pack.zip",
-        content=_zip_bytes({"notes.txt": b"x"}),
+        content=io.BytesIO(_zip_bytes({"notes.txt": b"x"})),
         extract=True,
     )
 

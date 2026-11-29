@@ -188,7 +188,7 @@ async def test_archive_extract_interrupted_partway_is_finished_by_a_repeat() -> 
             **rig.scope,
             dir_path="config",
             filename="pack.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 
@@ -510,7 +510,7 @@ async def test_archive_extract_over_full_rings_is_still_finished_by_a_repeat() -
             **rig.scope,
             dir_path="config",
             filename="pack.zip",
-            content=archive,
+            content=io.BytesIO(archive),
             extract=True,
         )
 

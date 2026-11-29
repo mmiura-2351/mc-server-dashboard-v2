@@ -97,6 +97,7 @@ async def _request(
     chunks: Iterator[bytes],
     *,
     headers: dict[str, str] | None = None,
+    query: str = "",
 ) -> _Result:
     """Run one request through ``app`` as a raw ASGI call, feeding ``chunks`` lazily."""
 
@@ -109,7 +110,7 @@ async def _request(
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query.encode(),
         "root_path": "",
         "headers": [
             (name.lower().encode(), value.encode())

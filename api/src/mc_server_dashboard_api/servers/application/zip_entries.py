@@ -13,8 +13,9 @@ hold millions. So the declared count is checked first, and then the records are
 walked as ``ZipFile`` walks them, reading only each one's three lengths, about
 an eighth of the cost, and the walk stops one record past the cap.
 
-:func:`file_faults_kept_apart` keeps a fault reading the file an archive is in
-apart from the archive's own faults (issue #3365).
+:func:`file_faults_kept_apart` keeps a fault reading the file an archive is in,
+or writing the file its members are decompressed into, apart from the archive's
+own faults (issue #3365).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import contextlib
 import struct
 import zipfile
 from collections.abc import Iterator
-from typing import BinaryIO, cast
+from typing import IO, BinaryIO, cast
 
 # A central-directory record: its signature, and the lengths of the name, the
 # extra field and the comment that follow its 46 fixed bytes.
@@ -39,7 +40,7 @@ _RECORD_LOCATION = 9
 
 
 class _FileReadFault(Exception):
-    """A read of the file an archive is in failed with ``error``.
+    """A read or a write of a file failed with ``error``.
 
     Not an ``OSError``, nor any type ``zipfile`` or a reader catches.
     """
@@ -50,15 +51,21 @@ class _FileReadFault(Exception):
 
 
 class _FaultsKeptApart:
-    """``source`` as ``zipfile`` reads it, its read faults raising
+    """``source`` as ``zipfile`` reads it, its read and write faults raising
     :class:`_FileReadFault`."""
 
-    def __init__(self, source: BinaryIO) -> None:
+    def __init__(self, source: IO[bytes]) -> None:
         self._source = source
 
     def read(self, size: int = -1) -> bytes:
         try:
             return self._source.read(size)
+        except OSError as exc:
+            raise _FileReadFault(exc) from exc
+
+    def write(self, data: bytes) -> int:
+        try:
+            return self._source.write(data)
         except OSError as exc:
             raise _FileReadFault(exc) from exc
 
@@ -73,7 +80,7 @@ class _FaultsKeptApart:
 
 
 @contextlib.contextmanager
-def file_faults_kept_apart(archive: BinaryIO) -> Iterator[BinaryIO]:
+def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
     """``archive`` to read with ``zipfile``, a fault reading its file kept apart.
 
     ``zipfile`` raises an ``OSError`` for an archive's own bytes, a damaged
@@ -83,8 +90,9 @@ def file_faults_kept_apart(archive: BinaryIO) -> Iterator[BinaryIO]:
     spool, the API's own temporary file, is read where it lies (issue #3365).
     Inside the block such a fault is a type nothing there catches, and it leaves
     the block as the ``OSError`` it was, the answer a fault reading the spool
-    gets everywhere else. A seek is left as it is: it does no I/O, and fails only
-    for an offset the archive gave.
+    gets everywhere else. So is a fault writing ``archive``, when it is the file
+    an extract decompresses its members into. A seek is left as it is: it does no
+    I/O, and fails only for an offset the archive gave.
     """
 
     try:

@@ -20,9 +20,11 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import random
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import BinaryIO, cast
 
 import httpx2
@@ -65,7 +67,9 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
-from mc_server_dashboard_api.servers.api import servers as servers_api
+from mc_server_dashboard_api.servers.adapters.file_store import (
+    StorageFileStoreAdapter,
+)
 from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
@@ -104,14 +108,17 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeFileStore, FakeVersionValidator
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
+from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
 from tests.servers.upload_filenames import post_raw_upload
+from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -197,10 +204,10 @@ class _FakeImport:
         self.calls: list[dict[str, object]] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: bytes
+        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
     ) -> Server:
         self.calls.append(
-            {"community_id": community_id, "name": name, "content": content}
+            {"community_id": community_id, "name": name, "content": content.read()}
         )
         if self._error is not None:
             raise self._error
@@ -1074,18 +1081,10 @@ def test_import_answers_a_finished_creation() -> None:
     assert resp.json()["creation_incomplete"] is False
 
 
-def test_import_refuses_the_name_before_taking_a_slot_or_reading_the_body(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_import_refuses_the_name_before_taking_a_slot_or_reading_the_body() -> None:
     # The name is checked first (issue #3988): a request it refuses neither
-    # waits for an archive-upload slot nor has its body read into memory.
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b""
-
-    monkeypatch.setattr(servers_api, "_read_capped_upload", read)
+    # waits for an archive-upload slot nor reaches the use case, which is what
+    # reads the body (issue #3365).
     use_case = _FakeImport(result=_server_entity(community_id=uuid.uuid4()))
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, import_=use_case)
@@ -1102,7 +1101,6 @@ def test_import_refuses_the_name_before_taking_a_slot_or_reading_the_body(
 
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_server_name"
-    assert reads == []
     assert use_case.calls == []
 
 
@@ -1300,25 +1298,6 @@ def test_import_oversized_is_413() -> None:
     assert resp.status_code == 413
 
 
-def test_import_over_cap_body_is_413_before_use_case(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The route checks the body it read against the cap before the use case
-    # runs. Patch the cap small so the fixture stays tiny; the request body limit
-    # was fixed when the route was declared, so only the route's own check trips.
-    monkeypatch.setattr(servers_api, "MAX_UPLOAD_BYTES", 16)
-    use_case = _FakeImport(result=_server_entity(community_id=uuid.uuid4()))
-    app = _app(member=True, allow=True, import_=use_case)
-    resp = _client(app).post(
-        f"/api/communities/{uuid.uuid4()}/servers/import",
-        files={"file": ("server.zip", b"x" * 1024, "application/zip")},
-        data={"name": "imported"},
-    )
-    assert resp.status_code == 413
-    assert resp.json()["reason"] == "file_too_large"
-    assert use_case.calls == []  # refused before the use case ran
-
-
 class _FailingWorldWriteStore(FakeFileStore):
     """Takes create's seed writes, then fails publishing the archive's world."""
 
@@ -1472,16 +1451,7 @@ def _post_import(client: TestClient) -> httpx2.Response:
     )
 
 
-def test_import_while_every_admission_slot_is_held_is_503_upload_busy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reads: list[object] = []
-
-    async def read(file: object) -> bytes:
-        reads.append(file)
-        return b""
-
-    monkeypatch.setattr(servers_api, "_read_capped_upload", read)
+def test_import_while_every_admission_slot_is_held_is_503_upload_busy() -> None:
     use_case = _FakeImport(result=_server_entity(community_id=uuid.uuid4()))
     admission = ArchiveUploadAdmission(limit=1)
     app = _app(member=True, allow=True, import_=use_case)
@@ -1494,7 +1464,6 @@ def test_import_while_every_admission_slot_is_held_is_503_upload_busy(
     assert resp.json()["reason"] == "upload_busy"
     # Nothing knows when a slot frees, so no number is invented.
     assert "Retry-After" not in resp.headers
-    assert reads == []
     assert use_case.calls == []
 
 
@@ -1509,7 +1478,7 @@ class _SlotProbingImport(_FakeImport):
         self.held_a_slot: list[bool] = []
 
     async def __call__(
-        self, *, community_id: ServersCommunityId, name: str, content: bytes
+        self, *, community_id: ServersCommunityId, name: str, content: BinaryIO
     ) -> Server:
         try:
             with self._admission.slot():
@@ -1542,3 +1511,77 @@ def test_an_import_holds_a_slot_until_it_ends(
     assert use_case.held_a_slot == [True]
     with admission.slot():  # free again
         pass
+
+
+# --- an import read from its spool (issue #3365) ----------------------------
+#
+# The import reads the part where the request spooled it, a chunk at a time,
+# and decompresses each member into one temporary file it publishes the member
+# from. The route used to read the whole part into memory first, and the publish
+# each member whole. The member holds random bytes, so the import is as large as
+# what it holds.
+
+_STREAMED_BYTES = 48 * 1024 * 1024
+# The most the import may hold at once: a few of its 1 MiB reads, the zip
+# reader's buffers, and the multipart parser's own buffer.
+_STREAMED_PEAK = 12 * 1024 * 1024
+
+
+async def test_an_import_is_published_from_its_spool(
+    shared_app: FastAPI, body_credential: dict[str, str], tmp_path: Path
+) -> None:
+    community = uuid.uuid4()
+    uow = ServersFakeUnitOfWork()
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path / "store"))
+    import_server = ImportServer(
+        create_server=CreateServer(
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=file_store,
+            port_range=PortRange(start=25565, end=25664),
+        ),
+        file_store=file_store,
+    )
+    app = cast(FastAPI, _app(member=True, allow=True, import_=import_server))
+    data = random.randbytes(_STREAMED_BYTES)
+    payload = tmp_path / "server.zip"
+    with zipfile.ZipFile(payload, "w") as zf:
+        zf.writestr(
+            EXPORT_METADATA_FILENAME,
+            json.dumps(
+                {
+                    "format": EXPORT_FORMAT_VERSION,
+                    "name": "exported-name",
+                    "mc_edition": "java",
+                    "mc_version": "1.21.1",
+                    "server_type": "vanilla",
+                    "exported_at": _NOW.isoformat(),
+                }
+            ),
+        )
+        zf.writestr("world/region.bin", data)
+    headers, body = multipart_from(
+        payload, filename="server.zip", fields={"name": "imported"}
+    )
+
+    async with shared_app.router.lifespan_context(shared_app):
+        result, peak = await traced_peak(
+            _request(
+                app,
+                "POST",
+                f"/api/communities/{community}/servers/import",
+                body,
+                headers={**headers, **body_credential},
+            )
+        )
+
+    assert result.status == 201, result.body
+    assert peak < _STREAMED_PEAK, peak
+    [server_id] = uow.servers.by_id
+    written = await file_store.read_file(
+        community_id=ServersCommunityId(community),
+        server_id=server_id,
+        rel_path="world/region.bin",
+    )
+    assert written == data
