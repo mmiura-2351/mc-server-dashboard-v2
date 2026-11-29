@@ -1189,10 +1189,12 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    `allow_platform_admin` off.
 
 **What stays closed.** For a community it is not a member of, an admin still
-gets `404` from every other server route: start, restart, the console (`…/command`
-and the server event stream), files, backups, plugins, players, schedules,
-configuration (`PATCH …/{sid}`), export, the full server read and list, and the
-member stop and delete. The admin cannot see a server's content and cannot bring
+gets `404` from every other server route: start, restart, the console command
+(`…/command`), files, backups, plugins, players, schedules, configuration
+(`PATCH …/{sid}`), export, the release without the snapshot, the full server
+read and list, and the member stop and delete. The server and community event
+streams, the console's log among them, close with `4404`, their non-member
+answer. The admin cannot see a server's content and cannot bring
 a server back up. What widens is bounded: before issue #3218 an admin could
 delete a non-empty community outright, and these routes destroy nothing that
 could not be destroyed then. They only work one server at a time, and each delete
@@ -1206,8 +1208,11 @@ keeps the artifacts below.
    settles. A server whose Worker is gone answers the stop `503` and is released
    by a second stop, or by the reconciler once its grace lapses
    ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6, "A Worker that never
-   reconnects"). A server held by a refused final snapshot is released only by
-   its Worker's return or by that grace: the release without the snapshot stays
+   reconnects"). A server whose Worker refused its final snapshot stays held
+   while the reconciler retries the snapshot, with no bound while that Worker
+   stays connected, and a second stop only retries it at once. It is released
+   when a retry succeeds or, with the Worker gone, once the full grace lapses.
+   The release without the snapshot, the other way out, stays
    membership-scoped.
 3. Delete each server.
 4. Delete the community.
