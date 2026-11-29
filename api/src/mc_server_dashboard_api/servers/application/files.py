@@ -147,7 +147,8 @@ _GENERATION_MARKER_PREFIX = ".mcsd_generation"
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 # The decompressed-size cap for an uploaded/restored backup archive. The
-# compressed body is bounded by MAX_UPLOAD_BYTES (512 MiB), but a gzip member can
+# compressed body is bounded by the upload's cap (MAX_UPLOAD_BYTES, 512 MiB, or a
+# backup's MAX_BACKUP_UPLOAD_BYTES, 8 GiB plus 8 MiB), but a gzip member can
 # expand ~1000x, so the compressed cap alone does not bound how much a hostile
 # archive inflates on extraction (a gzip bomb). 8 GiB bounds that amplification
 # while comfortably covering a real Minecraft world (restores of large worlds are
