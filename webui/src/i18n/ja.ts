@@ -467,7 +467,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.settings.configAdd": "上書きを追加",
   "serverDetail.settings.configRemove": "削除",
   "serverDetail.settings.configHint":
-    "値はJSONとして解釈されます: 12 は数値、true は真偽値、それ以外は文字列です。",
+    "値はJSONとして解釈されます: 12 は数値、true は真偽値、それ以外は文字列です。サーバー停止中にこれらを変更して保存すると、すべての値が server.properties に書き込まれ、同じキーのファイル上の別の値（コンソールの /whitelist が書いた値など）は上書きされます。",
   // Per-server memory limit (issue #709).
   "serverDetail.settings.memoryLimit": "メモリ上限（MiB）",
   "serverDetail.settings.memoryLimitDefault": "既定値",

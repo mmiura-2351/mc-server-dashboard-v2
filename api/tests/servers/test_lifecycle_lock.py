@@ -1246,6 +1246,37 @@ async def test_update_server_confirms_the_lock_again_before_its_file_rewrite() -
     assert store.files["server.properties"] == b"server-port=25566\n"
 
 
+async def test_update_server_retry_rewrites_what_a_post_commit_loss_skipped() -> None:
+    # A loss after the commit leaves the row on the new port and the file on the
+    # old one (#4004 item 3). The retry takes the lock afresh and finds the row
+    # already on that port, so only the file says the rewrite is owed (#2825).
+    server, repo, lock = _seeded()
+    store = FakeFileStore()
+    store.files["server.properties"] = b"server-port=25565\n"
+    update = UpdateServer(
+        uow=FakeUnitOfWork(servers=repo),
+        clock=FakeClock(_NOW),
+        file_store=store,
+        port_range=PortRange(start=25565, end=25664),
+        lifecycle_lock=lock,
+    )
+    lock.checks_before_loss = 1
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            game_port=25566,
+            authorize=_allow,
+        )
+
+    lock.checks_before_loss = None
+    await update(
+        community_id=_COMMUNITY, server_id=server.id, game_port=25566, authorize=_allow
+    )
+
+    assert store.files["server.properties"] == b"server-port=25566\n"
+
+
 def _start(
     server: Server, repo: FakeServerRepository, lock: FakeLifecycleLock
 ) -> tuple[StartServer, FakeFileStore, FakeControlPlane]:

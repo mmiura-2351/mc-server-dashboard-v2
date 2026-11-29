@@ -1279,24 +1279,43 @@ keys a create seeds; if that rewrite fails, the restore answers 503
 
 - A `server.properties` edited outside the API — on the worker host, or inside the
   running container — is invisible to the platform until the next write path runs.
-  The DB keeps the tracked port and the file keeps the edit; the next port `PATCH`
-  that changes the port, or a restore, overwrites it.
+  The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
+  that carries `game_port` or `config` while the server is at rest and no
+  Worker holds it, or a restore, overwrites it. A `PATCH` that changes the
+  overrides writes every stored override back over a different value the file
+  holds for its key, so an edit made in the file editor, or by the console
+  (`/whitelist on|off` writes `white-list`), to an overridden key is
+  reverted. A `PATCH` that does not change the overrides leaves the file's
+  values for them alone.
 
-- The port `PATCH`'s file write and DB commit are not atomic. The file is
-  rewritten *after* the commit, so the drift is one-way: a storage failure in
-  that rewrite (response 503 `seed_failed`) leaves the row on the new port while
-  `server.properties` keeps the old one. A commit that fails never reaches the
-  rewrite, so the file cannot run ahead of the row.
+- The `PATCH`'s file write and DB commit are not atomic. The file is
+  rewritten *after* the commit, so the drift is one-way: a failure in that
+  rewrite (response 503 `seed_failed`) leaves the row on the new port or
+  overrides while `server.properties` keeps the old ones. A commit that fails
+  never reaches the rewrite, so the file cannot run ahead of the row.
 - A row with `game_port = NULL` tracks no port, so nothing is re-applied to its
   file (a restore leaves `server-port` as it found it); backfill it as
   described below.
 
-A drift you find in the field is fixed by a `PATCH` that actually **changes**
-the port, which rewrites the row and the file together. When the row already
-holds the port you want and only the file is stale, that `PATCH` is a no-op —
-re-port to a spare in-range port and back, or restore a backup, which re-applies
-the tracked port to the file. An import does not repair this: it creates a new
-server rather than rewriting an existing one.
+A drift you find in the field is fixed by sending the `PATCH` again. To a
+server at rest that no Worker holds, a `PATCH` rewrites `server.properties` to
+what the row says for what it carries, wherever the file says otherwise,
+whether or not the request changes the row (issue #2825): a `game_port` or a
+`config` rewrites the tracked port, and a `config` that changes the overrides
+or equals the stored config rewrites the overrides. So the request that
+answered 503 `seed_failed` repairs what it left when it is sent again. A
+Settings save sends `config` only when it changed, so a save that changes only
+the name leaves the file alone. While the server runs, or while a stop still holds its
+Worker, a request carrying `game_port` is refused (409 `server_not_stopped` or
+`server_assigned`), and one carrying only an unchanged `config` succeeds
+without touching the file; send it again once the stop has released the
+server. One thing a repeated
+request cannot do: remove an override that the failed request removed. The row
+no longer names that key, so its line stays in `server.properties`. Delete the
+line in the file editor; an override's key is not platform-managed, so the
+editor allows it. A restore also re-applies the tracked port, but not the
+overrides. An import does not repair this: it creates a new server rather than
+rewriting an existing one.
 
 Every API path — create and import alike — assigns a port, so a row with
 `game_port = NULL` arises only outside the API (a direct SQL write). For such a
