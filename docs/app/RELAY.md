@@ -316,7 +316,8 @@ service RelayService {
   Section 4. Request: `{slug, player_ip, intent: STATUS|LOGIN}`. Response:
   `{decision: TUNNEL|STOPPED|NOT_FOUND, token, server_id}` (`server_id` set
   on `TUNNEL`, carried into `SessionStart`) plus, for
-  `STOPPED`, the display name to embed in the synthesized response. The API
+  `STOPPED`, the display name and the server's `motd` override (empty when it
+  has none) for the synthesized response (Section 7). The API
   dispatches `TunnelDial` as a side effect of a `TUNNEL` decision; it does
   not wait for the Worker's `CommandResult` (the Worker's "result" is the
   dial-back arriving at the relay; the `CommandResult` is still reported and
@@ -371,11 +372,37 @@ per-slug **status cache** (default 5 s TTL):
 
 **Stopped servers answer in-protocol** (Section 16):
 
-- Status ping → synthesized response: MOTD `"<name> — stopped. Start it from
-  the dashboard."`, `version.protocol = -1` (renders as an incompatible
-  server with the MOTD visible — the standard offline-placeholder trick),
-  players 0/0.
-- Join attempt → Login Disconnect with the same reason.
+- Status ping → synthesized response: `version.protocol = -1` (renders as an
+  incompatible server with the MOTD visible — the standard
+  offline-placeholder trick), `version.name = "offline"` (the client shows it
+  in red where the player count would be), players 0/0. The MOTD is the
+  server's own `motd` override, which `ResolveJoin` carries (Section 6), so a
+  stopped server keeps its formatted MOTD in the server list. A server with
+  no `motd` override, or an empty one, gets `"<name> — stopped. Start it
+  from the dashboard."` instead.
+- Join attempt → Login Disconnect with the reason `"<name> — stopped. Start
+  it from the dashboard."`, whatever the server's MOTD.
+
+The synthesized MOTD is sent as a JSON text component: an empty root whose
+`extra` array holds one child per run of equally styled text, for example
+`§aSakura SMP §7- survival` as
+`{"text":"","extra":[{"text":"Sakura SMP ","color":"green"},{"text":"- survival","color":"gray"}]}`.
+The legacy `§` codes are read as the Java Edition client reads them:
+
+- `§0`–`§9` and `§a`–`§f` set one of the 16 colours (`black` … `white`) and
+  clear the formats; `§k`, `§l`, `§m`, `§n`, `§o` add `obfuscated`, `bold`,
+  `strikethrough`, `underlined`, `italic`; `§r` resets both. A code is
+  case-insensitive.
+- Any other code is dropped with its `§`, and so is a trailing `§`. So a hex
+  colour (`§x§r§r§g§g§b§b`) is not read as one: `§x` is dropped and its
+  digits act as colour codes.
+- A line break stays in the text, and the style carries over it, so a
+  two-line MOTD keeps its second line.
+- Only the properties a run has are written, and a MOTD with no text left
+  gets no `extra` at all (the client refuses an empty one).
+
+The rules are pinned by a case table,
+`relay/internal/mc/testdata/legacy_text_cases.json`.
 
 **Unknown slugs get nothing** — silent drop, no information for scanners.
 
