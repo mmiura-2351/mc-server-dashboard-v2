@@ -422,6 +422,12 @@ export const en = {
     "The Forge installer ran out of memory. Stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.crashReason.forgeInstallJavaIncompatible":
     "The Forge installer cannot run on the Java version this server's Minecraft version selects: it is older than this Forge build needs. Restarting will not help. Ask a platform administrator to check the Java image configured for this Minecraft version, or recreate the server with a different Minecraft or Forge version.",
+  // A crash of the server process the Worker classified (#3283). The Java the
+  // server needs, when it said, is in the crash reason shown above.
+  "serverDetail.crashReason.javaIncompatible":
+    "The server cannot run on the Java version this server's Minecraft version selects: it needs a newer Java. The crash reason above names the version when the server reported it. Stop the server and ask a platform administrator to check the Java image configured for this Minecraft version.",
+  "serverDetail.crashReason.outOfMemory":
+    "The server ran out of memory and was stopped by the system. To keep this from happening again, stop the server, raise its memory limit in Settings, then start it again.",
   "serverDetail.installLog.view": "View install log",
   "serverDetail.installLog.hide": "Hide install log",
   "serverDetail.installLog.label": "Forge install log",

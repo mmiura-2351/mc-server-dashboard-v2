@@ -326,9 +326,9 @@ function Loaded({
 // ── Overview header + lifecycle controls ────────────────────────────────────
 
 /**
- * The crash reasons the API reports (CONTROL_PLANE.md Section 6, issue #1093):
- * each is a crash of the supervised Forge install, whose output is in the
- * install log. No reason, or an unknown one, is an unclassified crash.
+ * The crash reasons the API reports for a crash of the supervised Forge install
+ * (CONTROL_PLANE.md Section 6, issue #1093), whose output is in the install
+ * log. No reason, or an unknown one, is an unclassified crash.
  */
 const FORGE_INSTALL_CRASH_REASONS: ReadonlySet<string> = new Set([
   "forge_install_failed",
@@ -342,6 +342,9 @@ const CRASH_REASON_MESSAGE = {
     "serverDetail.crashReason.forgeInstallOutOfMemory",
   forge_install_java_incompatible:
     "serverDetail.crashReason.forgeInstallJavaIncompatible",
+  // Crashes of the server process itself (issue #3283).
+  java_incompatible: "serverDetail.crashReason.javaIncompatible",
+  out_of_memory: "serverDetail.crashReason.outOfMemory",
 } as const satisfies Record<string, TranslationKey>;
 type SpecificCrashReason = keyof typeof CRASH_REASON_MESSAGE;
 
