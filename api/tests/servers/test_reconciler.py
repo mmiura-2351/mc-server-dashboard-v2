@@ -15,6 +15,7 @@ import datetime as dt
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
@@ -4260,6 +4261,130 @@ async def test_a_drop_while_a_finished_stops_write_fails_waits_the_full_grace(
     clock.set(dropped + dt.timedelta(seconds=_GRACE))
     await reconciler.tick()
     assert [k for k, _, _ in cp.dispatched] == ["stop"]
+    assert uow.servers.by_id[server.id].assigned_worker_id is None
+
+
+class _DropsAfterItsAnswer(FakeControlPlane):
+    """Answers ``kind`` stamped as read at the clock's instant. The Worker drops
+    1 s after that, and the write that follows begins 1 s later still."""
+
+    def __init__(self, clock: FakeClock, kind: str) -> None:
+        super().__init__()
+        self._clock = clock
+        self._kind = kind
+
+    def _answered(self, kind: str, outcome: CommandOutcome) -> CommandOutcome:
+        if kind != self._kind:
+            return outcome
+        read = self._clock.now()
+        self._clock.set(read + dt.timedelta(seconds=1))
+        self.end_session(_WORKER, at=self._clock.now())
+        self._clock.set(read + dt.timedelta(seconds=2))
+        return replace(outcome, answered_at=read)
+
+    async def stop(
+        self, *, worker_id: WorkerId, server_id: ServerId, force: bool = False
+    ) -> CommandOutcome:
+        outcome = await super().stop(worker_id=worker_id, server_id=server_id)
+        return self._answered("stop", outcome)
+
+    async def snapshot(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        final: bool = False,
+    ) -> CommandOutcome:
+        outcome = await super().snapshot(
+            worker_id=worker_id, community_id=community_id, server_id=server_id
+        )
+        return self._answered("snapshot", outcome)
+
+
+class _WriteFailsOnce(FakeServerRepository):
+    """The first ``write`` fails, as on a database that is unreachable."""
+
+    def __init__(self, write: str) -> None:
+        super().__init__()
+        self._write: str | None = write
+
+    def _fail(self, write: str) -> None:
+        if write == self._write:
+            self._write = None
+            raise ConnectionRefusedError("database is unreachable")
+
+    async def record_observed_state(
+        self,
+        server_id: ServerId,
+        observed_state: ObservedState,
+        observed_at: dt.datetime,
+        *,
+        unassign: bool = False,
+        expected_worker: WorkerId | None = None,
+        detail: str = "",
+        reason: CrashReason | None = None,
+    ) -> bool:
+        self._fail("record_observed_state")
+        return await super().record_observed_state(
+            server_id,
+            observed_state,
+            observed_at,
+            unassign=unassign,
+            expected_worker=expected_worker,
+            detail=detail,
+            reason=reason,
+        )
+
+    async def clear_assignment_after_final_snapshot(
+        self, server_id: ServerId, worker_id: WorkerId, *, retry: bool = False
+    ) -> bool:
+        self._fail("clear_assignment_after_final_snapshot")
+        return await super().clear_assignment_after_final_snapshot(
+            server_id, worker_id, retry=retry
+        )
+
+
+@pytest.mark.parametrize(
+    ("answer", "write"),
+    [
+        ("stop", "record_observed_state"),
+        ("snapshot", "clear_assignment_after_final_snapshot"),
+    ],
+    ids=["stop-stamped", "snapshot-stamped"],
+)
+async def test_a_drop_after_the_answer_a_failed_write_follows_waits_the_full_grace(
+    answer: str, write: str
+) -> None:
+    # The record carries the instant its answer was read (issue #4117), so the
+    # #3981 window starts there: a Worker that drops after the stop's or the
+    # final snapshot's answer was read, and before the write that follows it
+    # fails, is newer than the record. The row waits the full grace from the
+    # drop, not the short one: the Worker may be back with the working set.
+    clock = FakeClock(_NOW)
+    cp = _DropsAfterItsAnswer(clock, answer)
+    repo = _WriteFailsOnce(write)
+    uow = FakeUnitOfWork(servers=repo)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.STOPPING, worker=_WORKER
+    )
+    repo.seed(server)
+    unrecorded = UnrecordedStops()
+    with pytest.raises(ConnectionRefusedError):
+        await StopServer(
+            uow=uow, control_plane=cp, clock=clock, unrecorded_stops=unrecorded
+        )(community_id=server.community_id, server_id=server.id)
+    dropped = cp.worker_offline_since(worker_id=_WORKER)
+    assert dropped is not None
+    reconciler = _reconciler(uow, cp, clock, unrecorded_stops=unrecorded)
+
+    for elapsed in (_REFUSED_GRACE, _GRACE - 1):
+        clock.set(dropped + dt.timedelta(seconds=elapsed))
+        await reconciler.tick()
+        assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER, elapsed
+
+    clock.set(dropped + dt.timedelta(seconds=_GRACE))
+    await reconciler.tick()
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 

@@ -125,7 +125,7 @@ class _PassCounter:
 async def test_first_pass_runs_within_the_startup_window_then_every_interval(
     monkeypatch: pytest.MonkeyPatch, start_loop: StartLoop
 ) -> None:
-    sleep = RecordingSleep(returns=2)
+    sleep = RecordingSleep(returns=2, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     counter = _PassCounter()
     task = asyncio.create_task(start_loop(counter.count, _DAILY))
@@ -146,7 +146,7 @@ async def test_storage_sweep_loop_waits_one_interval_before_its_first_pass(
 ) -> None:
     # The lifespan sweeps before serving on every start, so an early loop pass
     # would reclaim nothing new.
-    sleep = RecordingSleep(returns=2)
+    sleep = RecordingSleep(returns=2, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     counter = _PassCounter()
     task = asyncio.create_task(
@@ -168,7 +168,7 @@ async def test_storage_sweep_loop_waits_one_interval_before_its_first_pass(
 async def test_cancelling_during_the_startup_delay_ends_the_loop_without_a_pass(
     monkeypatch: pytest.MonkeyPatch, start_loop: StartLoop
 ) -> None:
-    sleep = RecordingSleep(returns=0)
+    sleep = RecordingSleep(returns=0, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     counter = _PassCounter()
     task = asyncio.create_task(start_loop(counter.count, _DAILY))

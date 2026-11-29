@@ -21,6 +21,7 @@ import contextlib
 import datetime as dt
 import json
 import logging
+import types
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -188,10 +189,29 @@ class _Harness:
         return WorkerServiceStub(channel)
 
     async def stop(self) -> None:
-        for channel in self._channels:
-            await channel.close()
+        """Stop the server, let gRPC's own tasks finish, then close the channels.
+
+        The server's stop ends every call. gRPC runs each call's waits in tasks
+        of its C extension, and core can complete what they wait for after the
+        stop returns. Left pending, pytest-asyncio cancels them as it closes this
+        test's loop, and the completion reaches the process-wide grpc.aio poller
+        later, from whichever test runs it next: that test's loop logs
+        ``Exception in callback PollerCompletionQueue._handle_events`` with
+        ``RuntimeError: Event loop is closed`` (issue #4189). The calls end from
+        the server's side first, so their channels have none left to cancel.
+        """
+
         if self._server is not None:
             await self._server.stop(grace=None)
+        grpc_tasks = {
+            task
+            for task in asyncio.all_tasks()
+            if not isinstance(task.get_coro(), types.CoroutineType)
+        }
+        if grpc_tasks:
+            await asyncio.wait(grpc_tasks, timeout=5)
+        for channel in self._channels:
+            await channel.close()
 
 
 @pytest.fixture
@@ -4220,7 +4240,15 @@ async def test_a_retry_slower_than_the_first_attempt_deadline_still_lands(
 
 class _RealWriteSink(FakeServerStateSink):
     """Registers the Worker as the fake does, and writes its reports through the
-    real sink."""
+    real sink.
+
+    The teardown's mark-unknown stays on the fake. Its users test a report's
+    write, and a real mark-unknown would add a write of its own as the session
+    ends, against the database they hold in a chosen state: a host that does not
+    answer here, one pooled connection in ``test_pool_timeout.py``. The real
+    sink's mark-unknown at a teardown is tested in ``test_stale_teardown_write.py``
+    and ``test_registration_bound.py``.
+    """
 
     def __init__(self, real: ServersServerStateSink) -> None:
         super().__init__()

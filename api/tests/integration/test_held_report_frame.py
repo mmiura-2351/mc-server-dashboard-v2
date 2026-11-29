@@ -329,6 +329,8 @@ async def test_a_report_whose_commit_answer_was_lost_reaches_subscribers(
             await call.done_writing()
         finally:
             await h.stop()
+            if h.servicer is not None:
+                await h.servicer.drain_teardowns()
 
     assert proxy.cuts == 1
     assert _logged(caplog, _HOLD_STARTED) != []
@@ -413,6 +415,8 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
             await call.done_writing()
         finally:
             await h.stop()
+            if h.servicer is not None:
+                await h.servicer.drain_teardowns()
 
     row = await _load(world.engine, server.id)
     assert row is not None and row.assigned_worker_id is None
@@ -604,6 +608,8 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
             await call.done_writing()
         finally:
             await h.stop()
+            if h.servicer is not None:
+                await h.servicer.drain_teardowns()
 
     row = await _load(world.engine, server.id)
     assert row is not None and row.assigned_worker_id is not None

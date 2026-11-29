@@ -28,6 +28,11 @@ The write-site scan is syntactic too, and these pass it:
   injected collaborator's ``self.sync(...)`` for a module function ``sync``;
 - a ``_private`` write helper that another module imports: it is judged only at
   its callers in its own module;
+- two ``_private`` functions that reference each other and nothing else in their
+  module does: each is judged at the other, so neither is judged at all, though a
+  decorator or an import from another module can make the pair live;
+- a second definition under one qualname, such as a property's setter or
+  ``def _`` under ``@f.register``: it replaces the first, which is not scanned;
 - a new caller of an allowed public writer such as
   ``regenerate_pending_group_files``: its entry names the callers it has, and
   nothing checks another;
@@ -36,8 +41,10 @@ The write-site scan is syntactic too, and these pass it:
   the code under an ``if`` or a ``try`` in a module or class body, which is
   judged with that body;
 - a gate helper's refusal, which is matched by its shape: which server
-  ``<name>`` holds is not checked, and a raise of ``not_quiescent_error(...)``
-  counts under any condition;
+  ``<name>`` holds is not checked, a raise of ``not_quiescent_error(...)``
+  counts under any condition, and so does ``if not <name>.is_quiescent():
+  raise`` under an outer ``if``, in a ``with contextlib.suppress(...)``, or in a
+  loop that never runs;
 - ``rollback`` named but not called, on a receiver not named ``*store`` or
   ``*storage``, as in ``functools.partial(files.rollback, ...)``.
 """
@@ -688,11 +695,18 @@ class GatedByPublic:
     async def __call__(self, server):
         require_quiescent(server)
         await self.file_store.make_dir(rel_path="d")
+
+
+async def _wipe(files, depth):
+    await files.delete_dir(rel_path="w")
+    if depth:
+        await _wipe(files, depth - 1)
 """
     # A helper that only reads the predicate refuses nothing, so it gates no
     # caller (reconciler._is_settled is one). A helper reached by reference is
     # judged at whoever reaches it, but gates only a direct call, and only a
-    # private function gates at all.
+    # private function gates at all. One that only it references has no caller
+    # to be judged at, so it is a door.
     assert _ungated_writes(source) == {
         "reseed": Counter({"write_file": 1}),
         "Ungated.__call__": Counter({"rollback": 1, "restore": 1, "write_file": 1}),
@@ -702,6 +716,7 @@ class GatedByPublic:
         "by_partial": Counter({"write_file": 1}),
         "GatedByReference.__call__": Counter({"make_dir": 1}),
         "GatedByPublic.__call__": Counter({"make_dir": 1}),
+        "_wipe": Counter({"delete_dir": 1}),
     }
 
 
@@ -860,16 +875,31 @@ class Hooked:
     pass
 
 
+class Based(hooks.on(Storage.commit_snapshot)):
+    pass
+
+
+class Keyed(Base, hook=Storage.restore_backup):
+    pass
+
+
 class Door:
     async def __call__(self, files):
         await _put(files, rel_path="a")
 """
     # Each module or class body is a door of its own: the code outside its
     # functions, what sits under an ``if`` or a ``try`` there, and the
-    # decorators and bases of the classes in it.
+    # decorators, bases and keywords of the classes in it.
     assert _ungated_writes(source) == {
         "<module>": Counter(
-            {"write_file": 1, "delete_file": 1, "delete_dir": 1, "make_dir": 1}
+            {
+                "write_file": 1,
+                "delete_file": 1,
+                "delete_dir": 1,
+                "make_dir": 1,
+                "commit_snapshot": 1,
+                "restore_backup": 1,
+            }
         ),
         "Holder": Counter({"rename_file": 1, "make_dir": 1}),
     }

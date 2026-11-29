@@ -40,7 +40,7 @@ async def test_first_delay_is_a_random_point_in_the_startup_window(
     first_delay: float,
 ) -> None:
     monkeypatch.setattr(periodic_runner._RNG, "random", lambda: draw)
-    sleep = RecordingSleep(returns=0)
+    sleep = RecordingSleep(returns=0, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     task = asyncio.create_task(
         run_periodic(_noop, tick_seconds=tick_seconds, on_error=Mock())
@@ -56,7 +56,7 @@ async def test_later_delays_follow_the_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(periodic_runner._RNG, "random", lambda: 0.5)
-    sleep = RecordingSleep(returns=2)
+    sleep = RecordingSleep(returns=2, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     task = asyncio.create_task(run_periodic(_noop, tick_seconds=86400, on_error=Mock()))
 
@@ -75,7 +75,7 @@ async def test_can_wait_one_interval_before_the_first_pass(
         nonlocal callback_calls
         callback_calls += 1
 
-    sleep = RecordingSleep(returns=1)
+    sleep = RecordingSleep(returns=1, park=True)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     task = asyncio.create_task(
         run_periodic(

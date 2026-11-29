@@ -75,7 +75,10 @@ _ANSWER_GUARD_SECONDS = 10.0
 # Long enough that the old session's watchdog never polls during a test: it
 # would end that session, and cancel its attempt, once it saw the newer one.
 _SESSION_TIMEOUT = dt.timedelta(hours=1)
-_BACKSTOP_MARKED = "marked them unknown"
+# Each mark of the backstop logs it: at INFO when the mark changed a server's
+# state, and otherwise at DEBUG (issue #4144).
+_BACKSTOP_SELECTED = "has had no session since"
+_RECONCILER_LOGGER = "mc_server_dashboard_api.servers.application.reconciler"
 
 
 class _Sink(FakeServerStateSink):
@@ -256,8 +259,8 @@ async def test_a_superseded_sessions_late_report_does_not_outlive_the_disconnect
     control_plane = FleetControlPlaneAdapter(
         registry=registry, control_plane=_NoDispatchFleet()
     )
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.DEBUG, logger=_RECONCILER_LOGGER)
     reconciler = _reconciler(world, control_plane, FakeClock(_TICK_AT))
     await reconciler.tick()
     await reconciler.tick()
-    assert [r for r in caplog.records if _BACKSTOP_MARKED in r.getMessage()] == []
+    assert [r for r in caplog.records if _BACKSTOP_SELECTED in r.getMessage()] == []
