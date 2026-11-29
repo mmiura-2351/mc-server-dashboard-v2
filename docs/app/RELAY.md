@@ -399,7 +399,7 @@ The legacy `§` codes are read as the Java Edition client reads them:
 - A line break stays in the text, and the style carries over it, so a
   two-line MOTD keeps its second line.
 - Only the properties a run has are written, and a MOTD with no text left
-  gets no `extra` at all (the client refuses an empty one).
+  gets no `extra` at all.
 
 The rules are pinned by a case table,
 `relay/internal/mc/testdata/legacy_text_cases.json`.

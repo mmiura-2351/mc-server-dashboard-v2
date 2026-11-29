@@ -105,8 +105,8 @@ func TestSynthesizedStatus(t *testing.T) {
 	}
 }
 
-// TestSynthesizedStatusEmptyMOTD pins that an empty MOTD carries no extra: the
-// client refuses a text component whose extra is an empty list.
+// TestSynthesizedStatusEmptyMOTD pins that a MOTD with no text carries no extra
+// at all rather than an empty list.
 func TestSynthesizedStatusEmptyMOTD(t *testing.T) {
 	var payload struct {
 		Description json.RawMessage `json:"description"`
