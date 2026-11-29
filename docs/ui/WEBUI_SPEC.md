@@ -1168,9 +1168,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
     nothing selected, the text typed next. Each button is labelled, and a
     format shows as pressed when the selection has it. An edit here writes
     the whole value again from the styles, with a `§r` before each line
-    break, so that every line starts unstyled.
-  - a raw mode that shows and edits the value with its codes. There, each
-    button inserts its code at the cursor.
+    break, so that every line starts unstyled. Codes it does not show are
+    not kept, such as a `§x` hex colour (no hex in this editor).
+  - a raw mode that shows and edits the value with its codes, all of them
+    kept. There, each button inserts its code at the cursor.
   - a preview: the server name and the MOTD's first two lines, on black,
     with text that has no colour in the list's grey. Obfuscated text cycles
     random glyphs (it stays still under reduced motion), and a screen

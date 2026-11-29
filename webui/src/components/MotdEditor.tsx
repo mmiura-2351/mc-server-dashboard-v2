@@ -98,6 +98,9 @@ export function MotdEditor({
 
   const restyle = (change: (style: MotdStyle) => MotdStyle) => {
     const { start, end } = readSelection();
+    // Typing matches a picked style against the selection held here, so hold
+    // the one just read even if no select event reported it.
+    setSelection({ start, end });
     if (start === end) {
       setTyped({ at: start, style: change(typedAt(start)) });
     } else {
