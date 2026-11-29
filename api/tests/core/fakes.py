@@ -21,19 +21,32 @@ from mc_server_dashboard_api.core.adapters.database import create_engine
 
 
 class RecordingSleep:
-    """Fake ``asyncio.sleep``: records each delay, returns at once for the first
-    ``returns`` calls, then parks until the task is cancelled."""
+    """Fake ``asyncio.sleep``: records each delay, and returns at once for the
+    first ``returns`` calls.
 
-    def __init__(self, *, returns: int) -> None:
+    A call past them raises ``AssertionError``. With ``park``, it parks until its
+    task is cancelled instead, and sets ``parked``, for a test that stops a loop
+    at its next sleep. Parking is opt-in: a park inside a ``TestClient`` request
+    outlived pytest-timeout's signal, and the run had to be killed (issue #4112).
+    """
+
+    def __init__(self, *, returns: int, park: bool = False) -> None:
         self.delays: list[float] = []
         self.parked = asyncio.Event()
         self._returns = returns
+        self._park = park
 
     async def __call__(self, delay: float) -> None:
         self.delays.append(delay)
-        if len(self.delays) > self._returns:
-            self.parked.set()
-            await asyncio.Event().wait()
+        if len(self.delays) <= self._returns:
+            return
+        if not self._park:
+            raise AssertionError(
+                f"unexpected sleep #{len(self.delays)} ({delay}s), past the "
+                f"{self._returns} scripted"
+            )
+        self.parked.set()
+        await asyncio.Event().wait()
 
 
 def server_error(
