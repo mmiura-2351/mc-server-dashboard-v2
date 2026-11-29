@@ -1378,7 +1378,7 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップ保持ポリシー設定",
   "communitySettings.audit.op.backup:clear_retention":
     "バックアップ保持ポリシー解除",
-  // 整合性チェックの判定と修復（#744、#2374、#4107）。
+  // The integrity check's verdicts and its repair (#744, #2374, #4107).
   "communitySettings.audit.op.backup:quarantine":
     "バックアップを破損としてマーク",
   "communitySettings.audit.op.snapshot:quarantine":
