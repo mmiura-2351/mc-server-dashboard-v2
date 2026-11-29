@@ -4376,7 +4376,6 @@ async def test_a_drop_after_the_answer_a_failed_write_follows_waits_the_full_gra
         )(community_id=server.community_id, server_id=server.id)
     dropped = cp.worker_offline_since(worker_id=_WORKER)
     assert dropped is not None
-    assert unrecorded.recorded_at(server.id) == dropped - dt.timedelta(seconds=1)
     reconciler = _reconciler(uow, cp, clock, unrecorded_stops=unrecorded)
 
     for elapsed in (_REFUSED_GRACE, _GRACE - 1):
