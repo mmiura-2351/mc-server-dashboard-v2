@@ -1160,7 +1160,7 @@ class ArchiveSpill:
         return _SpilledBytes(self, member).read(-1 if limit is None else limit)
 
     def read_at(self, offset: int, size: int) -> bytes:
-        """Up to ``size`` bytes of the spill from ``offset``, at most 1 MiB.
+        """Up to ``size`` bytes of the spill from ``offset``.
 
         ``os.pread`` leaves the spill's own position alone, so the read of one
         member never moves another's. A closed spill is ``ValueError``, as a
@@ -1170,9 +1170,7 @@ class ArchiveSpill:
         with self._lock:
             if self._file.closed:
                 raise ValueError("read of a closed archive spill")
-            return os.pread(
-                self._file.fileno(), min(size, _DECOMPRESS_CHUNK_BYTES), offset
-            )
+            return os.pread(self._file.fileno(), size, offset)
 
 
 class _SpilledBytes:
