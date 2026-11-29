@@ -121,7 +121,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
@@ -133,6 +133,7 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 )
 from mc_server_dashboard_api.servers.application.groups import (
     regenerate_pending_group_files,
+    render_pending_group_files,
 )
 from mc_server_dashboard_api.servers.application.start_intent_lock import (
     StartIntentLock,
@@ -165,6 +166,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     ControlPlane,
+    FileEdit,
     HeldServerWorkerNotConnectedError,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -443,6 +445,23 @@ async def _load(
     if server is None or server.community_id != community_id:
         raise ServerNotFoundError(str(server_id.value))
     return server
+
+
+async def _clear_applied_group_files(
+    uow: UnitOfWork, server_id: ServerId, marks: list[PendingGroupSync]
+) -> None:
+    """Clear the marks of player files a launch's edits applied (issue #3271).
+
+    Called once the Worker has answered that the launch carrying them succeeded:
+    the files are then in the working set the server runs. Token-guarded, so a
+    group change committed since they were read stays owed.
+    """
+
+    if not marks:
+        return
+    async with uow:
+        await uow.groups.clear_sync_pending(server_id, marks)
+        await uow.commit()
 
 
 def stopped_intent_action(server: Server, control_plane: ControlPlane) -> str | None:
@@ -1124,6 +1143,13 @@ class StartServer:
         resolved, so we treat it as success rather than flipping the authoritative
         running intent to stopped. Any other failure raises for the next tick.
 
+        The player-group files the server is owed ride the start (issue #3271): the
+        Worker writes them into the working set it launches, the one it holds or the
+        one the hydrate just gave it, and writes nothing while an instance runs.
+        Nothing is written to the store. Their marks clear only when the start
+        succeeds; on any other answer they stay owed, and the next launch writes the
+        same files again.
+
         On the ``INVALID_STATE`` convergence we MUST record observed=running (issue
         #213): the Worker performed no transition, so it will never emit a
         StatusChange to repair the cached observed state — without this write the
@@ -1156,6 +1182,9 @@ class StartServer:
             ):
                 raise InvalidLifecycleTransitionError(str(server_id.value))
             worker_id = server.assigned_worker_id
+            owed_marks, owed_edits = await render_pending_group_files(
+                self.uow, server_id
+            )
 
         # Generation-gated skip-hydrate (issue #763, generalizing #698): a
         # same-worker restart must NOT hydrate-clobber a live, newer working set, but
@@ -1221,6 +1250,7 @@ class StartServer:
                 dispatch,
                 skip_hydrate=skip_hydrate,
                 stop_intent_count=stop_intent_count,
+                edits=owed_edits,
             )
         except (LifecycleTransitionConflictError, SnapshotUploadInFlightError):
             # The wait ran out, or the intent was withdrawn, before the hydrate
@@ -1243,6 +1273,7 @@ class StartServer:
                 await self._unmark(marked, worker_id, stop_intent_count)
             raise
         if outcome.success:
+            await _clear_applied_group_files(self.uow, server_id, owed_marks)
             return server
         if (
             marked is not None
@@ -1292,6 +1323,7 @@ class StartServer:
         *,
         skip_hydrate: bool = False,
         stop_intent_count: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         """Hydrate the working set then dispatch the launch; return the outcome.
 
@@ -1348,6 +1380,9 @@ class StartServer:
         DECLARED it still holds the tree records the new generation in turn (issue
         #2481, recorded in the control-plane adapter). See ``record_held_generation``
         for both proof events and why only the Worker can supply the second.
+
+        ``edits`` ride the start (issue #3271), the #2499 replay's too, which
+        writes them into the working set its hydrate gave the Worker.
         """
 
         if not skip_hydrate:
@@ -1539,6 +1574,7 @@ class StartServer:
             minecraft_version=server.mc_version,
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
+            edits=edits,
         )
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was
@@ -1599,6 +1635,7 @@ class StartServer:
                 dispatch,
                 skip_hydrate=False,
                 stop_intent_count=stop_intent_count,
+                edits=edits,
             )
         return outcome
 
@@ -3640,10 +3677,13 @@ class RestartServer:
     stopped the server and failed to relaunch it. The reconciler converges that
     from the same row.
 
-    A player-group file change the server is owed is NOT applied here (issue
-    #3223): the Worker relaunches its own working set, where the change cannot be
-    written, and the mark stays for the next clean stop and start. Whether a
-    restart should apply it is tracked in issue #3271.
+    The player-group files the server is owed ride the restart (issue #3271).
+    The Worker writes them into its own working set once the stop has confirmed
+    and before the relaunch, so nothing is written to the store and nothing is
+    hydrated. Their marks clear only when the restart succeeds. A write that fails
+    fails the restart with the Worker's file refusal, and the server is left
+    stopped, as after any failed relaunch; the reconciler's ``redispatch_start``
+    then carries the same files on its start.
     """
 
     uow: UnitOfWork
@@ -3677,13 +3717,16 @@ class RestartServer:
             )
             if not applied:
                 raise LifecycleTransitionConflictError(str(server_id.value))
+            owed_marks, owed_edits = await render_pending_group_files(
+                self.uow, server_id
+            )
             await self.uow.commit()
 
         # The relaunch is not noted as a sent start (issue #3766). In-process, the
         # entry the server's own start left covers it; after an API restart it is
         # not covered (issue #3854).
         outcome = await self.control_plane.restart(
-            worker_id=worker_id, server_id=server_id
+            worker_id=worker_id, server_id=server_id, edits=owed_edits
         )
         if is_working_set_absent_refusal(outcome):
             # The Worker refused the RELAUNCH because the id's working set is not on
@@ -3769,6 +3812,7 @@ class RestartServer:
             raise _dispatch_failure(
                 server_id=server_id, kind="RestartServer", outcome=outcome
             )
+        await _clear_applied_group_files(self.uow, server_id, owed_marks)
         return server
 
 

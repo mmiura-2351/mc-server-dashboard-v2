@@ -37,7 +37,7 @@ import contextlib
 import datetime as dt
 import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -103,6 +103,7 @@ from mc_server_dashboard_api.servers.application.unrecorded_stops import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    FileEdit,
     WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -421,6 +422,7 @@ class _Worker(FakeControlPlane):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -430,6 +432,7 @@ class _Worker(FakeControlPlane):
             minecraft_version=minecraft_version,
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
+            edits=edits,
         )
         if self.start_hooks:
             replaced = await self.start_hooks.pop(0)()

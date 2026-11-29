@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import assert_never
 
@@ -58,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     ControlPlane,
+    FileEdit,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -127,6 +129,10 @@ def _launch_mode_for(server_type: ServerType) -> LaunchMode:
     if server_type is ServerType.FORGE:
         return LaunchMode.FORGE_ARGSFILE
     return LaunchMode.JAR
+
+
+def _edit_commands(edits: Sequence[FileEdit]) -> tuple[EditFileCommand, ...]:
+    return tuple(EditFileCommand(path=e.rel_path, content=e.content) for e in edits)
 
 
 def _to_outcome(result: CommandResult) -> CommandOutcome:
@@ -359,6 +365,7 @@ class FleetControlPlaneAdapter(ControlPlane):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         return await self._dispatch(
             worker_id,
@@ -370,6 +377,7 @@ class FleetControlPlaneAdapter(ControlPlane):
                 launch_mode=_launch_mode_for(server_type),
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
+                edits_before_launch=_edit_commands(edits),
             ),
         )
 
@@ -384,12 +392,16 @@ class FleetControlPlaneAdapter(ControlPlane):
         )
 
     async def restart(
-        self, *, worker_id: WorkerId, server_id: ServerId
+        self,
+        *,
+        worker_id: WorkerId,
+        server_id: ServerId,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         return await self._dispatch(
             worker_id,
             server_id,
-            RestartServerCommand(),
+            RestartServerCommand(edits_before_launch=_edit_commands(edits)),
             timeout_override=self._restart_timeout_seconds,
         )
 

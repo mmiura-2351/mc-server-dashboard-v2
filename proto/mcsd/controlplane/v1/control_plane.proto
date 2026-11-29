@@ -316,6 +316,17 @@ message StartServer {
   // driver's default weight", so a command from an API that does not set the
   // field is unchanged.
   uint32 cpu_millis = 6;
+
+  // edits_before_launch are files the Worker writes into the server's working
+  // set right before the launch (issue #3271): the player-group files
+  // (ops.json, whitelist.json) the API regenerated for a change made while the
+  // server ran, sent on a start that reuses the working set the Worker holds.
+  // The Worker writes them under the launch's reservation, after the
+  // working-set guard and before the driver starts the process, so no instance
+  // of the server is running while they are written. Each one is written as an
+  // EditFile is. A write that fails fails the start, and nothing is launched.
+  // Empty means nothing is written.
+  repeated EditFile edits_before_launch = 7;
 }
 
 // LaunchMode selects how the Worker launches a server's process (issue #305).
@@ -341,7 +352,14 @@ message StopServer {
 }
 
 // RestartServer stops then starts the server in place.
-message RestartServer {}
+message RestartServer {
+  // edits_before_launch are files the Worker writes into the server's working
+  // set after the stop has confirmed and before the relaunch (issue #3271), as
+  // StartServer.edits_before_launch says. A write that fails fails the
+  // restart, and the server is left stopped rather than relaunched on the
+  // files the edits were to replace.
+  repeated EditFile edits_before_launch = 1;
+}
 
 // ServerCommand forwards a console / RCON command to the running server
 // (FR-SRV-5). The output is returned in the CommandResult.

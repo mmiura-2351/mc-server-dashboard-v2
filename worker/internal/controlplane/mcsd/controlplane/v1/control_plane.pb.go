@@ -1570,9 +1570,19 @@ type StartServer struct {
 	// relative CPUShares weight. 0/unset means "no per-server allocation → the
 	// driver's default weight", so a command from an API that does not set the
 	// field is unchanged.
-	CpuMillis     uint32 `protobuf:"varint,6,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CpuMillis uint32 `protobuf:"varint,6,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
+	// edits_before_launch are files the Worker writes into the server's working
+	// set right before the launch (issue #3271): the player-group files
+	// (ops.json, whitelist.json) the API regenerated for a change made while the
+	// server ran, sent on a start that reuses the working set the Worker holds.
+	// The Worker writes them under the launch's reservation, after the
+	// working-set guard and before the driver starts the process, so no instance
+	// of the server is running while they are written. Each one is written as an
+	// EditFile is. A write that fails fails the start, and nothing is launched.
+	// Empty means nothing is written.
+	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *StartServer) Reset() {
@@ -1647,6 +1657,13 @@ func (x *StartServer) GetCpuMillis() uint32 {
 	return 0
 }
 
+func (x *StartServer) GetEditsBeforeLaunch() []*EditFile {
+	if x != nil {
+		return x.EditsBeforeLaunch
+	}
+	return nil
+}
+
 // StopServer stops a running server. A graceful stop takes an event-driven
 // snapshot before exit (FR-DATA-7); set force to skip the graceful path.
 type StopServer struct {
@@ -1695,9 +1712,15 @@ func (x *StopServer) GetForce() bool {
 
 // RestartServer stops then starts the server in place.
 type RestartServer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// edits_before_launch are files the Worker writes into the server's working
+	// set after the stop has confirmed and before the relaunch (issue #3271), as
+	// StartServer.edits_before_launch says. A write that fails fails the
+	// restart, and the server is left stopped rather than relaunched on the
+	// files the edits were to replace.
+	EditsBeforeLaunch []*EditFile `protobuf:"bytes,1,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RestartServer) Reset() {
@@ -1728,6 +1751,13 @@ func (x *RestartServer) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RestartServer.ProtoReflect.Descriptor instead.
 func (*RestartServer) Descriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RestartServer) GetEditsBeforeLaunch() []*EditFile {
+	if x != nil {
+		return x.EditsBeforeLaunch
+	}
+	return nil
 }
 
 // ServerCommand forwards a console / RCON command to the running server
@@ -3126,7 +3156,7 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14close_bedrock_tunnel\x18\x0e \x01(\v2(.mcsd.controlplane.v1.CloseBedrockTunnelH\x00R\x12closeBedrockTunnel\x12b\n" +
 	"\x16reclaim_deleted_server\x18\x10 \x01(\v2*.mcsd.controlplane.v1.ReclaimDeletedServerH\x00R\x14reclaimDeletedServer\x12>\n" +
 	"\rexpires_after\x18\x0f \x01(\v2\x19.google.protobuf.DurationR\fexpiresAfterB\t\n" +
-	"\acommand\"\xae\x02\n" +
+	"\acommand\"\xfe\x02\n" +
 	"\vStartServer\x12A\n" +
 	"\x06driver\x18\x01 \x01(\x0e2).mcsd.controlplane.v1.ExecutionDriverKindR\x06driver\x12\x1f\n" +
 	"\vjar_relpath\x18\x02 \x01(\tR\n" +
@@ -3136,11 +3166,13 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"launchMode\x12,\n" +
 	"\x12memory_limit_bytes\x18\x05 \x01(\x04R\x10memoryLimitBytes\x12\x1d\n" +
 	"\n" +
-	"cpu_millis\x18\x06 \x01(\rR\tcpuMillis\"\"\n" +
+	"cpu_millis\x18\x06 \x01(\rR\tcpuMillis\x12N\n" +
+	"\x13edits_before_launch\x18\a \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\"\"\n" +
 	"\n" +
 	"StopServer\x12\x14\n" +
-	"\x05force\x18\x01 \x01(\bR\x05force\"\x0f\n" +
-	"\rRestartServer\"#\n" +
+	"\x05force\x18\x01 \x01(\bR\x05force\"_\n" +
+	"\rRestartServer\x12N\n" +
+	"\x13edits_before_launch\x18\x01 \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\"#\n" +
 	"\rServerCommand\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\tR\x04line\"Z\n" +
 	"\x0eHydrateTrigger\x12!\n" +
@@ -3361,26 +3393,28 @@ var file_mcsd_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	39, // 26: mcsd.controlplane.v1.ApiCommand.expires_after:type_name -> google.protobuf.Duration
 	0,  // 27: mcsd.controlplane.v1.StartServer.driver:type_name -> mcsd.controlplane.v1.ExecutionDriverKind
 	1,  // 28: mcsd.controlplane.v1.StartServer.launch_mode:type_name -> mcsd.controlplane.v1.LaunchMode
-	32, // 29: mcsd.controlplane.v1.CommandResult.error:type_name -> mcsd.controlplane.v1.CommandError
-	30, // 30: mcsd.controlplane.v1.CommandResult.file_listing:type_name -> mcsd.controlplane.v1.FileListing
-	31, // 31: mcsd.controlplane.v1.FileListing.entries:type_name -> mcsd.controlplane.v1.FileEntry
-	2,  // 32: mcsd.controlplane.v1.FileEntry.kind:type_name -> mcsd.controlplane.v1.FileEntryKind
-	4,  // 33: mcsd.controlplane.v1.CommandError.code:type_name -> mcsd.controlplane.v1.CommandErrorCode
-	3,  // 34: mcsd.controlplane.v1.CommandError.file_access_reason:type_name -> mcsd.controlplane.v1.FileAccessReason
-	34, // 35: mcsd.controlplane.v1.Event.status_change:type_name -> mcsd.controlplane.v1.StatusChange
-	35, // 36: mcsd.controlplane.v1.Event.log_line:type_name -> mcsd.controlplane.v1.LogLine
-	36, // 37: mcsd.controlplane.v1.Event.metrics:type_name -> mcsd.controlplane.v1.Metrics
-	37, // 38: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
-	6,  // 39: mcsd.controlplane.v1.StatusChange.state:type_name -> mcsd.controlplane.v1.ServerState
-	5,  // 40: mcsd.controlplane.v1.StatusChange.crash_reason:type_name -> mcsd.controlplane.v1.CrashReason
-	7,  // 41: mcsd.controlplane.v1.LogLine.stream:type_name -> mcsd.controlplane.v1.LogStream
-	8,  // 42: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
-	9,  // 43: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
-	43, // [43:44] is the sub-list for method output_type
-	42, // [42:43] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	23, // 29: mcsd.controlplane.v1.StartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
+	23, // 30: mcsd.controlplane.v1.RestartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
+	32, // 31: mcsd.controlplane.v1.CommandResult.error:type_name -> mcsd.controlplane.v1.CommandError
+	30, // 32: mcsd.controlplane.v1.CommandResult.file_listing:type_name -> mcsd.controlplane.v1.FileListing
+	31, // 33: mcsd.controlplane.v1.FileListing.entries:type_name -> mcsd.controlplane.v1.FileEntry
+	2,  // 34: mcsd.controlplane.v1.FileEntry.kind:type_name -> mcsd.controlplane.v1.FileEntryKind
+	4,  // 35: mcsd.controlplane.v1.CommandError.code:type_name -> mcsd.controlplane.v1.CommandErrorCode
+	3,  // 36: mcsd.controlplane.v1.CommandError.file_access_reason:type_name -> mcsd.controlplane.v1.FileAccessReason
+	34, // 37: mcsd.controlplane.v1.Event.status_change:type_name -> mcsd.controlplane.v1.StatusChange
+	35, // 38: mcsd.controlplane.v1.Event.log_line:type_name -> mcsd.controlplane.v1.LogLine
+	36, // 39: mcsd.controlplane.v1.Event.metrics:type_name -> mcsd.controlplane.v1.Metrics
+	37, // 40: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
+	6,  // 41: mcsd.controlplane.v1.StatusChange.state:type_name -> mcsd.controlplane.v1.ServerState
+	5,  // 42: mcsd.controlplane.v1.StatusChange.crash_reason:type_name -> mcsd.controlplane.v1.CrashReason
+	7,  // 43: mcsd.controlplane.v1.LogLine.stream:type_name -> mcsd.controlplane.v1.LogStream
+	8,  // 44: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
+	9,  // 45: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
+	45, // [45:46] is the sub-list for method output_type
+	44, // [44:45] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_mcsd_controlplane_v1_control_plane_proto_init() }

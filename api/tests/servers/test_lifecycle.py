@@ -14,7 +14,7 @@ import dataclasses
 import datetime as dt
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import pytest
@@ -66,6 +66,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    FileEdit,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -5824,6 +5825,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -5833,6 +5835,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
             minecraft_version=minecraft_version,
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
+            edits=edits,
         )
         self.starts += 1
         if self.starts > 1:
@@ -6341,6 +6344,7 @@ class _LaneWorker(FakeControlPlane):
         minecraft_version: str,
         memory_limit_bytes: int,
         cpu_millis: int,
+        edits: Sequence[FileEdit] = (),
     ) -> CommandOutcome:
         async with self._lane:
             self.live.add(server_id)
@@ -6358,6 +6362,7 @@ class _LaneWorker(FakeControlPlane):
                 minecraft_version=minecraft_version,
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
+                edits=edits,
             )
 
     async def snapshot(

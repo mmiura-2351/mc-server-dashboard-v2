@@ -384,6 +384,10 @@ func driveRow(t *testing.T, row contractRow) session.CommandResult {
 		m := newContractManager(t, &fakeDriver{})
 		cmd := contractCmd(t, row.Kind, serverID)
 		cmd.Path = "../escape"
+		if row.Kind == "StartServer" || row.Kind == "RestartServer" {
+			// A launch's only paths are its edits (issue #3271).
+			cmd.LaunchEdits = []session.FileEdit{{Path: "../escape", Content: []byte("[]")}}
+		}
 		return m.Handle(ctx, cmd)
 
 	case "unsafe_server_id":
