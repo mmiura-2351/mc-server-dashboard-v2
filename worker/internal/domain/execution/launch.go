@@ -26,6 +26,16 @@ const forgeArgsfileGlob = "libraries/net/minecraftforge/forge/*/unix_args.txt"
 // before the generated args file; Forge ships it next to the server on install.
 const forgeUserJVMArgs = "user_jvm_args.txt"
 
+// ForgeInstalledMarker is the working-dir-relative file that records a completed
+// Forge install (issue #3355). The driver writes it once an installer exited 0
+// and left something to launch, and removes it before any installer runs, so a
+// failed or interrupted install never has it. Only with it present does the
+// planning read an args file or a legacy jar as installed: without it, either can
+// be what an unfinished install left (a failed attempt's survivor, an installer
+// stopped mid-install, a final snapshot of one). It lives in the working set so it
+// rides the snapshot and the hydrate with the install it describes.
+const ForgeInstalledMarker = ".mcsd_forge_installed"
+
 // ErrForgeArgsfileAmbiguous is returned when more than one Forge args file
 // matches the glob in a working set: the launch cannot pick one deterministically
 // (a corrupt / double-installed working set). The driver surfaces it as a start
@@ -49,12 +59,13 @@ const legacyForgeJarGlob = "forge-*.jar"
 
 // LaunchPlan describes how to launch (or first install) a server, resolved from
 // the spec and the working set's current contents (issue #305). When NeedsInstall
-// is true the driver runs InstallArgs to completion, then re-plans (the args file
-// is then present and LaunchArgs is built); otherwise LaunchArgs launches the
+// is true the driver runs InstallArgs to completion, then resolves the launch of
+// what the install left (ForgeInstalledLaunch); otherwise LaunchArgs launches the
 // server directly.
 type LaunchPlan struct {
-	// NeedsInstall is true when the Forge args file is absent, so the working set
-	// is uninstalled and the supervised installer must run first.
+	// NeedsInstall is true when no completed Forge install is recorded, or the
+	// recorded one left nothing to launch, so the supervised installer must run
+	// first.
 	NeedsInstall bool
 	// InstallArgs is the JVM argument vector (after the java binary) for the
 	// supervised Forge installer: `[heap] -jar <jar> --installServer`. Set only
@@ -89,9 +100,10 @@ type PathResolver struct {
 // BuildLaunchPlan resolves how to launch the server described by spec, given a
 // PathResolver that answers for the working set and maps its paths onto the
 // driver's command line (issue #305). For LaunchModeJar it returns the historical
-// JAR launch. For LaunchModeForgeArgsfile it looks for the Forge args file:
-// present -> a Forge args-file launch; absent -> NeedsInstall with the installer
-// args; ambiguous -> an error.
+// JAR launch. For LaunchModeForgeArgsfile it launches a recorded install
+// (ForgeInstalledMarker) through what that install left (ForgeInstalledLaunch),
+// and otherwise returns NeedsInstall with the installer args; an ambiguous
+// install output is an error.
 func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
 	if spec.LaunchMode == LaunchModeForgeArgsfile {
 		return forgePlan(spec, paths)
@@ -99,21 +111,45 @@ func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) 
 	return LaunchPlan{LaunchArgs: jarLaunchArgs(spec, paths.Resolve(spec.JarRelpath))}, nil
 }
 
-// forgePlan builds the Forge launch plan: an args-file launch when exactly one
-// args file is present, the installer step when none is, an error when several.
+// forgePlan builds the Forge launch plan: the launch of a recorded install that
+// left something to launch, the installer step otherwise (issue #3355).
 func forgePlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
+	if paths.Exists(ForgeInstalledMarker) {
+		launchArgs, found, err := ForgeInstalledLaunch(spec, paths)
+		if err != nil {
+			return LaunchPlan{}, err
+		}
+		if found {
+			return LaunchPlan{LaunchArgs: launchArgs}, nil
+		}
+	}
+	return LaunchPlan{NeedsInstall: true, InstallArgs: forgeInstallArgs(spec, paths.Resolve(spec.JarRelpath))}, nil
+}
+
+// ForgeInstalledLaunch resolves the launch of what a Forge install left in the
+// working set: the args-file launch when exactly one args file is present,
+// otherwise the legacy jar launch when exactly one legacy jar is (Forge for
+// MC <=1.16.x, issue #1093). found is false when neither is present; more than
+// one of either is an error. It does not ask whether the install completed: the
+// driver calls it once an installer exited 0, and BuildLaunchPlan only with the
+// install recorded.
+func ForgeInstalledLaunch(spec InstanceSpec, paths PathResolver) (launchArgs []string, found bool, err error) {
 	rel, found, err := resolveForgeArgsfile(paths)
 	if err != nil {
-		return LaunchPlan{}, err
+		return nil, false, err
 	}
-	if !found {
-		return LaunchPlan{NeedsInstall: true, InstallArgs: forgeInstallArgs(spec, paths.Resolve(spec.JarRelpath))}, nil
+	if found {
+		jvmArgsPath := ""
+		if paths.Exists(forgeUserJVMArgs) {
+			jvmArgsPath = paths.Resolve(forgeUserJVMArgs)
+		}
+		return forgeLaunchArgs(spec, jvmArgsPath, paths.Resolve(rel)), true, nil
 	}
-	jvmArgsPath := ""
-	if paths.Exists(forgeUserJVMArgs) {
-		jvmArgsPath = paths.Resolve(forgeUserJVMArgs)
+	rel, found, err = ResolveLegacyForgeJar(paths)
+	if err != nil || !found {
+		return nil, false, err
 	}
-	return LaunchPlan{LaunchArgs: forgeLaunchArgs(spec, jvmArgsPath, paths.Resolve(rel))}, nil
+	return jarLaunchArgs(spec, paths.Resolve(rel)), true, nil
 }
 
 // heapHeadroomMB returns the memory (MiB) to reserve below the memory LIMIT for
@@ -174,12 +210,6 @@ func forgeLaunchArgs(spec InstanceSpec, jvmArgsPath, argsPath string) []string {
 		args = append(args, "@"+jvmArgsPath)
 	}
 	return append(args, "@"+argsPath, "nogui")
-}
-
-// JarLaunchArgs builds the historical JAR launch args: `[heap] -jar <jarPath> nogui`.
-// Exported for use by the container driver's legacy Forge fallback path.
-func JarLaunchArgs(spec InstanceSpec, jarPath string) []string {
-	return jarLaunchArgs(spec, jarPath)
 }
 
 // ResolveLegacyForgeJar looks for a legacy Forge launch jar (forge-*.jar) in

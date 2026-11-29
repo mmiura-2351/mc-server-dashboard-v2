@@ -1148,7 +1148,28 @@ launchable server JAR): the API ships it into the working set at `server.jar`, a
 the worker runs the supervised `--installServer` step the first time the server
 starts (the `forge-argsfile` launch mode). The installer produces the Forge
 libraries tree and the generated args file; the worker then launches via that args
-file. Subsequent starts skip the install (the args file is already present).
+file. A Forge for Minecraft 1.16.5 or older produces a `forge-<version>.jar` in the
+working-set root instead, and the worker launches that jar.
+
+Once an install has completed — the installer exited 0 and left an args file or
+such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
+root, and subsequent starts skip the install and launch what it left. A start
+without that record runs the installer, whatever install outputs the working set
+holds: an args file or jar left by an install that failed, that was stopped part
+way, or that a snapshot captured while it ran says nothing about whether the
+install finished (issue #3355). Before every install, the first attempt or a
+retry, the worker removes the record, and refuses the install if it cannot, then
+removes the stale args files and root `forge-*.jar` an earlier install left. The
+record is an ordinary file of the working set: it travels with the server's
+snapshots and hydrates, and deleting it through the file API makes the next start
+install again.
+
+A Forge server installed by a worker from before this record existed has none.
+Its first start after the upgrade runs the installer once more, which needs the
+installer's download hosts to be reachable and the installer at `server.jar`
+(every hydrate puts it back), and then records the install; it
+never launches the tree it held without it. If that install fails, the server
+goes `crashed` as below, and its next start installs again.
 
 The first start therefore takes noticeably longer than a vanilla/Paper start while
 the installer downloads Forge's libraries. The installer's combined output is

@@ -130,11 +130,12 @@ func TestBuildLaunchPlanForgeNeedsInstall(t *testing.T) {
 	}
 }
 
-// Forge mode with exactly one args file present launches via that args file. The
-// optional user_jvm_args.txt is included only when present.
+// Forge mode with a recorded install and exactly one args file launches via that
+// args file. The optional user_jvm_args.txt is included only when present.
 func TestBuildLaunchPlanForgeLaunch(t *testing.T) {
 	dir := t.TempDir()
 	argsRel := "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"
+	writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
 	writeFile(t, filepath.Join(dir, argsRel))
 	writeFile(t, filepath.Join(dir, "user_jvm_args.txt"))
 	spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar", LaunchMode: LaunchModeForgeArgsfile}
@@ -160,6 +161,7 @@ func TestBuildLaunchPlanForgeLaunch(t *testing.T) {
 func TestBuildLaunchPlanForgeLaunchNoUserArgs(t *testing.T) {
 	dir := t.TempDir()
 	argsRel := "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"
+	writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
 	writeFile(t, filepath.Join(dir, argsRel))
 	spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar", LaunchMode: LaunchModeForgeArgsfile}
 
@@ -180,6 +182,7 @@ func TestBuildLaunchPlanForgeLaunchNoUserArgs(t *testing.T) {
 // More than one args file is ambiguous: the plan errors rather than guessing.
 func TestBuildLaunchPlanForgeAmbiguous(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
 	writeFile(t, filepath.Join(dir, "libraries/net/minecraftforge/forge/1.20.1-47.2.0/unix_args.txt"))
 	writeFile(t, filepath.Join(dir, "libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt"))
 	spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar", LaunchMode: LaunchModeForgeArgsfile}
@@ -230,6 +233,25 @@ func TestResolveLegacyForgeJarAmbiguous(t *testing.T) {
 	_, _, err := ResolveLegacyForgeJar(hostPaths(dir))
 	if !errors.Is(err, ErrLegacyForgeJarAmbiguous) {
 		t.Fatalf("err = %v, want ErrLegacyForgeJarAmbiguous", err)
+	}
+}
+
+// An installed legacy Forge working set (MC <=1.16.x: a forge-*.jar at the root
+// and no args file) launches that jar, so its second start runs no installer
+// (issue #3355).
+func TestBuildLaunchPlanForgeInstalledLegacyJarLaunches(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ForgeInstalledMarker))
+	writeFile(t, filepath.Join(dir, "forge-1.12.2-14.23.5.2860.jar"))
+	spec := InstanceSpec{ServerID: "s1", WorkingDir: dir, JarRelpath: "server.jar", LaunchMode: LaunchModeForgeArgsfile}
+
+	plan, err := BuildLaunchPlan(spec, hostPaths(dir))
+	if err != nil {
+		t.Fatalf("BuildLaunchPlan: %v", err)
+	}
+	want := []string{"-jar", filepath.Join(dir, "forge-1.12.2-14.23.5.2860.jar"), "nogui"}
+	if plan.NeedsInstall || !equalArgs(plan.LaunchArgs, want) {
+		t.Fatalf("plan = %+v, want the legacy jar launched with %v", plan, want)
 	}
 }
 
