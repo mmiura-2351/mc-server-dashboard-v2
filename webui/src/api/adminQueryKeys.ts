@@ -15,3 +15,9 @@ export function adminCommunitiesListKey(limit: number, offset: number) {
 export function adminCommunitiesPickerKey(limit: number) {
   return [...ADMIN_COMMUNITIES_KEY, "picker", { limit }] as const;
 }
+
+// One community's servers as the admin cleanup lists them (#3275), under the
+// same prefix, so a server deletion's refresh of the counts refreshes it too.
+export function adminCommunityServersKey(communityId: string) {
+  return [...ADMIN_COMMUNITIES_KEY, "servers", communityId] as const;
+}
