@@ -201,7 +201,7 @@ Version-update grouping and PR rules:
 - Open PRs are capped at 5 per ecosystem.
 
 **Held updates on the `/api` entries.** Three `ignore` rules hold back updates
-the API cannot take:
+the API does not take:
 
 - `pip` ignores `protobuf` semver-major version updates (#1147). The protobuf
   runtime is bounded to the major its generator emits code for: `grpcio-tools`
