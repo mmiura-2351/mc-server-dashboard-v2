@@ -1042,6 +1042,8 @@ class ApplyPluginResolution:
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
+            # Nor is ``FileAlreadyExistsError``: the content directory is a regular
+            # file, in the way of every jar written there (issue #4233).
             try:
                 plugin = await self.install_from_catalog(
                     community_id=community_id,
