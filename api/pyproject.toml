@@ -7,14 +7,15 @@ requires-python = ">=3.13,<3.14"
 # time. Ranges cap the next major (docs/dev/DEPENDENCIES.md Section 1); versions
 # respect the 7-day cooldown (Section 3) at the time they were added.
 dependencies = [
-    # grpcio 1.80.0 (2026-03-30) and protobuf 7.x runtime for the generated
-    # gRPC + message code. The protobuf major is bounded to 7 to match the
-    # generator (grpcio-tools 1.85.3 emits protobuf-7 code); 7.36.2 (2026-09-17)
-    # was the newest 7.x release outside the 7-day cooldown when it moved (#4196).
-    # grpcio 1.81.0 (2026-06-01) is inside the 7-day cooldown as of this change,
-    # so cap below it; lift the cap to <2 once it ages out
-    # (docs/dev/DEPENDENCIES.md Section 3).
-    "grpcio>=1.80.0,<1.86",
+    # grpcio and protobuf 7.x runtime for the generated gRPC + message code. The
+    # stubs refuse a grpcio older than the GRPC_GENERATED_VERSION they embed, so
+    # the floor is that version and rises with it (#4221, pinned by
+    # tests/tooling/test_grpcio_floor.py); 1.85.3 (2026-11-18) is outside the
+    # 7-day cooldown. The cap is the next minor, as for grpcio-tools below. The
+    # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.85.3
+    # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
+    # outside the 7-day cooldown when it moved (#4196).
+    "grpcio>=1.85.3,<1.86",
     "protobuf>=7.36.2,<8",
     # API framework stack (ARCHITECTURE.md Section 7.4). 0.x libraries cap the
     # next minor; 1.x+/2.x cap the next major (docs/dev/DEPENDENCIES.md Section 1). All

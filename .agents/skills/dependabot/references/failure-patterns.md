@@ -89,7 +89,9 @@ that changes files is a companion commit (`SKILL.md`, Companion commits).
 - **Signature:** the `proto` workflow or `make proto-check` fails, because the
   checked-in Python stubs no longer match the generator.
 - **Fix** (as in #3468): run `make proto-gen` on the branch and commit the
-  regenerated stubs, with any change the new API needs.
+  regenerated stubs, with any change the new API needs. If that moved their
+  `GRPC_GENERATED_VERSION`, raise the `grpcio` floor in `api/pyproject.toml` to
+  it and run `uv lock` in `api/`; `test_grpcio_floor.py` fails until then.
 - **On the lock refresh:** the workflow force-pushes its branch on every run,
   each Monday at 04:00 UTC and on manual dispatch. That discards companion
   commits. Merge before the next run, or make the commit again after it.

@@ -4232,8 +4232,8 @@ const MaxFileBytes = 4 * 1024 * 1024
 // (Section 6.9, 7.2). The path is sanitized against traversal (FR-FILE-4); a
 // missing file maps to SERVER_NOT_FOUND (the API turns it into a 404) and an
 // oversized file to FILE_ACCESS_DENIED. It is executed on the server's
-// per-server lane (issue #95): a small file read is fast, unlike the bulk
-// transfers the session takes off the lane.
+// per-server lane (issue #95): a small file read is fast, but it waits for the
+// server's commands ahead of it, a bulk transfer included.
 func (m *Manager) handleReadFile(cmd session.Command) session.CommandResult {
 	root := filepath.Join(m.scratchDir, cmd.ServerID)
 	target, err := safeJoin(root, cmd.Path)
@@ -4403,8 +4403,8 @@ const MaxDirEntries = 4096
 // to MaxDirEntries with a truncation marker. A missing directory maps to
 // SERVER_NOT_FOUND (the API turns it into a 404); a path that is a regular file
 // (not a directory) is FILE_ACCESS_DENIED. It is executed on the server's
-// per-server lane (issue #95): a single directory read is fast, unlike the bulk
-// transfers the session takes off the lane.
+// per-server lane (issue #95): a single directory read is fast, but it waits for
+// the server's commands ahead of it, a bulk transfer included.
 func (m *Manager) handleListFiles(cmd session.Command) session.CommandResult {
 	root := filepath.Join(m.scratchDir, cmd.ServerID)
 
