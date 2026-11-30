@@ -19,6 +19,10 @@ from before the call:
 
 A method a fault cannot reach is listed in ``_UNREACHABLE`` with the reason.
 
+On fs an ``eio`` fault fails the whole job, so it never reaches a call inside the job
+that could take it for an answer. ``path_exists`` ends in one, the ``lstat`` of its
+path, and has a test of its own (#4227).
+
 On object the ``eio`` cases meet the fault at the call's first job, the spool's
 creation. The last test moves it through every later job of those calls (#4226).
 """
@@ -286,6 +290,28 @@ async def test_a_storage_io_fault_is_storage_unavailable(
     try:
         with pytest.raises(StorageUnavailableError):
             await _CALLS[method](rig)
+    finally:
+        await rig.close()
+
+
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+async def test_fs_path_exists_does_not_take_a_fault_of_its_lstat_for_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _Rig("fs", tmp_path)
+    await rig.arrange()
+    lstat = os.lstat
+
+    def _leaf_eio(path: Any, **kwargs: Any) -> os.stat_result:
+        if os.path.basename(path) == _FILE.value:
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", _leaf_eio)
+    try:
+        with pytest.raises(StorageUnavailableError):
+            await rig.storage.path_exists(*rig.scope, _FILE)
     finally:
         await rig.close()
 
