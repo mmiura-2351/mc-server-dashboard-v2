@@ -1520,7 +1520,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   flight, it is re-applied when the response lands, unless the request of the
   attempt that produced the response (retries included) started after the
   frame arrived — then the response is the newer truth (it can carry a change
-  no frame announced). The observed and the desired state are ordered against
+  no frame announced). A settings save's response is shown at once, ordered as
+  a read that started with the save's request, and refetched behind (#4097).
+  The observed and the desired state are ordered against
   a read separately, as different frames carry them. The dashboard reconciles
   the server set the same way:
   a live server missing from the landed list, or a listed server missing from

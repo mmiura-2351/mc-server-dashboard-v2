@@ -2496,6 +2496,119 @@ describe("ServerDetailPage settings", () => {
     });
   });
 
+  // A save shows the server its PATCH answers with, before any refetch (#4097).
+  describe("a save's response", () => {
+    const atRest = {
+      desired_state: "stopped",
+      observed_state: "stopped",
+      assigned_worker_id: null,
+    };
+
+    // Answer the first server read; hold every later one until its entry in
+    // the returned list is called with the server to answer.
+    function holdRefetches(srv: Record<string, unknown>) {
+      const held: ((body: unknown) => void)[] = [];
+      routeGet({ srv });
+      const get = mockApi.get.getMockImplementation() as (
+        path: string,
+      ) => Promise<unknown>;
+      let reads = 0;
+      mockApi.get.mockImplementation((path: string) => {
+        if (!path.endsWith(`/servers/${SID}`)) {
+          return get(path);
+        }
+        reads += 1;
+        return reads === 1
+          ? get(path)
+          : new Promise((resolve) => {
+              held.push(resolve);
+            });
+      });
+      return held;
+    }
+
+    // Hold the PATCH until the returned function answers it.
+    function holdPatch() {
+      let respond: (body: unknown) => void = () => {};
+      mockApi.patch.mockReturnValue(
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+      );
+      return (body: unknown) => act(async () => respond(body));
+    }
+
+    const heading = (name: string) =>
+      screen.findByRole("heading", { level: 1, name });
+
+    async function rename() {
+      openSettings();
+      fireEvent.change(screen.getByDisplayValue("survival"), {
+        target: { value: "typed" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+      );
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+    }
+
+    it("shows the name and the config it carries while the refetch is held", async () => {
+      const held = holdRefetches({ ...atRest, config: { difficulty: "easy" } });
+      mockApi.patch.mockResolvedValue(
+        server({ ...atRest, name: "renamed", config: { difficulty: "hard" } }),
+      );
+      renderPage();
+
+      await heading("survival");
+      await rename();
+
+      expect(await heading("renamed")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("hard")).toBeInTheDocument();
+      // The refetch is still sent, in the background.
+      expect(held).toHaveLength(1);
+    });
+
+    it("does not overwrite a frame newer than its request", async () => {
+      holdRefetches(atRest);
+      const respond = holdPatch();
+      renderPage();
+
+      await heading("survival");
+      await rename();
+      act(() => {
+        MockWebSocket.last().open();
+        MockWebSocket.last().message(
+          serverFrame("status", { state: "crashed" }),
+        );
+      });
+      await respond(server({ ...atRest, name: "renamed" }));
+
+      expect(await heading("renamed")).toBeInTheDocument();
+      expect(
+        screen.getByText(t("dashboard.state.crashed"), { selector: ".pill" }),
+      ).toBeInTheDocument();
+    });
+
+    it("is not overwritten by a read in flight since before it", async () => {
+      const held = holdRefetches(atRest);
+      const respond = holdPatch();
+      const { queryClient } = renderPage();
+
+      await heading("survival");
+      act(() => {
+        queryClient.invalidateQueries({ queryKey: serverKey(CID, SID) });
+      });
+      await rename();
+      await respond(server({ ...atRest, name: "renamed" }));
+      await heading("renamed");
+      await act(async () => held[0](server(atRest)));
+
+      expect(queryClient.getQueryData(serverKey(CID, SID))).toMatchObject({
+        name: "renamed",
+      });
+    });
+  });
+
   it("adds and removes config rows", async () => {
     routeGet({ srv: { observed_state: "stopped", config: {} } });
     mockApi.patch.mockResolvedValue(server());
