@@ -38,7 +38,7 @@ class VanillaCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_vanilla(server_type)
-        manifest = await self.fetcher.get_json(_MANIFEST_URL)
+        manifest = await self.fetcher.get_json_cached(_MANIFEST_URL)
         return [
             VersionRef(server_type=ServerType.VANILLA, version=str(entry["id"]))
             for entry in _versions(manifest)

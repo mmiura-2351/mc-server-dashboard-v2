@@ -51,3 +51,19 @@ class JsonFetcher(abc.ABC):
         Used for non-JSON documents (the Forge ``maven-metadata.xml``); the
         catalog parses the text itself. Raises :class:`FetchError` on failure.
         """
+
+    async def get_json_cached(self, url: str) -> object:
+        """:meth:`get_json`, for a read that a recent copy of the document answers.
+
+        For the version listings (issue #4097): a fetcher that holds a fresh copy
+        may return it without asking the source. A lookup that picks a build or a
+        digest uses :meth:`get_json`, so a start sees the source's latest (#1676).
+        A fetcher that holds no copies fetches.
+        """
+
+        return await self.get_json(url)
+
+    async def get_text_cached(self, url: str) -> str:
+        """:meth:`get_text`, on the terms of :meth:`get_json_cached`."""
+
+        return await self.get_text(url)

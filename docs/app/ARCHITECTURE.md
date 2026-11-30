@@ -371,7 +371,9 @@ protection is enforced on the Worker side as well as in the `Storage` adapter
   `VersionCatalog`/JAR-source Port: it lists supported versions/types, resolves
   the downloadable JAR via external manifests (with retry + cache fallback), and
   persists the JAR through `Storage` for reuse across servers (FR-VER-1,
-  FR-VER-2, FR-VER-3). The JAR reaches a Worker as part of the normal hydrate
+  FR-VER-2, FR-VER-3). A listing answers from the cache while it is fresh and
+  refreshes it in the background; resolving a JAR asks the source first. The JAR
+  reaches a Worker as part of the normal hydrate
   (data plane) — the Worker never fetches JARs from the internet.
 - **Java runtime selection is Worker-side.** The Worker (its `ExecutionDriver`)
   chooses the correct Java major for the server's MC version at launch (FR-EXE-5):

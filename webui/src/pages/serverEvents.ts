@@ -32,9 +32,11 @@ export type RetentionPolicy = Record<string, unknown>;
  * server's intent carries `desiredState` (#3428), a placement or release
  * carries `assignedWorkerId`, `null` once released (#3818), a refusal of
  * the stop's final snapshot carries `finalSnapshotRefusal`, which a release
- * clears to `null` (#4054), a write of the backup retention policy carries
- * `backupRetention`, `null` once cleared (#4169), and the end of the server's
- * creation carries `creationIncomplete: false` (#4068). `reason` names a crash
+ * clears to `null` (#4054), a final snapshot that failed carries
+ * `snapshotFailure`, its fields `null` once cleared (#3977), a write of the
+ * backup retention policy carries `backupRetention`, `null` once cleared
+ * (#4169), and the end of the server's creation carries
+ * `creationIncomplete: false` (#4068). `reason` names a crash
  * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
  * for an unclassified crash and for every other state.
  */
@@ -44,6 +46,7 @@ export interface StatusFrame {
   desiredState?: string;
   assignedWorkerId?: string | null;
   finalSnapshotRefusal?: string | null;
+  snapshotFailure?: SnapshotFailure;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
   detail: string;
@@ -76,14 +79,23 @@ export interface Crash {
 }
 
 /**
+ * The final snapshot of the server's last stop that failed (#3977): the reason
+ * and the Worker that still holds the working set, both `null` for none.
+ */
+export interface SnapshotFailure {
+  reason: string | null;
+  workerId: string | null;
+}
+
+/**
  * The status snapshot the API sends on subscribe and after every gap that
  * dropped status frames (#1795):
  * the server's persisted observed state and, when the API reports them, its
  * desired state (#3428), assigned Worker (#3818), last crash and whether the
  * reconciler leaves that crash alone (#3281), the final-snapshot refusal
- * (#4054), the backup retention policy (#4169) and whether its creation has
- * yet to finish (#4068). The live `detail` of any other state is not stored,
- * so it has no counterpart.
+ * (#4054), the failed final snapshot (#3977), the backup retention policy
+ * (#4169) and whether its creation has yet to finish (#4068). The live `detail`
+ * of any other state is not stored, so it has no counterpart.
  */
 export interface SnapshotFrame {
   kind: "snapshot";
@@ -93,6 +105,7 @@ export interface SnapshotFrame {
   crash?: Crash;
   crashNotRestarted?: boolean;
   finalSnapshotRefusal?: string | null;
+  snapshotFailure?: SnapshotFailure;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
 }
@@ -163,6 +176,29 @@ export function refusalOf(payload: object): string | null | undefined {
   return final_snapshot_refusal === null ||
     typeof final_snapshot_refusal === "string"
     ? final_snapshot_refusal
+    : undefined;
+}
+
+/**
+ * The failed final snapshot a status or snapshot payload carries (#3977), or
+ * `undefined` when it does not carry both fields as a string or `null`.
+ */
+function snapshotFailureOf(payload: object): SnapshotFailure | undefined {
+  if (
+    !(
+      "final_snapshot_failure" in payload &&
+      "final_snapshot_failed_worker_id" in payload
+    )
+  ) {
+    return undefined;
+  }
+  const {
+    final_snapshot_failure: reason,
+    final_snapshot_failed_worker_id: workerId,
+  } = payload;
+  const valid = (value: unknown) => value === null || typeof value === "string";
+  return valid(reason) && valid(workerId)
+    ? { reason: reason as string | null, workerId: workerId as string | null }
     : undefined;
 }
 
@@ -244,6 +280,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     };
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
+    const snapshotFailure = snapshotFailureOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     if (
@@ -251,6 +288,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       typeof desired_state !== "string" &&
       assignedWorkerId === undefined &&
       finalSnapshotRefusal === undefined &&
+      snapshotFailure === undefined &&
       backupRetention === undefined &&
       creationIncomplete === undefined
     ) {
@@ -262,6 +300,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(typeof desired_state === "string" && { desiredState: desired_state }),
       ...(assignedWorkerId !== undefined && { assignedWorkerId }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
+      ...(snapshotFailure !== undefined && { snapshotFailure }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
       detail: typeof detail === "string" ? detail : "",
@@ -278,6 +317,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     }
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
+    const snapshotFailure = snapshotFailureOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     const crash = crashOf(payload);
@@ -294,6 +334,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
         crashNotRestarted: crash_not_restarted,
       }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
+      ...(snapshotFailure !== undefined && { snapshotFailure }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
     };
