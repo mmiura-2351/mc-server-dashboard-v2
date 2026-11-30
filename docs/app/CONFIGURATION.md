@@ -496,7 +496,11 @@ is done, so it answers as it does when the snapshot times out: with the server
 `grace_seconds` has passed since the stop, or releases the server a grace after
 the drop if the Worker stays away. A second `stop` does either at once. A snapshot
 the API could not send, or one the Worker failed, still releases the server,
-unless the Worker refused it as below.
+unless the Worker refused it as below. That release records the failure and the
+Worker on the server, and so does the release of a server whose Worker stayed
+away (`final_snapshot_failure`, [`DATABASE.md`](DATABASE.md) Section 7; issue
+#3977). The server's page then shows a notice until a snapshot of the server
+publishes or the server next runs.
 
 A stop also keeps the server assigned when the Worker refuses its final snapshot
 `BUSY` or `UNAVAILABLE`, answered in time or late (issue #3697,

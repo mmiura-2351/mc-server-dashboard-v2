@@ -350,6 +350,20 @@ const CRASH_REASON_MESSAGE = {
 } as const satisfies Record<string, TranslationKey>;
 type SpecificCrashReason = keyof typeof CRASH_REASON_MESSAGE;
 
+/** The reasons of a failed final snapshot worded for the operator (#3977). */
+const SNAPSHOT_FAILURE_REASON = {
+  transfer_failed: "serverDetail.snapshotFailed.reason.transferFailed",
+  not_connected: "serverDetail.snapshotFailed.reason.notConnected",
+  not_sent: "serverDetail.snapshotFailed.reason.notSent",
+} as const satisfies Record<string, TranslationKey>;
+
+/** The words of a failed final snapshot's reason: any other status as it is. */
+function snapshotFailureReason(reason: string): string {
+  return reason in SNAPSHOT_FAILURE_REASON
+    ? t(SNAPSHOT_FAILURE_REASON[reason as keyof typeof SNAPSHOT_FAILURE_REASON])
+    : t("serverDetail.snapshotFailed.reason.other", { status: reason });
+}
+
 function Header({
   server,
   communityId,
@@ -477,6 +491,25 @@ function Header({
         {refusal !== null && (
           <div className="held-notice" id={heldNoticeId}>
             {t(heldNoticeKey(refusal))}
+          </div>
+        )}
+        {/* The last stop was released without its final snapshot (#3977). The
+            API clears it on the next published snapshot or run, so there is
+            nothing to dismiss. */}
+        {server.final_snapshot_failure && (
+          <div
+            className="snapshot-failed-notice"
+            title={server.final_snapshot_failed_worker_id ?? undefined}
+          >
+            <div className="snapshot-failed-notice-title">
+              {t("serverDetail.snapshotFailed.title")}
+            </div>
+            <div>
+              {t("serverDetail.snapshotFailed.body", {
+                reason: snapshotFailureReason(server.final_snapshot_failure),
+                worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
+              })}
+            </div>
           </div>
         )}
         {/* Another client can read the flag while the creation still runs,

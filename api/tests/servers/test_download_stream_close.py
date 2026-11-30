@@ -11,6 +11,9 @@ client is still open behind it. The cases are the four ways a download ends:
 the body runs out, the client goes away after a chunk (the response stops at a
 ``yield``), it goes away before the first body chunk, and it goes away while a
 read is pending (the cancellation lands inside the read).
+
+The last test is the route that ends before there is a response: its audit write
+raises or is cancelled, with the stream already begun (#4263).
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Message
 
+from mc_server_dashboard_api.audit.domain.events import AuditEvent
+from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
 from mc_server_dashboard_api.community.domain.value_objects import AuthUser, UserId
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
@@ -96,6 +101,7 @@ class _Rig:
         self.storage = ObjectStorage(factory)
         self.packs = ObjectResourcePackStore(factory)
         self.uow = FakeUnitOfWork()
+        self.recorder: AuditRecorder = RecordingAuditRecorder()
         self.community = CommunityId(uuid.uuid4())
         self.server = Server(
             id=ServerId.new(),
@@ -164,7 +170,7 @@ async def _backup(rig: _Rig) -> tuple[_Route, Callable[[str], bool]]:
             backup_id=backup.id.value,
             authorized=_AUTHORIZED,
             use_case=use_case,
-            recorder=RecordingAuditRecorder(),
+            recorder=rig.recorder,
         )
 
     return _route, lambda key: "/backups/" in key
@@ -198,7 +204,7 @@ async def _resource_pack(rig: _Rig) -> tuple[_Route, Callable[[str], bool]]:
             resource_pack_id=pack.id.value,
             user=make_user(),
             use_case=use_case,
-            recorder=RecordingAuditRecorder(),
+            recorder=rig.recorder,
         )
 
     return _route, lambda key: key.startswith("resource-packs/")
@@ -401,3 +407,46 @@ async def test_a_release_that_never_completes_is_abandoned_within_the_budget(
         "S3 client exit" in record.getMessage() and record.levelno == logging.WARNING
         for record in caplog.records
     )
+
+
+class _UnfinishedAudit(AuditRecorder):
+    """An audit write that raises, or one that is still running when cancelled."""
+
+    def __init__(self, *, raises: bool) -> None:
+        self._raises = raises
+        self.begun = asyncio.Event()
+
+    async def record(self, event: AuditEvent) -> None:
+        self.begun.set()
+        if self._raises:
+            raise RuntimeError("audit store down")
+        await _never()
+
+
+@pytest.mark.parametrize(
+    "download",
+    [_backup, _resource_pack],
+    ids=lambda download: download.__name__.lstrip("_"),
+)
+@pytest.mark.parametrize("ending", ["raises", "cancelled"])
+async def test_a_download_whose_audit_write_does_not_finish_holds_nothing(
+    download: _Download, ending: str
+) -> None:
+    """No response will consume the stream the route has begun, so the route
+    closes it. The task keeps the exception, and with it the route's frame and
+    the stream: nothing here is released by a garbage collection."""
+
+    rig = _Rig()
+    rig.recorder = audit = _UnfinishedAudit(raises=ending == "raises")
+    route, _ = await download(rig)
+
+    task = asyncio.ensure_future(route())
+    await audit.begun.wait()
+    if ending == "cancelled":
+        task.cancel()
+    await asyncio.wait({task})
+
+    assert rig.holds_nothing()
+    assert task.cancelled() == (ending == "cancelled")
+    if ending == "raises":
+        assert isinstance(task.exception(), RuntimeError)

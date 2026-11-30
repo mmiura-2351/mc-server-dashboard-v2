@@ -65,6 +65,7 @@ from mc_server_dashboard_api.http_range import (
 )
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
+    aclose_stream,
     counted,
     started,
 )
@@ -964,7 +965,16 @@ async def download_backup(
     # Only the GET reaches here, and deliberately so: a HEAD returned above
     # unrecorded (issue #2383). A metadata probe is not a download, and recording
     # one identically would inflate the backup:download count.
-    await _record(recorder, ops.BACKUP_DOWNLOAD, authorized, community_id, backup_id)
+    try:
+        await _record(
+            recorder, ops.BACKUP_DOWNLOAD, authorized, community_id, backup_id
+        )
+    except BaseException:
+        # No response will consume the stream now, and a begun stream holds what
+        # it opened — a store client or a descriptor. Close it here rather than
+        # leave it to be collected (issue #4263).
+        await aclose_stream(stream)
+        raise
     # The declared value is the archive size from the store, or — for a 206 — the
     # requested range's length; either way it equals the streamed byte count, and
     # a length that disagrees corrupts or hangs the response over HTTP/2.

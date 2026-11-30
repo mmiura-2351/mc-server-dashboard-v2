@@ -279,6 +279,19 @@ async def _load(
     return server
 
 
+def _refuse_root(rel_path: str) -> None:
+    """Refuse a mutation OF the working-set root itself, however spelled (#4260).
+
+    ``""``, ``.`` and ``./`` all name the root, so the path is judged as the store
+    resolves it, not as the caller spelled it. Deleting the root is a wipe and
+    moving it has nowhere to go, neither a file op (use backups/restore for
+    whole-working-set lifecycle); it always exists, so it is never made.
+    """
+
+    if not PurePosixPath(rel_path).parts:
+        raise InvalidFilePathError(rel_path)
+
+
 def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
     """Reject a Files API path that is a direct child of the content directory.
 
@@ -1741,10 +1754,7 @@ class DeleteFile:
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
-        if rel_path in ("", "."):
-            # Refuse to delete the working-set root itself: that is a wipe, not a
-            # file op (use backups/restore for whole-working-set lifecycle).
-            raise InvalidFilePathError(rel_path)
+        _refuse_root(rel_path)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # delete so a concurrent start cannot race the mutation (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1818,9 +1828,7 @@ class MakeDir:
         self.file_store.validate_rel_path(rel_path)
         # The root directory always exists; creating it writes a poisoned marker
         # key that the worker's safeJoin rejects (issue #1944).
-        cleaned = [p for p in PurePosixPath(rel_path).parts if p not in ("", ".")]
-        if not cleaned:
-            raise InvalidFilePathError(rel_path)
+        _refuse_root(rel_path)
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
@@ -1892,8 +1900,9 @@ async def _refuse_unstorable_subtree(
 class RenameFile:
     """Rename/move a file or directory at rest (file:edit, issue #259/#1191).
 
-    At rest only (running -> 409). Both paths are traversal-validated; a missing
-    source is :class:`ServerFileNotFoundError` (404) and an existing destination is
+    At rest only (running -> 409). Both paths are traversal-validated and the root
+    is not a source (422); a missing source is
+    :class:`ServerFileNotFoundError` (404) and an existing destination is
     :class:`FileAlreadyExistsError` (409): rename never clobbers, so a typo cannot
     silently overwrite data.
 
@@ -1925,6 +1934,9 @@ class RenameFile:
     ) -> None:
         self.file_store.validate_rel_path(from_path)
         self.file_store.validate_rel_path(to_path)
+        # Only the source: a root destination is an existing one, so it stays the
+        # never-clobber refusal below.
+        _refuse_root(from_path)
         # Only the destination: moving a marker-named entry AWAY is how one planted
         # before the guard is cleared (issue #3433).
         _refuse_reserved_root_name(to_path)

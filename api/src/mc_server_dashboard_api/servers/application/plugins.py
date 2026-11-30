@@ -122,8 +122,8 @@ async def _reconcile_working_set(
     A materialize or a rename creates ``desired_path``, so it is judged by the
     member-name rule first, as a files-API door judges a name it creates (issue
     #4008). It is the stored ``rel_path`` with or without ``.disabled``, and not
-    every door that records a row bounds that name: an import's row and a
-    restore's ghost jar keep the name they came with.
+    every door that records a row bounds that name: a restore's ghost jar keeps
+    the name it came with.
     """
 
     if current_path == desired_path:

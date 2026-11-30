@@ -65,7 +65,7 @@ class FabricCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_fabric(server_type)
-        games = await self.fetcher.get_json(_GAME_URL)
+        games = await self.fetcher.get_json_cached(_GAME_URL)
         return [
             VersionRef(server_type=ServerType.FABRIC, version=str(entry["version"]))
             for entry in _entries(games)

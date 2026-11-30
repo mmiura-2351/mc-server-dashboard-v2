@@ -156,6 +156,15 @@ class ServerModel(Base):
     # ``busy`` / ``unavailable``, written only while the stopped row is still
     # assigned to that Worker, and cleared with the assignment. NULL otherwise.
     final_snapshot_refusal: Mapped[str | None] = mapped_column(String, nullable=True)
+    # How the final snapshot of the last stop failed and the Worker it was owed
+    # from (issue #3977): written together, with the release made without it, and
+    # cleared by the next published snapshot or the next ``running``. NULL
+    # otherwise. No CHECK on the reason: it is the control plane's status, and a
+    # refused value would fail the release. No FK, as ``assigned_worker_id``.
+    final_snapshot_failure: Mapped[str | None] = mapped_column(String, nullable=True)
+    final_snapshot_failed_worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     # Whether the server's creation has yet to finish (issue #4065): set by the
     # insert, cleared once the last write of the working set has returned. A
     # start refuses the row while it is set.

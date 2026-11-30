@@ -92,6 +92,8 @@ function server(overrides: Record<string, unknown> = {}) {
     crash_detail: null,
     crash_not_restarted: false,
     final_snapshot_refusal: null,
+    final_snapshot_failure: null,
+    final_snapshot_failed_worker_id: null,
     creation_incomplete: false,
     config: {},
     join_hostname: null,

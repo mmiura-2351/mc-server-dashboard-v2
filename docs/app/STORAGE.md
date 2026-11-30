@@ -1950,12 +1950,12 @@ make-dir, upload and each archive member joined to the upload's directory, a
 rename's destination, and a rollback of a file that no longer exists, whose name
 it creates again (issue #4008). A plugin's enable, disable and side change judge
 the name they move or write the jar to, its recorded path with or without
-`.disabled`, since an import's plugin and a restore's ghost jar keep the name
-they came with. The other writers do not ask, as they cannot create a name the
-rule refuses: the fixed root names the platform writes (`server.properties`,
-`eula.txt`, `ops.json` and `whitelist.json`), and a plugin install's or catalog
-update's jar at `<content dir>/<file name>`, one level deep under a file name of
-at most 246 bytes, `.disabled` or not. A rename judges the limits on where a
+`.disabled`, since a restore's ghost jar keeps the name it came with. The other
+writers do not ask, as they cannot create a name the rule refuses: the fixed
+root names the platform writes (`server.properties`, `eula.txt`, `ops.json` and
+`whitelist.json`), and a plugin install's or catalog update's jar at
+`<content dir>/<file name>`, one level deep under a file name of at most 246
+bytes, `.disabled` or not. A rename judges the limits on where a
 name sits only where the move grows what they bound: the depth when the
 destination has more components than the source, a directory's destination
 counting as a level, and the length when it has more bytes. A limit
@@ -2677,7 +2677,8 @@ which leaves markers that read as 0 or an unusable key.
     ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6). A stop of it while
     the Worker is down releases nothing (issue #4111). One that fails any
     other way, such as `TRANSFER_FAILED`, releases the server and keeps the
-    working set (Section 4.6), and the upgrade then hydrates over it. So check
+    working set (Section 4.6), and the upgrade then hydrates over it; the
+    server's page shows that failure (`final_snapshot_failure`). So check
     that no stopped server is still assigned to the Worker, and that no `<id>`
     directory is left in the scratch root, before upgrading. Alternatively,
     take an on-demand backup of each running server just before the upgrade:
@@ -2757,7 +2758,9 @@ release:
   `SERVER_NOT_FOUND` path additionally requires that the same call established
   the row is at rest under this Worker; a convergence write beaten by a fresher
   report holds instead). A failed result is logged loud because nothing retries
-  it, but publication is unconfirmed: a later cross-worker
+  it, and the release records it on the server (`final_snapshot_failure`,
+  [DATABASE.md](DATABASE.md) Section 7; issue #3977), but publication is
+  unconfirmed: a later cross-worker
   re-placement may lose progression since the last periodic snapshot
   (#845/#847). Before recovery, inspect authoritative Storage's current snapshot;
   the result carries no publication receipt and cannot distinguish a failed
