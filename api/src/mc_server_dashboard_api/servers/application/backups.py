@@ -831,7 +831,8 @@ async def _reconcile_plugins(
     logged and skipped (the restore must not fail for a bad jar). A listed jar
     gone by its read (the typed miss) is skipped too. Opening a jar parses its
     whole zip directory, so each manifest is parsed on the archive-validation
-    pool (issue #3936).
+    pool (issue #3936). Each jar's SHA-512 runs off the event loop too (issue
+    #4245).
 
     The listing of the content directory is the evidence every step above rests
     on, so only the typed miss (:class:`ServerFileNotFoundError`) reads as "no
@@ -947,7 +948,9 @@ async def _reconcile_plugins(
             )
             if jar_bytes is None:
                 continue
-            new_checksum = hashlib.sha512(jar_bytes).hexdigest()
+            new_checksum = (
+                await asyncio.to_thread(hashlib.sha512, jar_bytes)
+            ).hexdigest()
             if new_checksum == plugin.checksum_sha512:
                 continue
             # Content changed: update checksums and re-parse manifest.
@@ -1044,7 +1047,7 @@ async def _ingest_ghost(
     manifest = await run_archive_validation(
         parse_manifest_at_ingest, jar_bytes, loader=loader
     )
-    checksum = hashlib.sha512(jar_bytes).hexdigest()
+    checksum = (await asyncio.to_thread(hashlib.sha512, jar_bytes)).hexdigest()
 
     sha256: str | None = None
     if cache is not None:
