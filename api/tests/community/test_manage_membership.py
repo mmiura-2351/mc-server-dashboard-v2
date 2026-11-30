@@ -6,8 +6,9 @@ the user and stages a membership; remove deletes the membership in this
 community while leaving the user's other memberships untouched (FR-MEM-2/3), and
 refuses to remove the last Owner-role holder (the membership's grants cascade in
 PostgreSQL, pinned by ``tests/integration/test_community_membership.py``); list
-returns members with their role names; role assign/unassign validate the role
-belongs to *this* community (cross-community assignment must fail — FR-AUTHZ-4).
+returns members with their roles; a role change replaces the member's set, all or
+nothing, and validates that the roles belong to *this* community (cross-community
+assignment must fail — FR-AUTHZ-4).
 """
 
 from __future__ import annotations
@@ -19,16 +20,20 @@ import pytest
 
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
     ListMembers,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.domain.clock import Clock
-from mc_server_dashboard_api.community.domain.entities import Community, Role
+from mc_server_dashboard_api.community.domain.entities import (
+    Community,
+    Membership,
+    Role,
+)
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipNotFoundError,
     MemberUserNotFoundError,
     RoleNotFoundError,
@@ -306,7 +311,7 @@ async def test_remove_non_owner_is_allowed_even_as_sole_owner_exists() -> None:
 # --- ListMembers ------------------------------------------------------------
 
 
-async def test_list_members_returns_members_with_role_names_and_username() -> None:
+async def test_list_members_returns_members_with_roles_and_username() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -317,7 +322,7 @@ async def test_list_members_returns_members_with_role_names_and_username() -> No
 
     assert len(members) == 1
     assert members[0].user_id == user
-    assert members[0].role_names == ["Editor"]
+    assert [role.name.value for role in members[0].roles] == ["Editor"]
     assert members[0].username == "alice"
 
 
@@ -364,46 +369,86 @@ async def test_list_members_missing_community_raises_not_found() -> None:
         )
 
 
-# --- AssignRole / UnassignRole ---------------------------------------------
+# --- SetMemberRoles --------------------------------------------------------
 
 
-async def test_assign_role_attaches_role_to_member() -> None:
+def _hold(uow: FakeAuthzUnitOfWork, membership: Membership, *roles: Role) -> None:
+    uow.memberships.role_ids.setdefault(membership.id, []).extend(r.id for r in roles)
+
+
+async def test_set_member_roles_swaps_roles_in_one_commit() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
     actor = UserId(uuid.uuid4())
     membership = uow._membership_for(user, community.id)
-    role = _seed_owner_role(uow, community.id)
-    # The seeded owner role has empty permissions, so any actor passes the ceiling.
-    uow._membership_for(actor, community.id)
+    kept = uow.add_role(user, community.id, {Permission("server:read")})
+    lost = uow.add_role(user, community.id, {Permission("server:read")})
+    uow.add_role(actor, community.id, {Permission("server:read")})
+    gained = uow.add_role(actor, community.id, {Permission("server:read")})
 
-    await AssignRole(uow=uow)(
-        community_id=community.id, user_id=user, role_id=role.id, actor_id=actor
+    change = await SetMemberRoles(uow=uow)(
+        community_id=community.id,
+        user_id=user,
+        role_ids={kept, gained},
+        expected_role_ids={kept, lost},
+        actor_id=actor,
     )
 
-    assert await uow.memberships.list_role_ids(membership.id) == [role.id]
+    assert set(await uow.memberships.list_role_ids(membership.id)) == {kept, gained}
+    assert (change.assigned, change.unassigned) == ({gained}, {lost})
     assert uow.commits == 1
 
 
-async def test_assign_role_is_idempotent() -> None:
+async def test_set_member_roles_already_held_commits_nothing() -> None:
+    # A request sent again after its answer was lost: the member holds the roles
+    # already, and no longer the ones expected.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
     actor = UserId(uuid.uuid4())
     membership = uow._membership_for(user, community.id)
-    role = _seed_owner_role(uow, community.id)
-    uow.memberships.role_ids.setdefault(membership.id, []).append(role.id)
+    role_id = uow.add_role(user, community.id, {Permission("server:read")})
     uow._membership_for(actor, community.id)
 
-    await AssignRole(uow=uow)(
-        community_id=community.id, user_id=user, role_id=role.id, actor_id=actor
+    change = await SetMemberRoles(uow=uow)(
+        community_id=community.id,
+        user_id=user,
+        role_ids={role_id},
+        expected_role_ids=set(),
+        actor_id=actor,
     )
 
-    assert await uow.memberships.list_role_ids(membership.id) == [role.id]
+    assert await uow.memberships.list_role_ids(membership.id) == [role_id]
+    assert (change.assigned, change.unassigned) == (set(), set())
     assert uow.commits == 0
 
 
-async def test_assign_role_holds_only_the_recipient_account() -> None:
+async def test_set_member_roles_from_a_stale_set_is_rejected() -> None:
+    # Another change gave the member a role this one does not know of: replacing
+    # the set would take it away unseen (#4097).
+    uow = FakeAuthzUnitOfWork()
+    community = _seed_community(uow)
+    user = UserId(uuid.uuid4())
+    actor = UserId(uuid.uuid4())
+    membership = uow._membership_for(user, community.id)
+    first = uow.add_role(user, community.id, {Permission("server:read")})
+    meanwhile = uow.add_role(user, community.id, {Permission("server:read")})
+    wanted = uow.add_role(actor, community.id, {Permission("server:read")})
+
+    with pytest.raises(MemberRolesChangedError):
+        await SetMemberRoles(uow=uow)(
+            community_id=community.id,
+            user_id=user,
+            role_ids={first, wanted},
+            expected_role_ids={first},
+            actor_id=actor,
+        )
+    assert await uow.memberships.list_role_ids(membership.id) == [first, meanwhile]
+    assert uow.commits == 0
+
+
+async def test_set_member_roles_holds_only_the_recipient_account() -> None:
     # The recipient's account is held, never also the actor's, as in
     # CreateGrant: two accounts whose lock keys collide share one account write
     # lock, which cannot close a wait cycle only because no transaction takes
@@ -416,30 +461,35 @@ async def test_assign_role_holds_only_the_recipient_account() -> None:
     role = _seed_owner_role(uow, community.id)
     uow._membership_for(actor, community.id)
 
-    await AssignRole(uow=uow)(
-        community_id=community.id, user_id=user, role_id=role.id, actor_id=actor
+    await SetMemberRoles(uow=uow)(
+        community_id=community.id,
+        user_id=user,
+        role_ids={role.id},
+        expected_role_ids=set(),
+        actor_id=actor,
     )
 
     assert uow.users.checked == [user]
 
 
-async def test_assign_role_to_non_member_raises_not_found() -> None:
+async def test_set_member_roles_of_a_non_member_raises_not_found() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     role = _seed_owner_role(uow, community.id)
     actor = UserId(uuid.uuid4())
     uow._membership_for(actor, community.id)
     with pytest.raises(MembershipNotFoundError):
-        await AssignRole(uow=uow)(
+        await SetMemberRoles(uow=uow)(
             community_id=community.id,
             user_id=UserId(uuid.uuid4()),
-            role_id=role.id,
+            role_ids={role.id},
+            expected_role_ids=set(),
             actor_id=actor,
         )
 
 
-async def test_assign_role_to_a_deleted_account_raises_not_found() -> None:
-    # The recipient's account was deleted before the assignment's hold on it
+async def test_set_member_roles_of_a_deleted_account_raises_not_found() -> None:
+    # The recipient's account was deleted before the change's hold on it
     # (#3217): refused like a non-member's, and nothing is written.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
@@ -451,14 +501,18 @@ async def test_assign_role_to_a_deleted_account_raises_not_found() -> None:
     uow.users.absent.add(user)
 
     with pytest.raises(MembershipNotFoundError):
-        await AssignRole(uow=uow)(
-            community_id=community.id, user_id=user, role_id=role.id, actor_id=actor
+        await SetMemberRoles(uow=uow)(
+            community_id=community.id,
+            user_id=user,
+            role_ids={role.id},
+            expected_role_ids=set(),
+            actor_id=actor,
         )
     assert await uow.memberships.list_role_ids(membership.id) == []
     assert uow.commits == 0
 
 
-async def test_assign_unknown_role_raises_not_found() -> None:
+async def test_set_member_roles_to_an_unknown_role_raises_not_found() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     user = UserId(uuid.uuid4())
@@ -466,17 +520,19 @@ async def test_assign_unknown_role_raises_not_found() -> None:
     uow._membership_for(user, community.id)
     uow._membership_for(actor, community.id)
     with pytest.raises(RoleNotFoundError):
-        await AssignRole(uow=uow)(
+        await SetMemberRoles(uow=uow)(
             community_id=community.id,
             user_id=user,
-            role_id=RoleId(uuid.uuid4()),
+            role_ids={RoleId(uuid.uuid4())},
+            expected_role_ids=set(),
             actor_id=actor,
         )
 
 
-async def test_assign_role_from_another_community_fails() -> None:
+async def test_set_member_roles_to_a_role_of_another_community_fails() -> None:
     # Security-critical: the membership_role FK accepts any role id, so the use
     # case must reject a role belonging to a different community (FR-AUTHZ-4).
+    # The role it would unassign stays.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow, "mine")
     other = _seed_community(uow, "other")
@@ -484,67 +540,63 @@ async def test_assign_role_from_another_community_fails() -> None:
     user = UserId(uuid.uuid4())
     actor = UserId(uuid.uuid4())
     membership = uow._membership_for(user, community.id)
+    held = uow.add_role(user, community.id, {Permission("server:read")})
     uow._membership_for(actor, community.id)
 
     with pytest.raises(RoleNotFoundError):
-        await AssignRole(uow=uow)(
+        await SetMemberRoles(uow=uow)(
             community_id=community.id,
             user_id=user,
-            role_id=foreign_role.id,
+            role_ids={foreign_role.id},
+            expected_role_ids={held},
             actor_id=actor,
         )
-    assert await uow.memberships.list_role_ids(membership.id) == []
+    assert await uow.memberships.list_role_ids(membership.id) == [held]
 
 
-async def test_unassign_role_detaches_role() -> None:
-    uow = FakeAuthzUnitOfWork()
-    community = _seed_community(uow)
-    user = UserId(uuid.uuid4())
-    membership = uow._membership_for(user, community.id)
-    role_id = uow.add_role(user, community.id, {Permission("server:read")})
-
-    await UnassignRole(uow=uow)(
-        community_id=community.id, user_id=user, role_id=role_id
-    )
-
-    assert await uow.memberships.list_role_ids(membership.id) == []
-    assert uow.commits == 1
-
-
-async def test_unassign_role_in_a_deleted_community_raises_community_not_found() -> (
+async def test_set_member_roles_in_a_deleted_community_raises_community_not_found() -> (
     None
 ):
-    # The unassignment holds the community first, and a deletion took it (#4021).
+    # The change holds the community first, and a deletion took it (#4021).
     uow = FakeAuthzUnitOfWork()
     with pytest.raises(CommunityNotFoundError):
-        await UnassignRole(uow=uow)(
+        await SetMemberRoles(uow=uow)(
             community_id=CommunityId.new(),
             user_id=UserId(uuid.uuid4()),
-            role_id=RoleId.new(),
+            role_ids=set(),
+            expected_role_ids=set(),
+            actor_id=UserId(uuid.uuid4()),
         )
     assert uow.commits == 0
 
 
-async def test_unassign_last_owner_is_rejected() -> None:
+async def test_set_member_roles_without_owner_of_the_last_owner_is_rejected() -> None:
     # The preset Owner role cannot be stripped from its sole holder, which would
     # orphan the community (same invariant as RemoveMember's last-Owner guard).
+    # The role the change would assign is not assigned either.
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     owner_role = _seed_owner_role(uow, community.id)
     owner = UserId(uuid.uuid4())
     membership = uow._membership_for(owner, community.id)
-    uow.memberships.role_ids.setdefault(membership.id, []).append(owner_role.id)
+    _hold(uow, membership, owner_role)
+    other_member = UserId(uuid.uuid4())
+    other = uow.add_role(other_member, community.id, set())
 
     with pytest.raises(LastOwnerRemovalError):
-        await UnassignRole(uow=uow)(
-            community_id=community.id, user_id=owner, role_id=owner_role.id
+        await SetMemberRoles(uow=uow)(
+            community_id=community.id,
+            user_id=owner,
+            role_ids={other},
+            expected_role_ids={owner_role.id},
+            actor_id=owner,
         )
-    # Nothing detached/committed.
+    # Nothing changed/committed.
     assert await uow.memberships.list_role_ids(membership.id) == [owner_role.id]
     assert uow.commits == 0
 
 
-async def test_unassign_owner_allowed_when_another_owner_remains() -> None:
+async def test_set_member_roles_without_owner_allowed_when_another_remains() -> None:
     uow = FakeAuthzUnitOfWork()
     community = _seed_community(uow)
     owner_role = _seed_owner_role(uow, community.id)
@@ -552,12 +604,15 @@ async def test_unassign_owner_allowed_when_another_owner_remains() -> None:
     second = UserId(uuid.uuid4())
     memberships = {}
     for user in (first, second):
-        membership = uow._membership_for(user, community.id)
-        uow.memberships.role_ids.setdefault(membership.id, []).append(owner_role.id)
-        memberships[user] = membership
+        memberships[user] = uow._membership_for(user, community.id)
+        _hold(uow, memberships[user], owner_role)
 
-    await UnassignRole(uow=uow)(
-        community_id=community.id, user_id=first, role_id=owner_role.id
+    await SetMemberRoles(uow=uow)(
+        community_id=community.id,
+        user_id=first,
+        role_ids=set(),
+        expected_role_ids={owner_role.id},
+        actor_id=first,
     )
 
     assert await uow.memberships.list_role_ids(memberships[first].id) == []
@@ -565,17 +620,3 @@ async def test_unassign_owner_allowed_when_another_owner_remains() -> None:
         owner_role.id
     ]
     assert uow.commits == 1
-
-
-async def test_unassign_role_from_another_community_fails() -> None:
-    uow = FakeAuthzUnitOfWork()
-    community = _seed_community(uow, "mine")
-    other = _seed_community(uow, "other")
-    foreign_role = _seed_owner_role(uow, other.id)
-    user = UserId(uuid.uuid4())
-    uow._membership_for(user, community.id)
-
-    with pytest.raises(RoleNotFoundError):
-        await UnassignRole(uow=uow)(
-            community_id=community.id, user_id=user, role_id=foreign_role.id
-        )

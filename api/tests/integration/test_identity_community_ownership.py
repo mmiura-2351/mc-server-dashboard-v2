@@ -29,7 +29,7 @@ from mc_server_dashboard_api.community.adapters.user_directory import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.manage_role import CreateRole
 from mc_server_dashboard_api.community.application.provision_community import (
@@ -146,10 +146,11 @@ async def test_owns_any_community_false_for_a_member_holding_another_role(
         name="Moderators",
         permissions={Permission("member:read")},
     )
-    await AssignRole(uow=CommunityUnitOfWork(factory))(
+    await SetMemberRoles(uow=CommunityUnitOfWork(factory))(
         community_id=community.id,
         user_id=CommunityUserId(member_id),
-        role_id=role.id,
+        role_ids={role.id},
+        expected_role_ids=set(),
         actor_id=CommunityUserId(owner_id),
     )
 

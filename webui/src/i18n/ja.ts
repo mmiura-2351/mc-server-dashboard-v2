@@ -1281,7 +1281,7 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.members.remove": "削除",
   "communitySettings.members.unassignRole": "ロールを解除",
   "communitySettings.members.assignRole": "ロールを割り当て",
-  "communitySettings.members.noRolesLeft": "すべてのロールを割り当て済み。",
+  "communitySettings.members.applyRoles": "適用",
   "communitySettings.members.addDialogTitle": "メンバーを追加",
   "communitySettings.members.addDialogBody":
     "ユーザー名を正確に入力して、既存のユーザーをこのコミュニティに追加します。",

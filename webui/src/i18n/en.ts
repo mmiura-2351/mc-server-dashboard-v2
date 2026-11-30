@@ -1432,7 +1432,7 @@ export const en = {
   "communitySettings.members.remove": "Remove",
   "communitySettings.members.unassignRole": "Remove role",
   "communitySettings.members.assignRole": "Assign role",
-  "communitySettings.members.noRolesLeft": "All roles assigned.",
+  "communitySettings.members.applyRoles": "Apply",
   "communitySettings.members.addDialogTitle": "Add a member",
   "communitySettings.members.addDialogBody":
     "Add an existing user to this community by their exact username.",

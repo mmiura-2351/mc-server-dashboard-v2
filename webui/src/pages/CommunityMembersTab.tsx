@@ -13,13 +13,14 @@ import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 type MemberResponse = components["schemas"]["MemberResponse"];
+type MemberRole = components["schemas"]["MemberRoleResponse"];
 type RoleResponse = components["schemas"]["RoleResponse"];
 
 // Members tab (WEBUI_SPEC.md 6.10): table of username + role chips, add by
-// exact username, inline role assign/unassign, remove with a revocation
-// confirm. Role assign/unassign are gated by `role:manage` (the API gates them
-// there — assigning a role changes what a member can do), the choices come from
-// `role:read`, and add/remove use `member:add`/`member:remove`.
+// exact username, inline role changes, remove with a revocation confirm. Role
+// changes are gated by `role:manage` (the API gates them there — a role changes
+// what a member can do), the choices come from `role:read`, and add/remove use
+// `member:add`/`member:remove`.
 export function CommunityMembersTab({
   communityId,
   can,
@@ -43,7 +44,7 @@ export function CommunityMembersTab({
       ),
   });
 
-  // Role choices for the assign picker; only fetched when the caller can both
+  // Role choices for the role picker; only fetched when the caller can both
   // read roles and manage them (otherwise the picker is hidden anyway).
   const roles = useQuery({
     queryKey: rolesKeys.list(communityId),
@@ -187,79 +188,108 @@ function MemberRow({
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  const [picking, setPicking] = useState(false);
+  // The picker's unapplied choices, by role id; null while it is closed. A role
+  // it does not name is as the member holds it, so a list that refetches under
+  // an open picker changes what it shows, and Apply starts from that.
+  const [picks, setPicks] = useState<ReadonlyMap<string, boolean> | null>(null);
 
-  const onRoleError = (error: unknown) => {
-    if (onForbidden(error)) {
-      return;
-    }
-    showToast(t("communitySettings.members.roleError"), "error");
-  };
-  const onRoleSettled = () =>
-    queryClient.invalidateQueries({ queryKey: membersKeys.list(communityId) });
+  const listKey = membersKeys.list(communityId);
+  const showRoles = (shown: MemberRole[]) =>
+    queryClient.setQueryData<MemberResponse[]>(listKey, (members) =>
+      members?.map((m) =>
+        m.membership_id === member.membership_id ? { ...m, roles: shown } : m,
+      ),
+    );
 
-  const assign = useMutation({
-    mutationFn: (roleId: string) =>
-      api.post(
+  // One request per change, with nothing read behind it (#4097): the row shows
+  // the new roles at once, and on success they are the member's roles. The API
+  // refuses the change when the member's roles are no longer `from`.
+  const change = useMutation({
+    mutationFn: ({ from, to }: { from: MemberRole[]; to: MemberRole[] }) =>
+      api.put(
         apiPath("/api/communities/{community_id}/members/{user_id}/roles", {
           community_id: communityId,
           user_id: member.user_id,
         }),
-        { body: JSON.stringify({ role_id: roleId }) },
+        {
+          body: JSON.stringify({
+            role_ids: to.map((r) => r.id),
+            expected_role_ids: from.map((r) => r.id),
+          }),
+        },
       ),
-    onSettled: onRoleSettled,
-    onError: onRoleError,
+    onMutate: async ({ to }) => {
+      // A list read in flight would put the old roles back.
+      const reading = queryClient.isFetching({ queryKey: listKey }) > 0;
+      await queryClient.cancelQueries({ queryKey: listKey });
+      showRoles(to);
+      return { reading };
+    },
+    onError: (error) => {
+      if (onForbidden(error)) {
+        return;
+      }
+      showToast(t("communitySettings.members.roleError"), "error");
+    },
+    onSettled: (_data, error, { from, to }, result) => {
+      // On success too: a list read since may have landed with the old roles.
+      showRoles(error === null ? to : from);
+      // Read the list again after a failure, and when a read was cancelled
+      // above or is in flight now, which may be older than the change. Not
+      // returned: the controls are free at the answer.
+      if (
+        error !== null ||
+        result?.reading ||
+        queryClient.isFetching({ queryKey: listKey }) > 0
+      ) {
+        void queryClient.invalidateQueries({ queryKey: listKey });
+      }
+    },
   });
 
-  const unassign = useMutation({
-    mutationFn: (roleId: string) =>
-      api.delete(
-        apiPath(
-          "/api/communities/{community_id}/members/{user_id}/roles/{role_id}",
-          {
-            community_id: communityId,
-            user_id: member.user_id,
-            role_id: roleId,
-          },
-        ),
-      ),
-    onSettled: onRoleSettled,
-    onError: onRoleError,
-  });
+  const held = new Set(member.roles.map((r) => r.id));
+  const picked = (roleId: string) => picks?.get(roleId) ?? held.has(roleId);
+  const busy = change.isPending;
 
-  // Map a held role name back to its id so a chip can unassign it. A name with
-  // no matching role in the list (none expected in normal operation) is shown
-  // as a non-removable chip.
-  const roleByName = new Map(roles.map((r) => [r.name, r]));
-  // Roles the member does not yet hold, offered in the assign picker.
-  const held = new Set(member.role_names);
-  const assignable = roles.filter((r) => !held.has(r.name));
-  const busy = assign.isPending || unassign.isPending;
+  const apply = () => {
+    const to = [
+      ...member.roles.filter((r) => picked(r.id)),
+      ...roles
+        .filter((r) => !held.has(r.id) && picked(r.id))
+        .map(({ id, name }) => ({ id, name })),
+    ];
+    setPicks(null);
+    if (to.length !== held.size || to.some((r) => !held.has(r.id))) {
+      change.mutate({ from: member.roles, to });
+    }
+  };
 
   return (
     <tr>
       <td>{member.username ?? t("communitySettings.members.unknownUser")}</td>
       <td>
         <span className="chips">
-          {member.role_names.map((name) => {
-            const role = roleByName.get(name);
-            return (
-              <span className="chip" key={name}>
-                {name}
-                {canManageRoles && role !== undefined && (
-                  <button
-                    type="button"
-                    className="chip-x"
-                    aria-label={`${t("communitySettings.members.unassignRole")}: ${name}`}
-                    disabled={busy}
-                    onClick={() => unassign.mutate(role.id)}
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            );
-          })}
+          {member.roles.map((role) => (
+            <span className="chip" key={role.id}>
+              {role.name}
+              {canManageRoles && (
+                <button
+                  type="button"
+                  className="chip-x"
+                  aria-label={`${t("communitySettings.members.unassignRole")}: ${role.name}`}
+                  disabled={busy}
+                  onClick={() =>
+                    change.mutate({
+                      from: member.roles,
+                      to: member.roles.filter((r) => r.id !== role.id),
+                    })
+                  }
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
           {canManageRoles && (
             <span className="chip-assign">
               <button
@@ -267,33 +297,37 @@ function MemberRow({
                 className="btn sm ghost"
                 aria-label={t("communitySettings.members.assignRole")}
                 disabled={busy}
-                onClick={() => setPicking((v) => !v)}
+                onClick={() => setPicks((p) => (p === null ? new Map() : null))}
               >
                 +
               </button>
-              {picking && (
+              {picks !== null && (
                 <span className="chip-menu" role="menu">
-                  {assignable.length === 0 ? (
-                    <span className="sub">
-                      {t("communitySettings.members.noRolesLeft")}
-                    </span>
-                  ) : (
-                    assignable.map((role) => (
-                      <button
-                        key={role.id}
-                        type="button"
-                        role="menuitem"
-                        className="btn sm"
-                        disabled={busy}
-                        onClick={() => {
-                          setPicking(false);
-                          assign.mutate(role.id);
-                        }}
-                      >
-                        {role.name}
-                      </button>
-                    ))
-                  )}
+                  {roles.map((role) => (
+                    <button
+                      key={role.id}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={picked(role.id)}
+                      className="btn sm"
+                      disabled={busy}
+                      onClick={() =>
+                        setPicks(new Map(picks).set(role.id, !picked(role.id)))
+                      }
+                    >
+                      {picked(role.id) && <span aria-hidden="true">✓ </span>}
+                      {role.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn sm primary"
+                    disabled={busy}
+                    onClick={apply}
+                  >
+                    {t("communitySettings.members.applyRoles")}
+                  </button>
                 </span>
               )}
             </span>

@@ -34,7 +34,7 @@ from mc_server_dashboard_api.community.adapters.user_directory import (
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.provision_community import (
     ProvisionCommunity,
@@ -166,10 +166,12 @@ async def test_concurrent_last_two_owner_unassignments_leave_exactly_one(
 
     async def unassign(target: uuid.UUID) -> bool:
         try:
-            await UnassignRole(uow=SqlAlchemyUnitOfWork(factory))(
+            await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
                 community_id=community.id,
                 user_id=UserId(target),
-                role_id=owner_role_id,
+                role_ids=set(),
+                expected_role_ids={owner_role_id},
+                actor_id=UserId(target),
             )
         except LastOwnerRemovalError:
             return False

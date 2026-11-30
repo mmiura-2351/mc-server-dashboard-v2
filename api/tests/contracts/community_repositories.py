@@ -399,6 +399,9 @@ class MembershipRepositoryContract:
             none_held = await transaction.repository.hold_for_users(
                 target.community_id, []
             )
+            held_for_update = await transaction.repository.hold_for_users(
+                target.community_id, [other.user_id], for_update=target.user_id
+            )
             locked = await transaction.repository.lock_by_user_and_community(
                 target.user_id, target.community_id
             )
@@ -409,6 +412,7 @@ class MembershipRepositoryContract:
 
         assert [membership.id for membership in held] == [target.id]
         assert none_held == []
+        assert [membership.id for membership in held_for_update] == [target.id]
         assert locked is not None
         assert locked.id == target.id
         assert cross_community is None
