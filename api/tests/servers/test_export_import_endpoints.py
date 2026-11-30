@@ -97,6 +97,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UploadBusyError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -109,6 +110,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
@@ -118,6 +120,7 @@ from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
 from tests.servers.upload_filenames import post_raw_upload
+from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.test_http_body_limit import _request
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -1025,7 +1028,7 @@ def _export_zip(**overrides: object) -> bytes:
     return buf.getvalue()
 
 
-def _real_import(uow: ServersFakeUnitOfWork, file_store: FakeFileStore) -> ImportServer:
+def _real_import(uow: ServersFakeUnitOfWork, file_store: FileStore) -> ImportServer:
     return ImportServer(
         create_server=CreateServer(
             uow=uow,
@@ -1062,6 +1065,46 @@ def test_import_of_a_member_no_path_may_name_is_422_and_creates_nothing(
     assert resp.json()["reason"] == "invalid_archive"
     assert uow.servers.by_id == {}
     assert file_store.files == {}
+
+
+@pytest.mark.parametrize(
+    "members",
+    [("a", "a/b"), ("a/b", "a"), ("./a", "a-b", "a//b/c")],
+)
+@pytest.mark.parametrize("backend", ["fs", "object"])
+def test_import_of_a_path_both_file_and_directory_is_422_and_creates_nothing(
+    backend: str, members: tuple[str, ...], tmp_path: Path
+) -> None:
+    # One path cannot be a file and a directory. Such an archive used to pass the
+    # dry run, and then the fs backend failed the publish after the row had
+    # committed while the object backend stored both (issue #4255).
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path, version_retention=10)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(s3), version_retention=10)
+    )
+    uow = ServersFakeUnitOfWork()
+    archive = io.BytesIO(_export_zip())
+    with zipfile.ZipFile(archive, mode="a") as zf:
+        for member in members:
+            zf.writestr(member, b"X")
+    app = _app(
+        member=True,
+        allow=True,
+        import_=_real_import(uow, StorageFileStoreAdapter(storage=storage)),
+    )
+
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={"file": ("server.zip", archive.getvalue(), "application/zip")},
+        data={"name": "imported"},
+    )
+
+    assert uow.servers.by_id == {}
+    assert s3.objects == {}
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+    assert (resp.status_code, resp.json()["reason"]) == (422, "invalid_archive")
 
 
 def test_import_answers_a_finished_creation() -> None:
