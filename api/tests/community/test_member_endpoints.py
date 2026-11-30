@@ -468,6 +468,7 @@ def test_set_roles_without_permission_gets_403() -> None:
     app = _app(member=True, allow=False, roles_uc=_FakeUseCase())
     resp = _client(app).put(_roles_url(), json=_roles_body())
     assert resp.status_code == 403
+    assert resp.json()["permission"] == "role:manage"
 
 
 def test_set_roles_non_member_gets_404() -> None:

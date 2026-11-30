@@ -69,6 +69,7 @@ from mc_server_dashboard_api.community.domain.entities import (
 from mc_server_dashboard_api.community.domain.errors import (
     GrantTargetNotMemberError,
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipNotFoundError,
     PermissionCeilingExceededError,
 )
@@ -716,6 +717,40 @@ async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None
 
     assert isinstance(demoted, MemberRolesChange), demoted
     assert isinstance(refused, LastOwnerRemovalError), refused
+
+
+async def test_concurrent_role_changes_of_a_member_lose_neither(
+    engine: AsyncEngine,
+) -> None:
+    # Two changes of one member from the same set of roles. The second waits for
+    # the first, and is then refused: it would undo it unseen (#4097).
+    world = await _world(engine)
+
+    def change(
+        uow: SqlAlchemyUnitOfWork, role_id: RoleId
+    ) -> Coroutine[Any, Any, MemberRolesChange]:
+        return SetMemberRoles(uow=uow)(
+            community_id=world.community_id,
+            user_id=world.member,
+            role_ids={role_id},
+            expected_role_ids=set(),
+            actor_id=world.owner,
+        )
+
+    pause = _Pause()
+    first = asyncio.create_task(
+        change(_PausingUnitOfWork(world.factory, pause), world.starters)
+    )
+    await pause.reached.wait()
+    pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    second = asyncio.create_task(change(_PidUnitOfWork(world.factory, pid), world.ops))
+    await _await_settled(world.engine, second, pid)
+    pause.resume.set()
+    made, refused = await asyncio.gather(first, second, return_exceptions=True)
+
+    assert isinstance(made, MemberRolesChange), made
+    assert isinstance(refused, MemberRolesChangedError), refused
+    assert await _held_roles(world, world.member) == {world.starters}
 
 
 class _DeletePidServersUnitOfWork(ServersUnitOfWork):

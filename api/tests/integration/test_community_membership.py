@@ -9,13 +9,11 @@ with the real SqlAlchemy UnitOfWork against the 0004 schema:
   while leaving the *same user's* grants in another community intact (FR-MEM-2/3);
 - the last-Owner guard refuses to orphan a community;
 - a role change validates that the roles belong to this community (cross-community
-  assignment must fail — FR-AUTHZ-4), is one transaction, and is refused when the
-  member's roles changed since (#4097).
+  assignment must fail — FR-AUTHZ-4), and is one transaction (#4097).
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -44,7 +42,6 @@ from mc_server_dashboard_api.community.application.provision_community import (
 from mc_server_dashboard_api.community.domain.entities import ResourceGrant
 from mc_server_dashboard_api.community.domain.errors import (
     LastOwnerRemovalError,
-    MemberRolesChangedError,
     MembershipAlreadyExistsError,
     MemberUserNotFoundError,
     RoleNotFoundError,
@@ -429,33 +426,3 @@ async def test_role_swap_that_fails_midway_leaves_the_roles_unchanged(
         )
 
     assert await _held_roles(engine, community_id, member) == {held}
-
-
-async def test_concurrent_role_changes_of_a_member_lose_neither(
-    engine: AsyncEngine,
-) -> None:
-    # Two changes from the same set of roles: one commits, and the other, which
-    # would undo it unseen, is refused (#4097).
-    community_id, owner, member, (held, *wanted) = await _member_with_roles(
-        engine, "Held", "One", "Two"
-    )
-
-    async def add(role_id: RoleId) -> RoleId | None:
-        try:
-            await SetMemberRoles(
-                uow=SqlAlchemyUnitOfWork(create_session_factory(engine))
-            )(
-                community_id=community_id,
-                user_id=member,
-                role_ids={held, role_id},
-                expected_role_ids={held},
-                actor_id=owner,
-            )
-        except MemberRolesChangedError:
-            return None
-        return role_id
-
-    added = [r for r in await asyncio.gather(*map(add, wanted)) if r is not None]
-
-    assert len(added) == 1
-    assert await _held_roles(engine, community_id, member) == {held, *added}
