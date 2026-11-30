@@ -551,6 +551,103 @@ describe("ServerFilesTab viewer / editor", () => {
     expect(body.content_base64).toBe(btoa("motd=Caf\xe9\n"));
   });
 
+  // Answer the first read of the open file with `before`, and hold the next
+  // one, the refetch after a save, until the returned function answers it.
+  function holdRefetch(detail: unknown, before: string, after: string) {
+    const content = (bytes: string) => ({
+      path: "server.properties",
+      content_base64: btoa(bytes),
+    });
+    let release = () => {};
+    const refetch = new Promise((resolve) => {
+      release = () => resolve(content(after));
+    });
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1 ? Promise.resolve(content(before)) : refetch;
+      }
+      return Promise.resolve(
+        path.includes("/files?path=")
+          ? listing([{ name: "server.properties", kind: "file" }])
+          : detail,
+      );
+    });
+    return release;
+  }
+
+  it("shows the saved text, never the old one, from Save through the refetch (#4295)", async () => {
+    // Every text the editor shows goes through this setter.
+    const shown = vi.spyOn(HTMLTextAreaElement.prototype, "value", "set");
+    // Latin-1 only, so a cache write in the wrong charset shows as mojibake.
+    const releaseRefetch = holdRefetch(
+      server({ mc_version: "1.19.4" }),
+      "motd=Cafe\n",
+      "motd=Caf\xe9\n",
+    );
+    mockApi.put.mockResolvedValue(undefined);
+    const { queryClient } = renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/server\.properties/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "motd=Café\n" } });
+    shown.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    expect(await screen.findByText(t("files.saved"))).toBeInTheDocument();
+    // The draft is gone, so the editor shows the cached content.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("files.save") }),
+      ).toBeDisabled(),
+    );
+    const contentKey = ["files", "content", CID, SID, "server.properties"];
+    expect(queryClient.isFetching({ queryKey: contentKey })).toBe(1);
+    expect(editor).toHaveValue("motd=Café\n");
+
+    releaseRefetch();
+    await waitFor(() =>
+      expect(queryClient.isFetching({ queryKey: contentKey })).toBe(0),
+    );
+    expect(editor).toHaveValue("motd=Café\n");
+    expect(shown).not.toHaveBeenCalledWith("motd=Cafe\n");
+  });
+
+  it("keeps a draft typed while a save is in flight (#4295)", async () => {
+    const releaseRefetch = holdRefetch(server(), "old\n", "saved\n");
+    let finishSave = () => {};
+    mockApi.put.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+    const { queryClient } = renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/server\.properties/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "saved\n" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+    fireEvent.change(editor, { target: { value: "saved\nnewer\n" } });
+    finishSave();
+
+    expect(await screen.findByText(t("files.saved"))).toBeInTheDocument();
+    expect(editor).toHaveValue("saved\nnewer\n");
+
+    releaseRefetch();
+    await waitFor(() =>
+      expect(
+        queryClient.isFetching({
+          queryKey: ["files", "content", CID, SID, "server.properties"],
+        }),
+      ).toBe(0),
+    );
+    expect(editor).toHaveValue("saved\nnewer\n");
+    expect(screen.getByRole("button", { name: t("files.save") })).toBeEnabled();
+  });
+
   it("offers download only for a binary file (no editor) and shows metadata", async () => {
     const binary = btoa(String.fromCharCode(0x50, 0x4b, 0x03, 0x04, 0x00));
     routeGet({
