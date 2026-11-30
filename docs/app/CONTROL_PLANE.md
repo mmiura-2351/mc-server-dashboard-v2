@@ -769,7 +769,7 @@ Notes:
 - **`ListFiles` queues in its server's lane**, as every command that carries a
   server id does, `ReadFile` and `EditFile` included (Section 4.2). These three
   wait for every earlier command of that server, a snapshot included, and then
-  for a slot of the Worker-wide concurrency cap. So a file listed, read or edited
+  for a slot of the Worker-wide concurrency cap. So a file listed or read
   during a backup queues behind the backup's snapshot. `ListFiles` has no
   5.1 trigger completion to await: it touches no data plane. The listing is
   non-recursive (immediate children) and read-only, and is
