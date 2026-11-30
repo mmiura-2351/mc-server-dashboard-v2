@@ -89,6 +89,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -3178,7 +3179,12 @@ async def test_late_failed_snapshot_clears_held_assignment() -> None:
         ),
     )
 
-    assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    # Recorded with the release, as on time (#3977).
+    assert stored.final_snapshot_failure == FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(worker)
+    )
 
 
 async def test_late_failed_snapshot_logs_the_worker_message(
@@ -4077,6 +4083,61 @@ async def test_late_working_set_absent_refusal_logs_info_not_error(
         if r.levelno == logging.INFO and "holds no working set" in r.getMessage()
     )
     assert str(server_id) in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "cleared"),
+    [
+        pytest.param(CommandOutcome(status=CommandStatus.OK), True, id="published"),
+        pytest.param(
+            CommandOutcome(
+                status=CommandStatus.SERVER_NOT_FOUND,
+                message=_WORKING_SET_ABSENT_MESSAGE,
+            ),
+            False,
+            id="nothing-held",
+        ),
+    ],
+)
+@pytest.mark.parametrize("arrives", ["in-time", "late"])
+async def test_only_a_published_final_snapshot_clears_the_recorded_failure(
+    arrives: str, snapshot: CommandOutcome, cleared: bool
+) -> None:
+    # Issue #3977: a start that failed before the server ran keeps the earlier
+    # stop's record, which the next published snapshot clears.
+    community, server_id, worker = _ids()
+    failure = FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(uuid.uuid4())
+    )
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.STOPPED,
+        observed=ObservedState.STOPPED,
+        worker_id=worker,
+    )
+    server.final_snapshot_failure = failure
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    stop = StopServer(
+        uow=uow,
+        control_plane=FakeControlPlane(outcomes={"snapshot": snapshot}),
+        clock=FakeClock(_NOW),
+    )
+
+    if arrives == "late":
+        await stop.clear_assignment_after_late_snapshot(
+            server_id=ServerId(server_id), worker_id=WorkerId(worker), outcome=snapshot
+        )
+    else:
+        result = await stop(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+        assert result.final_snapshot_failure == (None if cleared else failure)
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    assert stored.final_snapshot_failure == (None if cleared else failure)
 
 
 async def test_stop_when_already_stopped_is_conflict() -> None:
@@ -7307,6 +7368,12 @@ async def test_clear_stale_assignment_stopped_stopped_disconnected_skips_snapsho
     )
     assert result.assigned_worker_id is None
     assert cp.dispatched == []
+    # The snapshot the stop owed was never taken, and the row says so (#3977).
+    assert uow.servers.by_id[
+        ServerId(server_id)
+    ].final_snapshot_failure == FinalSnapshotFailure(
+        reason="not_connected", worker_id=WorkerId(worker)
+    )
 
 
 async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:
@@ -7386,6 +7453,12 @@ async def test_clear_stale_assignment_snapshot_failure_still_clears() -> None:
     )
     assert result.assigned_worker_id is None
     assert ("snapshot", WorkerId(worker), ServerId(server_id)) in cp.dispatched
+    # Recorded with the release (#3977).
+    assert uow.servers.by_id[
+        ServerId(server_id)
+    ].final_snapshot_failure == FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(worker)
+    )
 
 
 async def test_clear_stale_assignment_benign_duplicate_clears(
@@ -8115,10 +8188,10 @@ def _final_snapshot_fails(failure: str, stop: CommandOutcome) -> FakeControlPlan
 @pytest.mark.parametrize("failure", ["could-not-send", "transfer-failed"])
 @pytest.mark.parametrize("answer", list(_STOP_ANSWERS))
 @pytest.mark.parametrize("entry", ["direct", "reconciler"])
-async def test_a_stop_whose_final_snapshot_fails_otherwise_still_releases(
+async def test_a_stop_whose_final_snapshot_fails_otherwise_releases_and_records_it(
     entry: str, answer: str, failure: str
 ) -> None:
-    # Unchanged: only a session end keeps the row.
+    # Only a session end keeps the row. The release records the failure (#3977).
     community, server_id, worker = _ids()
     cp = _final_snapshot_fails(failure, _STOP_ANSWERS[answer])
     uow = FakeUnitOfWork()
@@ -8144,7 +8217,14 @@ async def test_a_stop_whose_final_snapshot_fails_otherwise_still_releases(
 
     assert [kind for kind, _, _ in cp.dispatched] == ["stop", "snapshot"]
     assert result.assigned_worker_id is None
-    assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    recorded = FinalSnapshotFailure(
+        reason="not_sent" if failure == "could-not-send" else "transfer_failed",
+        worker_id=WorkerId(worker),
+    )
+    assert stored.final_snapshot_failure == recorded
+    assert result.final_snapshot_failure == recorded
 
 
 # --- a final snapshot refused BUSY or UNAVAILABLE holds the row (#3697) -----

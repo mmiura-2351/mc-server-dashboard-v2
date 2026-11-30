@@ -252,8 +252,8 @@ class _World:
         """No status event was published over an uncommitted state write.
 
         The journal reads ``write`` (an UPDATE of ``observed_state``,
-        ``desired_state``, ``assigned_worker_id``, ``final_snapshot_refusal`` or
-        ``backup_retention``,
+        ``desired_state``, ``assigned_worker_id``, ``final_snapshot_refusal``,
+        ``final_snapshot_failure`` or ``backup_retention``,
         or the INSERT or DELETE of a server row), ``commit`` and ``publish`` in
         the order they happened; a ``publish``
         whose nearest earlier DB activity is a ``write`` announced a state no
@@ -296,6 +296,7 @@ async def world() -> AsyncIterator[_World]:
                 or "desired_state=" in statement
                 or "assigned_worker_id=" in statement
                 or "final_snapshot_refusal=" in statement
+                or "final_snapshot_failure=" in statement
                 or "backup_retention=" in statement
             )
         ) or statement.startswith(("INSERT INTO server ", "DELETE FROM server ")):
@@ -352,6 +353,15 @@ def _assigned(worker: uuid.UUID | None) -> dict[str, object]:
 
 # A release clears the final-snapshot refusal with the assignment (#4054).
 _RELEASED = _assigned(None) | {"final_snapshot_refusal": None}
+
+
+def _failed(reason: str | None, worker: uuid.UUID | None) -> dict[str, object]:
+    """The payload of the frame a failed final snapshot publishes (#3977)."""
+
+    return {
+        "final_snapshot_failure": reason,
+        "final_snapshot_failed_worker_id": None if worker is None else str(worker),
+    }
 
 
 async def _states(subscription: EventSubscription) -> list[tuple[str | None, object]]:
@@ -1092,9 +1102,45 @@ async def test_stale_assignment_release_publishes_the_release(
         worker_connected=False,
     )
 
-    assert [event.payload for event in await _received(watching)] == [_RELEASED]
+    # The owed snapshot of a settled working set was never taken (#3977). An
+    # unknown row is owed none: its process may still be alive.
+    assert [event.payload for event in await _received(watching)] == [
+        _RELEASED,
+        *([] if wedged_at == "unknown" else [_failed("not_connected", worker)]),
+    ]
     assert await world.observed(server) is ObservedState(wedged_at)
     world.assert_published_after_commit()
+
+
+async def test_a_failed_final_snapshot_is_published_and_cleared_by_the_next_run(
+    world: _World,
+) -> None:
+    """Issue #3977: the record and its clear reach live subscribers."""
+
+    worker = uuid.uuid4()
+    server = await world.server("survival", worker=worker, reported="running")
+    watching = world.watch(server)
+
+    await world.stop_server(
+        FakeControlPlane(
+            outcomes={"snapshot": CommandOutcome(status=CommandStatus.TRANSFER_FAILED)}
+        )
+    )(community_id=world.community, server_id=server.id)
+    payloads = [event.payload for event in await _received(watching)]
+    assert payloads[-2:] == [_RELEASED, _failed("transfer_failed", worker)]
+    world.assert_published_after_commit()
+
+    await world.start_server(FakeControlPlane(place_to=WorkerId(worker)))(
+        community_id=world.community, server_id=server.id
+    )
+    watching = world.watch(server)
+    assert await world.report(server, worker, "running")
+    assert [event.payload for event in await _received(watching)] == [
+        _status("running") | _failed(None, None)
+    ]
+    row = await _load(world.engine, server.id)
+    assert row is not None
+    assert row.final_snapshot_failure is None
 
 
 async def test_late_final_snapshot_release_publishes_the_release(

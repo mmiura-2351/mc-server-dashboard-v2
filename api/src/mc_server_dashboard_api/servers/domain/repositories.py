@@ -16,6 +16,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -250,6 +251,11 @@ class ServerRepository(abc.ABC):
         that lands with ``unassign`` also clears ``final_snapshot_refusal``
         (issue #4054); any other write keeps it.
 
+        A write that lands with ``running`` also clears ``final_snapshot_failure``
+        (issue #3977): the server has started since that snapshot failed. A start
+        that fails before the server runs keeps it. The frame of the write carries
+        the cleared record.
+
         ``detail`` and ``reason`` are the report's free text and crash reason.
         A write of ``crashed`` stores them as the server's last crash
         (``crash_detail`` bounded, an empty one stored as ``None``), and a write
@@ -388,6 +394,31 @@ class ServerRepository(abc.ABC):
         COMMIT failed (issue #4152). That attempt may have committed with its
         answer lost, so the same refusal found recorded also counts, under the
         same guard, and is announced again.
+        """
+
+    @abc.abstractmethod
+    async def record_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        """Record that a stop was released without its final snapshot (#3977).
+
+        Called in the transaction of the release it belongs to, once that landed,
+        so the two are never apart. The write lands only while the row is
+        ``desired_state=stopped`` and unassigned, as the release left it. Returns
+        ``True`` when the row took it, which is announced to live subscribers as a
+        status event once the transaction commits.
+        """
+
+    @abc.abstractmethod
+    async def clear_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        """Clear a recorded final-snapshot failure: a snapshot published (#3977).
+
+        ``failure`` is the record the caller read before it took the snapshot. The
+        write lands only while the row still holds it, so a newer failure is kept.
+        Returns ``True`` when the row changed, which is announced to live
+        subscribers as a status event once the transaction commits.
         """
 
     @abc.abstractmethod

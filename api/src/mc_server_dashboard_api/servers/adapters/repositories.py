@@ -44,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -87,8 +88,39 @@ def _to_server(row: ServerModel) -> Server:
             if row.final_snapshot_refusal is None
             else FinalSnapshotRefusal(row.final_snapshot_refusal)
         ),
+        final_snapshot_failure=(
+            None
+            if row.final_snapshot_failure is None
+            or row.final_snapshot_failed_worker_id is None
+            else FinalSnapshotFailure(
+                reason=row.final_snapshot_failure,
+                worker_id=WorkerId(row.final_snapshot_failed_worker_id),
+            )
+        ),
         creation_incomplete=row.creation_incomplete,
     )
+
+
+def _failure_columns(failure: FinalSnapshotFailure | None) -> dict[str, Any]:
+    """The two columns of a recorded final-snapshot failure (issue #3977)."""
+
+    return {
+        "final_snapshot_failure": None if failure is None else failure.reason,
+        "final_snapshot_failed_worker_id": (
+            None if failure is None else failure.worker_id.value
+        ),
+    }
+
+
+def _failure_payload(failure: FinalSnapshotFailure | None) -> dict[str, object]:
+    """What a status frame says of the same record (issue #3977)."""
+
+    return {
+        "final_snapshot_failure": None if failure is None else failure.reason,
+        "final_snapshot_failed_worker_id": (
+            None if failure is None else str(failure.worker_id.value)
+        ),
+    }
 
 
 class StatusEventsNotWiredError(RuntimeError):
@@ -193,6 +225,7 @@ class SqlAlchemyServerRepository(ServerRepository):
                     if server.final_snapshot_refusal is None
                     else server.final_snapshot_refusal.value
                 ),
+                **_failure_columns(server.final_snapshot_failure),
                 creation_incomplete=server.creation_incomplete,
             )
         )
@@ -451,6 +484,9 @@ class SqlAlchemyServerRepository(ServerRepository):
         # queue, a window of milliseconds.
         if unassign or observed_state is ObservedState.RUNNING:
             values["awaiting_hydrate"] = False
+        # The server has started since that snapshot failed (issue #3977).
+        if observed_state is ObservedState.RUNNING:
+            values |= _failure_columns(None)
         # Monotonic guard (issue #216): drop a write stamped no later than the row's
         # current observed_at, so a stale convergence write (stop SERVER_NOT_FOUND,
         # redispatch_start INVALID_STATE) cannot clobber a fresher StatusChange that
@@ -526,7 +562,8 @@ class SqlAlchemyServerRepository(ServerRepository):
         stages a status event, published by whoever commits the session
         (:func:`publish_status_events`). ``values`` are further columns set in
         the same UPDATE; a release among them (``assigned_worker_id``) rides the
-        row's frame too (issue #3818), with the refusal it clears (issue #4054).
+        row's frame too (issue #3818), with the refusal it clears (issue #4054),
+        and so does a failed final snapshot it clears (issue #3977).
         Returns the number of rows written.
 
         The rows are locked and read first because the previous state and
@@ -564,6 +601,7 @@ class SqlAlchemyServerRepository(ServerRepository):
                     ServerModel.id,
                     ServerModel.observed_state,
                     ServerModel.assigned_worker_id,
+                    ServerModel.final_snapshot_failure,
                 )
                 .where(*conditions)
                 # One lock order for every caller, so two bulk writes over
@@ -599,6 +637,11 @@ class SqlAlchemyServerRepository(ServerRepository):
             if released and row.assigned_worker_id is not None:
                 payload["assigned_worker_id"] = None
                 payload["final_snapshot_refusal"] = None
+            # A retry's first attempt may have cleared it unannounced (#4062).
+            if "final_snapshot_failure" in (values or {}) and (
+                row.final_snapshot_failure is not None or retry
+            ):
+                payload |= _failure_payload(None)
             if not payload:
                 continue
             self._staged_status_events.append(
@@ -760,6 +803,56 @@ class SqlAlchemyServerRepository(ServerRepository):
                     RealTimeEvent(
                         stream=EventStream.STATUS,
                         payload={"final_snapshot_refusal": value},
+                    ),
+                )
+            )
+        return changed
+
+    async def record_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # The row as the release left it: still the same stop's, and unassigned.
+        return await self._write_final_snapshot_failure(
+            [
+                ServerModel.id == server_id.value,
+                ServerModel.desired_state == DesiredState.STOPPED.value,
+                ServerModel.assigned_worker_id.is_(None),
+            ],
+            server_id,
+            failure,
+        )
+
+    async def clear_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # Guarded on the record the caller read, so a newer failure is kept.
+        return await self._write_final_snapshot_failure(
+            [
+                ServerModel.id == server_id.value,
+                ServerModel.final_snapshot_failure == failure.reason,
+                ServerModel.final_snapshot_failed_worker_id == failure.worker_id.value,
+            ],
+            server_id,
+            None,
+        )
+
+    async def _write_final_snapshot_failure(
+        self,
+        conditions: list[ColumnElement[bool]],
+        server_id: ServerId,
+        failure: FinalSnapshotFailure | None,
+    ) -> bool:
+        stmt = (
+            update(ServerModel).where(*conditions).values(**_failure_columns(failure))
+        )
+        result = await self._session.execute(stmt)
+        changed = cast("CursorResult[Any]", result).rowcount == 1
+        if changed:
+            self._staged_status_events.append(
+                (
+                    str(server_id.value),
+                    RealTimeEvent(
+                        stream=EventStream.STATUS, payload=_failure_payload(failure)
                     ),
                 )
             )

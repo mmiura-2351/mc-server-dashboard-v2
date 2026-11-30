@@ -187,6 +187,22 @@ class FinalSnapshotRefusal(enum.Enum):
     UNAVAILABLE = "unavailable"
 
 
+@dataclass(frozen=True)
+class FinalSnapshotFailure:
+    """A stop's final snapshot that failed, as its release records it (issue #3977).
+
+    ``reason`` is the status the Worker answered (a ``CommandStatus`` value), or
+    one of two the API gives where no Worker answered: ``not_sent`` (the API has
+    no data-plane URL or Worker credential to send it with) and ``not_connected``
+    (the Worker's session ended and the release waited out its grace). It is an
+    open set: a value the API stores is one the control plane may add.
+    ``worker_id`` is the Worker whose working set was not captured.
+    """
+
+    reason: str
+    worker_id: WorkerId
+
+
 # The crash reasons the reconciler does not restart (issue #3281): the ones the
 # Worker reports at once instead of retrying the install, because the next
 # attempt fails the same way (CONTROL_PLANE.md Section 6). The same memory limit

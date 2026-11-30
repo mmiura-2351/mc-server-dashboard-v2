@@ -1149,7 +1149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # there is nothing to snapshot. The tick resolution is the snapshot
             # floor (CONFIGURATION.md Section 5.4).
             scheduler = RunSnapshotCadenceTick(
-                uow=ServersUnitOfWork(create_session_factory(engine)),
+                uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
                 control_plane=FleetControlPlaneAdapter(
                     registry=registry,
                     control_plane=app.state.control_plane,
@@ -1243,7 +1243,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         uow=ServersUnitOfWork(create_session_factory(engine)),
                         backup_store=StorageBackupStoreAdapter(storage=storage),
                         snapshot_server=SnapshotServer(
-                            uow=ServersUnitOfWork(create_session_factory(engine)),
+                            uow=ServersUnitOfWork(
+                                create_session_factory(engine), real_time_events
+                            ),
                             control_plane=schedule_control_plane,
                         ),
                         clock=ServersSystemClock(),
