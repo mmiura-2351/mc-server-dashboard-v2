@@ -124,6 +124,8 @@ const TARGET_TYPE_LABEL_KEY: Record<string, TranslationKey> = {
   worker: "communitySettings.audit.targetType.worker",
   file: "communitySettings.audit.targetType.file",
   group: "communitySettings.audit.targetType.group",
+  resource_pack: "communitySettings.audit.targetType.resource_pack",
+  schedule: "communitySettings.audit.targetType.schedule",
   plugin: "communitySettings.audit.targetType.plugin",
 };
 

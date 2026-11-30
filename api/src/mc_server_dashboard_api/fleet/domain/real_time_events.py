@@ -68,7 +68,9 @@ class RealTimeEvent:
     ``desired_state`` (issue #3428), one for a change of its assignment
     ``assigned_worker_id`` (issue #3818), one for a change of the refusal of
     its stop's final snapshot ``final_snapshot_refusal`` (issue #4054), which a
-    release also clears, one for a write of its backup retention policy
+    release also clears, one for a final snapshot that failed or no longer counts
+    as failed ``final_snapshot_failure`` with ``final_snapshot_failed_worker_id``
+    (issue #3977), one for a write of its backup retention policy
     ``backup_retention`` (issue #4169), and one for the end of its creation
     ``creation_incomplete: false`` (issue #4068); each event carries only the
     fields its write changed. A

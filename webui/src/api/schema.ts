@@ -691,11 +691,13 @@ export interface paths {
          *     is read.
          *
          *     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
-         *     whose ``filename`` the upload rule refuses once sanitized, or whose
-         *     ``rel_path`` is no safe relative path, is 422 ``invalid_export_metadata``,
-         *     refused before the row is created. So is one whose ``rel_path`` is not
-         *     ``<content dir>/<name>`` for the archive's server type (``mods/`` or
-         *     ``plugins/``; a vanilla archive carries none), or is another entry's, whose
+         *     whose ``filename`` the plugin upload's rule refuses once sanitized, such as
+         *     one over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe
+         *     relative path, is 422 ``invalid_export_metadata``, refused before the row is
+         *     created. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the
+         *     archive's server type (``mods/`` or ``plugins/``; a vanilla archive carries
+         *     none), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,
+         *     is over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose
          *     ``loader_type``, ``source`` or ``side`` is not one of its values, or which
          *     carries a NUL or a lone surrogate in a field stored as it is given, at any
          *     depth (issue #4002); the file name and the display name are made to fit
@@ -4547,6 +4549,10 @@ export interface components {
             creation_incomplete: boolean;
             /** Desired State */
             desired_state: string;
+            /** Final Snapshot Failed Worker Id */
+            final_snapshot_failed_worker_id: string | null;
+            /** Final Snapshot Failure */
+            final_snapshot_failure: string | null;
             /** Final Snapshot Refusal */
             final_snapshot_refusal: string | null;
             /** Game Port */

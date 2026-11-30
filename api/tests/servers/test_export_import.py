@@ -48,6 +48,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
 from mc_server_dashboard_api.servers.application.files import _archive_entries
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
+from mc_server_dashboard_api.servers.application.plugins import TogglePlugin
 from mc_server_dashboard_api.servers.domain.display_name import checked_display_name
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -91,6 +92,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeJarProvisioner,
     FakeLifecycleLock,
+    FakePluginCacheStore,
     FakeServerRepository,
     FakeStoreGenerationReader,
     FakeUnitOfWork,
@@ -1262,8 +1264,6 @@ async def test_import_treats_a_null_plugin_display_name_as_missing() -> None:
         pytest.param("a\u2028b.jar", "a_b.jar", id="u+2028"),
         pytest.param("../../evil.jar", "evil.jar", id="traversal"),
         pytest.param("a\\..\\evil.jar", "evil.jar", id="backslash"),
-        # The upload rule's bound, 255 bytes, not the 246 an install keeps.
-        pytest.param("a" * 251 + ".jar", "a" * 251 + ".jar", id="255-bytes"),
     ],
 )
 async def test_import_sanitises_a_plugin_filename(filename: str, stored: str) -> None:
@@ -1278,7 +1278,12 @@ async def test_import_sanitises_a_plugin_filename(filename: str, stored: str) ->
 @pytest.mark.parametrize(
     "entry",
     [
-        pytest.param(_plugin_entry(filename="a" * 252 + ".jar"), id="256-bytes"),
+        # 247 bytes, in the file name or in the path a disable renames, leave no
+        # room for the ``.disabled`` it adds (issue #4232).
+        pytest.param(_plugin_entry(filename="a" * 243 + ".jar"), id="filename-247"),
+        pytest.param(
+            _plugin_entry(rel_path="mods/" + "a" * 243 + ".jar"), id="rel-path-247"
+        ),
         pytest.param(_plugin_entry(filename=".."), id="dotdot"),
         pytest.param(_plugin_entry(filename=""), id="empty-filename"),
         pytest.param(_plugin_entry(filename="   "), id="blank-filename"),
@@ -1457,6 +1462,54 @@ async def test_import_takes_a_plugin_entry_as_exported(
     assert plugin.loader_type.value == entry.get("loader_type", "mod")
     assert plugin.source.value == entry.get("source", "local")
     assert plugin.side == entry.get("side", "both")
+
+
+async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
+    # 246 bytes, the longest name the plugin rule admits, so the disabled file's
+    # is 255 (issue #4232). The export of the disabled plugin, whose ``rel_path``
+    # carries the suffix, imports again.
+    community = CommunityId(uuid.uuid4())
+    filename = "a" * 242 + ".jar"
+    path = f"mods/{filename}"
+    archive = _zip(
+        {
+            EXPORT_METADATA_FILENAME: _metadata(
+                server_type="fabric",
+                plugins=[_plugin_entry(filename=filename, rel_path=path)],
+            ),
+            path: b"jar",
+        }
+    )
+    uow, store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(create_server=_create_server(uow, store), file_store=store)
+    server = await imp(
+        community_id=community, name="imported", content=io.BytesIO(archive)
+    )
+    [plugin] = await uow.plugins.list_for_server(server.id)
+
+    disabled = await TogglePlugin(
+        uow=uow, file_store=store, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )(community_id=community, server_id=server.id, plugin_id=plugin.id, enable=False)
+
+    assert disabled.rel_path == f"{path}.disabled"
+    assert store.files[f"{path}.disabled"] == b"jar"
+    assert path not in store.files
+
+    export = await ExportServer(uow=uow, clock=FakeClock(_NOW), file_store=store)(
+        community_id=community, server_id=server.id
+    )
+    again_uow, again_store = FakeUnitOfWork(), FakeFileStore()
+    again = await ImportServer(
+        create_server=_create_server(again_uow, again_store), file_store=again_store
+    )(
+        community_id=community,
+        name="again",
+        content=io.BytesIO(await _drain(export.stream)),
+    )
+    [plugin] = await again_uow.plugins.list_for_server(again.id)
+    assert plugin.filename == filename
+    assert plugin.rel_path == f"{path}.disabled"
+    assert plugin.enabled is False
 
 
 # --- import: Bedrock port allocation on Geyser detection (issue #1551) -------

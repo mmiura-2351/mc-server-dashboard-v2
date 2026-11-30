@@ -111,6 +111,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -1631,6 +1632,27 @@ def test_read_server_carries_the_final_snapshot_refusal(
     resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
     assert resp.status_code == 200
     assert resp.json()["final_snapshot_refusal"] == carried
+
+
+@pytest.mark.parametrize("failed", [True, False], ids=["failed", "none"])
+def test_read_server_carries_the_failed_final_snapshot(failed: bool) -> None:
+    # Issue #3977: anyone who opens the server later sees why its last world was
+    # not stored, and which Worker still holds it.
+    community, worker = uuid.uuid4(), uuid.uuid4()
+    server = _server_entity(community_id=community)
+    if failed:
+        server.final_snapshot_failure = FinalSnapshotFailure(
+            reason="transfer_failed", worker_id=WorkerId(worker)
+        )
+    app = _app(member=True, allow=True, read=_FakeUseCase(result=server))
+    client = _client(app)
+    resp = client.get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (
+        body["final_snapshot_failure"],
+        body["final_snapshot_failed_worker_id"],
+    ) == (("transfer_failed", str(worker)) if failed else (None, None))
 
 
 @pytest.mark.parametrize("incomplete", [True, False], ids=["unfinished", "finished"])

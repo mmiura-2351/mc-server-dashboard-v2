@@ -397,6 +397,12 @@ class ServerResponse(BaseModel):
     # ``None`` otherwise. Required, so a client reads ``None`` as "not held"
     # rather than "not reported" (issue #4057).
     final_snapshot_refusal: str | None
+    # How the final snapshot of the last stop failed (issue #3977), and the Worker
+    # that still holds the working set: both ``None`` unless that stop was
+    # released without it. The reason is the status the Worker answered, or
+    # ``not_sent`` / ``not_connected`` where no Worker answered.
+    final_snapshot_failure: str | None
+    final_snapshot_failed_worker_id: str | None
     # Whether the server's create seed or import has yet to finish (issue
     # #4065): ``True`` while the creation runs, and for good once it failed or
     # was interrupted, when a start is refused ``creation_incomplete``.
@@ -452,6 +458,16 @@ class ServerResponse(BaseModel):
                 None
                 if server.final_snapshot_refusal is None
                 else server.final_snapshot_refusal.value
+            ),
+            final_snapshot_failure=(
+                None
+                if server.final_snapshot_failure is None
+                else server.final_snapshot_failure.reason
+            ),
+            final_snapshot_failed_worker_id=(
+                None
+                if server.final_snapshot_failure is None
+                else str(server.final_snapshot_failure.worker_id.value)
             ),
             creation_incomplete=server.creation_incomplete,
             backup_retention=server.backup_retention,
@@ -670,11 +686,13 @@ async def import_server(
     is read.
 
     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
-    whose ``filename`` the upload rule refuses once sanitized, or whose
-    ``rel_path`` is no safe relative path, is 422 ``invalid_export_metadata``,
-    refused before the row is created. So is one whose ``rel_path`` is not
-    ``<content dir>/<name>`` for the archive's server type (``mods/`` or
-    ``plugins/``; a vanilla archive carries none), or is another entry's, whose
+    whose ``filename`` the plugin upload's rule refuses once sanitized, such as
+    one over 246 bytes in UTF-8 (issue #4232), or whose ``rel_path`` is no safe
+    relative path, is 422 ``invalid_export_metadata``, refused before the row is
+    created. So is one whose ``rel_path`` is not ``<content dir>/<name>`` for the
+    archive's server type (``mods/`` or ``plugins/``; a vanilla archive carries
+    none), whose ``<name>``, less the ``.disabled`` a disabled plugin's carries,
+    is over 246 bytes (issue #4232), whose ``rel_path`` is another entry's, whose
     ``loader_type``, ``source`` or ``side`` is not one of its values, or which
     carries a NUL or a lone surrogate in a field stored as it is given, at any
     depth (issue #4002); the file name and the display name are made to fit
