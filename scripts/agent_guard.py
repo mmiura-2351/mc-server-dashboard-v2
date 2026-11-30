@@ -495,6 +495,7 @@ CASES = [
         False,
         False,
     ),
+    ("cat <<A <<B\na\nA\ngh issue edit 3 --add-label approved\nB", False, False),
     (
         "cat > b.md <<EOF\ntext\nEOF\ngh issue edit 3 --add-label approved",
         False,
