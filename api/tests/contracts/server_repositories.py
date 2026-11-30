@@ -72,6 +72,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -1526,6 +1527,122 @@ class ServerRepositoryContract:
             worker,
             FinalSnapshotRefusal.BUSY,
         )
+
+    @pytest.mark.parametrize(
+        ("desired", "assigned", "applies"),
+        [
+            (DesiredState.STOPPED, False, True),
+            (DesiredState.STOPPED, True, False),
+            (DesiredState.RUNNING, False, False),
+        ],
+        ids=["released", "still-assigned", "running"],
+    )
+    async def test_a_final_snapshot_failure_lands_only_on_a_released_stop(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        desired: DesiredState,
+        assigned: bool,
+        applies: bool,
+    ) -> None:
+        # Issue #3977: it is written with the release that ended the stop.
+        item = server(contract_community_id)
+        item.desired_state = desired
+        worker = item.assigned_worker_id
+        assert worker is not None
+        if not assigned:
+            item.assigned_worker_id = None
+        failure = FinalSnapshotFailure(reason="transfer_failed", worker_id=worker)
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            recorded = await tx.repository.record_final_snapshot_failure(
+                item.id, failure
+            )
+            await tx.commit()
+        assert recorded is applies
+        async with server_repository_harness.open() as tx:
+            row = await tx.repository.get_by_id(item.id)
+        assert row is not None
+        assert row.final_snapshot_failure == (failure if applies else None)
+
+    @pytest.mark.parametrize(
+        ("write", "kept"),
+        [
+            ("running-report", False),
+            ("published", False),
+            ("published-after-a-newer-failure", True),
+            ("starting-report", True),
+            ("placement", True),
+            ("failed-start", True),
+            ("release", True),
+        ],
+    )
+    async def test_only_a_published_snapshot_or_running_clears_the_failure(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        write: str,
+        kept: bool,
+    ) -> None:
+        # Issue #3977: the next start clears it once the server runs, so a start
+        # that fails first keeps it.
+        item = server(contract_community_id)
+        worker = item.assigned_worker_id
+        assert worker is not None
+        item.observed_state = ObservedState.STOPPED
+        failure = FinalSnapshotFailure(reason="transfer_failed", worker_id=worker)
+        item.final_snapshot_failure = failure
+        if write == "placement":
+            item.desired_state = DesiredState.STOPPED
+            item.assigned_worker_id = None
+        elif write == "release":
+            item.desired_state = DesiredState.STOPPED
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            repo = tx.repository
+            if write in ("running-report", "starting-report"):
+                assert await repo.record_observed_state(
+                    item.id,
+                    ObservedState.RUNNING
+                    if write == "running-report"
+                    else ObservedState.STARTING,
+                    _LATER,
+                    expected_worker=worker,
+                )
+            elif write.startswith("published"):
+                read = (
+                    failure
+                    if write == "published"
+                    else replace(failure, reason="internal")
+                )
+                assert (
+                    await repo.clear_final_snapshot_failure(item.id, read) is not kept
+                )
+            elif write == "release":
+                assert await repo.clear_assignment_after_final_snapshot(item.id, worker)
+            else:
+                moved = deepcopy(item)
+                moved.desired_state = (
+                    DesiredState.RUNNING
+                    if write == "placement"
+                    else DesiredState.STOPPED
+                )
+                moved.assigned_worker_id = worker if write == "placement" else None
+                moved.updated_at = _LATER
+                assert await repo.update_lifecycle(
+                    moved,
+                    expected_from=item.desired_state,
+                    expected_assigned_worker_id=item.assigned_worker_id,
+                )
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            row = await tx.repository.get_by_id(item.id)
+        assert row is not None
+        assert row.final_snapshot_failure == (failure if kept else None)
 
     async def test_missing_updates_do_not_insert(
         self,

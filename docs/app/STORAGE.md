@@ -2677,7 +2677,8 @@ which leaves markers that read as 0 or an unusable key.
     ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6). A stop of it while
     the Worker is down releases nothing (issue #4111). One that fails any
     other way, such as `TRANSFER_FAILED`, releases the server and keeps the
-    working set (Section 4.6), and the upgrade then hydrates over it. So check
+    working set (Section 4.6), and the upgrade then hydrates over it; the
+    server's page shows that failure (`final_snapshot_failure`). So check
     that no stopped server is still assigned to the Worker, and that no `<id>`
     directory is left in the scratch root, before upgrading. Alternatively,
     take an on-demand backup of each running server just before the upgrade:
@@ -2757,7 +2758,9 @@ release:
   `SERVER_NOT_FOUND` path additionally requires that the same call established
   the row is at rest under this Worker; a convergence write beaten by a fresher
   report holds instead). A failed result is logged loud because nothing retries
-  it, but publication is unconfirmed: a later cross-worker
+  it, and the release records it on the server (`final_snapshot_failure`,
+  [DATABASE.md](DATABASE.md) Section 7; issue #3977), but publication is
+  unconfirmed: a later cross-worker
   re-placement may lose progression since the last periodic snapshot
   (#845/#847). Before recovery, inspect authoritative Storage's current snapshot;
   the result carries no publication receipt and cannot distinguish a failed

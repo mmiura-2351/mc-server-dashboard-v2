@@ -397,6 +397,12 @@ class ServerResponse(BaseModel):
     # ``None`` otherwise. Required, so a client reads ``None`` as "not held"
     # rather than "not reported" (issue #4057).
     final_snapshot_refusal: str | None
+    # How the final snapshot of the last stop failed (issue #3977), and the Worker
+    # that still holds the working set: both ``None`` unless that stop was
+    # released without it. The reason is the status the Worker answered, or
+    # ``not_sent`` / ``not_connected`` where no Worker answered.
+    final_snapshot_failure: str | None
+    final_snapshot_failed_worker_id: str | None
     # Whether the server's create seed or import has yet to finish (issue
     # #4065): ``True`` while the creation runs, and for good once it failed or
     # was interrupted, when a start is refused ``creation_incomplete``.
@@ -452,6 +458,16 @@ class ServerResponse(BaseModel):
                 None
                 if server.final_snapshot_refusal is None
                 else server.final_snapshot_refusal.value
+            ),
+            final_snapshot_failure=(
+                None
+                if server.final_snapshot_failure is None
+                else server.final_snapshot_failure.reason
+            ),
+            final_snapshot_failed_worker_id=(
+                None
+                if server.final_snapshot_failure is None
+                else str(server.final_snapshot_failure.worker_id.value)
             ),
             creation_incomplete=server.creation_incomplete,
             backup_retention=server.backup_retention,

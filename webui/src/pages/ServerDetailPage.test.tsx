@@ -119,6 +119,8 @@ function server(overrides: Record<string, unknown> = {}) {
     crash_detail: null,
     crash_not_restarted: false,
     final_snapshot_refusal: null,
+    final_snapshot_failure: null,
+    final_snapshot_failed_worker_id: null,
     config: {},
     slug: "survival",
     join_hostname: null,
@@ -1290,6 +1292,93 @@ describe("ServerDetailPage lifecycle controls", () => {
       ).toBeInTheDocument();
       expect(enabledStarts()).toEqual([]);
     });
+  });
+});
+
+// The last stop was released without its final snapshot (#3977): the header says
+// why, and that the Worker still holds the working set, until the API clears it.
+describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => {
+  function failed(reason: string | null) {
+    return server({
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+      final_snapshot_failure: reason,
+      final_snapshot_failed_worker_id:
+        reason === null ? null : "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+    });
+  }
+
+  const notice = () =>
+    screen.queryByText(t("serverDetail.snapshotFailed.title"));
+
+  // Both the words of a known reason and the status of one this client does not
+  // word name the reason the API sent.
+  it.each([
+    ["en", "transfer_failed", /transfer_failed.*Host 9d4adc8c still holds/],
+    ["en", "invalid_state", /invalid_state.*Host 9d4adc8c still holds/],
+    [
+      "ja",
+      "transfer_failed",
+      /transfer_failed.*ホスト 9d4adc8c に残っています/,
+    ],
+    ["ja", "invalid_state", /invalid_state.*ホスト 9d4adc8c に残っています/],
+  ] as const)(
+    "names the reason and the Worker that holds the working set (%s, %s)",
+    async (language, reason, body) => {
+      mockApi.get.mockResolvedValue(failed(reason));
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(notice()).toBeInTheDocument();
+        expect(screen.getByText(body)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
+  it("shows no notice for a server with no failure recorded", async () => {
+    mockApi.get.mockResolvedValue(failed(null));
+    renderPage();
+    await screen.findByText("survival");
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it("follows the frames that record and clear the failure", async () => {
+    const restoreWs = installMockWebSocket();
+    try {
+      // Every REST read answers none, so the frames alone show and clear it.
+      mockApi.get.mockResolvedValue(failed(null));
+      renderPage();
+      await screen.findByText("survival");
+      act(() => {
+        MockWebSocket.last().open();
+        MockWebSocket.last().message(
+          serverFrame("status", {
+            final_snapshot_failure: "transfer_failed",
+            final_snapshot_failed_worker_id: "worker-a",
+          }),
+        );
+      });
+      expect(notice()).toBeInTheDocument();
+
+      act(() => {
+        MockWebSocket.last().message(
+          serverFrame("status", {
+            state: "running",
+            final_snapshot_failure: null,
+            final_snapshot_failed_worker_id: null,
+          }),
+        );
+      });
+      expect(notice()).not.toBeInTheDocument();
+    } finally {
+      restoreWs();
+    }
   });
 });
 

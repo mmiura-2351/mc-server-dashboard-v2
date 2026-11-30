@@ -33,6 +33,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
+    FinalSnapshotFailure,
     ObservedState,
     ServerId,
     ServerName,
@@ -657,6 +658,35 @@ async def test_on_demand_snapshot_dispatches() -> None:
     )
     assert result.id == server.id
     assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
+
+
+@pytest.mark.parametrize("path", ["periodic", "on-demand"])
+async def test_a_published_snapshot_clears_a_recorded_final_snapshot_failure(
+    path: str,
+) -> None:
+    # Issue #3977: a server started since its failed final snapshot keeps the
+    # record until it runs, or until a snapshot of it publishes.
+    uow = FakeUnitOfWork()
+    server = _running_server(observed=ObservedState.STARTING)
+    server.final_snapshot_failure = FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(uuid.uuid4())
+    )
+    uow.servers.seed(server)
+    cp = FakeControlPlane()
+
+    if path == "periodic":
+        clock = FakeClock(_NOW)
+        scheduler = _scheduler(uow, cp, clock)
+        await scheduler.tick()  # schedules the first due instant
+        clock.set(_NOW + dt.timedelta(seconds=3600))
+        await scheduler.tick()
+    else:
+        await SnapshotServer(uow=uow, control_plane=cp)(
+            community_id=server.community_id, server_id=server.id
+        )
+
+    assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
+    assert uow.servers.by_id[server.id].final_snapshot_failure is None
 
 
 async def test_on_demand_snapshot_unknown_server_is_not_found() -> None:

@@ -3585,6 +3585,28 @@
             "title": "Desired State",
             "type": "string"
           },
+          "final_snapshot_failed_worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Snapshot Failed Worker Id"
+          },
+          "final_snapshot_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Snapshot Failure"
+          },
           "final_snapshot_refusal": {
             "anyOf": [
               {
@@ -3693,6 +3715,8 @@
           "crash_detail",
           "crash_not_restarted",
           "final_snapshot_refusal",
+          "final_snapshot_failure",
+          "final_snapshot_failed_worker_id",
           "creation_incomplete"
         ],
         "title": "ServerResponse",

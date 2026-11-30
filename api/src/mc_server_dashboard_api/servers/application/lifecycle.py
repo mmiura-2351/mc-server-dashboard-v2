@@ -211,6 +211,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -303,6 +304,11 @@ _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER = {
     CommandStatus.UNAVAILABLE: FinalSnapshotRefusal.UNAVAILABLE,
 }
 
+# The two reasons of a ``FinalSnapshotFailure`` that no Worker answered (issue
+# #3977); every other one is the ``CommandStatus`` the Worker did.
+_FINAL_SNAPSHOT_NOT_SENT = "not_sent"
+_FINAL_SNAPSHOT_NOT_CONNECTED = UnavailableWorkerState.NOT_CONNECTED.value
+
 
 def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
     """Whether an outcome is the Worker's "I hold no working set for this id" refusal.
@@ -342,6 +348,21 @@ def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
     )
 
 
+def _final_snapshot_failure(
+    worker_id: WorkerId, outcome: CommandOutcome
+) -> FinalSnapshotFailure | None:
+    """What the release records of a final snapshot's answer (issue #3977).
+
+    ``None`` for a published one, and for the Worker's working_set_absent refusal:
+    the Worker holds no working set to lose, as ``_log_failed_final_snapshot``
+    says.
+    """
+
+    if outcome.success or is_working_set_absent_refusal(outcome):
+        return None
+    return FinalSnapshotFailure(reason=outcome.status.value, worker_id=worker_id)
+
+
 def _log_failed_final_snapshot(
     server_id: ServerId, outcome: CommandOutcome, *, late_release: str = ""
 ) -> None:
@@ -350,10 +371,12 @@ def _log_failed_final_snapshot(
     Shared by the result read in time (``_final_snapshot``) and the late one
     (``_clear_assignment_after_late_snapshot``), so the severity follows the
     failure and not when its result arrived (issue #2981). The failure is ERROR
-    (issue #841): it is the only record of it, and no retry follows for a stopped
-    server. The one exception is the Worker's working_set_absent refusal (issue
-    #1713), which is INFO (issue #1790). ``late_release`` ends a late result's
-    line with the release it made, and is empty in time.
+    (issue #841): no retry follows for a stopped server. The release then records
+    it on the row (``final_snapshot_failure``, issue #3977), with the status only:
+    the Worker's own message is in this line alone. The one exception is the
+    Worker's working_set_absent refusal (issue #1713), which is INFO (issue #1790)
+    and is not recorded. ``late_release`` ends a late result's line with the
+    release it made, and is empty in time.
     """
 
     if is_working_set_absent_refusal(outcome):
@@ -404,6 +427,44 @@ class _Dispatch:
     hydrate_sent: bool = False
 
 
+@dataclass(frozen=True)
+class _FinalSnapshot:
+    """What became of a stop's final snapshot, for the release that follows it.
+
+    All of it unset is a snapshot that was not owed or found nothing to take (the
+    ``awaiting_hydrate`` skip, working_set_absent): the release then leaves a
+    recorded failure as it is.
+    """
+
+    # The dispatch TIMED OUT and the Worker may still be uploading: the caller
+    # holds the assignment (issue #847).
+    upload_may_be_live: bool = False
+    # The instant the API read the answer (issue #4117), ``None`` with no answer.
+    answered_at: dt.datetime | None = None
+    # It published: the release clears a recorded failure (issue #3977).
+    published: bool = False
+    # It failed: the release records this (issue #3977).
+    failure: FinalSnapshotFailure | None = None
+
+
+async def _record_final_snapshot(
+    uow: UnitOfWork, server: Server, snapshot: _FinalSnapshot
+) -> None:
+    """Write what became of the final snapshot, with its release (issue #3977).
+
+    Called in the release's transaction once it landed, so a release that fails
+    records nothing: the row stays held, and the reconciler takes the snapshot
+    again. ``server`` is the row as read before the snapshot.
+    """
+
+    if snapshot.failure is not None:
+        await uow.servers.record_final_snapshot_failure(server.id, snapshot.failure)
+    elif snapshot.published and server.final_snapshot_failure is not None:
+        await uow.servers.clear_final_snapshot_failure(
+            server.id, server.final_snapshot_failure
+        )
+
+
 async def _mark_stopped(uow: UnitOfWork, server: Server, *, at: dt.datetime) -> bool:
     """Compare-and-set one server's desired state ``running -> stopped``.
 
@@ -426,16 +487,19 @@ async def _mark_stopped(uow: UnitOfWork, server: Server, *, at: dt.datetime) -> 
     )
 
 
-def _reflect_release(server: Server) -> None:
+def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
     """Reflect a release that landed onto the entity a stop returns (#4066 review).
 
     A release clears the hydrate mark and the recorded refusal with the
     assignment, so the response does not show either on a server no Worker holds.
+    It shows what the release recorded of the final snapshot (issue #3977).
     """
 
     server.assigned_worker_id = None
     server.awaiting_hydrate = False
     server.final_snapshot_refusal = None
+    if snapshot.failure is not None or snapshot.published:
+        server.final_snapshot_failure = snapshot.failure
 
 
 async def _load(
@@ -2495,9 +2559,7 @@ class StopServer:
         # post-#847 no other path unassigns (the sink no longer does), so running the
         # clear cannot clobber a fresher write and removes the wedge the old
         # ``applied`` gate left for the full grace window.
-        upload_may_be_live, snapshot_answered_at = await self._final_snapshot(
-            server=server, worker_id=worker_id
-        )
+        snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
         # Unlike ``_release_after_final_snapshot``, this clear is NOT gated on the
         # convergence having landed (``at_rest_under_us``); it is the only unconditional
         # clear in the file, and by design. The clear's CAS (issue #847) matches only on
@@ -2530,14 +2592,12 @@ class StopServer:
         # asymmetry became load-bearing once #2448 moved the unassign out of the
         # ``record_observed_state`` UPDATE, so a dropped write no longer drops the
         # unassign with it).
-        if not upload_may_be_live:
+        if not snapshot.upload_may_be_live:
             # Shielded through the guard (issue #3491), so a cancelled caller's
             # release keeps the server in flight until it lands.
             await self.stop_convergence.shield(
                 server_id,
-                self._clear_held_assignment(
-                    server, worker_id, server_id, answered_at=snapshot_answered_at
-                ),
+                self._clear_held_assignment(server, worker_id, server_id, snapshot),
             )
 
     async def _release_after_final_snapshot(
@@ -2597,7 +2657,7 @@ class StopServer:
         retries the snapshot. Any other
         snapshot FAILURE still releases: the server is down and the operator's stop
         succeeded; ``_final_snapshot`` logs publication as unconfirmed and names the
-        cross-worker exposure.
+        cross-worker exposure, and the release records it on the row (issue #3977).
 
         The release is additionally gated on this call having established the row is
         at rest — see ``at_rest_under_us`` below. That is the one place this path
@@ -2669,17 +2729,13 @@ class StopServer:
                 bedrock_port=server.bedrock_port,
                 running=False,
             )
-        upload_may_be_live, snapshot_answered_at = await self._final_snapshot(
-            server=server, worker_id=worker_id
-        )
-        if at_rest_under_us and not upload_may_be_live:
+        snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
+        if at_rest_under_us and not snapshot.upload_may_be_live:
             # Shielded through the guard (issue #3491), so a cancelled caller's
             # release keeps the server in flight until it lands.
             await self.stop_convergence.shield(
                 server_id,
-                self._clear_held_assignment(
-                    server, worker_id, server_id, answered_at=snapshot_answered_at
-                ),
+                self._clear_held_assignment(server, worker_id, server_id, snapshot),
             )
 
     async def _clear_held_assignment(
@@ -2687,35 +2743,36 @@ class StopServer:
         server: Server,
         worker_id: WorkerId,
         server_id: ServerId,
-        *,
-        answered_at: dt.datetime | None,
+        snapshot: _FinalSnapshot,
     ) -> None:
         """Release the assignment held across the final snapshot (issue #847).
 
         Guarded so it only clears OUR still-held assignment: a start cannot have
         re-placed during the window (its unassigned-only CAS saw the held
         assignment), so the guard normally matches; it makes the clear a no-op rather
-        than a clobber if the row moved by any other path.
-
-        ``answered_at`` is the instant the API read the final snapshot's answer,
-        ``None`` when no snapshot was answered.
+        than a clobber if the row moved by any other path. What became of the
+        snapshot is recorded with the release (issue #3977).
         """
 
         # The final snapshot has settled, so nothing is in flight if this write fails
         # (issue #3441).
-        with self._recording_unwritten_stop(server_id, answered_at=answered_at):
+        with self._recording_unwritten_stop(
+            server_id, answered_at=snapshot.answered_at
+        ):
             async with self.uow:
                 cleared = await self.uow.servers.clear_assignment_after_final_snapshot(
                     server_id, worker_id
                 )
+                if cleared:
+                    await _record_final_snapshot(self.uow, server, snapshot)
                 await self.uow.commit()
         if cleared:
-            _reflect_release(server)
+            _reflect_release(server, snapshot)
             self.unannounced_refusals.forget(server_id)
 
     async def _final_snapshot(
         self, *, server: Server, worker_id: WorkerId
-    ) -> tuple[bool, dt.datetime | None]:
+    ) -> _FinalSnapshot:
         """Capture the working set of a server whose process is gone.
 
         Shared by ``__call__`` and ``redispatch_stop`` (issue #846) so reconciler-
@@ -2745,14 +2802,18 @@ class StopServer:
         #1790). (The Worker self-addresses no Storage; the API drives the snapshot
         because only it knows the (community, server) scope.)
 
-        Returns ``upload_may_be_live`` (issue #847): ``True`` only when the snapshot
-        dispatch TIMED OUT — the worker session is healthy and the transfer is still
-        uploading, so the caller must HOLD the assignment rather than release it
-        while the upload is in flight. ``False`` for success and for a failed
-        snapshot, including one the API could not send at all (no data-plane URL),
-        which says nothing about the Worker — clearing is safe. With it comes the
-        instant the API read the snapshot's answer (issue #4117), ``None`` when no
-        answer was read, for the caller's release to record if its write fails.
+        Returns what became of it. ``upload_may_be_live`` (issue #847) is ``True``
+        only when the snapshot dispatch TIMED OUT — the worker session is healthy and
+        the transfer is still uploading, so the caller must HOLD the assignment
+        rather than release it while the upload is in flight. It is ``False`` for
+        success and for a failed snapshot, including one the API could not send at
+        all (no data-plane URL), which says nothing about the Worker — clearing is
+        safe. With it comes the instant the API read the snapshot's answer (issue
+        #4117), for the caller's release to record if its write fails, and whether
+        the snapshot published or how it failed, for that release to write on the
+        row (issue #3977). A failed one is on the row with its release or not at
+        all: if the release fails, the row stays held, and the snapshot is taken
+        again.
 
         A Worker whose session ended re-raises the ``WorkerUnavailableError``
         (``not_connected``) instead: at dispatch, in flight, or retired by a fast
@@ -2789,11 +2850,11 @@ class StopServer:
         (``awaiting_hydrate``: it has not hydrated the server under this assignment,
         issue #3890, or a re-sent start marked it for a new hydrate that has not
         cleared the mark, issue #4024) is not snapshotted at all, and this returns
-        ``False`` so the caller releases it. That Worker's scratch may be a leftover
-        older than the store, and publishing it would replace the newer working set.
-        The store wins, as it did when a refused hydrate gave the Worker back, and
-        the next start's hydrate displaces the scratch. The row is read here, so all
-        three callers pass this one check.
+        an outcome with nothing set, so the caller releases it. That Worker's scratch
+        may be a leftover older than the store, and publishing it would replace the
+        newer working set. The store wins, as it did when a refused hydrate gave the
+        Worker back, and the next start's hydrate displaces the scratch. The row is
+        read here, so all three callers pass this one check.
         """
 
         server_id = server.id
@@ -2819,8 +2880,7 @@ class StopServer:
                 server_id.value,
                 worker_id.value,
             )
-            return False, None
-        answered_at: dt.datetime | None = None
+            return _FinalSnapshot()
         try:
             snapshot = await self.control_plane.snapshot(
                 worker_id=worker_id,
@@ -2828,7 +2888,6 @@ class StopServer:
                 server_id=server_id,
                 final=True,
             )
-            answered_at = snapshot.answered_at
             refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(snapshot.status)
             if refusal is not None:
                 detail = snapshot.message or snapshot.status.value
@@ -2846,7 +2905,11 @@ class StopServer:
                 # the answer was read (issue #4117).
                 self.unrecorded_stops.record(
                     server_id,
-                    at=self.clock.now() if answered_at is None else answered_at,
+                    at=(
+                        self.clock.now()
+                        if snapshot.answered_at is None
+                        else snapshot.answered_at
+                    ),
                 )
                 await self._record_final_snapshot_refusal(
                     server, worker_id, refusal, recorded=recorded
@@ -2854,6 +2917,11 @@ class StopServer:
                 raise FinalSnapshotRefusedError(detail, status=snapshot.status)
             if not snapshot.success:
                 _log_failed_final_snapshot(server_id, snapshot)
+            return _FinalSnapshot(
+                answered_at=snapshot.answered_at,
+                published=snapshot.success,
+                failure=_final_snapshot_failure(worker_id, snapshot),
+            )
         except WorkerUnavailableError as exc:
             if exc.upload_may_be_live:
                 # TIMEOUT, not disconnect: the worker is still uploading. Do NOT
@@ -2866,7 +2934,7 @@ class StopServer:
                     "assignment for the stale-stop arm to clear once grace lapses",
                     server_id.value,
                 )
-                return True, None
+                return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
                 _LOG.warning(
                     "final snapshot could not reach the Worker for server %s: its "
@@ -2882,7 +2950,11 @@ class StopServer:
                 "and progression since the last periodic snapshot is lost",
                 server_id.value,
             )
-        return False, answered_at
+        return _FinalSnapshot(
+            failure=FinalSnapshotFailure(
+                reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
+            )
+        )
 
     async def _record_final_snapshot_refusal(
         self,
@@ -3131,15 +3203,18 @@ class StopServer:
         generation was never advanced. Without this, a cross-worker re-placement
         hydrates stale store-gen and rolls back. A worker DISCONNECTED when the
         caller chose this convergence and still at Step A skips the snapshot (the
-        worker is gone; same exposure as today, logged loud). A snapshot TIMEOUT
-        raises ``WorkerUnavailableError`` so the reconciler backs off. A snapshot
-        the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
+        worker is gone; same exposure as today, logged loud). Every release made with
+        the Worker gone, this one and the unknown and stopping ones, records the
+        missing snapshot on the row as ``not_connected`` (issue #3977). A snapshot
+        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off. A
+        snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
         its recorded refusal for the next retry (issue #3697). Any other snapshot
         failure (TRANSFER_FAILED, etc.) or a benign duplicate
         (working_set_absent) proceeds to clear — ``_final_snapshot`` logs an ordinary
-        failure as unconfirmed publication with the cross-worker exposure, or records
-        the pinned no-working-set refusal at INFO.
+        failure as unconfirmed publication with the cross-worker exposure, and the
+        clear records it on the row (issue #3977), or logs the pinned no-working-set
+        refusal at INFO.
 
         observed=crashed (issue #2439) takes that SAME snapshot-then-clear leg,
         and for the same reason: no final snapshot ever ran for this server, and
@@ -3260,21 +3335,29 @@ class StopServer:
 
         # --- Step B: re-drive the final snapshot when the process is gone and
         # the worker is still reachable (observed stopped, #1004; crashed, #2439)
-        snapshot_answered_at: dt.datetime | None = None
+        snapshot = _FinalSnapshot()
         if (
             server.observed_state in (ObservedState.STOPPED, ObservedState.CRASHED)
             and connected
         ):
-            upload_may_be_live, snapshot_answered_at = await self._final_snapshot(
-                server=server, worker_id=worker_id
-            )
-            if upload_may_be_live:
+            snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
+            if snapshot.upload_may_be_live:
                 # The connected Worker has not answered the snapshot yet.
                 raise WorkerUnavailableError(
                     str(worker_id.value),
                     upload_may_be_live=True,
                     worker_state=UnavailableWorkerState.NO_ANSWER,
                 )
+        elif not server.awaiting_hydrate:
+            # The Worker is gone, so the release below is made without the stop's
+            # final snapshot (issue #3977). One that met a session end comes here
+            # as ``unknown``, since the disconnect marked the row. A row awaiting
+            # its hydrate is owed no snapshot (``_final_snapshot``).
+            snapshot = _FinalSnapshot(
+                failure=FinalSnapshotFailure(
+                    reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
+                )
+            )
 
         # --- Step C: clear the assignment ---------------------------------
         # The state the row was wedged at, read before Step C rewrites it: the
@@ -3308,6 +3391,8 @@ class StopServer:
                     # #3766), so a row that moved on since Step A is left untouched.
                     expected_worker=worker_id,
                 )
+                if cleared:
+                    await _record_final_snapshot(self.uow, server, snapshot)
                 await self.uow.commit()
             # Keep the return honest (issue #292): mutate the entity only when the
             # guarded write landed.
@@ -3325,7 +3410,7 @@ class StopServer:
             # one with no snapshot answered, as its write begins.
             with (
                 self._recording_unwritten_stop(
-                    server_id, answered_at=snapshot_answered_at
+                    server_id, answered_at=snapshot.answered_at
                 )
                 if wedged_at is not ObservedState.UNKNOWN
                 else nullcontext()
@@ -3334,9 +3419,11 @@ class StopServer:
                     cleared = await self.uow.servers.clear_stale_assignment(
                         server_id, worker_id, observed_at=server.observed_at
                     )
+                    if cleared:
+                        await _record_final_snapshot(self.uow, server, snapshot)
                     await self.uow.commit()
         if cleared:
-            _reflect_release(server)
+            _reflect_release(server, snapshot)
             self.unannounced_refusals.forget(server_id)
             if wedged_at is ObservedState.UNKNOWN:
                 _LOG.warning(
@@ -3486,7 +3573,8 @@ class StopServer:
         the last periodic snapshot — the documented #845/#847 exposure (a same-worker
         start reuses the retained scratch, #767). It is logged at ERROR as on time,
         in the one line ``_log_failed_final_snapshot`` writes for both, and at INFO
-        for the Worker's working_set_absent refusal (issue #2981). The result
+        for the Worker's working_set_absent refusal (issue #2981), and recorded on
+        the row as on time (issue #3977). The result
         contains no publication receipt; an operator can inspect authoritative
         Storage's current snapshot to establish what progression it contains before
         recovery.
@@ -3578,6 +3666,16 @@ class StopServer:
                             server_id, worker_id, retry=retry
                         )
                     )
+                    # A row found released holds what its release recorded.
+                    if cleared and not found_released:
+                        await _record_final_snapshot(
+                            self.uow,
+                            server,
+                            _FinalSnapshot(
+                                published=outcome.success,
+                                failure=_final_snapshot_failure(worker_id, outcome),
+                            ),
+                        )
                 await self.uow.commit()
         if refusal is not None:
             self.unannounced_refusals.forget(server_id)

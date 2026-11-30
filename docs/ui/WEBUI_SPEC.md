@@ -363,6 +363,9 @@ DATABASE.md Section 7), `crash_not_restarted` (whether the reconciler leaves
 that crash alone, false under a stopped intent; CONFIGURATION.md Section 5.6),
 `final_snapshot_refusal` (`busy` / `unavailable`: why the assigned Worker
 refused the stop's final snapshot, null otherwise; DATABASE.md Section 7),
+`final_snapshot_failure` and `final_snapshot_failed_worker_id` (why the last
+stop was released without its final snapshot, and the Worker that still holds
+the working set, both null otherwise; DATABASE.md Section 7),
 `creation_incomplete` (whether the server's create seed or import has yet to
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start is `409 creation_incomplete`; DATABASE.md Section 7),
@@ -411,8 +414,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -425,7 +428,9 @@ them): the persisted observed and desired states, the assigned Worker
 (`assigned_worker_id`, `null` when none), the last crash (`crash_reason` and
 `crash_detail`, both `null` unless the server is crashed, and
 `crash_not_restarted`), the final-snapshot refusal
-(`final_snapshot_refusal`, `null` when none), the backup retention policy
+(`final_snapshot_refusal`, `null` when none), the failed final snapshot
+(`final_snapshot_failure` and `final_snapshot_failed_worker_id`, both `null` when
+none), the backup retention policy
 (`backup_retention`, `null` when none) and whether the creation has yet to
 finish (`creation_incomplete`) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
 subscribed streams), every server of the community for the community stream.
@@ -492,6 +497,12 @@ next refused retry after a write of the refusal whose commit failed, since that
 commit may have landed unpublished. An API restart in between loses that, and a
 reload shows the refusal (#4152).
 
+A stop released without its final snapshot publishes a `status` frame
+`{final_snapshot_failure, final_snapshot_failed_worker_id}` too, right after its
+release's frame (#3977). A snapshot of the server that publishes later clears the
+record and publishes the frame with both `null`. The next `running` clears it as
+well, in the frame of that observed transition.
+
 Every write of a server's backup retention policy publishes a `status` frame
 `{backup_retention}` too, after the write that made it commits (#4169): the
 policy as stored by `PUT …/{sid}/backups/retention`, or `null` from its
@@ -523,11 +534,13 @@ A client applies each `status` frame by setting the fields it carries, so
 another tab's dashboard offers the actions of the current intent without a
 reload (#3428), gates Start and Stop on the current assignment (#3818) and
 shows a held server's notice and release by the current refusal (#4057), and
+the server's page shows its failed final snapshot (#3977), and
 an open Backups or Schedules tab shows the current retention policy and its
 keep-all warning (#4169), and the dashboard and the server's page show an
 unfinished creation, with Start held, until its end (#4068). A frame that
-carries only `final_snapshot_refusal`, only `backup_retention` or only
-`creation_incomplete` is one of these, not a malformed frame.
+carries only `final_snapshot_refusal`, only the failed final snapshot, only
+`backup_retention` or only `creation_incomplete` is one of these, not a malformed
+frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
 status transition published from then on reaches the subscriber's buffer.
@@ -979,6 +992,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   does. The notice, the reasons and the release follow the server read, the
   snapshot and the `{final_snapshot_refusal}` status frame, and the release
   frame clears them all (Section 2.6) (#4057).
+- A server whose last stop was released without its final snapshot
+  (`final_snapshot_failure` set, Section 2.3) shows a notice in the header to
+  every reader, titled "The final save failed" (#3977). It names the reason
+  (`transfer_failed`, `not_connected` and `not_sent` in words with the code, any
+  other status as the code), says that the Worker, by its short id, still holds
+  the latest files, and what loses the changes since the last snapshot: a start
+  on another Worker, or an edit or restore of the files first. It does not hold
+  Start. There is nothing to dismiss: the notice follows the server read, the
+  snapshot and the status frames (Section 2.6), and the API clears it once a
+  snapshot of the server publishes or the server next runs. So it stays while
+  the next start is under way, and after one that fails.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
 - Log tail: last ~200 lines, link to Console tab.

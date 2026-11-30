@@ -22,6 +22,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -94,6 +95,11 @@ class Server:
     # ``desired_state=stopped`` and still assigned to that Worker, and clears it
     # with the assignment, so it is ``None`` on every unassigned row.
     final_snapshot_refusal: FinalSnapshotRefusal | None = None
+    # How the final snapshot of the last stop failed, or ``None`` (issue #3977).
+    # The repository writes it with the release that stop made without the
+    # snapshot, and clears it once a snapshot of the server publishes or the
+    # server next runs. Nothing else clears it.
+    final_snapshot_failure: FinalSnapshotFailure | None = None
     # Whether the server's creation has yet to finish (issue #4065). A create
     # adds the row with it set and clears it once the last write of the
     # working set has returned, so a create seed or import that failed or was
@@ -103,8 +109,9 @@ class Server:
     def observe(self, state: ObservedState, at: dt.datetime) -> None:
         """Reflect an observed-state write that landed (issues #292, #3281).
 
-        The state and its stamp, and the stored last crash the write keeps for
-        ``crashed`` and clears for any other state, so the entity a use case
+        The state and its stamp, the stored last crash the write keeps for
+        ``crashed`` and clears for any other state, and the failed final snapshot
+        a write of ``running`` clears (issue #3977), so the entity a use case
         returns reads like the row it wrote.
         """
 
@@ -113,6 +120,8 @@ class Server:
         if state is not ObservedState.CRASHED:
             self.crash_reason = None
             self.crash_detail = None
+        if state is ObservedState.RUNNING:
+            self.final_snapshot_failure = None
 
     def crash_not_restarted(self) -> bool:
         """Whether the reconciler leaves this crash alone (issue #3281).

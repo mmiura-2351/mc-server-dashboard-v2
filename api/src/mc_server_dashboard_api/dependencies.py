@@ -2564,7 +2564,7 @@ def get_create_backup(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
         snapshot_server=SnapshotServer(
-            uow=ServersUnitOfWork(session_factory),
+            uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
             control_plane=control_plane,
         ),
         clock=ServersSystemClock(),
