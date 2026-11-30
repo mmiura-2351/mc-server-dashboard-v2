@@ -836,7 +836,9 @@ def changed_platform_managed_keys(current: bytes, incoming: bytes) -> list[str]:
     )
 
 
-_RELEASE_VERSION = re.compile(r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)?")
+_RELEASE_VERSION = re.compile(
+    r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)?(?:[-_](?:pre|rc)[0-9]+)?"
+)
 
 
 def reads_properties_as_utf8(mc_version: str) -> bool:
@@ -844,10 +846,13 @@ def reads_properties_as_utf8(mc_version: str) -> bool:
 
     From Minecraft 1.20 it does, falling back to latin-1 for the whole file when
     it is not valid UTF-8; before 1.20 it reads latin-1 only (see
-    :func:`_escape_char`). A version that is not a plain release, such as a
-    snapshot, or an empty one is taken as the latest. The webui's
-    ``readsServerPropertiesAsUtf8`` (``webui/src/mcVersion.ts``) picks the file
-    editor's charset by the same rule.
+    :func:`_escape_char`). A pre-release or release candidate is taken as the
+    release it precedes (issue #4276): ``1.13-pre7`` as 1.13, ``1.20-pre1`` as
+    1.20. Paper and Forge list such versions. Any other version that is not a
+    release, such as a snapshot, or an empty one is taken as the latest. The
+    webui's ``readsServerPropertiesAsUtf8`` (``webui/src/mcVersion.ts``) picks the
+    file editor's charset by the same rule; ``webui/src/serverPropertiesUtf8.json``
+    lists the answers both are tested against.
     """
 
     match = _RELEASE_VERSION.fullmatch(mc_version)

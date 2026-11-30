@@ -37,15 +37,20 @@ export function supportsResourcePackOptions(
  * Below 1.20 it reads that file as ISO-8859-1 only
  * (`Properties.load(InputStream)`).
  *
- * Parsing follows {@link supportsResourcePackOptions}: a non-standard format
- * (snapshot, pre-release) or a null / empty version is treated as latest.
+ * A pre-release or release candidate is treated as the release it precedes
+ * (issue #4276): `1.13-pre7` as 1.13, `1.20-pre1` as 1.20. Any other
+ * non-standard format (snapshot) or a null / empty version is treated as
+ * latest. The API's `reads_properties_as_utf8` follows the same rule;
+ * `serverPropertiesUtf8.json` lists the answers both are tested against.
  */
 export function readsServerPropertiesAsUtf8(
   mcVersion: string | null | undefined,
 ): boolean {
   if (mcVersion == null || mcVersion === "") return true;
 
-  const match = mcVersion.match(/^(\d+)\.(\d+)(?:\.\d+)?$/);
+  const match = mcVersion.match(
+    /^(\d+)\.(\d+)(?:\.\d+)?(?:[-_](?:pre|rc)\d+)?$/,
+  );
   if (!match) return true;
 
   const major = Number(match[1]);
