@@ -23,9 +23,10 @@ Both reuse the C1 machinery rather than re-implementing it:
 
 Failure posture (import): the archive is fully validated (metadata shape AND the
 hardened entry checks — zip-slip, size, entry-count, the root
-``server.properties`` path of issue #2869, and each member's name under the path
-rule and the member-name rule, issue #4008) BEFORE the row commits, so a hostile
-archive is rejected (413/422) with NO server row created (issue #277).
+``server.properties`` path of issue #2869, each member's name under the path rule
+and the member-name rule, issue #4008, and no path both a file and a directory,
+issue #4255) BEFORE the row commits, so a hostile archive is rejected (413/422)
+with NO server row created (issue #277).
 Only a genuine storage failure during the post-commit write pass, or a Bedrock
 port-allocation failure (window exhaustion or the concurrent-racer backstop)
 while re-creating the plugin set (issue #1551), can leave a committed row
@@ -51,6 +52,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import BinaryIO, get_args
 
@@ -207,8 +209,16 @@ def _validate_import_archive(
     path rule admits the working-set root, which a listing names, and the write
     refuses it, so a member that names the root, ``.`` say, is
     :class:`UnnamableImportMemberError` too (issue #4002).
+
+    So is a member below a path another member is the file at, ``a/b`` beside
+    ``a`` (issue #4255): a path is a file or a directory, never both. Only what
+    the publish writes is compared, by the path it writes: the metadata member
+    and the directory headers are left out, as the publish skips them.
     """
 
+    # Each path the publish writes a file at, ending in ``/`` so that only a
+    # path below it starts with it.
+    written: set[str] = set()
     for entry_path, _size in _archive_entries(
         EXPORT_METADATA_FILENAME + ".zip",  # route to the zip branch
         content,
@@ -237,6 +247,12 @@ def _validate_import_archive(
         # refuses: the platform's own export of names a running server created
         # must import again.
         _refuse_unstorable(entry_path, is_dir=False)
+        if entry_path != EXPORT_METADATA_FILENAME:
+            written.add(f"{PurePosixPath(entry_path)}/")
+    # Sorted, a path with any below it is followed by one of those.
+    for path, following in pairwise(sorted(written)):
+        if following.startswith(path):
+            raise UnnamableImportMemberError(following)
     # ``_archive_entries`` skips directory headers, so a directory-only member at
     # the marker's name never reaches the loop above; refuse it the same way.
     # A fault reading the spool is the OSError it was: ``zipfile`` takes one
@@ -369,11 +385,13 @@ class ImportServer:
     The whole archive is then validated in a dry-run pass
     (:func:`_validate_import_archive`: the hardened ``_archive_entries`` checks —
     zip-slip, size, and entry-count caps — plus the root ``server.properties`` path
-    of issue #2869, and each member's name under the path rule and the member-name
-    rule, issue #4008) BEFORE the row is created, so a hostile archive 413/422s
+    of issue #2869, each member's name under the path rule and the member-name
+    rule, issue #4008, and no path both a file and a directory, issue #4255)
+    BEFORE the row is created, so a hostile archive 413/422s
     with no server row left behind (issue #277). A member whose name carries a C0
     control character or DEL, which no write can name, is
-    :class:`UnnamableImportMemberError`. A member named
+    :class:`UnnamableImportMemberError`, and so is a member below a path another
+    member is the file at. A member named
     ``server.properties/…`` is 422 ``platform_managed_path``, the same answer the
     five files-API doors give: the publish creates the member's parents, so it
     would stand a DIRECTORY where the platform publishes a file (#2812). Only the
@@ -665,7 +683,8 @@ class ImportServer:
         whole archive, so the members in ``spill`` (the SAME hardened extraction,
         ``_archive_entries``, spilled before the row) are already known-safe,
         each name judged there by the path rule and the member-name rule (issue
-        #4008); the metadata member is skipped so it never lands in the working
+        #4008), and no path both a file and a directory (issue #4255); the
+        metadata member is skipped so it never lands in the working
         set. The archive-property cap/path rejections (413/422) cannot fire here (the
         validate pass already raised them, before the row existed) but the re-raise
         is kept defensively. The ONLY genuine post-commit failure is a storage

@@ -64,8 +64,8 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_export_metadata: "serverCreate.import.error.invalid_export_metadata",
   // A body the zip reader cannot read: not a zip, truncated, or a damaged or
   // encrypted member (issue #3769), or a member whose name carries a control
-  // character no server file may carry (issue #4008). Refused before the row is
-  // created.
+  // character no server file may carry (issue #4008), or a member below another
+  // one that is a file (issue #4255). Refused before the row is created.
   invalid_archive: "serverCreate.import.error.invalid_archive",
   // An archive member stored under the root server.properties path, refused
   // before the row is created (issue #2869): publishing it would stand a

@@ -667,7 +667,8 @@ async def import_server(
     member whose name carries a C0 control character or DEL, which no path in a
     working set may carry, is 422 ``invalid_archive``, refused before the row is
     created too (issue #4008), and so is a member that names the working-set
-    root, ``.`` say (issue #4002).
+    root, ``.`` say (issue #4002), or one below a path another member is the file
+    at, ``a/b`` beside ``a`` (issue #4255).
 
     A racer taking the auto-assigned game port or slug between the assignment and
     the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
@@ -716,8 +717,9 @@ async def import_server(
         # the files upload gives the same verdict.
         raise _unprocessable("invalid_archive") from exc
     except UnnamableImportMemberError as exc:
-        # A member no write can name (issue #4008): a verdict about the archive's
-        # contents, the reason the backup upload gives a member it refuses.
+        # A member no write can name (issue #4008), or one beside the file it would
+        # be below (issue #4255): a verdict about the archive's contents, the
+        # reason the backup upload gives a member it refuses.
         raise _unprocessable("invalid_archive") from exc
     except UnsupportedEditionError as exc:
         raise _unprocessable("unsupported_edition") from exc
