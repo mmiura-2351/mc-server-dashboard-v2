@@ -167,13 +167,14 @@ def split_plain(command: str) -> tuple[str, str]:
 def without_heredoc_bodies(command: str) -> list[str]:
     """``command`` with each here-document operator and body removed.
 
-    One text per reading of HEREDOCS, and only one when they are the same. The
-    patterns remove only the first of several bodies that one line opens, and
-    cannot tell whether another ``<<`` on that line is an operator, so they read
-    only what ``split_plain`` leaves.
+    The first text is what ``split_plain`` reads. It stands by itself, so that no
+    quote left open after it hides its calls. The patterns read only the rest: they
+    remove the first of several bodies that one line opens, and cannot tell whether
+    another ``<<`` on that line is an operator. The rest is one text per reading of
+    HEREDOCS, and only one when they are the same.
     """
     start, rest = split_plain(command)
-    texts = [start + heredoc.sub(r" \g<line>", rest) for heredoc in HEREDOCS]
+    texts = [start, *(heredoc.sub(r" \g<line>", rest) for heredoc in HEREDOCS)]
     return list(dict.fromkeys(texts))
 
 
