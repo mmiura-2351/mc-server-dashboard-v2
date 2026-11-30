@@ -280,7 +280,12 @@ caller can tell "the store is down, retry" from a refusal or a miss (issues
 (`ObjectStoreUnavailableError`). On fs and remote-fs it is an `OSError` whose
 errno says the device or the mount is failing: `EIO`, `ENODEV`, `ENXIO`, `ESTALE`
 and `EBUSY`, and the networked-mount transport errnos `ETIMEDOUT`, `ENOTCONN`,
-`EHOSTDOWN`, `EHOSTUNREACH`, `ENETDOWN` and `ENETUNREACH`. Every other errno
+`EHOSTDOWN`, `EHOSTUNREACH`, `ENETDOWN` and `ENETUNREACH`. The local spool an
+object operation stages through answers the same errnos the same way, from its
+creation to its last read (issue #4226): `write_snapshot`,
+`prune_to_final_snapshot`, `put_jar`, `create_backup_from_current`,
+`restore_backup` and `check_backup_health` have one. What the caller's own stream
+raises there is not a fault of the spool and keeps its type. Every other errno
 keeps the outcome the operation gives it. A path that names nothing (`ENOENT`,
 `ENOTDIR`, `EISDIR`, `ELOOP`, `ENAMETOOLONG`) is the operation's miss or refusal,
 such as `NotFoundError`. A standing condition an operator has to clear (`EACCES`,
