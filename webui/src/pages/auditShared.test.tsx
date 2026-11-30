@@ -11,6 +11,22 @@ import {
   targetTypeLabel,
 } from "./auditShared.tsx";
 
+// The `[name, value]` pairs of the API's own list (operations.py), read from
+// its source rather than mirrored here.
+function apiConstants(): [string, string][] {
+  const source = readFileSync(
+    resolve(
+      import.meta.dirname,
+      "../../../api/src/mc_server_dashboard_api/audit/domain/operations.py",
+    ),
+    "utf8",
+  );
+  const constants = [...source.matchAll(/^([A-Z_]+): Final = "(.*)"$/gm)];
+  // Every constant is read: one the pattern missed would go unchecked.
+  expect(constants).toHaveLength(source.match(/: Final = /g)?.length ?? 0);
+  return constants.map(([, name, value]) => [name, value]);
+}
+
 describe("operationLabel", () => {
   it("maps a known operation code to its human-readable label", () => {
     // The mapped label is dictionary copy, not the raw code.
@@ -69,22 +85,11 @@ describe("operationLabel", () => {
   });
 
   // Every code the API records has a label in both languages, so a new code
-  // cannot reach the audit table as its raw value (#4154). The codes are read
-  // from the API's own list, not mirrored here.
+  // cannot reach the audit table as its raw value (#4154).
   it("labels every operation code the API records, in en and ja", () => {
-    const source = readFileSync(
-      resolve(
-        import.meta.dirname,
-        "../../../api/src/mc_server_dashboard_api/audit/domain/operations.py",
-      ),
-      "utf8",
-    );
-    const constants = [...source.matchAll(/^([A-Z_]+): Final = "(.*)"$/gm)];
-    // Every constant is read: one the pattern missed would go unchecked.
-    expect(constants).toHaveLength(source.match(/: Final = /g)?.length ?? 0);
-    const codes = constants
-      .filter(([, name]) => !name.startsWith("TARGET_"))
-      .map(([, , code]) => code);
+    const codes = apiConstants()
+      .filter(([name]) => !name.startsWith("TARGET_"))
+      .map(([, code]) => code);
     expect(codes.length).toBeGreaterThan(80);
     for (const code of codes) {
       const key = `communitySettings.audit.op.${code}`;
@@ -116,6 +121,23 @@ describe("targetTypeLabel", () => {
 
   it("falls back to the raw type for an unmapped value", () => {
     expect(targetTypeLabel("future_type")).toBe("future_type");
+  });
+
+  // Every target type the API records has a label in both languages, like the
+  // operation codes above (#4290).
+  it("labels every target type the API records, in en and ja", () => {
+    const types = apiConstants()
+      .filter(([name]) => name.startsWith("TARGET_"))
+      .map(([, type]) => type);
+    expect(types.length).toBeGreaterThan(10);
+    const unlabelled = types.filter((type) => {
+      const key = `communitySettings.audit.targetType.${type}`;
+      return (
+        targetTypeLabel(type) !== en[key as keyof typeof en] ||
+        !ja[key as keyof typeof ja]
+      );
+    });
+    expect(unlabelled).toEqual([]);
   });
 });
 
