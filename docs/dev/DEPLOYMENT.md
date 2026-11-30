@@ -1295,12 +1295,12 @@ keys a create seeds; if that rewrite fails, the restore answers 503
   running container — is invisible to the platform until the next write path runs.
   The DB keeps the tracked port and the file keeps the edit; the next `PATCH`
   that carries `game_port` or `config` while the server is at rest and no
-  Worker holds it, or a restore, overwrites it. A `PATCH` that changes the
-  overrides writes every stored override back over a different value the file
-  holds for its key, so an edit made in the file editor, or by the console
-  (`/whitelist on|off` writes `white-list`), to an overridden key is
-  reverted. A `PATCH` that does not change the overrides leaves the file's
-  values for them alone.
+  Worker holds it, or a restore, overwrites it. A `PATCH` whose `config`
+  changes the overrides or equals the stored config writes every stored
+  override back over a different value the file holds for its key, so an edit
+  made in the file editor, or by the console (`/whitelist on|off` writes
+  `white-list`), to an overridden key is reverted. Any other `PATCH` leaves
+  the file's values for them alone.
 
 - The `PATCH`'s file write and DB commit are not atomic. The file is
   rewritten *after* the commit, so the drift is one-way: a failure in that
@@ -1317,7 +1317,9 @@ what the row says for what it carries, wherever the file says otherwise,
 whether or not the request changes the row (issue #2825): a `game_port` or a
 `config` rewrites the tracked port, and a `config` that changes the overrides
 or equals the stored config rewrites the overrides. So the request that
-answered 503 `seed_failed` repairs what it left when it is sent again. A
+answered 503 `seed_failed` repairs what it left when it is sent again. It
+leaves the overrides alone, though, when a save in between changed only other
+`config` keys, such as the memory limit; send the stored config then. A
 Settings save sends `config` only when it changed, so a save that changes only
 the name leaves the file alone. While the server runs, or while a stop still holds its
 Worker, a request carrying `game_port` is refused (409 `server_not_stopped` or

@@ -323,7 +323,10 @@ Reload the listing to see what the failed request left. The same holds for `PATC
 fails while a port change reads `server.properties` before its commit. Once
 the edit has committed, a store failure reading or writing that file answers
 503 `seed_failed` instead: the edit stands, and the same request sent again
-once the server is stopped rewrites the file (#2825). It cannot remove an
+once the server is stopped rewrites the file (#2825). A `config` writes its
+overrides only when it changes them or equals the stored one, so the repeat
+does not write them when a save in between changed only other `config` keys,
+such as the memory limit. It cannot remove an
 override the failed request removed, as the stored config no longer names that
 key: delete its line in the Files tab. These statuses hold on both storage
 backends: the object backend reports a store that fails to answer as an outage,
@@ -1180,8 +1183,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   overrides writes every one of them into `server.properties` over a
   different value the file holds for its key, so an edit of an overridden
   key made in the Files tab or by the console (`/whitelist` writes
-  `white-list`) is reverted; a save that does not change them leaves the
-  file's values alone. The overrides hint says so.
+  `white-list`) is reverted, as the overrides hint says. A save that does not
+  change them leaves the file's values alone, unless the `config` it sends
+  equals the stored one, as that of a failed save sent again can.
 - **MOTD editor** (#1655). The `motd` row's value is edited in a MOTD editor
   instead of a one-line input, here and in the create wizard (6.3). "Add MOTD"
   adds the row when there is none. The value is stored as written, with
