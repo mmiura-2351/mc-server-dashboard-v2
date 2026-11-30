@@ -94,10 +94,10 @@ HEREDOC = re.compile(
 SUBSTITUTION = "\0"
 AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
 
-# A backtick substitution in double quotes. It ends at the next backtick without
-# a backslash, whatever quotes or comments stand before that one, and its
-# commands are read after these backslashes are removed from them.
-BACKTICKS = re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
+# A backtick substitution in double quotes. It ends at the next backtick that no
+# backslash escapes, whatever quotes or comments stand between the two, and its
+# commands are read after one level of these escapes is removed from them.
+BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
 BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
