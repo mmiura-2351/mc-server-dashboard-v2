@@ -2393,19 +2393,25 @@ function Viewer({
 
   const save = useMutation({
     // Written back in the charset the file was read in (issue #2851).
-    mutationFn: ({ text, charset }: DecodedText) =>
-      api.put(
+    mutationFn: async ({ text, charset }: DecodedText) => {
+      const content_base64 = encodeTextBase64(text, charset);
+      await api.put(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
-        {
-          body: JSON.stringify({
-            content_base64: encodeTextBase64(text, charset),
-          }),
-        },
-      ),
-    onSuccess: () => {
+        { body: JSON.stringify({ content_base64 }) },
+      );
+      return content_base64;
+    },
+    onSuccess: (content_base64, { text }) => {
       showToast(t("files.saved"), "success");
+      // The saved bytes replace the cached ones before the draft goes, so the
+      // editor never falls back to the old text during the refetch (#4295).
+      queryClient.setQueryData<FileContent>(
+        contentKey,
+        (old) => old && { ...old, content_base64 },
+      );
       queryClient.invalidateQueries({ queryKey: contentKey });
-      setDraft(null);
+      // Text typed since the click on Save is a new draft: keep it.
+      setDraft((current) => (current === text ? null : current));
     },
     // A save has one message of its own (issue #3973); every other failure is
     // the tab's to present.
