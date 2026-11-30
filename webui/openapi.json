@@ -300,20 +300,6 @@
         "title": "AssignResourcePackRequest",
         "type": "object"
       },
-      "AssignRoleRequest": {
-        "properties": {
-          "role_id": {
-            "minLength": 1,
-            "title": "Role Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "role_id"
-        ],
-        "title": "AssignRoleRequest",
-        "type": "object"
-      },
       "AuditLogResponse": {
         "properties": {
           "records": {
@@ -2069,11 +2055,11 @@
             "title": "Membership Id",
             "type": "string"
           },
-          "role_names": {
+          "roles": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/MemberRoleResponse"
             },
-            "title": "Role Names",
+            "title": "Roles",
             "type": "array"
           },
           "user_id": {
@@ -2096,9 +2082,28 @@
           "membership_id",
           "user_id",
           "username",
-          "role_names"
+          "roles"
         ],
         "title": "MemberResponse",
+        "type": "object"
+      },
+      "MemberRoleResponse": {
+        "description": "A role a member holds.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MemberRoleResponse",
         "type": "object"
       },
       "MembershipResponse": {
@@ -3763,6 +3768,31 @@
           "expires_at"
         ],
         "title": "SessionResponse",
+        "type": "object"
+      },
+      "SetMemberRolesRequest": {
+        "description": "The roles the member is to hold, and the ones the change started from.\n\nBoth are whole sets: order and repeats mean nothing. ``expected_role_ids``\nare the roles the caller last read. When the member holds other roles by now,\nthe change is refused (409 ``roles_changed``) rather than undo the change that\nmade it so.",
+        "properties": {
+          "expected_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expected Role Ids",
+            "type": "array"
+          },
+          "role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "role_ids",
+          "expected_role_ids"
+        ],
+        "title": "SetMemberRolesRequest",
         "type": "object"
       },
       "SetPluginSideRequest": {
@@ -6369,8 +6399,8 @@
       }
     },
     "/api/communities/{community_id}/members/{user_id}/roles": {
-      "post": {
-        "operationId": "assign_role_api_communities__community_id__members__user_id__roles_post",
+      "put": {
+        "operationId": "set_member_roles_api_communities__community_id__members__user_id__roles_put",
         "parameters": [
           {
             "in": "path",
@@ -6397,7 +6427,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AssignRoleRequest"
+                "$ref": "#/components/schemas/SetMemberRolesRequest"
               }
             }
           },
@@ -6423,65 +6453,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Assign Role"
-      }
-    },
-    "/api/communities/{community_id}/members/{user_id}/roles/{role_id}": {
-      "delete": {
-        "operationId": "unassign_role_api_communities__community_id__members__user_id__roles__role_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "community_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Community Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "User Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "role_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Role Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Unassign Role"
+        "summary": "Set Member Roles"
       }
     },
     "/api/communities/{community_id}/roles": {

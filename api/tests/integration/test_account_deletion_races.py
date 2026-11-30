@@ -57,8 +57,7 @@ from mc_server_dashboard_api.community.adapters.user_directory import (
 from mc_server_dashboard_api.community.application.manage_grant import CreateGrant
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.provision_community import (
     ProvisionCommunity,
@@ -264,10 +263,11 @@ async def _provision_other(world: _World, uow: CommunityUnitOfWork) -> None:
 async def _assign_owner(world: _World, uow: CommunityUnitOfWork) -> None:
     assert world.community is not None and world.owner_role is not None
     assert world.owner is not None
-    await AssignRole(uow=uow)(
+    await SetMemberRoles(uow=uow)(
         community_id=world.community,
         user_id=CommunityUserId(world.target),
-        role_id=world.owner_role,
+        role_ids={world.owner_role},
+        expected_role_ids=set(),
         actor_id=CommunityUserId(world.owner),
     )
 
@@ -275,10 +275,12 @@ async def _assign_owner(world: _World, uow: CommunityUnitOfWork) -> None:
 async def _step_down(world: _World, uow: CommunityUnitOfWork) -> None:
     assert world.community is not None and world.owner_role is not None
     assert world.owner is not None
-    await UnassignRole(uow=uow)(
+    await SetMemberRoles(uow=uow)(
         community_id=world.community,
         user_id=CommunityUserId(world.owner),
-        role_id=world.owner_role,
+        role_ids=set(),
+        expected_role_ids={world.owner_role},
+        actor_id=CommunityUserId(world.owner),
     )
 
 
@@ -510,14 +512,14 @@ _TRANSFER_OUTCOMES: dict[_Interleaving, list[type[BaseException] | None]] = {
     # The assignment committed first: the account owns the community.
     "write-first": [CommunityOwnedError, None, None],
     # As above; the step-down started while the assignment was not yet visible
-    # and waited for its locks, so it still counts one Owner and is refused.
-    "write-holds": [CommunityOwnedError, None, LastOwnerRemovalError],
+    # and waited for it, the assignment's actor being the Owner stepping down.
+    "write-holds": [CommunityOwnedError, None, None],
 }
 _TRANSFER_OWNERS: dict[_Interleaving, str] = {
     "deletion-first": "previous",
     "deletion-holds": "previous",
     "write-first": "target",
-    "write-holds": "both",
+    "write-holds": "target",
 }
 
 
@@ -545,7 +547,6 @@ async def test_deletion_racing_an_ownership_transfer_never_orphans_the_community
     expected = {
         "previous": {world.owner},
         "target": {world.target},
-        "both": {world.owner, world.target},
     }[_TRANSFER_OWNERS[interleaving]]
     assert owners == {_COMMUNITY: expected}
 

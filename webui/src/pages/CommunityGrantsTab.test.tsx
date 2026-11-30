@@ -47,7 +47,7 @@ function member(over: Record<string, unknown> = {}) {
     membership_id: "m1",
     user_id: "u1",
     username: "alice",
-    role_names: [],
+    roles: [],
     ...over,
   };
 }

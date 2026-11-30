@@ -6,18 +6,22 @@ prevents a ``role:manage`` or ``grant:manage`` holder from escalating to
 owner-equivalent control by conferring permissions they do not possess.
 
 The ceiling is read under lock (#3241): the rows it is computed from -- the
-actor's membership, their roles, their assignments of those roles, and their
-grant on the resource -- stay locked until the conferring write commits. A
-revocation of any of them (a permission removed from the role, the role
-unassigned or deleted, the member removed, the grant revoked) therefore either
-commits first, and the ceiling sees it, or waits until the conferral has
-committed; a conferral never commits after the authority it relied on was
-revoked. A role assignment also share-locks the role it assigns, so the set it
-confers is the one it commits.
+actor's membership, their roles, and their grant on the resource -- stay locked
+until the conferring write commits. A revocation of any of them (a permission
+removed from the role, the role unassigned or deleted, the member removed, the
+grant revoked) therefore either commits first, and the ceiling sees it, or waits
+until the conferral has committed; a conferral never commits after the authority
+it relied on was revoked. A member's role change also share-locks the roles it
+assigns, so the set it confers is the one it commits.
+
+A member's assignments need no lock of their own (#4097): they change only
+under a lock on their membership or on their role. A role change and a member
+removal lock the membership ``FOR UPDATE``, so both wait for a ceiling that holds
+it; a role deletion waits for the role.
 
 Lock order, the same for every transaction that locks through here:
 
-0. the recipient of a role assignment or a grant creation, held against account
+0. the recipient of a role change or a grant creation, held against account
    deletion by its account write lock (``UnitOfWork.users``, issues
    #3217, #3856), before any lock of this context. A grant creation that held
    the recipient's membership first would deadlock with the deletion: the
@@ -25,27 +29,32 @@ Lock order, the same for every transaction that locks through here:
    check waits for the user row the deletion is deleting;
 1. the community row (``FOR KEY SHARE``, :func:`hold_community`; issue #4021),
    held by every write that locks a row a community deletion cascades to and
-   can then wait for another: a role creation or update, a role assignment, a
-   grant creation, a member removal and a role unassignment take it before
-   their first other lock of this context, and :func:`lock_actor_ceiling`
-   expects it held. A rename is one: its UPDATE locks the role row, and its new
-   name's unique entry can then wait for a deletion that deleted a role of that
-   name;
-2. memberships: the actor's, and the recipient's a role assignment or grant
-   creation inserts its row under (``FOR KEY SHARE``, one statement in
-   ascending id order, taken by the use case before anything else but steps 0
-   and 1);
+   can then wait for another: a role creation or update, a member's role change,
+   a grant creation and a member removal take it before their first other lock
+   of this context, and :func:`lock_actor_ceiling` expects it held. A rename is
+   one: its UPDATE locks the role row, and its new name's unique entry can then
+   wait for a deletion that deleted a role of that name;
+2. memberships, in ascending id order: the actor's, and the recipient's a grant
+   creation inserts its row under (``FOR KEY SHARE``; the recipient of a role
+   change ``FOR UPDATE``, in its place in the order). A use case with a
+   recipient takes them before anything else but steps 0 and 1;
 3. the grant's resource (``FOR KEY SHARE``, grant creation's existence check);
 4. role rows, one at a time in ascending id order (``FOR SHARE``; the role whose
-   permissions an update replaces ``FOR UPDATE``, in its place in the order);
-5. the actor's ``membership_role`` rows of the roles locked in step 4 only
-   (``FOR SHARE``; one added since names a role never locked, and is skipped);
-6. the actor's grant on the resource (``FOR SHARE``).
+   permissions an update replaces ``FOR UPDATE``, in its place in the order). A
+   role change takes the actor's, the ones it assigns and the ones the member
+   holds;
+5. the community's Owner assignments, in ascending membership id order
+   (``FOR UPDATE``): the last-owner guard of a role change that removes the Owner
+   role, and of a member removal;
+6. the actor's grant on the resource (``FOR SHARE``, grant creation).
 
-Each row is taken at its final strength in one pass, so two actors editing each
+Each row is taken at its final strength in one pass, so two actors changing each
 other's roles cannot deadlock, and the inserting write's foreign-key checks find
-their parents (the memberships, the server, the assigned role) already held.
-Against the deleters:
+their parents (the memberships, the server, the assigned roles) already held.
+The assignments a role change deletes are the last rows it locks, and no other
+transaction can hold one by then: it holds the member's membership
+``FOR UPDATE`` and the roles, and an Owner assignment since step 5. Against the
+deleters:
 
 - a member removal holds the community row, then locks the membership
   (``FOR UPDATE``), then its last-owner guard locks the Owner assignments, then
@@ -53,8 +62,6 @@ Against the deleters:
 - a role deletion locks the role, then its cascade the assignments, in one
   statement;
 - a server deletion locks the server, then its cascade the grants;
-- a role unassignment holds the community row, then locks only assignments (the
-  Owner ones first, under the last-owner guard);
 - an account deletion takes the account write lock (exclusive) right after its
   ``user`` row locks and before any other, and its cascade then locks the
   account's memberships, their assignments and its grants -- the order above.
@@ -85,6 +92,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
+from mc_server_dashboard_api.community.domain.entities import Membership
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     PermissionCeilingExceededError,
@@ -114,6 +122,7 @@ async def lock_actor_ceiling(
     *,
     actor_id: UserId,
     community_id: CommunityId,
+    held: Sequence[Membership] | None = None,
     resource_type: str | None = None,
     resource_id: uuid.UUID | None = None,
     role_to_update: RoleId | None = None,
@@ -132,37 +141,32 @@ async def lock_actor_ceiling(
 
     The caller holds the community first (lock order step 1), so an actor
     without a membership is not a member of a community that exists, and gets
-    the empty ceiling. A caller that also inserts under a recipient's membership
+    the empty ceiling. A caller that also writes under a recipient's membership
     holds both memberships first too (step 2); the actor's is then already held
-    here. Nothing here checks the hold: a new caller takes it, and adds its write
-    to ``_NOT_FOUND_WRITES`` in
+    here. One that locks the recipient's ``FOR UPDATE`` passes what that pass
+    returned as ``held``: an actor absent from it stays absent, since holding a
+    membership added meanwhile would take it out of order. Nothing here checks
+    the hold: a new caller takes it, and adds its write to ``_NOT_FOUND_WRITES`` in
     ``tests/integration/test_community_delete_mid_write_races.py``. Without the
     hold, a deleted community gives it the empty ceiling and a ceiling refusal
     instead of the not-found, and the deadlock with the deletion returns.
     """
-    memberships = await uow.memberships.hold_for_users(community_id, [actor_id])
-    membership = memberships[0] if memberships else None
+    if held is None:
+        held = await uow.memberships.hold_for_users(community_id, [actor_id])
+    membership = next((m for m in held if m.user_id == actor_id), None)
     role_ids = (
         [] if membership is None else await uow.memberships.list_role_ids(membership.id)
     )
     roles = await uow.roles.lock_by_ids(
         community_id, [*role_ids, *roles_to_share], for_update=role_to_update
     )
+    # The actor holds every role of theirs the pass returned: the membership's
+    # hold keeps its assignments from changing since they were read, but for a
+    # deleted role's, and such a role is not returned (#4097).
     ceiling: set[Permission] = set()
-    if membership is not None:
-        # Locked after the roles, as a role deletion's cascade locks them, and
-        # only those of the roles just locked: an assignment added since the
-        # read above names a role this pass never locked, so it is neither
-        # locked (that would be out of order) nor counted. An assignment revoked
-        # since then is gone.
-        held = set(
-            await uow.memberships.lock_role_ids(
-                membership.id, [role.id for role in roles]
-            )
-        )
-        for role in roles:
-            if role.id in held:
-                ceiling |= role.permissions
+    for role in roles:
+        if role.id in role_ids:
+            ceiling |= role.permissions
 
     if resource_type is not None and resource_id is not None:
         actor_grant = await uow.resource_grants.lock_for_user_resource(

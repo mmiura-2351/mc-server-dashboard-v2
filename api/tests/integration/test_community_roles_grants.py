@@ -45,7 +45,7 @@ from mc_server_dashboard_api.community.application.manage_grant import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.manage_role import (
     CreateRole,
@@ -261,10 +261,11 @@ async def test_delete_role_cascades_membership_assignments(
         name="Editor",
         permissions={Permission("server:read")},
     )
-    await AssignRole(uow=SqlAlchemyUnitOfWork(factory))(
+    await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
         community_id=community.id,
         user_id=UserId(member_id),
-        role_id=role.id,
+        role_ids={role.id},
+        expected_role_ids=set(),
         actor_id=UserId(owner_id),
     )
 

@@ -66,10 +66,9 @@ from mc_server_dashboard_api.community.application.manage_grant import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
     ListMembers,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.manage_role import (
     CreateRole,
@@ -1695,18 +1694,11 @@ def get_list_members(request: Request) -> ListMembers:
     )
 
 
-def get_assign_role(request: Request) -> AssignRole:
-    """Assemble the :class:`AssignRole` use case (role:manage)."""
+def get_set_member_roles(request: Request) -> SetMemberRoles:
+    """Assemble the :class:`SetMemberRoles` use case (role:manage)."""
 
     session_factory = create_session_factory(get_engine(request))
-    return AssignRole(uow=CommunityUnitOfWork(session_factory))
-
-
-def get_unassign_role(request: Request) -> UnassignRole:
-    """Assemble the :class:`UnassignRole` use case (role:manage)."""
-
-    session_factory = create_session_factory(get_engine(request))
-    return UnassignRole(uow=CommunityUnitOfWork(session_factory))
+    return SetMemberRoles(uow=CommunityUnitOfWork(session_factory))
 
 
 def get_list_roles(request: Request) -> ListRoles:

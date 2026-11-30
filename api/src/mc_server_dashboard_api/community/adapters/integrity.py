@@ -95,9 +95,10 @@ claim that they are unreachable.** The rest of migration 0004 --
 ``fk_membership_role_membership_id_membership``,
 ``fk_membership_role_role_id_role``, ``fk_resource_grant_user_id_user`` -- plus
 the composite ``pk_membership_role`` is violable only by a *concurrent delete*
-of the parent row, or for the PK a concurrent double assignment: they are all
+of the parent row, or for the PK a concurrent double assignment: the keys are all
 ``ON DELETE CASCADE``, every use case pre-reads what it writes to, and
-``AssignRole`` pre-checks the assignment for idempotence. Translating one means
+``SetMemberRoles`` reads the member's assignments under a lock on the membership
+that every other role change waits for. Translating one means
 deciding a typed error *and* an HTTP status for "the user / membership vanished
 mid-write", which none of these routes maps today -- a decision per constraint
 rather than a map entry, and a different defect from the deterministic one

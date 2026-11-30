@@ -42,14 +42,19 @@ test("owner adds a member and assigns a role", async ({ page, request }) => {
 
   // Assign the seeded role via the "+" picker on the member's row.
   await row.getByRole("button", { name: "Assign role" }).click();
-  await page.getByRole("menuitem", { name: roleName }).click();
+  await page.getByRole("menuitemcheckbox", { name: roleName }).click();
+  await page.getByRole("menuitem", { name: "Apply" }).click();
 
-  // The role chip shows on the member's row.
+  // The role chip shows on the member's row, and its remove button is enabled
+  // once the API answered.
   await expect(row.getByText(roleName)).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: `Remove role: ${roleName}` }),
+  ).toBeEnabled();
 
   // API-visible outcome: the member holds the assigned role.
   const members = await listMembers(request, ownerTok, communityId);
   const added = members.find((m) => m.username === member.username);
   expect(added, "member should exist").toBeTruthy();
-  expect(added?.role_names).toContain(roleName);
+  expect(added?.roles.map((r) => r.name)).toContain(roleName);
 });
