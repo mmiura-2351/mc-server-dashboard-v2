@@ -97,12 +97,14 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleLock
 from mc_server_dashboard_api.servers.domain.plugin import (
+    MAX_PLUGIN_FILENAME_BYTES,
     LoaderType,
     PluginId,
     PluginSide,
     PluginSource,
     ServerPlugin,
     content_dir_for_server_type,
+    is_valid_plugin_filename,
     sanitize_plugin_filename,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
@@ -110,9 +112,6 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
-from mc_server_dashboard_api.servers.domain.upload_filename import (
-    is_valid_upload_filename,
-)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -386,9 +385,10 @@ class ImportServer:
 
     Each exported plugin entry is checked before the row is created too (issue
     #3988): its ``filename`` is sanitized as a catalog file's is and must then
-    pass the upload rule, and its ``rel_path`` must be a safe relative path
+    pass the plugin rule, and its ``rel_path`` must be a safe relative path
     directly in the server type's content directory, one no other entry names
-    (issue #4002). Its enum fields must hold their values, and no string in it
+    (issue #4002), whose name leaves room for the ``.disabled`` suffix (issue
+    #4232). Its enum fields must hold their values, and no string in it
     may carry a NUL or a lone surrogate (issue #4002). An entry that fails any of
     these is :class:`InvalidExportMetadataError`. Its display name is made to fit
     the display-name rule, as a catalog title is.
@@ -589,13 +589,17 @@ class ImportServer:
 
         The entry is the archive's, so its ``filename`` gets the catalog's
         treatment (issue #3988): the basename, with each character the upload
-        rule refuses replaced. Its ``rel_path`` names the archive member the
-        plugin's file is, so it is kept as it is, and only checked: it must be
+        rule refuses replaced, which must then pass the plugin rule (issue
+        #4232). Its ``rel_path`` names the archive member the plugin's file is,
+        so it is kept as it is, and only checked: it must be
         ``<content_dir>/<name>``, as every plugin row's is, since a remove or a
         toggle deletes or renames the path the row names, and it must be a safe
-        relative path (issue #4002). Its display name is made to fit the
-        display-name rule, as a catalog title is, an explicit ``null`` taken as
-        a missing one.
+        relative path (issue #4002). A disable renames it to ``<name>.disabled``,
+        so its name is held to the plugin rule's length too, less the suffix a
+        disabled plugin's already carries (issue #4232), but not to the rule's
+        characters: a restored jar's row keeps the name its file has on disk.
+        Its display name is made to fit the display-name rule, as a catalog
+        title is, an explicit ``null`` taken as a missing one.
 
         The ``rel_path`` and each other field are stored as they are, after the
         row is created, so they are checked here, before (issue #4002):
@@ -620,10 +624,13 @@ class ImportServer:
             safe = sanitize_plugin_filename(filename)
         except ValueError as exc:
             raise InvalidExportMetadataError("plugin filename is not allowed") from exc
-        if not is_valid_upload_filename(safe):
+        if not is_valid_plugin_filename(safe):
             raise InvalidExportMetadataError("plugin filename is not allowed")
         directory, _, name = rel_path.partition("/")
         if directory != content_dir or name in ("", ".", "..") or "/" in name:
+            raise InvalidExportMetadataError("plugin rel_path is not allowed")
+        clean_name = name.removesuffix(".disabled")
+        if len(clean_name.encode("utf-8")) > MAX_PLUGIN_FILENAME_BYTES:
             raise InvalidExportMetadataError("plugin rel_path is not allowed")
         try:
             self.file_store.validate_rel_path(rel_path)
