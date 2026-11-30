@@ -119,7 +119,7 @@ dev = [
     "ruff>=0.17.5,<0.18",
     "mypy>=2.4.1,<3",
     "pytest>=9.0.3,<10",
-    "import-linter>=2.11,<3",
+    "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
     # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the
     # cooldown (grpcio-tools 1.85.3 2026-11-18; mypy-protobuf 5.1.0 2026-04-28).
