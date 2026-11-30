@@ -415,6 +415,51 @@ describe("admin communities server cleanup (#3275)", () => {
     });
   });
 
+  // A non-member admin cannot open the server's page, so the toast does not
+  // send them there (#4282).
+  it("names what a non-member admin can do when a held server's stop is refused", async () => {
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/stop") && method(input, init) === "POST")
+          return Promise.resolve(
+            problemResponse("final_snapshot_refused", 409),
+          );
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(
+            jsonResponse([{ ...C1_SERVERS[1], worker_assigned: true }]),
+          );
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    fireEvent.click(
+      within(rowOf(dialog, "creative")).getByRole("button", {
+        name: t("dashboard.stop"),
+      }),
+    );
+
+    const toast = await screen.findByRole("alert");
+    expect(toast).not.toHaveTextContent("server's page");
+    expect(toast).toHaveTextContent(
+      t("admin.communities.stopFinalSnapshotRefused"),
+    );
+  });
+
   it("deletes a stopped server after the typed confirm and refreshes the counts", async () => {
     let deleted: string | undefined;
     let adminListCalls = 0;
