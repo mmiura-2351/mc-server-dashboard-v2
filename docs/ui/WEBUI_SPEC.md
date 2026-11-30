@@ -1307,14 +1307,15 @@ numbers): the UI for the general scheduler.
   read-only view (run history stays available).
 - Failure surfacing: `schedule_failed` NOTIFICATION frames from the community
   events socket (7.2, 2.6) render as error toasts while the dashboard is
-  open, and the `schedule_recovered` frame that ends them as a toast too. The
+  open, and the `schedule_recovered` frame that ends them as a success
+  toast, which closes on its own (7.4). The
   UI words each from the frame's action and outcome, in the viewer's
   language: "Scheduled <action> failed", for an `unknown` outcome "Scheduled
   <action>: outcome unknown" (not "failed": the action may have run), and
   "Scheduled <action> recovered". The frame's sanitized detail, the API's
   English text, is the toast's line under the message (7.4). Each names its
-  server and collapses only with the same notice about that server, as
-  lifecycle toasts do (7.4); a notice about a server the dashboard's list
+  server, and a failure collapses only with the same notice about that server,
+  as lifecycle toasts do (7.4); a notice about a server the dashboard's list
   does not hold yet shows unnamed, still apart per server.
 
 ### 6.14 Server detail — Plugins
