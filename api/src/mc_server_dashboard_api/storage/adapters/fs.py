@@ -1352,7 +1352,7 @@ class FsStorage(Storage):
         literal join equals the realpath for every path whose leaf is not a link,
         so this changes only the leaf-link case. (``path_exists`` calls this purely
         for the containment / parent-symlink refusal and answers from its own
-        ``lexists`` on the unresolved join, so its leaf semantics are unaffected.)
+        ``lstat`` of the unresolved join, so its leaf semantics are unaffected.)
         """
 
         literal, resolved = self._contained(base, rel_path)
@@ -2815,13 +2815,21 @@ class FsStorage(Storage):
             # preserved by the rename's own resolve refusing the same path rather
             # than by an answer here.
             self._safe_target(current, rel_path)
-            # ``lexists`` on the UNRESOLVED join, which is what makes this the
+            # ``lstat`` of the UNRESOLVED join, which is what makes this the
             # question a rename destination asks: the LEAF is described as ITSELF --
             # a symlink occupies its name whatever it points at, and a dangling one
             # does too (issue #2426, unchanged by #2432). It ANSWERS for every path
             # a client can ask for: a component past NAME_MAX is False, not an
-            # ENAMETOOLONG (issue #2394).
-            return os.path.lexists(current.joinpath(*rel_path.parts))
+            # ENAMETOOLONG (issue #2394), and so is a name below a file (ENOTDIR) or
+            # below a link loop (ELOOP). Any other error says nothing about the name
+            # and is raised, which ``os.path.lexists`` would not do (issue #4227).
+            try:
+                os.lstat(current.joinpath(*rel_path.parts))
+            except OSError as exc:
+                if exc.errno in _NOT_A_READABLE_FILE:
+                    return False
+                raise
+            return True
         finally:
             release()
 

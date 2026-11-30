@@ -2912,6 +2912,9 @@ async def test_path_exists_answers_for_a_file_a_dir_and_a_free_name(
     assert not await harness.storage.path_exists(
         community, server, RelPath("world/free")
     )
+    assert not await harness.storage.path_exists(
+        community, server, RelPath("server.properties/below")
+    )
 
 
 async def test_path_exists_is_false_rather_than_an_error_for_an_unnameable_path(
