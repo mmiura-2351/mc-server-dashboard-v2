@@ -495,6 +495,13 @@ CASES = [
         False,
         True,
     ),
+    # So does one in a quoted backtick substitution.
+    (
+        'gh issue edit "`gh issue list --limit 1 --json number --jq ".[] | .number"`"'
+        " --add-label approved",
+        False,
+        True,
+    ),
     # A word goes on after a ``$(...)`` in it.
     ('gh issue edit 3 --add-label "$(printf bug),approved"', False, True),
     ('gh issue edit 3 --add-label "bug,$(echo x),approved"', False, True),
