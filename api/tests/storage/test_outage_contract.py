@@ -18,6 +18,9 @@ from before the call:
   for a store that answered with a 5xx.
 
 A method a fault cannot reach is listed in ``_UNREACHABLE`` with the reason.
+
+On object the ``eio`` cases meet the fault at the call's first job, the spool's
+creation. The last test moves it through every later job of those calls (#4226).
 """
 
 from __future__ import annotations
@@ -25,7 +28,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import functools
 import os
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -75,10 +80,11 @@ class _Rig:
         self.backend = backend
         self.scope: tuple[CommunityId, ServerId] = new_scope()
         self._faults = Faults()
+        self.s3 = FakeS3Store()
         self.storage: Storage = (
             FsStorage(tmp_path)
             if backend == "fs"
-            else ObjectStorage(faulty_s3_factory(FakeS3Store(), self._faults))
+            else ObjectStorage(faulty_s3_factory(self.s3, self._faults))
         )
         self._views = contextlib.AsyncExitStack()
         self._executor: tuple[asyncio.AbstractEventLoop, Any] | None = None
@@ -112,10 +118,20 @@ class _Rig:
         if fault == "store_outage":
             self._faults.always()
             return
+        self.fail_jobs(lambda _nth: True)
+
+    def fail_jobs(self, fails: Callable[[int], bool]) -> list[Callable[..., Any]]:
+        """Fail the off-loop jobs ``fails`` picks by position; returns every job run."""
+
+        jobs: list[Callable[..., Any]] = []
         loop = asyncio.get_running_loop()
         submit = loop.run_in_executor
 
         def _failing(executor: Any, fn: Callable[..., Any], *args: Any) -> Any:
+            jobs.append(fn)
+            if not fails(len(jobs) - 1):
+                return submit(executor, fn, *args)
+
             def _eio() -> None:
                 raise OSError(errno.EIO, os.strerror(errno.EIO))
 
@@ -123,6 +139,7 @@ class _Rig:
 
         self._executor = (loop, submit)
         loop.run_in_executor = _failing  # type: ignore[method-assign,assignment]
+        return jobs
 
     async def close(self) -> None:
         if self._executor is not None:
@@ -145,7 +162,10 @@ _CALLS: dict[str, _Call] = {
     # --- working-set hydrate / snapshot (STORAGE.md Section 3.1)
     "open_hydrate_source": lambda r: drain(r.storage.open_hydrate_source(*r.scope)),
     "begin_snapshot": lambda r: r.storage.begin_snapshot(*r.scope),
-    "write_snapshot": lambda r: r.storage.write_snapshot(r.begun, tar_stream(_FILES)),
+    # One coarse chunk: each chunk is a job of its own to the spool.
+    "write_snapshot": lambda r: r.storage.write_snapshot(
+        r.begun, tar_stream(_FILES, chunk=1 << 20)
+    ),
     "commit_snapshot": lambda r: r.storage.commit_snapshot(r.staged),
     "abort_snapshot": lambda r: r.storage.abort_snapshot(r.begun),
     "current_generation": lambda r: r.storage.current_generation(*r.scope),
@@ -264,3 +284,47 @@ async def test_a_storage_io_fault_is_storage_unavailable(
             await _CALLS[method](rig)
     finally:
         await rig.close()
+
+
+def _published(rig: _Rig) -> dict[str, bytes]:
+    """Every stored object but the staging, which an abort or the sweep removes."""
+
+    return {k: v for k, v in rig.s3.objects.items() if "/incoming/" not in k}
+
+
+@pytest.mark.parametrize("method", sorted(_OBJECT_SPOOLING))
+async def test_a_spool_fault_at_any_job_is_storage_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Wherever a local fault strikes a spool, not only at its creation (#4226)."""
+
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+
+    async def _call(faulty: int | None) -> list[Callable[..., Any]]:
+        rig = _Rig("object", tmp_path)
+        await rig.arrange()
+        before = _published(rig)
+        jobs = rig.fail_jobs(lambda nth: nth == faulty)
+        try:
+            if faulty is None:
+                await _CALLS[method](rig)
+            else:
+                with pytest.raises(StorageUnavailableError):
+                    await _CALLS[method](rig)
+                assert _published(rig) == before
+        finally:
+            await rig.close()
+        assert list(spools.iterdir()) == []
+        return jobs
+
+    jobs = await _call(None)
+    # The last job removes the spool, once the call's outcome is settled: but for
+    # the health check, a fault there is logged and never raised (#3269).
+    removal = jobs.pop()
+    assert isinstance(removal, functools.partial)
+    assert removal.args[0].__name__ == "unlink"
+    assert len(jobs) > 1
+    for nth in range(len(jobs)):
+        await _call(nth)
