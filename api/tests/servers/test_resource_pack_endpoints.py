@@ -385,7 +385,7 @@ class TestUploadCorruptZip:
         )
         app = cast(FastAPI, _app())
         app.dependency_overrides[get_upload_resource_pack] = lambda: upload
-        with TestClient(app, raise_server_exceptions=False) as client:
+        with TestClient(app) as client:
             resp = client.post(
                 "/api/resource-packs",
                 data={"display_name": "My Pack"},
