@@ -475,6 +475,12 @@ CASES = [
         False,
         True,
     ),
+    # A word goes on after a ``$(...)`` in it.
+    ('gh issue edit 3 --add-label "$(printf bug),approved"', False, True),
+    ('gh issue edit 3 --add-label "bug,$(echo x),approved"', False, True),
+    ('echo "x $(date)"#x; gh issue edit 3 --add-label approved', False, True),
+    ("gh issue edit 3 --add-label $(printf bug),approved", False, True),
+    ("echo $(date)#x; gh issue edit 3 --add-label approved", False, True),
     # ``gh api``: flags may come before the endpoint.
     ("gh api -X POST repos/o/r/issues -f title=t", True, True),
     ("gh api --method POST repos/o/r/issues -f title=t", True, True),
