@@ -38,6 +38,11 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.invalidPath",
     ],
     [
+      "maps destination_exists",
+      new ApiError(409, { reason: "destination_exists" }),
+      "plugins.error.contentDirIsFile",
+    ],
+    [
       "maps catalog_upstream_failed",
       new ApiError(502, { reason: "catalog_upstream_failed" }),
       "plugins.error.catalogUpstreamFailed",

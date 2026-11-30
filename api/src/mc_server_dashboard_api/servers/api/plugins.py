@@ -95,6 +95,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
     CatalogProjectNotFoundError,
     CatalogUpstreamFailedError,
+    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidPluginSideError,
@@ -533,6 +534,10 @@ async def install_plugin(
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
         # A Geyser install found no free port in the Bedrock UDP window (issue
         # #1541): transient capacity, like game-port exhaustion at create.
@@ -755,6 +760,10 @@ async def apply_plugin_resolution(
         raise _unprocessable("unsupported_server_type") from exc
     except CatalogUpstreamFailedError as exc:
         raise _bad_gateway("catalog_upstream_failed") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
             recorder,
@@ -939,6 +948,10 @@ async def update_plugin(
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin_id
@@ -1140,6 +1153,10 @@ async def enable_plugin(
         raise _unprocessable(exc.reason) from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
@@ -1230,6 +1247,10 @@ async def disable_plugin(
         raise _unprocessable(exc.reason) from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
@@ -1326,6 +1347,10 @@ async def set_plugin_side(
         raise _unprocessable(exc.reason) from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id

@@ -50,6 +50,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
     CatalogProjectNotFoundError,
     CatalogUpstreamFailedError,
+    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     LifecycleLockLostError,
@@ -342,6 +343,10 @@ async def install_from_catalog(
         raise _too_large() from exc
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
+    except FileAlreadyExistsError as exc:
+        # The server's content directory is a regular file (issue #4233): the
+        # files routes' answer to the same conflict.
+        raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
         # A Geyser install found no free port in the Bedrock UDP window (issue
         # #1541): transient capacity, like game-port exhaustion at create.

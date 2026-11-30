@@ -75,6 +75,7 @@ from mc_server_dashboard_api.servers.application.client_modpack_zip import (
     stream_client_modpack,
 )
 from mc_server_dashboard_api.servers.application.plugin_resolution import (
+    ApplyPluginResolution,
     ResolutionPlan,
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
@@ -112,6 +113,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     UnsupportedPluginServerTypeError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -1704,10 +1706,10 @@ class _WriteFailureRig:
         )
         self.catalog.seed_file(new_file.url, _NEW_JAR)
 
-    def app(self) -> object:
+    def app(self, file_store: FileStore | None) -> object:
         deps: dict[str, Any] = {
             "uow": self.uow,
-            "file_store": self.file_store,
+            "file_store": file_store or self.file_store,
             "cache": self.cache,
             "clock": FakeClock(_NOW),
         }
@@ -1722,10 +1724,13 @@ class _WriteFailureRig:
         )
         overrides[get_toggle_plugin] = lambda: TogglePlugin(**deps)
         overrides[get_set_plugin_side] = lambda: SetPluginSide(**deps)
+        overrides[get_apply_plugin_resolution] = lambda: ApplyPluginResolution(
+            self.uow, self.catalog, InstallFromCatalog(catalog=self.catalog, **deps)
+        )
         return app
 
-    def send(self, request: str) -> Any:
-        client = _client(self.app())
+    def send(self, request: str, file_store: FileStore | None = None) -> Any:
+        client = _client(self.app(file_store))
         community, server = self.server.community_id.value, self.server.id.value
         plugin = f"/{self.plugin_id.value}"
         if request == "install":
@@ -1739,6 +1744,8 @@ class _WriteFailureRig:
                 f"/api/communities/{community}/servers/{server}/catalog/install",
                 json={"project_id": "proj-1", "version_id": "ver-2"},
             )
+        if request == "resolve/apply":
+            return client.post(_url(community, server, "/resolve/apply"))
         if request == "update":
             return client.post(
                 _url(community, server, f"{plugin}/update"),
@@ -1807,6 +1814,59 @@ def test_a_working_set_path_the_store_refuses_is_a_named_422(
     assert resp.status_code == 422
     assert resp.json()["reason"] == reason
     assert rig.state() == before
+
+
+@pytest.mark.parametrize(
+    ("request_name", "rig_args"),
+    [
+        pytest.param("install", {"installed": False}, id="install"),
+        pytest.param("catalog install", {"installed": False}, id="catalog-install"),
+        pytest.param("resolve/apply", {"installed": False}, id="resolve-apply"),
+        pytest.param("update", {}, id="update"),
+        pytest.param("enable", {"enabled": False}, id="enable"),
+        pytest.param("disable", {}, id="disable"),
+        pytest.param("side", {"side": "client"}, id="side"),
+    ],
+)
+async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
+    request_name: str, rig_args: dict[str, Any], tmp_path: Path
+) -> None:
+    # Every request that writes a jar into the content directory answers as the
+    # files routes do when a file is in the way (issue #4233), on a real store,
+    # with the rows and everything the store holds left as they were.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    if request_name == "resolve/apply":
+        dependent = _plugin(server_id=rig.server.id.value, side="client")
+        dependent.mod_identifier = "dependent"
+        dependent.dependencies = [
+            {
+                "mod_identifier": "dep",
+                "version_range": "",
+                "required": True,
+                "conflict": False,
+                "project_id": "proj-1",
+            }
+        ]
+        rig.uow.plugins.seed(dependent)
+    storage = FsStorage(tmp_path)
+    await storage.write_file(
+        StorageCommunityId(rig.server.community_id.value),
+        StorageServerId(rig.server.id.value),
+        RelPath("mods"),
+        b"not a directory",
+    )
+
+    def state() -> tuple[list[ServerPlugin], dict[Path, bytes | None]]:
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
 
 
 # --- the install reads the jar as a stream (issue #3365) --------------------
