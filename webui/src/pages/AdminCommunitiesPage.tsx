@@ -17,7 +17,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { lifecycleErrorMessage } from "./lifecycleErrors.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
@@ -419,6 +419,15 @@ function CommunityServersDialog({
   );
 }
 
+// The members' stop messages, except the one that sends the reader to the
+// server's page, which a non-member admin cannot open (#4282).
+function adminStopErrorMessage(error: unknown): TranslationKey {
+  const key = lifecycleErrorMessage(error, "stop");
+  return key === "dashboard.lifecycle.finalSnapshotRefused"
+    ? "admin.communities.stopFinalSnapshotRefused"
+    : key;
+}
+
 function AdminServerRow({
   communityId,
   server,
@@ -444,8 +453,7 @@ function AdminServerRow({
           { community_id: communityId, server_id: server.id },
         ),
       ),
-    onError: (error) =>
-      showToast(t(lifecycleErrorMessage(error, "stop")), "error"),
+    onError: (error) => showToast(t(adminStopErrorMessage(error)), "error"),
     onSettled: () =>
       queryClient.invalidateQueries({
         queryKey: adminCommunityServersKey(communityId),

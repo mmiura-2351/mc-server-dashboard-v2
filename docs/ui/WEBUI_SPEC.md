@@ -1260,10 +1260,15 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   pill) with Stop and Delete per server, offered where the member controls offer
   them: Stop as on a dashboard row (`actionApplies`), Delete held while a Worker
   is assigned, as in the server's danger zone (6.9), and a typed confirm on the
-  server name. A stop reads `stopping` until it answers. The dialog subscribes
-  to no live stream (the community stream is membership-scoped): it refetches
-  after each stop or delete, and the counts on the page with it. The cleanup
-  procedure and what a deletion leaves in storage are in SECURITY.md Section 7.
+  server name. A stop reads `stopping` until it answers. A refused stop shows
+  the member message (7.4), except `final_snapshot_refused`: a non-member admin
+  cannot open the server's page, so the toast says the save is retried
+  automatically, stopping again later retries it at once, and a community member
+  who may stop the server can release it without saving (#4282). The dialog
+  subscribes to no live stream (the community stream is membership-scoped): it
+  refetches after each stop or delete, and the counts on the page with it. The
+  cleanup procedure and what a deletion leaves in storage are in SECURITY.md
+  Section 7.
 - **Workers**: table (id, version, status incl. draining, drivers,
   assigned/max, cpu/mem, heartbeat age); drain/undrain toggle with confirm.
 - **Versions**: per-type catalog freshness, refresh button (all or one type);
@@ -1742,7 +1747,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `final_snapshot_refused`, a stop of a server held by a refused final
   snapshot whose Worker refused it again (#4056), says the server stays held,
   the save is retried automatically and "Release without saving…" frees it
-  without the save (6.4);
+  without the save (6.4; the admin Communities page words it apart, 6.12);
   `creation_incomplete`, a start of a server whose creation did not finish
   (#4068), says the server cannot be started and that the remedy is to delete
   it and create or import it again, since no retry clears it (6.4).
