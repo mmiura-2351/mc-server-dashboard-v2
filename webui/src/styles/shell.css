@@ -2688,9 +2688,6 @@ table.data.schedules-runs td {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   z-index: 10;
 }
-.chip-menu .sub {
-  padding: 4px 6px;
-}
 
 /* ---------- Dashboard filter/sort bar (#1123). ---------- */
 .dashboard-filters {

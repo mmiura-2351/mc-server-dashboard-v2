@@ -283,24 +283,53 @@ class SqlAlchemyMembershipRepository(MembershipRepository):
         return _to_membership(row) if row is not None else None
 
     async def hold_for_users(
-        self, community_id: CommunityId, user_ids: Sequence[UserId]
+        self,
+        community_id: CommunityId,
+        user_ids: Sequence[UserId],
+        *,
+        for_update: UserId | None = None,
     ) -> list[Membership]:
-        if not user_ids:
+        ids = {user_id.value for user_id in user_ids}
+        if for_update is not None:
+            ids.add(for_update.value)
+        if not ids:
             return []
-        # One statement suffices: every row takes the same strength, and the
-        # row locking runs on the sorted rows, so they lock in id order.
-        stmt = (
-            select(MembershipModel)
-            .where(
-                MembershipModel.community_id == community_id.value,
-                MembershipModel.user_id.in_([user_id.value for user_id in user_ids]),
-            )
-            .order_by(MembershipModel.id)
-            .with_for_update(read=True, key_share=True)
-            .execution_options(populate_existing=True)
+        in_scope = (
+            MembershipModel.community_id == community_id.value,
+            MembershipModel.user_id.in_(ids),
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return [_to_membership(row) for row in rows]
+        if for_update is None:
+            # One statement suffices: every row takes the same strength, and the
+            # row locking runs on the sorted rows, so they lock in id order.
+            stmt = (
+                select(MembershipModel)
+                .where(*in_scope)
+                .order_by(MembershipModel.id)
+                .with_for_update(read=True, key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            rows = (await self._session.execute(stmt)).scalars().all()
+            return [_to_membership(row) for row in rows]
+        # One statement per row, in ascending id order, as RoleRepository's
+        # lock_by_ids: a single statement takes one strength for all its rows.
+        targets = (
+            select(MembershipModel.id, MembershipModel.user_id)
+            .where(*in_scope)
+            .order_by(MembershipModel.id)
+        )
+        held = []
+        for membership_id, user_id in (await self._session.execute(targets)).all():
+            key_share = user_id != for_update.value
+            locked = (
+                select(MembershipModel)
+                .where(MembershipModel.id == membership_id)
+                .with_for_update(read=key_share, key_share=key_share)
+                .execution_options(populate_existing=True)
+            )
+            row = (await self._session.execute(locked)).scalar_one_or_none()
+            if row is not None:
+                held.append(_to_membership(row))
+        return held
 
     async def lock_by_user_and_community(
         self, user_id: UserId, community_id: CommunityId
@@ -350,25 +379,6 @@ class SqlAlchemyMembershipRepository(MembershipRepository):
     async def list_role_ids(self, membership_id: MembershipId) -> list[RoleId]:
         stmt = select(MembershipRoleModel.role_id).where(
             MembershipRoleModel.membership_id == membership_id.value
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return [RoleId(row) for row in rows]
-
-    async def lock_role_ids(
-        self, membership_id: MembershipId, role_ids: Sequence[RoleId]
-    ) -> list[RoleId]:
-        if not role_ids:
-            return []
-        stmt = (
-            select(MembershipRoleModel.role_id)
-            .where(
-                MembershipRoleModel.membership_id == membership_id.value,
-                MembershipRoleModel.role_id.in_(
-                    [role_id.value for role_id in role_ids]
-                ),
-            )
-            .order_by(MembershipRoleModel.role_id)
-            .with_for_update(read=True)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [RoleId(row) for row in rows]

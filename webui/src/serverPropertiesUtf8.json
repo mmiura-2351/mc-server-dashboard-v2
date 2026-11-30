@@ -1,0 +1,41 @@
+{
+  "$comment": "Whether a server of each Minecraft version reads its server.properties as UTF-8 first. The WebUI's readsServerPropertiesAsUtf8 (mcVersion.test.ts) and the API's reads_properties_as_utf8 (api/tests/servers/test_server_properties.py) are both tested against it (issue #4276).",
+  "rows": [
+    { "version": "0.19", "utf8": false },
+    { "version": "1.7.10", "utf8": false },
+    { "version": "1.9", "utf8": false },
+    { "version": "1.12.2", "utf8": false },
+    { "version": "1.13", "utf8": false },
+    { "version": "1.19", "utf8": false },
+    { "version": "1.19.4", "utf8": false },
+    { "version": "1.20", "utf8": true },
+    { "version": "1.020", "utf8": true },
+    { "version": "1.20.1", "utf8": true },
+    { "version": "1.20.10", "utf8": true },
+    { "version": "1.21.6", "utf8": true },
+    { "version": "1.21.11", "utf8": true },
+    { "version": "2.0", "utf8": true },
+    { "version": "10.0", "utf8": true },
+    { "version": "26.1", "utf8": true },
+
+    { "version": "1.7.10_pre4", "utf8": false },
+    { "version": "1.13-pre7", "utf8": false },
+    { "version": "1.19.4-pre1", "utf8": false },
+    { "version": "1.19.4-rc1", "utf8": false },
+    { "version": "1.20-pre1", "utf8": true },
+    { "version": "1.20-rc1", "utf8": true },
+    { "version": "1.21.11-pre3", "utf8": true },
+    { "version": "1.21.11-rc1", "utf8": true },
+    { "version": "26.1-rc1", "utf8": true },
+
+    { "version": "", "utf8": true },
+    { "version": "22w45a", "utf8": true },
+    { "version": "23w12a", "utf8": true },
+    { "version": "24w14a", "utf8": true },
+    { "version": " 1.20", "utf8": true },
+    { "version": "1.20\n", "utf8": true },
+    { "version": "1.19.4\n", "utf8": true },
+    { "version": "1.19.4.1", "utf8": true },
+    { "version": "1.20.1-forge-47.1.0", "utf8": true }
+  ]
+}

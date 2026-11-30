@@ -96,17 +96,26 @@ class CommunityHasServersError(CommunityError):
 class MembershipNotFoundError(CommunityError):
     """The targeted user is not a member of the community.
 
-    Raised by remove-member / role assignment when the named user has no
+    Raised by remove-member / a member's role change when the named user has no
     membership in the community.
+    """
+
+
+class MemberRolesChangedError(CommunityError):
+    """A member's roles are no longer the ones the caller's change started from.
+
+    A role change replaces the member's whole set, so one made from a set that
+    another change has replaced since would undo that change unseen. It is
+    refused, and nothing is written (issue #4097).
     """
 
 
 class RoleNotFoundError(CommunityError):
     """The targeted role does not exist in the community.
 
-    Raised when assigning/unassigning a role the community does not own — either
-    a wholly unknown role id or, security-critically, a role belonging to a
-    *different* community (cross-community assignment, FR-AUTHZ-4). The
+    Raised when assigning a role the community does not own — either a wholly
+    unknown role id or, security-critically, a role belonging to a *different*
+    community (cross-community assignment, FR-AUTHZ-4). The
     ``membership_role`` FK accepts any role id, so the use case must validate the
     role's ``community_id`` matches; a mismatch is reported as not-found, giving
     no signal about another community's roles.

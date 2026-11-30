@@ -165,7 +165,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("member-rows").innerHTML = MOCK.members.map((m) => `
     <tr>
       <td><strong>${m.username}</strong>${m.username === "miura" ? ' <span class="badge admin">you</span>' : ""}</td>
-      <td>${m.role_names.map((r) => `<span class="chip">${r}${r !== "Owner" ? ' <span class="x" onclick="mockToast(\'DELETE …/members/${m.user_id}/roles/…\')">×</span>' : ""}</span>`).join(" ")}
+      <td>${m.role_names.map((r) => `<span class="chip">${r}${r !== "Owner" ? ' <span class="x" onclick="mockToast(\'PUT …/members/${m.user_id}/roles\')">×</span>' : ""}</span>`).join(" ")}
           <button class="btn sm ghost" onclick="mockToast('Assign role picker')">+</button></td>
       <td class="row-actions">
         ${m.role_names.includes("Owner") ? "" : `<button class="btn sm danger" onclick="mockToast('Remove member — revokes roles and grants', 'err')">Remove</button>`}

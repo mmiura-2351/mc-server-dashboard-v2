@@ -80,9 +80,8 @@ from mc_server_dashboard_api.community.application.manage_grant import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.manage_role import (
     CreateRole,
@@ -267,10 +266,11 @@ async def _world(engine: AsyncEngine) -> _World:
         name="Builders",
         permissions={_START},
     )
-    await AssignRole(uow=SqlAlchemyUnitOfWork(factory))(
+    await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
         community_id=community.id,
         user_id=member,
-        role_id=builders.id,
+        role_ids={builders.id},
+        expected_role_ids=set(),
         actor_id=owner,
     )
     return _World(
@@ -340,10 +340,11 @@ async def _create_starter_role(world: _World, uow: SqlAlchemyUnitOfWork) -> obje
 
 
 async def _assign_owner_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-    await AssignRole(uow=uow)(
+    await SetMemberRoles(uow=uow)(
         community_id=world.community_id,
         user_id=world.member,
-        role_id=world.owner_role,
+        role_ids={world.builders, world.owner_role},
+        expected_role_ids={world.builders},
         actor_id=world.owner,
     )
     return None
@@ -386,12 +387,14 @@ async def _remove_member(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
 
 
 async def _unassign_owner_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-    # The member does not hold it, but unassigning the Owner role runs the
-    # last-owner guard, which locks the Owner assignments.
-    await UnassignRole(uow=uow)(
+    # Removing the Owner role runs the last-owner guard, which locks the Owner
+    # assignments. The member holds it only once :func:`_assign_owner_role` ran.
+    await SetMemberRoles(uow=uow)(
         community_id=world.community_id,
         user_id=world.member,
-        role_id=world.owner_role,
+        role_ids={world.builders},
+        expected_role_ids={world.builders, world.owner_role},
+        actor_id=world.owner,
     )
     return None
 
@@ -551,7 +554,7 @@ def _write_first(
     [
         *_write_first(
             _create_starter_role,
-            "memberships.lock_role_ids",
+            "roles.lock_by_ids",
             "create-role-conferring-permissions",
             stall=True,
         ),
@@ -563,7 +566,7 @@ def _write_first(
             cascade_last=("membership",),
             stall=True,
         ),
-        *_write_first(_assign_owner_role, "memberships.lock_role_ids", "assign-role"),
+        *_write_first(_assign_owner_role, "roles.lock_by_ids", "assign-role"),
         *_write_first(
             _assign_owner_role,
             "memberships.hold_for_users",
@@ -590,6 +593,8 @@ async def test_deletion_waiting_for_a_write_cascades_it(
 ) -> None:
     world = await _world(engine)
     await _cascade_last(engine, *cascade_last)
+    if write is _unassign_owner_role:
+        await _assign_owner_role(world, SqlAlchemyUnitOfWork(world.factory))
 
     written, deleted = await _run_a_deletion_racing_an_uncommitted_write(
         world, write, pause_after, stalled=stalled
@@ -833,7 +838,7 @@ async def test_crossed_edits_of_another_communitys_role_do_not_deadlock(
     first = asyncio.create_task(
         UpdateRole(
             uow=_UnitOfWork(
-                world.factory, pause=pause, pause_after="memberships.lock_role_ids"
+                world.factory, pause=pause, pause_after="roles.lock_by_ids"
             ),
             clock=SystemClock(),
         )(

@@ -172,11 +172,11 @@ test("schedule:read-only member sees a read-only view", async ({
     },
   );
   expect(addRes.status(), await addRes.text()).toBe(201);
-  const assignRes = await request.post(
+  const assignRes = await request.put(
     `${API_URL}/api/communities/${communityId}/members/${memberId}/roles`,
     {
       headers: { authorization: `Bearer ${token}` },
-      data: { role_id: roleId },
+      data: { role_ids: [roleId], expected_role_ids: [] },
     },
   );
   expect(assignRes.status(), await assignRes.text()).toBe(204);

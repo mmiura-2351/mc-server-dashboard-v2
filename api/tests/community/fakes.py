@@ -190,13 +190,18 @@ class FakeMembershipRepository(MembershipRepository):
         return None
 
     async def hold_for_users(
-        self, community_id: CommunityId, user_ids: Sequence[UserId]
+        self,
+        community_id: CommunityId,
+        user_ids: Sequence[UserId],
+        *,
+        for_update: UserId | None = None,
     ) -> list[Membership]:
         # In-memory equivalent: no concurrent transaction exists to wait for.
+        ids = {*user_ids, *([] if for_update is None else [for_update])}
         return [
             self._copy(m)
             for m in self.by_id.values()
-            if m.community_id == community_id and m.user_id in user_ids
+            if m.community_id == community_id and m.user_id in ids
         ]
 
     async def lock_by_user_and_community(
@@ -227,16 +232,6 @@ class FakeMembershipRepository(MembershipRepository):
 
     async def list_role_ids(self, membership_id: MembershipId) -> list[RoleId]:
         return list(self.role_ids.get(membership_id, []))
-
-    async def lock_role_ids(
-        self, membership_id: MembershipId, role_ids: Sequence[RoleId]
-    ) -> list[RoleId]:
-        # In-memory equivalent: no concurrent transaction exists to wait for.
-        return [
-            role_id
-            for role_id in await self.list_role_ids(membership_id)
-            if role_id in role_ids
-        ]
 
     async def lock_owner_role_holders(
         self, community_id: CommunityId, role_id: RoleId

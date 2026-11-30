@@ -134,15 +134,23 @@ class MembershipRepository(abc.ABC):
 
     @abc.abstractmethod
     async def hold_for_users(
-        self, community_id: CommunityId, user_ids: Sequence[UserId]
+        self,
+        community_id: CommunityId,
+        user_ids: Sequence[UserId],
+        *,
+        for_update: UserId | None = None,
     ) -> list[Membership]:
-        """Return the memberships of ``user_ids``, held against removal until commit.
+        """Return the memberships of ``user_ids`` and ``for_update``, held until commit.
 
         For a caller whose write depends on these memberships or inserts a row
-        under them (#3241): a member removal waits for this transaction, and a
-        membership one committed first is not returned. The rows are key-share
-        locked in ascending id order in one statement. Users without a
-        membership are skipped; order of the result is unspecified.
+        under them (#3241): a member removal and a role change of these members
+        wait for this transaction, and a membership a removal committed first is
+        not returned. The rows are key-share locked, and the membership of
+        ``for_update``, the member whose roles the caller changes, is locked as
+        :meth:`lock_by_user_and_community` does (#4097). Rows are locked in
+        ascending id order, each at its final strength, so transactions locking
+        overlapping sets through this method cannot deadlock on them. Users
+        without a membership are skipped; order of the result is unspecified.
         """
 
     @abc.abstractmethod
@@ -181,20 +189,11 @@ class MembershipRepository(abc.ABC):
 
     @abc.abstractmethod
     async def list_role_ids(self, membership_id: MembershipId) -> list[RoleId]:
-        """Return the ids of the roles assigned to ``membership_id``."""
+        """Return the ids of the roles assigned to ``membership_id``.
 
-    @abc.abstractmethod
-    async def lock_role_ids(
-        self, membership_id: MembershipId, role_ids: Sequence[RoleId]
-    ) -> list[RoleId]:
-        """Return which of ``role_ids`` are assigned, share-locked until commit.
-
-        For a caller whose write depends on the member holding these roles
-        (#3241): an unassignment or a cascade from a member removal or role
-        deletion waits for this transaction, and an assignment such a deletion
-        committed first is no longer returned. Only the assignments of
-        ``role_ids`` -- roles the caller has already locked -- are locked: an
-        assignment of a role it never locked would be a lock taken out of order.
+        For a caller that holds the membership (:meth:`hold_for_users`), only a
+        role deletion can still take an id away, and nothing can add one: a role
+        change locks the membership first (#4097).
         """
 
     @abc.abstractmethod
@@ -205,7 +204,7 @@ class MembershipRepository(abc.ABC):
 
         Takes a ``SELECT ... FOR UPDATE`` lock on the ``membership_role`` rows
         that assign ``role_id`` to members of ``community_id``, serializing
-        concurrent removals/unassignments so the second transaction blocks
+        concurrent removals and role changes so the second transaction blocks
         until the first commits and then re-evaluates the decremented set
         (#1959). Returns the membership ids of the current holders.
         """

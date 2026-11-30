@@ -125,7 +125,13 @@ export async function listMembers(
   request: APIRequestContext,
   token: string,
   communityId: string,
-): Promise<Array<{ user_id: string; username: string; role_names: string[] }>> {
+): Promise<
+  Array<{
+    user_id: string;
+    username: string;
+    roles: Array<{ id: string; name: string }>;
+  }>
+> {
   const res = await request.get(
     `${API_URL}/api/communities/${communityId}/members`,
     { headers: { authorization: `Bearer ${token}` } },

@@ -540,27 +540,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
-        /** Assign Role */
-        post: operations["assign_role_api_communities__community_id__members__user_id__roles_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/communities/{community_id}/members/{user_id}/roles/{role_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
+        /** Set Member Roles */
+        put: operations["set_member_roles_api_communities__community_id__members__user_id__roles_put"];
         post?: never;
-        /** Unassign Role */
-        delete: operations["unassign_role_api_communities__community_id__members__user_id__roles__role_id__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3299,11 +3282,6 @@ export interface components {
             /** Resource Pack Prompt */
             resource_pack_prompt?: string | null;
         };
-        /** AssignRoleRequest */
-        AssignRoleRequest: {
-            /** Role Id */
-            role_id: string;
-        };
         /** AuditLogResponse */
         AuditLogResponse: {
             /** Records */
@@ -3977,12 +3955,22 @@ export interface components {
         MemberResponse: {
             /** Membership Id */
             membership_id: string;
-            /** Role Names */
-            role_names: string[];
+            /** Roles */
+            roles: components["schemas"]["MemberRoleResponse"][];
             /** User Id */
             user_id: string;
             /** Username */
             username: string | null;
+        };
+        /**
+         * MemberRoleResponse
+         * @description A role a member holds.
+         */
+        MemberRoleResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * MembershipResponse
@@ -4612,6 +4600,21 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+        };
+        /**
+         * SetMemberRolesRequest
+         * @description The roles the member is to hold, and the ones the change started from.
+         *
+         *     Both are whole sets: order and repeats mean nothing. ``expected_role_ids``
+         *     are the roles the caller last read. When the member holds other roles by now,
+         *     the change is refused (409 ``roles_changed``) rather than undo the change that
+         *     made it so.
+         */
+        SetMemberRolesRequest: {
+            /** Expected Role Ids */
+            expected_role_ids: string[];
+            /** Role Ids */
+            role_ids: string[];
         };
         /**
          * SetPluginSideRequest
@@ -6048,7 +6051,7 @@ export interface operations {
             };
         };
     };
-    assign_role_api_communities__community_id__members__user_id__roles_post: {
+    set_member_roles_api_communities__community_id__members__user_id__roles_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -6060,40 +6063,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AssignRoleRequest"];
+                "application/json": components["schemas"]["SetMemberRolesRequest"];
             };
         };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unassign_role_api_communities__community_id__members__user_id__roles__role_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                community_id: string;
-                user_id: string;
-                role_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {
