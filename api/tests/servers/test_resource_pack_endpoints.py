@@ -15,6 +15,7 @@ import datetime as dt
 import hashlib
 import io
 import random
+import struct
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -334,6 +335,65 @@ class TestUploadEndpoint:
 
 
 _UPLOAD_URL = "/api/resource-packs"
+
+
+def _pack_with_a_corrupt_bzip2_member() -> bytes:
+    """A pack with a bzip2 member whose stream lost its magic number."""
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("pack.mcmeta", '{"pack": {"pack_format": 15}}')
+        zf.writestr("assets/a.txt", "a", compress_type=zipfile.ZIP_BZIP2)
+    pack = bytearray(buf.getvalue())
+    pack[pack.index(b"BZh")] = 0xFF
+    return bytes(pack)
+
+
+def _pack_with_a_header_before_its_start() -> bytes:
+    """A pack whose member's header lies one byte before the start of the file.
+
+    The end record declares the central directory one byte past where it lies, and
+    ``zipfile`` shifts every header by that difference.
+    """
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("pack.mcmeta", '{"pack": {"pack_format": 15}}')
+    pack = bytearray(buf.getvalue())
+    declared = pack.rfind(b"PK\x05\x06") + 16
+    (offset,) = struct.unpack_from("<I", pack, declared)
+    struct.pack_into("<I", pack, declared, offset + 1)
+    return bytes(pack)
+
+
+class TestUploadCorruptZip:
+    """A pack the zip reader cannot read is refused as a file that is no zip is,
+    where it was a 500 (issue #4289).
+    """
+
+    @pytest.mark.parametrize(
+        "pack",
+        [
+            pytest.param(_pack_with_a_corrupt_bzip2_member(), id="bzip2-member"),
+            pytest.param(_pack_with_a_header_before_its_start(), id="header-offset"),
+        ],
+    )
+    def test_is_422(self, pack: bytes) -> None:
+        store = FakeResourcePackStore()
+        upload = UploadResourcePack(
+            uow=FakeUnitOfWork(), store=store, clock=FakeClock(_NOW)
+        )
+        app = cast(FastAPI, _app())
+        app.dependency_overrides[get_upload_resource_pack] = lambda: upload
+        with TestClient(app, raise_server_exceptions=False) as client:
+            resp = client.post(
+                "/api/resource-packs",
+                data={"display_name": "My Pack"},
+                files={"file": ("my-pack.zip", pack, "application/zip")},
+            )
+        assert resp.status_code == 422
+        assert resp.json()["reason"] == "invalid_resource_pack"
+        assert store.blobs == {}
 
 
 class TestUploadFilename:

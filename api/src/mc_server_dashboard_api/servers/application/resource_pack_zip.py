@@ -18,6 +18,7 @@ import time
 import zipfile
 from typing import IO, BinaryIO
 
+from mc_server_dashboard_api.servers.application.files import _ZIP_READ_ERRORS
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     has_more_entries_than,
@@ -86,7 +87,13 @@ def _validate_and_normalize(
     if has_more_entries_than(archive, _MAX_ENTRY_COUNT):
         raise InvalidResourcePackError("too many entries")
 
-    with zipfile.ZipFile(archive) as zf:
+    # Every member is read back here, so a pack the zip reader cannot read is
+    # refused here (issue #4289). A fault reading the spool is none of these errors
+    # (``file_faults_kept_apart``). The steps below stay outside: they read again
+    # only what was read here, and an ``OSError`` there is a fault of a temporary
+    # file of the API's own.
+    try:
+        zf = zipfile.ZipFile(archive)
         infos = zf.infolist()
 
         # Safety: path traversal and decompressed size.
@@ -100,7 +107,10 @@ def _validate_and_normalize(
                 raise InvalidResourcePackError(f"path traversal: {name!r}")
             if not info.is_dir():
                 total_size = _read_entry_chunked(zf, name, total_size)
+    except _ZIP_READ_ERRORS as exc:
+        raise InvalidResourcePackError("corrupt zip") from exc
 
+    with zf:
         # Step 2: Check for zip-in-zip (single entry that is a .zip file).
         non_dir = [i for i in infos if not i.is_dir()]
         if len(non_dir) == 1 and non_dir[0].filename.lower().endswith(".zip"):
