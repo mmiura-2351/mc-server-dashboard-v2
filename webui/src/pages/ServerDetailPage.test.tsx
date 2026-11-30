@@ -2514,7 +2514,9 @@ describe("ServerDetailPage settings", () => {
       await heading("renamed");
       await act(async () => held[0](server(atRest)));
 
-      expect(await heading("renamed")).toBeInTheDocument();
+      expect(queryClient.getQueryData(serverKey(CID, SID))).toMatchObject({
+        name: "renamed",
+      });
     });
   });
 
