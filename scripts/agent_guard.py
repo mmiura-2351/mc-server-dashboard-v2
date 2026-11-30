@@ -83,12 +83,19 @@ SUBAGENT_REASON = (
 )
 
 # A here-document body is text, not commands: ``cat > body.md <<EOF ... EOF``.
-# The body starts on the line after the ``<<``, so the rest of that line, in
-# group ``line``, is kept: ``cat <<EOF | gh issue create ...`` is a command.
-HEREDOC = re.compile(
-    r"<<-?\s*(['\"]?)(\w+)\1(?P<line>[^\n]*\n).*?^\s*\2\s*$",
-    re.DOTALL | re.MULTILINE,
-)
+# The body starts after the line that holds the ``<<``, so the rest of that line,
+# in group ``line``, is kept: ``cat <<EOF | gh issue create ...`` is a command.
+# There is one pattern per reading of that line: it ends at the first line break,
+# or a backslash-newline continues it. A backslash in a comment continues nothing,
+# and any ``#`` may start one, so in both readings the first line break after a
+# ``#`` ends the line.
+HEREDOCS = [
+    re.compile(
+        rf"<<-?\s*(['\"]?)(\w+)\1(?P<line>{line}\n).*?^\s*\2\s*$",
+        re.DOTALL | re.MULTILINE,
+    )
+    for line in (r"[^\n]*", r"(?:\\.|[^\\\n#])*(?:#[^\n]*)?")
+]
 
 # Stands for a substitution in a word. No command can hold this character.
 SUBSTITUTION = "\0"
@@ -111,9 +118,13 @@ FALLBACK_LABEL = re.compile(
 )
 
 
-def without_heredoc_bodies(command: str) -> str:
-    """``command`` with each here-document operator and body removed."""
-    return HEREDOC.sub(r" \g<line>", command)
+def without_heredoc_bodies(command: str) -> list[str]:
+    """``command`` with each here-document operator and body removed.
+
+    One text per reading of HEREDOCS, and only one when they are the same.
+    """
+    texts = [heredoc.sub(r" \g<line>", command) for heredoc in HEREDOCS]
+    return list(dict.fromkeys(texts))
 
 
 def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
@@ -227,7 +238,7 @@ def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     ways and the calls of both readings are returned. ``backticks`` is as in
     ``shell_tokens``.
     """
-    whole = shell_tokens(without_heredoc_bodies(command), backticks)
+    whole = shell_tokens(command, backticks)
     split = [
         (part, is_operator)
         for text, is_operator in whole
@@ -383,18 +394,21 @@ def decide(
     A backtick substitution in double quotes is read as commands and as text,
     and what either reading refuses is refused: its text may be its output
     (``echo bug,approved,x``), and a shell runs a command whose substitution
-    cannot be read.
+    cannot be read. So it is with the two readings of a here-document operator's
+    line: the patterns know no quotes, so the second one may end the line inside a
+    string, and the quote left open hides the commands after the body.
     """
     calls: list[list[str]] = []
-    try:
-        calls += gh_invocations(command, backticks=False)
-    except ValueError:
-        if FALLBACK_LABEL.search(without_heredoc_bodies(command)):
-            return LABEL_FORM_REASON
-    try:
-        calls += gh_invocations(command, backticks=True)
-    except ValueError:
-        pass
+    for text in without_heredoc_bodies(command):
+        try:
+            calls += gh_invocations(text, backticks=False)
+        except ValueError:
+            if FALLBACK_LABEL.search(text):
+                return LABEL_FORM_REASON
+        try:
+            calls += gh_invocations(text, backticks=True)
+        except ValueError:
+            pass
     for args in calls:
         if adds_approved(args):
             reason = label_refusal(args, is_subagent, named)
@@ -494,6 +508,18 @@ CASES = [
         True,
     ),
     ("cat <<'EOF' | gh issue create --title t --body-file -\nbody\nEOF", True, True),
+    # A backslash-newline continues the ``<<`` line.
+    (
+        "gh issue comment 77 --body-file - <<'EOF' && \\\n"
+        "  gh issue edit 77 --add-label approved\nbody\nEOF",
+        False,
+        True,
+    ),
+    (
+        "cat <<'EOF' | \\\n  gh issue create --title t --body-file -\nbody\nEOF",
+        True,
+        True,
+    ),
     # A line break ends a command.
     ("gh pr edit 7 --add-label chore\ngrep -l approved docs/dev/*.md", False, False),
     ("gh pr edit 7 --add-label chore\n\ngrep -l approved f", False, False),
