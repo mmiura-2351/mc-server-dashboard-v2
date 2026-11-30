@@ -7,6 +7,7 @@ fake :class:`JarFetcher` / :class:`JarPool` hold bytes in memory.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from collections.abc import Callable
 
@@ -107,6 +108,27 @@ class FakeDocumentFetcher(JsonFetcher):
         if url not in self.texts:
             raise FetchError(f"no text fixture for {url}")
         return self.texts[url]
+
+
+class GatedDocumentFetcher(FakeDocumentFetcher):
+    """Hold every call while ``gate`` is clear: a source that does not answer."""
+
+    def __init__(self, *, texts: dict[str, str], payloads: dict[str, object]) -> None:
+        super().__init__(texts=texts, payloads=payloads)
+        self.gate = asyncio.Event()
+        self.gate.set()
+        # Each call as it starts; ``calls`` gets it only once the gate opens.
+        self.started: list[str] = []
+
+    async def get_json(self, url: str) -> object:
+        self.started.append(url)
+        await self.gate.wait()
+        return await super().get_json(url)
+
+    async def get_text(self, url: str) -> str:
+        self.started.append(url)
+        await self.gate.wait()
+        return await super().get_text(url)
 
 
 class FakeJarFetcher(JarFetcher):

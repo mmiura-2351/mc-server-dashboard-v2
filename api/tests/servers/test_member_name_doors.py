@@ -510,6 +510,54 @@ async def test_a_running_write_is_refused_before_it_reaches_the_worker() -> None
     assert control_plane.dispatched == []
 
 
+# --- the working-set root (issue #4260) -------------------------------------------
+
+# Every one normalises to the root, as the store acts on it.
+_ROOT_SPELLINGS = ["", ".", "./", ".//", "./.", "././"]
+
+
+async def _working_set(doors: _Doors) -> dict[str, bytes]:
+    """Every file the store holds, read from the store whatever the server's state."""
+
+    stream = doors.store.download_dir(
+        community_id=doors.community, server_id=doors.server, rel_path="."
+    )
+    blob = b"".join([chunk async for chunk in stream])
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        return {name: zf.read(name) for name in zf.namelist()}
+
+
+async def _assert_refuses_the_root(
+    doors: _Doors, door: Callable[[], Awaitable[None]]
+) -> None:
+    """At rest and running alike ``invalid_path``, with the working set untouched."""
+
+    await doors.write("world/level.dat", b"l")
+    before = await _working_set(doors)
+    assert before["seed.txt"] == b"s" and before["world/level.dat"] == b"l"
+
+    for running in (False, True):
+        doors.uow.servers.seed(
+            _server(doors.community.value, doors.server.value, running=running)
+        )
+        assert await _refusal(door()) == "invalid_path"
+        assert await _working_set(doors) == before
+
+
+@pytest.mark.parametrize("root", _ROOT_SPELLINGS)
+async def test_a_delete_refuses_every_spelling_of_the_root(
+    doors: _Doors, root: str
+) -> None:
+    await _assert_refuses_the_root(doors, lambda: doors.delete(root))
+
+
+@pytest.mark.parametrize("root", _ROOT_SPELLINGS)
+async def test_a_rename_refuses_every_spelling_of_the_root(
+    doors: _Doors, root: str
+) -> None:
+    await _assert_refuses_the_root(doors, lambda: doors.rename(root, "moved"))
+
+
 # --- names that already exist stay reachable --------------------------------------
 
 

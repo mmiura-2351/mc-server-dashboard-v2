@@ -65,7 +65,7 @@ class ForgeCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_forge(server_type)
-        metadata = await self.fetcher.get_text(_METADATA_URL)
+        metadata = await self.fetcher.get_text_cached(_METADATA_URL)
         return [
             VersionRef(server_type=ServerType.FORGE, version=mc)
             for mc in _distinct_mc_versions(metadata)

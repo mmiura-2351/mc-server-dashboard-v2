@@ -1253,7 +1253,10 @@ A failed snapshot result does not prove the converse: it confirms only that the
 Worker reported a failure. The Worker reports upload success only after its HTTP
 client receives the API's successful response, so the API may already have committed
 the publish when that response is lost. Publication is therefore unconfirmed when a
-late final-snapshot failure releases its held assignment. A later cross-worker
+final-snapshot failure, in time or late, releases its held assignment. That release
+records the failure's code and the Worker on the server (`final_snapshot_failure`,
+DATABASE.md Section 7; issue #3977), so whoever opens the server later sees it; the
+Worker's message is in the API log only. A later cross-worker
 re-placement may lose progression since the last periodic snapshot (#845/#847), while
 a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
