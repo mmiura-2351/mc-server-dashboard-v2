@@ -1334,7 +1334,9 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
         expect(notice()).toBeInTheDocument();
         expect(screen.getByText(body)).toBeInTheDocument();
       } finally {
-        setLanguage("en");
+        act(() => {
+          setLanguage("en");
+        });
       }
     },
   );
