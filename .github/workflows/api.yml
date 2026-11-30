@@ -21,6 +21,8 @@ on:
       - "webui/src/pages/serverState.ts"
       # The start guard table, pinned by test_lifecycle_endpoints.py.
       - "webui/src/pages/startGuard.json"
+      # The properties charset table, pinned by test_server_properties.py.
+      - "webui/src/serverPropertiesUtf8.json"
       # The services' env forwarding, pinned by test_compose_log_forwarding.py,
       # test_serve_entrypoint.py and fleet/test_control_plane_config.py.
       - "compose.yaml"
@@ -47,6 +49,8 @@ on:
       - "webui/src/pages/serverState.ts"
       # The start guard table, pinned by test_lifecycle_endpoints.py.
       - "webui/src/pages/startGuard.json"
+      # The properties charset table, pinned by test_server_properties.py.
+      - "webui/src/serverPropertiesUtf8.json"
       # The services' env forwarding, pinned by test_compose_log_forwarding.py,
       # test_serve_entrypoint.py and fleet/test_control_plane_config.py.
       - "compose.yaml"

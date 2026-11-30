@@ -1004,9 +1004,9 @@ class InvalidResourcePackError(ServerError):
     """The uploaded zip is not a valid Minecraft resource pack.
 
     Raised when the zip cannot be normalized into a valid resource pack: not a
-    zip, no ``pack.mcmeta``, invalid ``pack.mcmeta`` content, ambiguous
-    structure, zip bomb, or path traversal. The edge maps this to 422
-    ``invalid_resource_pack``.
+    zip, a zip that does not read back, no ``pack.mcmeta``, invalid
+    ``pack.mcmeta`` content, ambiguous structure, zip bomb, or path traversal.
+    The edge maps this to 422 ``invalid_resource_pack``.
     """
 
 
