@@ -809,7 +809,8 @@ async def test_releasing_a_stop_wedged_at_stopping_publishes_unknown(
     )
 
     assert [event.payload for event in await _received(watching)] == [
-        _status("unknown") | _RELEASED
+        _status("unknown") | _RELEASED,
+        _failed("not_connected", worker),
     ]
     assert await world.observed(server) is ObservedState.UNKNOWN
     world.assert_published_after_commit()

@@ -3206,9 +3206,8 @@ class StopServer:
         worker is gone; same exposure as today, logged loud). Every release made with
         the Worker gone, this one and the unknown and stopping ones, records the
         missing snapshot on the row as ``not_connected`` (issue #3977). A snapshot
-        TIMEOUT
-        raises ``WorkerUnavailableError`` so the reconciler backs off. A snapshot
-        the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
+        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off. A
+        snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
         its recorded refusal for the next retry (issue #3697). Any other snapshot
         failure (TRANSFER_FAILED, etc.) or a benign duplicate

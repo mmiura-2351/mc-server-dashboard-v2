@@ -194,9 +194,9 @@ class FinalSnapshotFailure:
     ``reason`` is the status the Worker answered (a ``CommandStatus`` value), or
     one of two the API gives where no Worker answered: ``not_sent`` (the API has
     no data-plane URL or Worker credential to send it with) and ``not_connected``
-    (the Worker's session ended and the release waited out its grace). It is an
-    open set: a value the API stores is one the control plane may add.
-    ``worker_id`` is the Worker whose working set was not captured.
+    (the Worker was gone when the server was released). It is an open set, as the
+    control plane's statuses are. ``worker_id`` is the Worker whose working set
+    was not captured.
     """
 
     reason: str
