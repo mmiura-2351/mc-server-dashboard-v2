@@ -766,9 +766,13 @@ Notes:
   (FR-FILE-4), realized by the Worker's `WorkingDir` Port (ARCHITECTURE.md
   Section 5.2). The control plane is for small interactive edits; bulk movement
   stays on the data plane (ARCHITECTURE.md Section 7.2).
-- **`ListFiles` is a quick, inline command** answered on the receive loop like
-  `ReadFile`/`EditFile` (no 5.1 trigger completion to await — it touches no data
-  plane). The listing is non-recursive (immediate children) and read-only, and is
+- **`ListFiles` queues in its server's lane**, as every command that carries a
+  server id does, `ReadFile` and `EditFile` included (Section 4.2). These three
+  wait for every earlier command of that server, a snapshot included, and then
+  for a slot of the Worker-wide concurrency cap. So a file listed or read
+  during a backup queues behind the backup's snapshot. `ListFiles` has no
+  5.1 trigger completion to await: it touches no data plane. The listing is
+  non-recursive (immediate children) and read-only, and is
   bounded to a per-listing cap (the Worker clips a pathological directory and sets
   `file_listing.truncated`). Each `FileEntry` carries `name` / `kind` / `size`,
   and the API answers the at-rest listing in the same shape, so the running and
