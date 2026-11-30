@@ -131,11 +131,11 @@ def split_plain(command: str) -> tuple[str, str]:
     """Split ``command`` after the last line that opens several here-documents.
 
     Returns the text up to the end of their bodies, with each here-document
-    operator and body removed, and the text after it. The first is empty when
-    there is no such line, or when anything before the end of its bodies is not
-    PLAIN. So is an unquoted delimiter's body that holds a backslash, a ``$`` or
-    a backtick: a shell runs its substitutions, and a backslash-newline in it can
-    make a line the delimiter.
+    operator and body removed, and the text after it. Only lines of PLAIN pieces
+    are read, and the reading stops at a body without an end. It also stops at an
+    unquoted delimiter's body that holds a backslash, a ``$`` or a backtick: a
+    shell runs its substitutions, and a backslash-newline in it can make a line
+    the delimiter. The first text is empty when no such line was read.
     """
     result = ("", command)
     text = ""
