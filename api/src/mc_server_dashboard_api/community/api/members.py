@@ -9,8 +9,8 @@ use cases via dependency injection, runs them, and serialises the result.
 Permission gating per operation:
 
 - add (``member:add``) / remove (``member:remove``) / list (``member:read``).
-- role assign/unassign use ``role:manage``: assigning a role changes what a
-  member can *do*, so it is a role-management operation, not merely member-add.
+- a member's role change uses ``role:manage``: it changes what a member can *do*,
+  so it is a role-management operation, not merely member-add.
 
 Domain errors are translated to HTTP codes here.
 """
@@ -28,16 +28,16 @@ from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.audit.domain.recorder import AuditRecorder
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
     ListMembers,
     MemberView,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.domain.entities import Membership
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipAlreadyExistsError,
     MembershipNotFoundError,
     MemberUserNotFoundError,
@@ -53,11 +53,10 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_add_member,
-    get_assign_role,
     get_audit_recorder,
     get_list_members,
     get_remove_member,
-    get_unassign_role,
+    get_set_member_roles,
     require_permission,
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
@@ -87,8 +86,17 @@ class AddMemberRequest(BaseModel):
         return self
 
 
-class AssignRoleRequest(BaseModel):
-    role_id: str = Field(min_length=1)
+class SetMemberRolesRequest(BaseModel):
+    """The roles the member is to hold, and the ones the change started from.
+
+    Both are whole sets: order and repeats mean nothing. ``expected_role_ids``
+    are the roles the caller last read. When the member holds other roles by now,
+    the change is refused (409 ``roles_changed``) rather than undo the change that
+    made it so.
+    """
+
+    role_ids: list[str]
+    expected_role_ids: list[str]
 
 
 class MembershipResponse(BaseModel):
@@ -105,6 +113,13 @@ class MembershipResponse(BaseModel):
         )
 
 
+class MemberRoleResponse(BaseModel):
+    """A role a member holds."""
+
+    id: str
+    name: str
+
+
 class MemberResponse(BaseModel):
     """A member of a community with their username and the roles they hold.
 
@@ -117,7 +132,7 @@ class MemberResponse(BaseModel):
     membership_id: str
     user_id: str
     username: str | None
-    role_names: list[str]
+    roles: list[MemberRoleResponse]
 
     @classmethod
     def from_view(cls, view: MemberView) -> "MemberResponse":
@@ -125,7 +140,10 @@ class MemberResponse(BaseModel):
             membership_id=str(view.membership_id.value),
             user_id=str(view.user_id.value),
             username=view.username,
-            role_names=view.role_names,
+            roles=[
+                MemberRoleResponse(id=str(role.id.value), name=role.name.value)
+                for role in view.roles
+            ],
         )
 
 
@@ -215,26 +233,26 @@ async def remove_member(
     )
 
 
-@router.post(
+@router.put(
     "/communities/{community_id}/members/{user_id}/roles",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def assign_role(
+async def set_member_roles(
     community_id: uuid.UUID,
     user_id: uuid.UUID,
-    body: AssignRoleRequest,
+    body: SetMemberRolesRequest,
     authorized: Annotated[
         AuthUser, Depends(require_permission(Permission("role:manage")))
     ],
-    use_case: Annotated[AssignRole, Depends(get_assign_role)],
+    use_case: Annotated[SetMemberRoles, Depends(get_set_member_roles)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    role_id = _parse_role_id(body.role_id)
     try:
-        await use_case(
+        change = await use_case(
             community_id=CommunityId(community_id),
             user_id=UserId(user_id),
-            role_id=role_id,
+            role_ids=_parse_role_ids(body.role_ids),
+            expected_role_ids=_parse_role_ids(body.expected_role_ids),
             actor_id=authorized.user_id,
         )
     except MembershipNotFoundError as exc:
@@ -243,58 +261,26 @@ async def assign_role(
         raise _not_found() from exc
     except CommunityNotFoundError as exc:
         raise _not_found() from exc
+    except MemberRolesChangedError as exc:
+        raise problem(status.HTTP_409_CONFLICT, "roles_changed") from exc
     except PermissionCeilingExceededError as exc:
         raise _permission_ceiling(exc) from exc
-    await recorder.record(
-        AuditEvent(
-            operation=ops.ROLE_ASSIGN,
-            outcome=Outcome.SUCCESS,
-            actor_id=authorized.user_id.value,
-            community_id=community_id,
-            target_type=ops.TARGET_USER,
-            target_id=user_id,
-        )
-    )
-
-
-@router.delete(
-    "/communities/{community_id}/members/{user_id}/roles/{role_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def unassign_role(
-    community_id: uuid.UUID,
-    user_id: uuid.UUID,
-    role_id: uuid.UUID,
-    authorized: Annotated[
-        AuthUser, Depends(require_permission(Permission("role:manage")))
-    ],
-    use_case: Annotated[UnassignRole, Depends(get_unassign_role)],
-    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
-) -> None:
-    try:
-        await use_case(
-            community_id=CommunityId(community_id),
-            user_id=UserId(user_id),
-            role_id=RoleId(role_id),
-        )
-    except MembershipNotFoundError as exc:
-        raise _not_found() from exc
-    except RoleNotFoundError as exc:
-        raise _not_found() from exc
-    except CommunityNotFoundError as exc:
-        raise _not_found() from exc
     except LastOwnerRemovalError as exc:
         raise problem(status.HTTP_409_CONFLICT, "last_owner") from exc
-    await recorder.record(
-        AuditEvent(
-            operation=ops.ROLE_UNASSIGN,
-            outcome=Outcome.SUCCESS,
-            actor_id=authorized.user_id.value,
-            community_id=community_id,
-            target_type=ops.TARGET_USER,
-            target_id=user_id,
+    # One row per role assigned and per role unassigned.
+    for operation in [ops.ROLE_ASSIGN] * len(change.assigned) + [
+        ops.ROLE_UNASSIGN
+    ] * len(change.unassigned):
+        await recorder.record(
+            AuditEvent(
+                operation=operation,
+                outcome=Outcome.SUCCESS,
+                actor_id=authorized.user_id.value,
+                community_id=community_id,
+                target_type=ops.TARGET_USER,
+                target_id=user_id,
+            )
         )
-    )
 
 
 def _parse_user_id(raw: str) -> UserId:
@@ -304,9 +290,9 @@ def _parse_user_id(raw: str) -> UserId:
         raise problem(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_user_id") from exc
 
 
-def _parse_role_id(raw: str) -> RoleId:
+def _parse_role_ids(raw: list[str]) -> set[RoleId]:
     try:
-        return RoleId(uuid.UUID(raw))
+        return {RoleId(uuid.UUID(role_id)) for role_id in raw}
     except ValueError as exc:
         raise problem(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_role_id") from exc
 

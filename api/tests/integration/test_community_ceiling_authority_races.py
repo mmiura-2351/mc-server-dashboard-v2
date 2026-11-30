@@ -1,7 +1,7 @@
 """A conferral must not commit after the authority it relied on was revoked (#3241).
 
 The permission ceiling lets an actor confer only what they hold. Each race test
-pauses one conferral -- role create, role update, role assignment or grant
+pauses one conferral -- role create, role update, member role change or grant
 create -- after its ceiling check, right before its write, then runs a revocation
 of the actor's own authority on another connection: a permission removed from
 the actor's role, the role unassigned from the actor, or the actor's grant on
@@ -21,7 +21,7 @@ import datetime as dt
 import os
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import pytest
@@ -50,13 +50,12 @@ from mc_server_dashboard_api.community.application.manage_grant import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
+    MemberRolesChange,
     RemoveMember,
-    UnassignRole,
+    SetMemberRoles,
 )
 from mc_server_dashboard_api.community.application.manage_role import (
     CreateRole,
-    DeleteRole,
     UpdateRole,
 )
 from mc_server_dashboard_api.community.application.provision_community import (
@@ -69,6 +68,7 @@ from mc_server_dashboard_api.community.domain.entities import (
 )
 from mc_server_dashboard_api.community.domain.errors import (
     GrantTargetNotMemberError,
+    LastOwnerRemovalError,
     MembershipNotFoundError,
     PermissionCeilingExceededError,
 )
@@ -120,10 +120,9 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 
 
 # Where a paused use case stops: at its first write, after a role update's
-# locked read of its target, after the ceiling's ordered role pass, after the
-# ceiling locked the actor's assignments, or after a member removal's last-owner
-# guard locked the Owner assignments.
-_PausePoint = Literal["write", "target-read", "role-pass", "role-locks", "owner-guard"]
+# locked read of its target, after the ceiling's ordered role pass, or after a
+# member removal's last-owner guard locked the Owner assignments.
+_PausePoint = Literal["write", "target-read", "role-pass", "owner-guard"]
 
 
 class _Pause:
@@ -186,13 +185,6 @@ class _PausingMembershipRepository(SqlAlchemyMembershipRepository):
     def __init__(self, session: AsyncSession, pause: _Pause) -> None:
         super().__init__(session)
         self._pause = pause
-
-    async def lock_role_ids(
-        self, membership_id: MembershipId, role_ids: Sequence[RoleId]
-    ) -> list[RoleId]:
-        role_ids = await super().lock_role_ids(membership_id, role_ids)
-        await self._pause.hold("role-locks")
-        return role_ids
 
     async def lock_owner_role_holders(
         self, community_id: CommunityId, role_id: RoleId
@@ -429,10 +421,11 @@ async def _update_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
 
 
 async def _assign_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
-    await AssignRole(uow=uow)(
+    await SetMemberRoles(uow=uow)(
         community_id=world.community_id,
         user_id=world.member,
-        role_id=world.starters,
+        role_ids={world.starters},
+        expected_role_ids=set(),
         actor_id=world.manager,
     )
     return None
@@ -459,10 +452,12 @@ async def _remove_start_from_role(world: _World, uow: SqlAlchemyUnitOfWork) -> N
 
 
 async def _unassign_role(world: _World, uow: SqlAlchemyUnitOfWork) -> None:
-    await UnassignRole(uow=uow)(
+    await SetMemberRoles(uow=uow)(
         community_id=world.community_id,
         user_id=world.manager,
-        role_id=world.managers,
+        role_ids=set(),
+        expected_role_ids={world.managers},
+        actor_id=world.owner,
     )
 
 
@@ -570,14 +565,25 @@ async def _add_co_owner(world: _World) -> UserId:
     return co_owner
 
 
+async def _held_roles(world: _World, user: UserId) -> set[RoleId]:
+    async with SqlAlchemyUnitOfWork(world.factory) as uow:
+        membership = await uow.memberships.get_by_user_and_community(
+            user, world.community_id
+        )
+        assert membership is not None
+        return set(await uow.memberships.list_role_ids(membership.id))
+
+
 async def _self_conferral(
     world: _World, uow: SqlAlchemyUnitOfWork, actor: UserId, kind: str
 ) -> object:
     if kind == "assign-role":
-        await AssignRole(uow=uow)(
+        held = await _held_roles(world, actor)
+        await SetMemberRoles(uow=uow)(
             community_id=world.community_id,
             user_id=actor,
-            role_id=world.starters,
+            role_ids=held | {world.starters},
+            expected_role_ids=held,
             actor_id=actor,
         )
         return None
@@ -661,88 +667,55 @@ async def test_self_conferral_racing_the_actor_removal_does_not_deadlock(
     assert await _actor_rows(world, actor) == 0
 
 
-async def test_assignment_added_mid_conferral_does_not_deadlock_a_removal(
-    engine: AsyncEngine,
-) -> None:
-    # The owner's role creation has locked the roles it holds when an
-    # assignment of role R to the owner commits. A removal of bystander B (who
-    # also holds R) takes the owner's Owner assignment under its last-owner
-    # guard, and a deletion of R cascades to both R assignments. Had the
-    # conferral then share-locked the new R assignment -- whose role it never
-    # locked -- the three would wait on each other in a cycle: conferral on the
-    # removal (Owner assignment), removal on the deletion (B's R assignment),
-    # deletion on the conferral (the owner's R assignment). R's id sorts before
-    # the Owner role's and B's membership before the owner's, so each lock lands
-    # in that order.
+async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None:
+    # Two Owners each take the Owner role from the other, in one change that also
+    # assigns a role. Each change locks the other's membership for update and
+    # holds its own actor's. A third transaction holds the lower membership until
+    # both wait, the change of that membership first: had the other change locked
+    # the higher one before waiting, the two would deadlock. The second to run
+    # would take the last Owner role (#4097).
     world = await _world(engine)
-    bystander = UserId(uuid.uuid4())
-    await _insert_user(engine, bystander.value, "bystander")
-    late_role = replace(
-        _role(world.community_id, "Late", {_STOP}), id=RoleId(uuid.UUID(int=1))
-    )
+    owners = [world.owner, await _add_co_owner(world)]
     async with SqlAlchemyUnitOfWork(world.factory) as uow:
-        await uow.roles.add(late_role)
-        await uow.memberships.add(
-            Membership(
-                id=MembershipId(uuid.UUID(int=2)),
-                user_id=bystander,
+        low, high = sorted(
+            [
+                m
+                for m in await uow.memberships.list_for_community(world.community_id)
+                if m.user_id in owners
+            ],
+            key=lambda m: m.id.value,
+        )
+
+    async def demote(
+        actor: Membership, target: Membership
+    ) -> asyncio.Task[MemberRolesChange]:
+        held = await _held_roles(world, target.user_id)
+        pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            SetMemberRoles(uow=_PidUnitOfWork(world.factory, pid))(
                 community_id=world.community_id,
-                created_at=SystemClock().now(),
+                user_id=target.user_id,
+                role_ids={world.starters},
+                expected_role_ids=held,
+                actor_id=actor.user_id,
             )
         )
-        await uow.flush()
-        await uow.memberships.assign_role(MembershipId(uuid.UUID(int=2)), late_role.id)
-        await uow.commit()
+        await _await_settled(world.engine, task, pid)
+        assert not task.done()
+        return task
 
-    # 1. The conferral locks the owner's roles and pauses.
-    conferral_pause = _Pause(at="role-pass")
-    conferral_pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-    conferring = asyncio.create_task(
-        CreateRole(
-            uow=_PausingUnitOfWork(world.factory, conferral_pause, conferral_pid),
-            clock=SystemClock(),
-        )(
-            community_id=world.community_id,
-            actor_id=world.owner,
-            name="Launchers",
-            permissions={_START},
+    async with engine.connect() as holder:
+        await holder.execute(
+            text("SELECT 1 FROM membership WHERE id = :id FOR UPDATE"),
+            {"id": low.id.value},
         )
-    )
-    await conferral_pause.reached.wait()
-    # 2. R is assigned to the owner.
-    await AssignRole(uow=SqlAlchemyUnitOfWork(world.factory))(
-        community_id=world.community_id,
-        user_id=world.owner,
-        role_id=late_role.id,
-        actor_id=world.owner,
-    )
-    # 3. B's removal takes B's membership and the Owner assignments, and pauses.
-    removal_pause = _Pause(at="owner-guard")
-    removing = asyncio.create_task(
-        RemoveMember(uow=_PausingUnitOfWork(world.factory, removal_pause))(
-            community_id=world.community_id, user_id=bystander
-        )
-    )
-    await removal_pause.reached.wait()
-    # 4. The conferral resumes and queues on the owner's Owner assignment.
-    conferral_pause.resume.set()
-    await _await_settled(world.engine, conferring, conferral_pid)
-    # 5. R's deletion runs.
-    deletion_pid: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-    deleting = asyncio.create_task(
-        DeleteRole(uow=_PidUnitOfWork(world.factory, deletion_pid))(
-            community_id=world.community_id, role_id=late_role.id
-        )
-    )
-    await _await_settled(world.engine, deleting, deletion_pid)
-    # 6. The removal resumes; all three must complete.
-    removal_pause.resume.set()
-    results = await asyncio.gather(
-        conferring, removing, deleting, return_exceptions=True
-    )
+        first = await demote(high, low)
+        second = await demote(low, high)
+        await holder.commit()
+    demoted, refused = await asyncio.gather(first, second, return_exceptions=True)
 
-    for result in results:
-        assert not isinstance(result, BaseException)
+    assert isinstance(demoted, MemberRolesChange), demoted
+    assert isinstance(refused, LastOwnerRemovalError), refused
 
 
 class _DeletePidServersUnitOfWork(ServersUnitOfWork):
@@ -832,7 +805,7 @@ async def test_conferral_queued_behind_a_revocation_sees_it(
     assert isinstance(outcome, PermissionCeilingExceededError)
 
 
-@pytest.mark.parametrize("pause_at", ["target-read", "role-locks"])
+@pytest.mark.parametrize("pause_at", ["target-read", "role-pass"])
 async def test_managers_editing_each_others_roles_do_not_deadlock(
     engine: AsyncEngine, pause_at: _PausePoint
 ) -> None:

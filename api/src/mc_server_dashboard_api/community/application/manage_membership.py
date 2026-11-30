@@ -14,15 +14,17 @@ assume an authorized member and only do the data work.
   (FR-MEM-3 / DATABASE.md Section 10). It refuses to remove the only holder of
   the preset Owner role, which would orphan the community.
 - :class:`ListMembers` returns the community's memberships with their role names.
-- :class:`AssignRole` / :class:`UnassignRole` attach/detach a community role to a
-  member. They validate the role belongs to *this* community (the
-  ``membership_role`` FK accepts any role id, so cross-community assignment must be
-  rejected in the use case — FR-AUTHZ-4, security-critical). An assignment holds
-  its recipient against account deletion until it commits (issue #3217).
+- :class:`SetMemberRoles` replaces the set of community roles a member holds, in
+  one transaction (issue #4097). It validates that each role it assigns belongs to
+  *this* community (the ``membership_role`` FK accepts any role id, so
+  cross-community assignment must be rejected in the use case — FR-AUTHZ-4,
+  security-critical), and holds its recipient against account deletion until it
+  commits (issue #3217).
 """
 
 from __future__ import annotations
 
+from collections.abc import Set
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.community.application.permission_ceiling import (
@@ -35,6 +37,7 @@ from mc_server_dashboard_api.community.domain.entities import Membership, Role
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipNotFoundError,
     MemberUserNotFoundError,
     RoleNotFoundError,
@@ -45,6 +48,7 @@ from mc_server_dashboard_api.community.domain.user_directory import UserDirector
 from mc_server_dashboard_api.community.domain.value_objects import (
     CommunityId,
     MembershipId,
+    Permission,
     RoleId,
     RoleName,
     UserId,
@@ -57,16 +61,17 @@ async def _guard_last_owner(
     """Enforce the community's last-Owner invariant for ``membership``.
 
     A community must always retain at least one member holding the preset Owner
-    role. This is enforced on member removal and on Owner-role unassignment;
-    role deletion will need the same guard (issue #71).
+    role. This is enforced on member removal and on a role change that removes
+    the Owner role; role deletion will need the same guard (issue #71).
 
     If ``membership`` holds the preset Owner role and is the only member that
     does, raise :class:`LastOwnerRemovalError`; otherwise return. When the
     community has no preset Owner role the guard is a no-op.
 
     The holder query locks the ``membership_role`` rows ``FOR UPDATE`` so
-    concurrent removals/unassignments serialize (#1959): the second transaction
-    blocks until the first commits, then re-reads the decremented set.
+    concurrent removals and role changes serialize (#1959): the second
+    transaction blocks until the first commits, then re-reads the decremented
+    set.
     """
     owner_role = next(
         (
@@ -104,7 +109,7 @@ class MemberView:
 
     user_id: UserId
     membership_id: MembershipId
-    role_names: list[str]
+    roles: list[Role]
     username: str | None
 
 
@@ -178,8 +183,9 @@ class RemoveMember:
             # The community row, then the membership, before the last-owner
             # guard's locks and the cascade's: the permission ceiling's lock
             # order (#3241, #4021). A community deletion makes the removal wait
-            # at the first, and a conferral holding the membership at the
-            # second; neither waits for anything the removal holds by then.
+            # at the first, and a conferral or a role change holding the
+            # membership at the second; neither waits for anything the removal
+            # holds by then.
             await hold_community(self.uow, community_id)
             membership = await self.uow.memberships.lock_by_user_and_community(
                 user_id, community_id
@@ -201,7 +207,7 @@ class RemoveMember:
 
 @dataclass(frozen=True)
 class ListMembers:
-    """List the community's members with username and role names (member:read).
+    """List the community's members with username and roles (member:read).
 
     Usernames are resolved through the :class:`UserDirectory` seam in one batch
     lookup for all members (issue #78), never one lookup per member.
@@ -231,8 +237,8 @@ class ListMembers:
             MemberView(
                 user_id=membership.user_id,
                 membership_id=membership.id,
-                role_names=[
-                    roles[role_id].name.value
+                roles=[
+                    roles[role_id]
                     for role_id in role_ids_by_membership[membership.id]
                     if role_id in roles
                 ],
@@ -243,20 +249,41 @@ class ListMembers:
 
 
 @dataclass(frozen=True)
-class AssignRole:
-    """Assign a community role to a member (role:manage).
+class MemberRolesChange:
+    """The roles a :class:`SetMemberRoles` assigned and unassigned."""
 
-    Validates the role belongs to *this* community before staging the assignment:
-    the ``membership_role`` FK accepts any role id, so without this check a role
-    from another community could be assigned, leaking permissions across the
-    isolation boundary (FR-AUTHZ-4). A role absent from this community is reported
-    as not-found, giving no signal about other communities' roles.
+    assigned: Set[RoleId]
+    unassigned: Set[RoleId]
+
+
+@dataclass(frozen=True)
+class SetMemberRoles:
+    """Replace the set of roles a member holds, all or nothing (role:manage).
+
+    Every check precedes the first write and the writes share one transaction,
+    so a refused or failed change leaves the member's roles as they were:
+
+    - A role to assign must belong to *this* community: the ``membership_role``
+      FK accepts any role id, so without this check a role from another community
+      could be assigned, leaking permissions across the isolation boundary
+      (FR-AUTHZ-4). A role absent from this community is reported as not-found,
+      giving no signal about other communities' roles.
+    - The permissions of the roles assigned are held to the actor's ceiling
+      (issue #1595); those of the roles the member keeps or loses are not.
+    - Unassigning the preset Owner role enforces the last-Owner invariant, so a
+      caller cannot orphan the community by stripping Owner from its sole holder.
+
+    ``expected_role_ids`` is the set the caller's change started from. When the
+    member holds another set by now, replacing it would undo, unseen, the change
+    that made it so: :class:`MemberRolesChangedError`. A member who already holds
+    ``role_ids`` is left alone whatever was expected, so a request sent again
+    after its answer was lost succeeds.
 
     The recipient is held against account deletion first (issue #3217): assigning
     the preset Owner role confers ownership, which a deletion committed after it
-    would cascade away. Every assignment takes the hold, not only one of the
-    Owner role: the role is read only later, under the ceiling's locks, and the
-    hold makes an assignment wait only while its recipient is being deleted.
+    would cascade away. Every change takes the hold, not only one that assigns
+    the Owner role: the roles are read only later, under the ceiling's locks, and
+    the hold makes a change wait only while its recipient is being deleted.
     """
 
     uow: UnitOfWork
@@ -266,9 +293,10 @@ class AssignRole:
         *,
         community_id: CommunityId,
         user_id: UserId,
-        role_id: RoleId,
+        role_ids: Set[RoleId],
+        expected_role_ids: Set[RoleId],
         actor_id: UserId,
-    ) -> None:
+    ) -> MemberRolesChange:
         async with self.uow:
             # Before any lock of this context (the ceiling's lock order, step 0).
             # A recipient whose account a deletion removed first is not found
@@ -276,72 +304,62 @@ class AssignRole:
             # this commit and then refuses an Owner.
             if not await self.uow.users.lock_and_check_exists(user_id):
                 raise MembershipNotFoundError(str(user_id.value))
-            # The community (#4021), then the recipient's membership (the
-            # assignment's parent) and the actor's (the ceiling's) are held
-            # first, and the assigned role is share-locked in the ceiling's role
-            # pass, so the set checked is the set conferred: the ceiling's lock
-            # order (#3241).
+            # The community (#4021), then the recipient's membership and the
+            # actor's (the ceiling's): the ceiling's lock order (#3241). The
+            # recipient's is locked for update, so another change of the same
+            # member waits here and then reads the set this one wrote.
             await hold_community(self.uow, community_id)
             held = await self.uow.memberships.hold_for_users(
-                community_id, [user_id, actor_id]
+                community_id, [actor_id], for_update=user_id
             )
             membership = next((m for m in held if m.user_id == user_id), None)
             if membership is None:
                 raise MembershipNotFoundError(str(user_id.value))
 
+            # The roles to assign and the ones the member holds are share-locked
+            # in the ceiling's role pass, so the set checked is the set
+            # conferred, and a deletion of either waits. The pass takes one
+            # statement per role, so it gets only roles of this community.
+            current = set(await self.uow.memberships.list_role_ids(membership.id))
+            in_community = {
+                role.id
+                for role in await self.uow.roles.list_for_community(community_id)
+            }
+            to_lock = list((role_ids | current) & in_community)
             ceiling = await lock_actor_ceiling(
                 self.uow,
                 actor_id=actor_id,
                 community_id=community_id,
-                roles_to_share=[role_id],
+                roles_to_share=to_lock,
             )
-            # Re-reads the role the ceiling's pass already holds; a role of
-            # another community neither locks nor returns (#4027).
-            role = next(
-                iter(await self.uow.roles.lock_by_ids(community_id, [role_id])), None
+            # Re-reads the roles the ceiling's pass already holds.
+            roles = {
+                role.id: role
+                for role in await self.uow.roles.lock_by_ids(community_id, to_lock)
+            }
+            if not role_ids <= roles.keys():
+                raise RoleNotFoundError(str(user_id.value))
+            # A role deleted before the pass took its assignment with it.
+            current &= roles.keys()
+
+            change = MemberRolesChange(
+                assigned=role_ids - current, unassigned=current - role_ids
             )
-            if role is None:
-                raise RoleNotFoundError(str(role_id.value))
+            if not change.assigned and not change.unassigned:
+                return change  # idempotent: nothing to commit
+            if current != expected_role_ids:
+                raise MemberRolesChangedError(str(user_id.value))
 
-            check_permission_ceiling(ceiling, role.permissions)
-
-            if role_id in await self.uow.memberships.list_role_ids(membership.id):
-                return  # idempotent: already assigned, nothing to commit
-            await self.uow.memberships.assign_role(membership.id, role_id)
-            await self.uow.commit()
-
-
-@dataclass(frozen=True)
-class UnassignRole:
-    """Unassign a community role from a member (role:manage).
-
-    Like :class:`AssignRole`, validates the role belongs to this community so a
-    caller cannot probe another community's role ids. When the role is the preset
-    Owner role, the last-Owner invariant is enforced so a caller cannot orphan
-    the community by stripping Owner from its sole holder.
-    """
-
-    uow: UnitOfWork
-
-    async def __call__(
-        self, *, community_id: CommunityId, user_id: UserId, role_id: RoleId
-    ) -> None:
-        async with self.uow:
-            # Before the last-owner guard's locks, so a community deletion and
-            # this unassignment wait for each other here (#4021).
-            await hold_community(self.uow, community_id)
-            membership = await self.uow.memberships.get_by_user_and_community(
-                user_id, community_id
-            )
-            if membership is None:
-                raise MembershipNotFoundError(str(user_id.value))
-
-            role = await self.uow.roles.get_by_id(role_id)
-            if role is None or role.community_id != community_id:
-                raise RoleNotFoundError(str(role_id.value))
-
-            if _is_preset_owner(role):
+            conferred: set[Permission] = set()
+            for role_id in change.assigned:
+                conferred |= roles[role_id].permissions
+            check_permission_ceiling(ceiling, conferred)
+            if any(_is_preset_owner(roles[role_id]) for role_id in change.unassigned):
                 await _guard_last_owner(self.uow, community_id, membership)
 
-            await self.uow.memberships.unassign_role(membership.id, role_id)
+            for role_id in change.unassigned:
+                await self.uow.memberships.unassign_role(membership.id, role_id)
+            for role_id in change.assigned:
+                await self.uow.memberships.assign_role(membership.id, role_id)
             await self.uow.commit()
+        return change

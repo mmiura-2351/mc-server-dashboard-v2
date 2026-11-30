@@ -18,11 +18,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from mc_server_dashboard_api.community.application.manage_membership import MemberView
-from mc_server_dashboard_api.community.domain.entities import Membership
+from mc_server_dashboard_api.community.application.manage_membership import (
+    MemberRolesChange,
+    MemberView,
+)
+from mc_server_dashboard_api.community.domain.entities import Membership, Role
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipAlreadyExistsError,
     MembershipNotFoundError,
     MemberUserNotFoundError,
@@ -39,18 +43,21 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     MembershipId,
     Permission,
     ResourceRef,
+    RoleId,
+    RoleName,
     UserId,
 )
 from mc_server_dashboard_api.dependencies import (
     get_add_member,
-    get_assign_role,
+    get_audit_recorder,
     get_current_user,
     get_list_members,
     get_membership_visibility,
     get_permission_checker,
     get_remove_member,
-    get_unassign_role,
+    get_set_member_roles,
 )
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
 
@@ -108,9 +115,8 @@ def _app(
     add_uc: _FakeUseCase | None = None,
     remove_uc: _FakeUseCase | None = None,
     list_uc: _FakeUseCase | None = None,
-    assign_uc: _FakeUseCase | None = None,
-    unassign_uc: _FakeUseCase | None = None,
-) -> object:
+    roles_uc: _FakeUseCase | None = None,
+) -> FastAPI:
     # Reuse the per-worker shared app; clear overrides on entry so a helper called
     # twice in one test starts clean (the shared_app wrapper clears between tests).
     app = _shared_app
@@ -126,10 +132,8 @@ def _app(
         app.dependency_overrides[get_remove_member] = lambda: remove_uc
     if list_uc is not None:
         app.dependency_overrides[get_list_members] = lambda: list_uc
-    if assign_uc is not None:
-        app.dependency_overrides[get_assign_role] = lambda: assign_uc
-    if unassign_uc is not None:
-        app.dependency_overrides[get_unassign_role] = lambda: unassign_uc
+    if roles_uc is not None:
+        app.dependency_overrides[get_set_member_roles] = lambda: roles_uc
     return app
 
 
@@ -306,17 +310,25 @@ def test_add_member_neither_identifier_returns_422() -> None:
 def test_list_members_authorized_returns_200() -> None:
     community = CommunityId.new()
     user = UserId(uuid.uuid4())
+    role = Role(
+        id=RoleId.new(),
+        community_id=community,
+        name=RoleName("Owner"),
+        permissions=set(),
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
     view = MemberView(
         user_id=user,
         membership_id=MembershipId.new(),
-        role_names=["Owner"],
+        roles=[role],
         username="alice",
     )
     app = _app(member=True, allow=True, list_uc=_FakeUseCase(result=[view]))
     client = _client(app)
     resp = client.get(f"/api/communities/{community.value}/members")
     assert resp.status_code == 200
-    assert resp.json()[0]["role_names"] == ["Owner"]
+    assert resp.json()[0]["roles"] == [{"id": str(role.id.value), "name": "Owner"}]
     assert resp.json()[0]["user_id"] == str(user.value)
     assert resp.json()[0]["username"] == "alice"
 
@@ -329,7 +341,7 @@ def test_list_members_unresolved_username_is_null_in_response() -> None:
     view = MemberView(
         user_id=user,
         membership_id=MembershipId.new(),
-        role_names=[],
+        roles=[],
         username=None,
     )
     app = _app(member=True, allow=True, list_uc=_FakeUseCase(result=[view]))
@@ -414,129 +426,113 @@ def test_remove_member_in_a_concurrently_deleted_community_gets_the_gate_404() -
     assert resp.json() == gate.json()
 
 
-# --- assign / unassign role -------------------------------------------------
+# --- set roles --------------------------------------------------------------
 
 
-def test_assign_role_authorized_returns_204() -> None:
-    app = _app(member=True, allow=True, assign_uc=_FakeUseCase())
-    client = _client(app)
-    resp = client.post(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles",
-        json={"role_id": str(uuid.uuid4())},
+def _roles_url() -> str:
+    return f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles"
+
+
+def _roles_body() -> dict[str, list[str]]:
+    return {
+        "role_ids": [str(uuid.uuid4())],
+        "expected_role_ids": [str(uuid.uuid4())],
+    }
+
+
+def _change(*, assigned: int, unassigned: int) -> MemberRolesChange:
+    return MemberRolesChange(
+        assigned={RoleId.new() for _ in range(assigned)},
+        unassigned={RoleId.new() for _ in range(unassigned)},
+    )
+
+
+def test_set_roles_returns_204_and_audits_each_role_changed() -> None:
+    change = _change(assigned=2, unassigned=1)
+    app = _app(member=True, allow=True, roles_uc=_FakeUseCase(result=change))
+    recorder = RecordingAuditRecorder()
+    app.dependency_overrides[get_audit_recorder] = lambda: recorder
+    target = uuid.uuid4()
+    resp = _client(app).put(
+        f"/api/communities/{uuid.uuid4()}/members/{target}/roles", json=_roles_body()
     )
     assert resp.status_code == 204
+    assert [(e.operation, e.target_id) for e in recorder.events] == [
+        ("role:assign", target),
+        ("role:assign", target),
+        ("role:unassign", target),
+    ]
 
 
-def test_assign_role_without_permission_gets_403() -> None:
-    app = _app(member=True, allow=False, assign_uc=_FakeUseCase())
-    client = _client(app)
-    resp = client.post(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles",
-        json={"role_id": str(uuid.uuid4())},
-    )
+def test_set_roles_without_permission_gets_403() -> None:
+    app = _app(member=True, allow=False, roles_uc=_FakeUseCase())
+    resp = _client(app).put(_roles_url(), json=_roles_body())
     assert resp.status_code == 403
 
 
-def test_assign_role_cross_community_returns_404() -> None:
-    app = _app(
-        member=True, allow=True, assign_uc=_FakeUseCase(error=RoleNotFoundError("x"))
-    )
-    client = _client(app)
-    resp = client.post(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles",
-        json={"role_id": str(uuid.uuid4())},
-    )
+def test_set_roles_non_member_gets_404() -> None:
+    app = _app(member=False, allow=True, roles_uc=_FakeUseCase())
+    resp = _client(app).put(_roles_url(), json=_roles_body())
     assert resp.status_code == 404
 
 
-def test_assign_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    url = f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles"
-    body = {"role_id": str(uuid.uuid4())}
-    gate = _client(_app(member=False, allow=True, assign_uc=_FakeUseCase())).post(
+def test_set_roles_cross_community_returns_404() -> None:
+    app = _app(
+        member=True, allow=True, roles_uc=_FakeUseCase(error=RoleNotFoundError("x"))
+    )
+    resp = _client(app).put(_roles_url(), json=_roles_body())
+    assert resp.status_code == 404
+
+
+def test_set_roles_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
+    # The change waited for the community's deletion (#4021).
+    url = _roles_url()
+    body = _roles_body()
+    gate = _client(_app(member=False, allow=True, roles_uc=_FakeUseCase())).put(
         url, json=body
     )
     app = _app(
         member=True,
         allow=True,
-        assign_uc=_FakeUseCase(error=CommunityNotFoundError("x")),
+        roles_uc=_FakeUseCase(error=CommunityNotFoundError("x")),
     )
-    resp = _client(app).post(url, json=body)
+    resp = _client(app).put(url, json=body)
     assert resp.status_code == 404
     assert resp.json() == gate.json()
 
 
-def test_assign_role_invalid_role_id_returns_422() -> None:
-    app = _app(member=True, allow=True, assign_uc=_FakeUseCase())
-    client = _client(app)
-    resp = client.post(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles",
-        json={"role_id": "not-a-uuid"},
-    )
+@pytest.mark.parametrize("field", ["role_ids", "expected_role_ids"])
+def test_set_roles_invalid_role_id_returns_422(field: str) -> None:
+    app = _app(member=True, allow=True, roles_uc=_FakeUseCase())
+    resp = _client(app).put(_roles_url(), json=_roles_body() | {field: ["not-a-uuid"]})
     assert resp.status_code == 422
+    assert resp.json()["reason"] == "invalid_role_id"
 
 
-def test_assign_role_ceiling_exceeded_returns_403() -> None:
+def test_set_roles_ceiling_exceeded_returns_403() -> None:
     app = _app(
         member=True,
         allow=True,
-        assign_uc=_FakeUseCase(
+        roles_uc=_FakeUseCase(
             error=PermissionCeilingExceededError(["community:delete"])
         ),
     )
-    client = _client(app)
-    resp = client.post(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles",
-        json={"role_id": str(uuid.uuid4())},
-    )
+    resp = _client(app).put(_roles_url(), json=_roles_body())
     assert resp.status_code == 403
     body = resp.json()
     assert body["reason"] == "permission_ceiling"
     assert body["permissions"] == ["community:delete"]
 
 
-def test_unassign_role_authorized_returns_204() -> None:
-    app = _app(member=True, allow=True, unassign_uc=_FakeUseCase())
-    client = _client(app)
-    resp = client.delete(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    )
-    assert resp.status_code == 204
-
-
-def test_unassign_last_owner_returns_409() -> None:
-    app = _app(
-        member=True,
-        allow=True,
-        unassign_uc=_FakeUseCase(error=LastOwnerRemovalError("x")),
-    )
-    client = _client(app)
-    resp = client.delete(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    )
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (LastOwnerRemovalError("x"), "last_owner"),
+        (MemberRolesChangedError("x"), "roles_changed"),
+    ],
+)
+def test_set_roles_conflict_returns_409(error: Exception, reason: str) -> None:
+    app = _app(member=True, allow=True, roles_uc=_FakeUseCase(error=error))
+    resp = _client(app).put(_roles_url(), json=_roles_body())
     assert resp.status_code == 409
-    assert resp.json()["reason"] == "last_owner"
-
-
-def test_unassign_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> None:
-    # The unassignment waited for the community's deletion (#4021).
-    url = f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    gate = _client(_app(member=False, allow=True, unassign_uc=_FakeUseCase())).delete(
-        url
-    )
-    app = _app(
-        member=True,
-        allow=True,
-        unassign_uc=_FakeUseCase(error=CommunityNotFoundError("x")),
-    )
-    resp = _client(app).delete(url)
-    assert resp.status_code == 404
-    assert resp.json() == gate.json()
-
-
-def test_unassign_role_non_member_gets_404() -> None:
-    app = _app(member=False, allow=True, unassign_uc=_FakeUseCase())
-    client = _client(app)
-    resp = client.delete(
-        f"/api/communities/{uuid.uuid4()}/members/{uuid.uuid4()}/roles/{uuid.uuid4()}"
-    )
-    assert resp.status_code == 404
+    assert resp.json()["reason"] == reason

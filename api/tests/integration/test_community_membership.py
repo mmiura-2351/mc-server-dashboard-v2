@@ -8,12 +8,14 @@ with the real SqlAlchemy UnitOfWork against the 0004 schema:
 - remove-member sweeps the user's roles AND grants in this community atomically,
   while leaving the *same user's* grants in another community intact (FR-MEM-2/3);
 - the last-Owner guard refuses to orphan a community;
-- role assignment validates the role belongs to this community (cross-community
-  assignment must fail — FR-AUTHZ-4).
+- a role change validates that the roles belong to this community (cross-community
+  assignment must fail — FR-AUTHZ-4), is one transaction, and is refused when the
+  member's roles changed since (#4097).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -31,16 +33,18 @@ from mc_server_dashboard_api.community.adapters.user_directory import (
 )
 from mc_server_dashboard_api.community.application.manage_membership import (
     AddMember,
-    AssignRole,
     ListMembers,
     RemoveMember,
+    SetMemberRoles,
 )
+from mc_server_dashboard_api.community.application.manage_role import CreateRole
 from mc_server_dashboard_api.community.application.provision_community import (
     ProvisionCommunity,
 )
 from mc_server_dashboard_api.community.domain.entities import ResourceGrant
 from mc_server_dashboard_api.community.domain.errors import (
     LastOwnerRemovalError,
+    MemberRolesChangedError,
     MembershipAlreadyExistsError,
     MemberUserNotFoundError,
     RoleNotFoundError,
@@ -49,6 +53,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     CommunityId,
     Permission,
     ResourceGrantId,
+    RoleId,
     UserId,
 )
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
@@ -297,7 +302,7 @@ async def test_remove_last_owner_is_rejected(engine: AsyncEngine) -> None:
         )
 
 
-async def test_assign_role_from_another_community_fails(engine: AsyncEngine) -> None:
+async def test_set_roles_from_another_community_fails(engine: AsyncEngine) -> None:
     owner_a = uuid.uuid4()
     owner_b = uuid.uuid4()
     member_id = uuid.uuid4()
@@ -314,15 +319,16 @@ async def test_assign_role_from_another_community_fails(engine: AsyncEngine) -> 
 
     # Assigning community B's Owner role to a member of community A must fail.
     with pytest.raises(RoleNotFoundError):
-        await AssignRole(uow=SqlAlchemyUnitOfWork(factory))(
+        await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
             community_id=community_a.id,
             user_id=UserId(member_id),
-            role_id=b_role.id,
+            role_ids={b_role.id},
+            expected_role_ids=set(),
             actor_id=UserId(owner_a),
         )
 
 
-async def test_assign_role_in_community_succeeds_and_lists(
+async def test_set_roles_in_community_succeeds_and_lists(
     engine: AsyncEngine,
 ) -> None:
     owner_id = uuid.uuid4()
@@ -336,10 +342,11 @@ async def test_assign_role_in_community_succeeds_and_lists(
     async with SqlAlchemyUnitOfWork(factory) as uow:
         (owner_role,) = await uow.roles.list_for_community(community.id)
 
-    await AssignRole(uow=SqlAlchemyUnitOfWork(factory))(
+    await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
         community_id=community.id,
         user_id=UserId(member_id),
-        role_id=owner_role.id,
+        role_ids={owner_role.id},
+        expected_role_ids=set(),
         actor_id=UserId(owner_id),
     )
 
@@ -348,7 +355,107 @@ async def test_assign_role_in_community_succeeds_and_lists(
         users=IdentityUserDirectory(IdentityUnitOfWork(factory)),
     )(community_id=community.id)
     by_user = {view.user_id: view for view in members}
-    assert owner_role.name.value in by_user[UserId(member_id)].role_names
+    assert by_user[UserId(member_id)].roles == [owner_role]
     # Usernames are resolved through the directory seam (issue #78).
     assert by_user[UserId(owner_id)].username == "alice"
     assert by_user[UserId(member_id)].username == "bob"
+
+
+async def _member_with_roles(
+    engine: AsyncEngine, *names: str
+) -> tuple[CommunityId, UserId, UserId, list[RoleId]]:
+    """A community, its owner, a member holding the first of the named roles."""
+
+    owner, member = UserId(uuid.uuid4()), UserId(uuid.uuid4())
+    await _insert_user(engine, owner.value, "alice")
+    await _insert_user(engine, member.value, "bob")
+    community = await _provision(engine)(name="guild", owner_user_id=owner)
+    await _add_member(engine)(community_id=community.id, user_id=member)
+    factory = create_session_factory(engine)
+    roles = []
+    for name in names:
+        role = await CreateRole(uow=SqlAlchemyUnitOfWork(factory), clock=SystemClock())(
+            community_id=community.id, actor_id=owner, name=name, permissions=set()
+        )
+        roles.append(role.id)
+    await SetMemberRoles(uow=SqlAlchemyUnitOfWork(factory))(
+        community_id=community.id,
+        user_id=member,
+        role_ids={roles[0]},
+        expected_role_ids=set(),
+        actor_id=owner,
+    )
+    return community.id, owner, member, roles
+
+
+async def _held_roles(
+    engine: AsyncEngine, community_id: CommunityId, user_id: UserId
+) -> set[RoleId]:
+    async with SqlAlchemyUnitOfWork(create_session_factory(engine)) as uow:
+        membership = await uow.memberships.get_by_user_and_community(
+            user_id, community_id
+        )
+        assert membership is not None
+        return set(await uow.memberships.list_role_ids(membership.id))
+
+
+@pytest.mark.parametrize("failing", ["assign_role", "unassign_role"])
+async def test_role_swap_that_fails_midway_leaves_the_roles_unchanged(
+    engine: AsyncEngine, failing: str
+) -> None:
+    # One transaction (#4097): whichever of a swap's two writes fails, the other
+    # is not left behind.
+    community_id, owner, member, (held, wanted) = await _member_with_roles(
+        engine, "Old", "New"
+    )
+
+    class _FailingUnitOfWork(SqlAlchemyUnitOfWork):
+        async def __aenter__(self) -> SqlAlchemyUnitOfWork:
+            uow = await super().__aenter__()
+
+            async def fail(*_: object) -> None:
+                raise RuntimeError(failing)
+
+            setattr(self.memberships, failing, fail)
+            return uow
+
+    with pytest.raises(RuntimeError, match=failing):
+        await SetMemberRoles(uow=_FailingUnitOfWork(create_session_factory(engine)))(
+            community_id=community_id,
+            user_id=member,
+            role_ids={wanted},
+            expected_role_ids={held},
+            actor_id=owner,
+        )
+
+    assert await _held_roles(engine, community_id, member) == {held}
+
+
+async def test_concurrent_role_changes_of_a_member_lose_neither(
+    engine: AsyncEngine,
+) -> None:
+    # Two changes from the same set of roles: one commits, and the other, which
+    # would undo it unseen, is refused (#4097).
+    community_id, owner, member, (held, *wanted) = await _member_with_roles(
+        engine, "Held", "One", "Two"
+    )
+
+    async def add(role_id: RoleId) -> RoleId | None:
+        try:
+            await SetMemberRoles(
+                uow=SqlAlchemyUnitOfWork(create_session_factory(engine))
+            )(
+                community_id=community_id,
+                user_id=member,
+                role_ids={held, role_id},
+                expected_role_ids={held},
+                actor_id=owner,
+            )
+        except MemberRolesChangedError:
+            return None
+        return role_id
+
+    added = [r for r in await asyncio.gather(*map(add, wanted)) if r is not None]
+
+    assert len(added) == 1
+    assert await _held_roles(engine, community_id, member) == {held, *added}
