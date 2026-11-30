@@ -651,7 +651,7 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed plugin for a newer catalog version (`plugin:read`); catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. |
 | POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-import / unresolvable / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. |
-| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`. |
+| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`; a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
 | DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`. |
 | GET | `…/{sid}/plugins/{pid}/updates` | Check a single plugin for a newer catalog version (`plugin:read`). |
@@ -682,7 +682,10 @@ jar after that, and an outage there leaves the new version recorded with the old
 jar still in the working set. Remove has already deleted the record, so its jar
 may stay in the working set. A path the store refuses on that step is a
 `422` naming the store's reason (`invalid_path`, `name_too_long`) on these six
-routes, with nothing changed (#4001). Enable, disable and side change ask the
+routes, with nothing changed (#4001). On the fs backend, a content directory that
+is a regular file is a `409 destination_exists`, as on the file routes, on these
+six and on `POST …/plugins/resolve/apply`, with the refused jar's row and file as
+they were (#4233). Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
 refuses is the same `422` with the rule's reason (`path_too_deep`,
 `name_too_long` or `path_too_long`) on either storage backend (#4008).
