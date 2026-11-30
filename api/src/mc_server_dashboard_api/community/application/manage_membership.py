@@ -330,6 +330,7 @@ class SetMemberRoles:
                 self.uow,
                 actor_id=actor_id,
                 community_id=community_id,
+                held=held,
                 roles_to_share=to_lock,
             )
             # Re-reads the roles the ceiling's pass already holds.

@@ -92,6 +92,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
+from mc_server_dashboard_api.community.domain.entities import Membership
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
     PermissionCeilingExceededError,
@@ -121,6 +122,7 @@ async def lock_actor_ceiling(
     *,
     actor_id: UserId,
     community_id: CommunityId,
+    held: Sequence[Membership] | None = None,
     resource_type: str | None = None,
     resource_id: uuid.UUID | None = None,
     role_to_update: RoleId | None = None,
@@ -141,14 +143,17 @@ async def lock_actor_ceiling(
     without a membership is not a member of a community that exists, and gets
     the empty ceiling. A caller that also writes under a recipient's membership
     holds both memberships first too (step 2); the actor's is then already held
-    here. Nothing here checks the hold: a new caller takes it, and adds its write
-    to ``_NOT_FOUND_WRITES`` in
+    here. One that locks the recipient's ``FOR UPDATE`` passes what that pass
+    returned as ``held``: an actor absent from it stays absent, since holding a
+    membership added meanwhile would take it out of order. Nothing here checks
+    the hold: a new caller takes it, and adds its write to ``_NOT_FOUND_WRITES`` in
     ``tests/integration/test_community_delete_mid_write_races.py``. Without the
     hold, a deleted community gives it the empty ceiling and a ceiling refusal
     instead of the not-found, and the deadlock with the deletion returns.
     """
-    memberships = await uow.memberships.hold_for_users(community_id, [actor_id])
-    membership = memberships[0] if memberships else None
+    if held is None:
+        held = await uow.memberships.hold_for_users(community_id, [actor_id])
+    membership = next((m for m in held if m.user_id == actor_id), None)
     role_ids = (
         [] if membership is None else await uow.memberships.list_role_ids(membership.id)
     )
