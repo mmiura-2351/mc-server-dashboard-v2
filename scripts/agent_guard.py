@@ -111,47 +111,54 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
 
     Returns ``(text, is_operator)`` pairs. The operators are ``;``, ``&``,
     ``|``, ``(``, ``)`` and a line break, and only outside quotes: a quoted
-    ``"|"`` is a word. A ``$(...)`` inside double quotes is read as one outside
-    them: its commands start a new quoting context, so a ``"`` in them opens a
-    string rather than closing the outer one, and the outer string goes on after
-    the ``)``. Quotes and escaping backslashes are removed from words. A ``#``
-    comment and a backslash-newline are dropped. Raises ValueError when a quote
-    is left open.
+    ``"|"`` is a word. A ``$(...)``, inside double quotes or outside them, is
+    part of the word it stands in. Its commands start a new quoting context, and
+    the word and any quote around it go on after the ``)``. The word comes before
+    the tokens of those commands and holds a ``$`` in their place. Quotes and
+    escaping backslashes are removed from words. A ``#`` comment and a
+    backslash-newline are dropped. Raises ValueError when a quote is left open.
     """
-    tokens: list[tuple[str, bool]] = []
-    word: str | None = None
+    tokens: list[tuple[list[str], bool]] = []
+    word: list[str] | None = None  # the parts of the word being read
     quote = ""
-    reopen: list[str] = []  # per open ``(``, the quote to restore at its ``)``
+    # Per open ``(``, the word and the quote that go on after its ``)``.
+    outer: list[tuple[list[str] | None, str]] = []
     redirect: int | None = None  # index of the last unquoted ``<`` or ``>``
     index = 0
+
+    def extend(text: str) -> None:
+        nonlocal word
+        if word is None:
+            word = []
+            tokens.append((word, False))
+        word.append(text)
+
     while index < len(command):
         char = command[index]
         following = command[index + 1 : index + 2]
-        if quote:
+        if char == "$" and following == "(" and quote != "'":
+            extend("$")
+            tokens.append((["("], True))
+            outer.append((word, quote))
+            word, quote = None, ""
+            index += 1
+        elif quote:
             if char == quote:
                 quote = ""
             elif char == "\\" and quote == '"' and following in ('"', "\\", "$", "`"):
-                word = (word or "") + following
-                index += 1
-            elif quote == '"' and char == "$" and following == "(":
-                tokens += [((word or "") + "$", False), ("(", True)]
-                word = None
-                quote = ""
-                reopen.append('"')
+                extend(following)
                 index += 1
             else:
-                word = (word or "") + char
+                extend(char)
         elif char in "'\"":
             quote = char
-            word = word or ""
+            extend("")
         elif char == "\\" and following:
             if following != "\n":
-                word = (word or "") + following
+                extend(following)
             index += 1
         elif char in " \t\r":
-            if word is not None:
-                tokens.append((word, False))
-                word = None
+            word = None
         elif char == "#" and word is None:
             while index < len(command) and command[index] != "\n":
                 index += 1
@@ -159,26 +166,22 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         elif char in "&|" and (
             redirect == index - 1 or (char == "&" and following == ">")
         ):
-            word = (word or "") + char  # part of a redirect: 2>&1, >|, &>
+            extend(char)  # part of a redirect: 2>&1, >|, &>
         elif char in ";&|()\n":
-            if word is not None:
-                tokens.append((word, False))
-                word = None
-            tokens.append((char, True))
+            tokens.append(([char], True))
+            word = None
             if char == "(":
-                reopen.append("")
-            elif char == ")" and reopen:
-                quote = reopen.pop()
+                outer.append((None, ""))
+            elif char == ")" and outer:
+                word, quote = outer.pop()
         else:
             if char in "<>":
                 redirect = index
-            word = (word or "") + char
+            extend(char)
         index += 1
-    if quote or '"' in reopen:
+    if quote or any(outer_quote for _, outer_quote in outer):
         raise ValueError("unclosed quote")
-    if word is not None:
-        tokens.append((word, False))
-    return tokens
+    return [("".join(parts), is_operator) for parts, is_operator in tokens]
 
 
 def gh_invocations(command: str) -> list[list[str]]:
@@ -187,8 +190,8 @@ def gh_invocations(command: str) -> list[list[str]]:
     A call starts at a word ``gh``, or one that ends in ``/gh``, that is
     neither an argument of a ``gh`` call nor an environment assignment, and
     ends at the next ``;``, ``&``, ``|`` or line break. A ``$(...)``
-    inside a call does not end it: the call goes on after the ``)``, with the
-    ``$`` left among its arguments. The ``gh`` calls inside the parentheses
+    inside a call does not end it: the call goes on after the ``)``, with a
+    ``$`` in its place in the argument. The ``gh`` calls inside the parentheses
     are returned as well.
     """
     calls: list[list[str]] = []
