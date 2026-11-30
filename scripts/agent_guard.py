@@ -114,7 +114,7 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
     ``"|"`` is a word. A ``$(...)``, inside double quotes or outside them, is
     part of the word it stands in. Its commands start a new quoting context, and
     the word and any quote around it go on after the ``)``. The word comes before
-    the tokens of those commands and holds a ``$`` in their place. Quotes and
+    the tokens of those commands and holds ``$()`` in their place. Quotes and
     escaping backslashes are removed from words. A ``#`` comment and a
     backslash-newline are dropped. Raises ValueError when a quote is left open.
     """
@@ -137,7 +137,7 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         char = command[index]
         following = command[index + 1 : index + 2]
         if char == "$" and following == "(" and quote != "'":
-            extend("$")
+            extend("$()")
             tokens.append((["("], True))
             outer.append((word, quote))
             word, quote = None, ""
@@ -187,12 +187,12 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
 def gh_invocations(command: str) -> list[list[str]]:
     """Return the argument list of every ``gh`` call in ``command``.
 
-    A call starts at a word ``gh``, or one that ends in ``/gh``, that is
-    neither an argument of a ``gh`` call nor an environment assignment, and
-    ends at the next ``;``, ``&``, ``|`` or line break. A ``$(...)``
-    inside a call does not end it: the call goes on after the ``)``, with a
-    ``$`` in its place in the argument. The ``gh`` calls inside the parentheses
-    are returned as well.
+    A call starts at a word ``gh``, or one that ends in ``/gh`` or in ``gh``
+    after a ``$(...)``, that is neither an argument of a ``gh`` call nor an
+    environment assignment, and ends at the next ``;``, ``&``, ``|`` or line
+    break. A ``$(...)`` inside a call does not end it: the call goes on after
+    the ``)``, with ``$()`` in its place in the argument. The ``gh`` calls
+    inside the parentheses are returned as well.
     """
     calls: list[list[str]] = []
     current: list[str] | None = None
@@ -201,7 +201,9 @@ def gh_invocations(command: str) -> list[list[str]]:
         if not is_operator:
             if current is not None:
                 current.append(text)
-            elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(text):
+            elif (
+                text == "gh" or text.endswith(("/gh", "$()gh"))
+            ) and not ASSIGNMENT.match(text):
                 current = []
                 calls.append(current)
         elif text == "(":
