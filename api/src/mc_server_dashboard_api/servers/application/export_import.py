@@ -48,6 +48,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import math
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -175,6 +176,12 @@ _PLUGIN_STORED_FIELDS = (
     "mc_versions",
     "catalog_dependencies",
 )
+
+# The longest ``sha256`` its column holds, in characters, and the longest
+# ``checksum_sha512`` that always fits the index on its column, in UTF-8 bytes: a
+# btree row is at most 2,704 bytes, 12 of them not the value's (issue #4262).
+_MAX_PLUGIN_SHA256_CHARS = 64
+_MAX_PLUGIN_SHA512_BYTES = 2692
 
 
 def _validate_import_archive(
@@ -407,9 +414,10 @@ class ImportServer:
     directly in the server type's content directory, one no other entry names
     (issue #4002), whose name leaves room for the ``.disabled`` suffix (issue
     #4232). Its enum fields must hold their values, and no string in it
-    may carry a NUL or a lone surrogate (issue #4002). An entry that fails any of
-    these is :class:`InvalidExportMetadataError`. Its display name is made to fit
-    the display-name rule, as a catalog title is.
+    may carry a NUL or a lone surrogate (issue #4002). Its size, its digests and
+    the numbers in its JSON fields must be ones a row can hold (issue #4262). An
+    entry that fails any of these is :class:`InvalidExportMetadataError`. Its
+    display name is made to fit the display-name rule, as a catalog title is.
 
     Each read of the archive (the metadata, the dry run and the read of the
     entries to publish) runs on the archive-validation pool it shares with the
@@ -624,7 +632,10 @@ class ImportServer:
         ``loader_type``, ``source`` and ``side`` must hold one of their values
         when present, each text field must be a string or ``null``, and no string
         in them, at any depth and keys included, may carry a NUL or a lone
-        surrogate, which no stored text can hold. Raises
+        surrogate, which no stored text can hold. Nor may a JSON field carry a
+        NaN or an infinity, at any depth; ``size_bytes`` must be ``null`` or an
+        integer its column holds; and ``sha256`` and ``checksum_sha512`` must fit
+        the column and the index they are stored in (issue #4262). Raises
         :class:`InvalidExportMetadataError` for an entry that fails any of these.
         """
 
@@ -636,7 +647,7 @@ class ImportServer:
             raise InvalidExportMetadataError("plugin filename or rel_path is missing")
         if not _storable([rel_path, *(raw.get(key) for key in _PLUGIN_STORED_FIELDS)]):
             raise InvalidExportMetadataError(
-                "plugin entry carries a NUL or a lone surrogate"
+                "plugin entry carries a NUL, a lone surrogate, a NaN or an infinity"
             )
         try:
             safe = sanitize_plugin_filename(filename)
@@ -660,6 +671,16 @@ class ImportServer:
         for key in ("display_name", *_PLUGIN_TEXT_FIELDS):
             if not isinstance(raw.get(key), str | None):
                 raise InvalidExportMetadataError(f"plugin {key} is not a string")
+        if len(raw.get("sha256") or "") > _MAX_PLUGIN_SHA256_CHARS:
+            raise InvalidExportMetadataError("plugin sha256 is too long")
+        checksum = raw.get("checksum_sha512") or ""
+        if len(checksum.encode("utf-8")) > _MAX_PLUGIN_SHA512_BYTES:
+            raise InvalidExportMetadataError("plugin checksum_sha512 is too long")
+        size = raw.get("size_bytes")
+        if size is not None and not (
+            isinstance(size, int) and -(2**63) <= size < 2**63
+        ):
+            raise InvalidExportMetadataError("plugin size_bytes is not allowed")
         try:
             display_name = fitted_display_name(
                 raw.get("display_name") or "", filename=safe
@@ -899,11 +920,14 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
 
 def _storable(value: object) -> bool:
     """Whether no string in ``value``, at any depth and keys included, carries a
-    NUL or a lone surrogate (issue #4002).
+    NUL or a lone surrogate (issue #4002), and no number in it is a NaN or an
+    infinity (issue #4262).
 
     PostgreSQL text holds no NUL and UTF-8 encodes no lone surrogate, so a row or
-    a JSON column carrying either is refused at the insert. The walk keeps its
-    own stack, so a deeply nested entry costs no recursion.
+    a JSON column carrying either is refused at the insert. So is a JSON column
+    carrying a NaN or an infinity, which JSON does not have but Python's parser
+    reads: ``NaN``, ``Infinity``, and a number past the float range (``1e400``).
+    The walk keeps its own stack, so a deeply nested entry costs no recursion.
     """
 
     stack = [value]
@@ -911,6 +935,9 @@ def _storable(value: object) -> bool:
         item = stack.pop()
         if isinstance(item, str):
             if "\x00" in item or _has_lone_surrogate(item):
+                return False
+        elif isinstance(item, float):
+            if not math.isfinite(item):
                 return False
         elif isinstance(item, dict):
             stack.extend(item.keys())

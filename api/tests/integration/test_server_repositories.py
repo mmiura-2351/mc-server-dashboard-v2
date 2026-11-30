@@ -14,6 +14,7 @@ import datetime as dt
 import io
 import json
 import os
+import random
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
@@ -66,6 +67,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     CommunityNotFoundError,
+    InvalidExportMetadataError,
     PortAlreadyTakenError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -752,8 +754,8 @@ async def _insert_racer(
         )
 
 
-def _export_archive() -> bytes:
-    """A minimal valid export zip: the metadata descriptor and nothing else."""
+def _export_archive(**overrides: object) -> bytes:
+    """A minimal export zip: the metadata descriptor and nothing else."""
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w") as zf:
@@ -766,6 +768,7 @@ def _export_archive() -> bytes:
                     "mc_edition": "java",
                     "mc_version": "1.21.1",
                     "server_type": "vanilla",
+                    **overrides,
                 }
             ),
         )
@@ -828,3 +831,43 @@ async def test_import_racing_a_taken_slug_reports_slug_taken(
             name="imported",
             content=io.BytesIO(_export_archive()),
         )
+
+
+# A plugin entry's value that its column, or the column's index, cannot hold would
+# fail the plugin insert after the server row had committed, so it refuses the
+# import before that row is created (issue #4262). The fakes hold any value.
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("size_bytes", "big", id="size-text"),
+        pytest.param("size_bytes", 2**70, id="size-2**70"),
+        pytest.param("size_bytes", 2**63, id="size-over-bigint"),
+        pytest.param("size_bytes", -(2**63) - 1, id="size-under-bigint"),
+        pytest.param("provides", [float("nan")], id="provides-nan"),
+        pytest.param("dependencies", [{"a": float("inf")}], id="dependencies-inf"),
+        pytest.param("mc_versions", [float("-inf")], id="mc-versions-minus-inf"),
+        pytest.param("catalog_dependencies", float("nan"), id="catalog-deps-nan"),
+        pytest.param("sha256", "a" * 65, id="sha256-over-varchar"),
+        # Random, as PostgreSQL compresses a long index row.
+        pytest.param(
+            "checksum_sha512",
+            random.Random(0).randbytes(4000).hex(),
+            id="sha512-over-index-row",
+        ),
+    ],
+)
+async def test_import_refuses_a_plugin_value_its_column_cannot_hold(
+    engine: AsyncEngine, key: str, value: object
+) -> None:
+    community_id = await _seed_community(engine)
+    plugin = {"rel_path": "plugins/a.jar", "filename": "a.jar", key: value}
+
+    with pytest.raises(InvalidExportMetadataError):
+        await _importer(create_session_factory(engine))(
+            community_id=CommunityId(community_id),
+            name="imported",
+            content=io.BytesIO(_export_archive(server_type="paper", plugins=[plugin])),
+        )
+
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM server")) == 0
