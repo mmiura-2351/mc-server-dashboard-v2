@@ -265,6 +265,12 @@ def _translating_io_faults() -> Iterator[None]:
     surfaces as the same retryable storage type the object backend raises, which the
     servers seams then map to the identical ``503 storage_unavailable``.
 
+    The fs adapter applies it at the Port (:func:`_translating_io_faults_on`). The
+    object adapter's local I/O is its spools alone, so there the helpers that run a
+    spool's jobs off the loop apply it, each to the fault of its own job (issue
+    #4226): what the caller's stream raises as it is spooled is no job's fault and
+    keeps its type.
+
     Every other ``OSError`` propagates unchanged: the excluded standing conditions
     (EACCES / EPERM / EROFS / ENOSPC / EDQUOT) stay a 500, and the read-side miss
     errnos are already turned into :class:`NotFoundError` before they reach here.
@@ -346,12 +352,14 @@ async def _acquire_off_loop(
     acquire would be owned by no one. So the job is awaited shielded, and a
     cancelled caller hands the still-running job a callback that passes what it
     acquired to ``reclaim`` once it finishes (issues #3237, #3553, #3571).
-    ``reclaim`` runs on the loop, so it must not block.
+    ``reclaim`` runs on the loop, so it must not block. A fault of the job is
+    translated (:func:`_translating_io_faults`).
     """
 
     acquiring = asyncio.get_running_loop().run_in_executor(None, fn, *args)
     try:
-        return await asyncio.shield(acquiring)
+        with _translating_io_faults():
+            return await asyncio.shield(acquiring)
     except asyncio.CancelledError:
         acquiring.add_done_callback(functools.partial(_reclaim_orphan, reclaim))
         raise
@@ -423,10 +431,9 @@ async def _create_spool(
     temp dir.
     """
 
-    with _translating_io_faults():
-        return await _acquire_off_loop(
-            _unlink_orphaned_spool, _make_spool, prefix, suffix, directory
-        )
+    return await _acquire_off_loop(
+        _unlink_orphaned_spool, _make_spool, prefix, suffix, directory
+    )
 
 
 # Spool removals still running after their caller stopped waiting (issue #3237):
@@ -499,7 +506,8 @@ async def _run_spool_writer(
     That caller no longer observes the job's fault, so the callback marks it
     retrieved (issue #3595); a caller still awaiting receives it as before. A job
     that returns what it opened passes ``reclaim``, which the callback hands that
-    result to, as :func:`_acquire_off_loop` does (issue #3602).
+    result to, as :func:`_acquire_off_loop` does (issue #3602). A fault of the job
+    is translated (:func:`_translating_io_faults`).
     """
 
     def _dispose_after_write(finished: asyncio.Future[_R]) -> None:
@@ -511,7 +519,8 @@ async def _run_spool_writer(
 
     writer = asyncio.get_running_loop().run_in_executor(None, fn, *args)
     try:
-        return await asyncio.shield(writer)
+        with _translating_io_faults():
+            return await asyncio.shield(writer)
     except asyncio.CancelledError:
         writer.add_done_callback(_dispose_after_write)
         raise
@@ -668,7 +677,8 @@ class _OffLoopFile:
     ``with`` exit does, waits for that lock and flushes, blocking the whole loop.
     So each job is awaited shielded, and the close runs on an executor worker: see
     :func:`_writing_off_loop`. The closing thread runs ``release`` once the close
-    has finished, whichever close it is.
+    has finished, whichever close it is. A fault of a job or of the awaited close is
+    translated (:func:`_translating_io_faults`).
     """
 
     def __init__(self, out: io.BufferedWriter, release: Callable[[], None]) -> None:
@@ -686,10 +696,12 @@ class _OffLoopFile:
 
     async def _run(self, fn: Callable[..., object], *args: Any) -> None:
         self._last = asyncio.get_running_loop().run_in_executor(None, fn, *args)
-        await asyncio.shield(self._last)
+        with _translating_io_faults():
+            await asyncio.shield(self._last)
 
     async def close(self) -> None:
-        await _close_off_loop(self._closing)
+        with _translating_io_faults():
+            await _close_off_loop(self._closing)
 
     def abandon(self) -> None:
         """Close the file once its last job finishes, without waiting for it.
