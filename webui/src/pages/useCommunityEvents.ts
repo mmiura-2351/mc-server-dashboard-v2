@@ -32,7 +32,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { components } from "../api/schema";
-import { useToast } from "../components/Toast.tsx";
+import { type ToastVariant, useToast } from "../components/Toast.tsx";
 import { useServerToast } from "../components/useServerToast.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import {
@@ -75,6 +75,15 @@ const NOTICE_ACTION: Record<NotificationEvent["action"], TranslationKey> = {
   stop: "schedules.notice.action.stop",
   restart: "schedules.notice.action.restart",
   backup: "schedules.notice.action.backup",
+};
+
+/** The toast variant of each kind of schedule notice (#4267). */
+const NOTICE_VARIANT: Record<
+  NotificationEvent["notificationKind"],
+  ToastVariant
+> = {
+  schedule_failed: "error",
+  schedule_recovered: "success",
 };
 
 /**
@@ -374,22 +383,24 @@ export function useCommunityEvents(communityId: string): boolean {
     // The pristine first open needs no refetch: the mount fetch covers it.
     let pristine = true;
 
-    // An operator notice about a scheduled action (#1838) is a failure toast,
-    // worded from the frame's fields in the viewer's language (#3909); the
-    // API's detail, its own English text, is the line under it. A notice
-    // about a server names it and collapses only with the same notice about
-    // that server, as a lifecycle toast does (#3862). For a server the list
-    // does not hold yet, it shows unnamed, still kept apart by the id.
+    // An operator notice about a scheduled action (#1838) is a toast of its
+    // kind's variant, worded from the frame's fields in the viewer's language
+    // (#3909); the API's detail, its own English text, is the line under it.
+    // A notice about a server names it, and a failure collapses only with the
+    // same notice about that server, as a lifecycle toast does (#3862). For a
+    // server the list does not hold yet, it shows unnamed, still kept apart
+    // by the id.
     const notify = (event: NotificationEvent) => {
       const message = noticeMessage(event);
+      const variant = NOTICE_VARIANT[event.notificationKind];
       const detail = event.detail !== "" ? event.detail : undefined;
       const server = queryClient
         .getQueryData<ServerResponse[]>(key)
         ?.find((s) => s.id === event.serverId);
       if (server !== undefined) {
-        showServerToast(server, message, "error", detail);
+        showServerToast(server, message, variant, detail);
       } else {
-        showToast(message, "error", event.serverId ?? undefined, detail);
+        showToast(message, variant, event.serverId ?? undefined, detail);
       }
     };
 

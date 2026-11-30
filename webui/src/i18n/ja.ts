@@ -1428,6 +1428,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.targetType.worker": "Worker",
   "communitySettings.audit.targetType.file": "ファイル",
   "communitySettings.audit.targetType.group": "プレイヤーグループ",
+  "communitySettings.audit.targetType.resource_pack": "リソースパック",
+  "communitySettings.audit.targetType.schedule": "スケジュール",
 
   // Roles tab.
   "communitySettings.roles.heading": "ロール",
