@@ -1950,12 +1950,12 @@ make-dir, upload and each archive member joined to the upload's directory, a
 rename's destination, and a rollback of a file that no longer exists, whose name
 it creates again (issue #4008). A plugin's enable, disable and side change judge
 the name they move or write the jar to, its recorded path with or without
-`.disabled`, since an import's plugin and a restore's ghost jar keep the name
-they came with. The other writers do not ask, as they cannot create a name the
-rule refuses: the fixed root names the platform writes (`server.properties`,
-`eula.txt`, `ops.json` and `whitelist.json`), and a plugin install's or catalog
-update's jar at `<content dir>/<file name>`, one level deep under a file name of
-at most 246 bytes, `.disabled` or not. A rename judges the limits on where a
+`.disabled`, since a restore's ghost jar keeps the name it came with. The other
+writers do not ask, as they cannot create a name the rule refuses: the fixed
+root names the platform writes (`server.properties`, `eula.txt`, `ops.json` and
+`whitelist.json`), and a plugin install's or catalog update's jar at
+`<content dir>/<file name>`, one level deep under a file name of at most 246
+bytes, `.disabled` or not. A rename judges the limits on where a
 name sits only where the move grows what they bound: the depth when the
 destination has more components than the source, a directory's destination
 counting as a level, and the length when it has more bytes. A limit
