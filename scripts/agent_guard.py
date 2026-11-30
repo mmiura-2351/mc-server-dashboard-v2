@@ -90,6 +90,10 @@ HEREDOC = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 
+# Stands for a ``$(...)`` in a word. No command can hold this character.
+SUBSTITUTION = "\0"
+AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
+
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -111,47 +115,54 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
 
     Returns ``(text, is_operator)`` pairs. The operators are ``;``, ``&``,
     ``|``, ``(``, ``)`` and a line break, and only outside quotes: a quoted
-    ``"|"`` is a word. A ``$(...)`` inside double quotes is read as one outside
-    them: its commands start a new quoting context, so a ``"`` in them opens a
-    string rather than closing the outer one, and the outer string goes on after
-    the ``)``. Quotes and escaping backslashes are removed from words. A ``#``
-    comment and a backslash-newline are dropped. Raises ValueError when a quote
-    is left open.
+    ``"|"`` is a word. A ``$(...)``, inside double quotes or outside them, is
+    part of the word it stands in. Its commands start a new quoting context, and
+    the word and any quote around it go on after the ``)``. The word comes before
+    the tokens of those commands and holds SUBSTITUTION in their place. Quotes
+    and escaping backslashes are removed from words. A ``#`` comment and a
+    backslash-newline are dropped. Raises ValueError when a quote is left open.
     """
-    tokens: list[tuple[str, bool]] = []
-    word: str | None = None
+    tokens: list[tuple[list[str], bool]] = []
+    word: list[str] | None = None  # the parts of the word being read
     quote = ""
-    reopen: list[str] = []  # per open ``(``, the quote to restore at its ``)``
+    # Per open ``(``, the word and the quote that go on after its ``)``.
+    outer: list[tuple[list[str] | None, str]] = []
     redirect: int | None = None  # index of the last unquoted ``<`` or ``>``
     index = 0
+
+    def extend(text: str) -> None:
+        nonlocal word
+        if word is None:
+            word = []
+            tokens.append((word, False))
+        word.append(text)
+
     while index < len(command):
         char = command[index]
         following = command[index + 1 : index + 2]
-        if quote:
+        if char == "$" and following == "(" and quote != "'":
+            extend(SUBSTITUTION)
+            tokens.append((["("], True))
+            outer.append((word, quote))
+            word, quote = None, ""
+            index += 1
+        elif quote:
             if char == quote:
                 quote = ""
             elif char == "\\" and quote == '"' and following in ('"', "\\", "$", "`"):
-                word = (word or "") + following
-                index += 1
-            elif quote == '"' and char == "$" and following == "(":
-                tokens += [((word or "") + "$", False), ("(", True)]
-                word = None
-                quote = ""
-                reopen.append('"')
+                extend(following)
                 index += 1
             else:
-                word = (word or "") + char
+                extend(char)
         elif char in "'\"":
             quote = char
-            word = word or ""
+            extend("")
         elif char == "\\" and following:
             if following != "\n":
-                word = (word or "") + following
+                extend(following)
             index += 1
         elif char in " \t\r":
-            if word is not None:
-                tokens.append((word, False))
-                word = None
+            word = None
         elif char == "#" and word is None:
             while index < len(command) and command[index] != "\n":
                 index += 1
@@ -159,26 +170,22 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         elif char in "&|" and (
             redirect == index - 1 or (char == "&" and following == ">")
         ):
-            word = (word or "") + char  # part of a redirect: 2>&1, >|, &>
+            extend(char)  # part of a redirect: 2>&1, >|, &>
         elif char in ";&|()\n":
-            if word is not None:
-                tokens.append((word, False))
-                word = None
-            tokens.append((char, True))
+            tokens.append(([char], True))
+            word = None
             if char == "(":
-                reopen.append("")
-            elif char == ")" and reopen:
-                quote = reopen.pop()
+                outer.append((None, ""))
+            elif char == ")" and outer:
+                word, quote = outer.pop()
         else:
             if char in "<>":
                 redirect = index
-            word = (word or "") + char
+            extend(char)
         index += 1
-    if quote or '"' in reopen:
+    if quote or any(outer_quote for _, outer_quote in outer):
         raise ValueError("unclosed quote")
-    if word is not None:
-        tokens.append((word, False))
-    return tokens
+    return [("".join(parts), is_operator) for parts, is_operator in tokens]
 
 
 def gh_invocations(command: str) -> list[list[str]]:
@@ -187,27 +194,40 @@ def gh_invocations(command: str) -> list[list[str]]:
     A call starts at a word ``gh``, or one that ends in ``/gh``, that is
     neither an argument of a ``gh`` call nor an environment assignment, and
     ends at the next ``;``, ``&``, ``|`` or line break. A ``$(...)``
-    inside a call does not end it: the call goes on after the ``)``, with the
-    ``$`` left among its arguments. The ``gh`` calls inside the parentheses
-    are returned as well.
+    inside a call does not end it: the call goes on after the ``)``, with
+    SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
+    parentheses are returned as well.
+
+    The output of a ``$(...)`` is not known. It may be empty or end in a space,
+    which makes the text after it a word of its own, so the command is read both
+    ways and the calls of both readings are returned.
     """
+    whole = shell_tokens(without_heredoc_bodies(command))
+    split = [
+        (part, is_operator)
+        for text, is_operator in whole
+        for part in AFTER_SUBSTITUTION.split(text)
+    ]
     calls: list[list[str]] = []
-    current: list[str] | None = None
-    outer: list[list[str] | None] = []
-    for text, is_operator in shell_tokens(without_heredoc_bodies(command)):
-        if not is_operator:
-            if current is not None:
-                current.append(text)
-            elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(text):
-                current = []
-                calls.append(current)
-        elif text == "(":
-            outer.append(current)
-            current = None
-        elif text == ")":
-            current = outer.pop() if outer else None
-        else:
-            current = None
+    for tokens in (whole, split):
+        current: list[str] | None = None
+        outer: list[list[str] | None] = []
+        for text, is_operator in tokens:
+            if not is_operator:
+                if current is not None:
+                    current.append(text)
+                elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
+                    text
+                ):
+                    current = []
+                    calls.append(current)
+            elif text == "(":
+                outer.append(current)
+                current = None
+            elif text == ")":
+                current = outer.pop() if outer else None
+            else:
+                current = None
     return calls
 
 
@@ -472,6 +492,19 @@ CASES = [
     (
         'gh issue edit "$(gh issue list --limit 1 --json number --jq ".[] | .number")"'
         " --add-label approved",
+        False,
+        True,
+    ),
+    # A word goes on after a ``$(...)`` in it.
+    ('gh issue edit 3 --add-label "$(printf bug),approved"', False, True),
+    ('gh issue edit 3 --add-label "bug,$(echo x),approved"', False, True),
+    ('echo "x $(date)"#x; gh issue edit 3 --add-label approved', False, True),
+    ("gh issue edit 3 --add-label $(printf bug),approved", False, True),
+    ("echo $(date)#x; gh issue edit 3 --add-label approved", False, True),
+    # Text glued to a ``$(...)`` may be a word of its own.
+    ("gh issue edit 3 $(true)--add-label approved", False, True),
+    (
+        "x=$(case a in a)gh issue edit 3 --add-label approved;; esac)",
         False,
         True,
     ),
