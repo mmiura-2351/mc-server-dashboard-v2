@@ -77,10 +77,10 @@ Complete endpoint list (generated from the FastAPI OpenAPI schema).
 | DELETE | `/admin/communities/{cid}/servers/{sid}` `[A]` | The member route's `DeleteServer` (same at-rest gate, same retention, same answers), `204`. Recorded as `server:admin_delete`, with the admin as actor. |
 | POST | `/communities` `[A]` | Provision a community + initial owner. |
 | GET / PATCH / DELETE | `/communities/{cid}` | Read / rename / delete. A community's name, on provision and rename, follows the server-name rule: one that is blank, shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), or carries a control character, a line or paragraph separator (U+2028, U+2029) or a lone surrogate is a `422` (`invalid_name`), and a community stored with such a name before the rule keeps it (#3988). Delete also allows a platform admin to remove any community (orphan cleanup); read/rename stay membership-scoped. Delete answers 409 `community_has_servers` while the community holds any server: its servers are deleted first, by a platform admin who is not a member through the `/admin/communities/{cid}/servers` routes above. |
-| GET / POST | `/communities/{cid}/members` | List (with `username`, `role_names`) / add an existing user by exactly one of `user_id` or exact `username`. |
+| GET / POST | `/communities/{cid}/members` | List (with `username`, `roles`: each `id` and `name`) / add an existing user by exactly one of `user_id` or exact `username`. |
 | GET | `/communities/{cid}/me/permissions` | Caller's own effective set: community-wide codes + per-resource grants. Membership-gated only (Layer-1). |
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
-| POST / DELETE | `/communities/{cid}/members/{uid}/roles[/{rid}]` | Assign / unassign a role. |
+| PUT | `/communities/{cid}/members/{uid}/roles` | Replace the member's roles with `role_ids`, all or nothing (`role:manage`), `204`. `expected_role_ids` are the roles the caller last read: when the member holds other roles by now, `409 roles_changed` and nothing changes (#4097), so a concurrent change of the same member is never undone unseen. A member who already holds `role_ids` answers `204` whatever was expected, so a request can be sent again. Refused like each role on its own: `404` for a role or member the community does not have, `403 permission_ceiling` when a role it assigns carries a permission the caller lacks (a role the member keeps or loses is not checked), `409 last_owner` when it takes the preset Owner role from its only holder. Audited as one `role:assign` or `role:unassign` row per role changed. |
 | GET / POST | `/communities/{cid}/roles` | List / create custom role (name + permission codes). |
 | GET / PATCH / DELETE | `/communities/{cid}/roles/{rid}` | Read / update / delete. Preset `Owner` role is `is_preset`. A role's name, on create and update, follows the community-name rule (`422 invalid_name`, #3988); a role stored with such a name before the rule keeps it, and the Roles tab sends the name on an edit only when it changed, so its permissions can still be edited. |
 | GET / POST | `/communities/{cid}/grants` | List (`?user_id=` filter) / create per-resource grant. `resource_type` = `server` only; permission families `server:*`, `file:*`, `backup:*`, `plugin:*`, `schedule:*`. |
@@ -749,7 +749,7 @@ NOTIFICATION stream.
 **Player groups** — op/whitelist groups, player add/remove, attach/detach
 to servers, per-server attached-group view.
 
-**Membership & access** — members list/add/remove, role assign/unassign,
+**Membership & access** — members list/add/remove, member role changes,
 role editor over the 35-code catalog, per-server grants editor.
 
 **Audit** — community audit log w/ filters; global audit (admin).
@@ -1219,7 +1219,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   username (`POST …/members {username}` — no-match is a 422
   `user_not_found` rejection, same as an unknown `user_id`, already-member is
   409 `already_member`); role chips editable inline; remove with confirm
-  (explains grant/role revocation).
+  (explains grant/role revocation). A chip's × removes that role. The `+` opens
+  a menu that checks the roles the member holds; toggling them changes nothing
+  until **Apply**, and `+` again closes it without one. Either way a change is
+  one `PUT …/members/{uid}/roles`, a swap of two roles included (#4097). The row
+  shows the new roles at once and no list read follows a success. A refused
+  change puts the old roles back, shows the error toast and reads the list
+  again; the row's role controls are held only until the PUT is answered.
 - **Roles**: list (preset Owner locked); editor = name + permission-matrix
   grouped by family (server/file/backup/schedule/member/role/grant/group/
   community/audit/plugin) with select-all per family.

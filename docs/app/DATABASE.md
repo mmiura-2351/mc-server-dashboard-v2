@@ -353,6 +353,12 @@ Primary key: composite `(membership_id, role_id)`. A role and the membership it 
 assigned to are always in the same Community; this is an application invariant
 (both FK to rows under one `community_id`), not enforceable by a single FK.
 
+A member's assignments change as a set, in one transaction that holds the
+member's `membership` row `FOR UPDATE` (`PUT /communities/{cid}/members/{uid}/roles`,
+issue #4097). Two changes of one member therefore run one after the other, and
+the second is refused (`409 roles_changed`) unless it started from the set the
+first left. The lock order is in `community/application/permission_ceiling.py`.
+
 ### Owners and account deletion
 
 An account that holds a Community's preset Owner role cannot be deleted
@@ -1253,8 +1259,8 @@ the same Community waits at the lock, then finds the row gone and answers 404.
 other at the `community` row** (issue #4021). The deletion's `DELETE` locks
 that row before any row it cascades to. A write that locks one of those rows
 and can then wait for another holds the `community` row `FOR KEY SHARE` first:
-role creation, role update (a rename too), role assignment, grant creation,
-member removal and role unassignment. A rename counts because its `UPDATE`
+role creation, role update (a rename too), a member's role change, grant
+creation and member removal. A rename counts because its `UPDATE`
 locks the role row and its new name's unique entry can then wait for a
 deletion that deleted a role of that name. That is step 1 of the lock order in
 `community/application/permission_ceiling.py`. Whichever of the two locks the

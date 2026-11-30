@@ -47,7 +47,7 @@ function member(over: Record<string, unknown> = {}) {
     membership_id: "m1",
     user_id: "u1",
     username: "alice",
-    role_names: ["Owner"],
+    roles: [{ id: "r0", name: "Owner" }],
     ...over,
   };
 }
@@ -103,6 +103,36 @@ async function awaitMembers() {
   await screen.findAllByText("Sakura");
 }
 
+function assignButton() {
+  return screen.getByRole("button", {
+    name: t("communitySettings.members.assignRole"),
+  });
+}
+
+function unassignButton(roleName: string) {
+  return screen.getByRole("button", {
+    name: `${t("communitySettings.members.unassignRole")}: ${roleName}`,
+  });
+}
+
+// Toggle the named roles in the row's picker, then apply.
+async function pickRoles(...names: string[]) {
+  fireEvent.click(assignButton());
+  for (const name of names) {
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+  }
+  fireEvent.click(
+    screen.getByRole("menuitem", {
+      name: t("communitySettings.members.applyRoles"),
+    }),
+  );
+}
+
+// Every request the page has sent, reads included.
+function requestCount() {
+  return Object.values(mockApi).reduce((n, m) => n + m.mock.calls.length, 0);
+}
+
 describe("CommunityMembersTab", () => {
   beforeEach(() => {
     setAccessToken("tok-1");
@@ -122,13 +152,13 @@ describe("CommunityMembersTab", () => {
         member({
           membership_id: "m1",
           username: "alice",
-          role_names: ["Owner"],
+          roles: [{ id: "r0", name: "Owner" }],
         }),
         member({
           membership_id: "m2",
           user_id: "u2",
           username: "bob",
-          role_names: ["Moderator"],
+          roles: [{ id: "r1", name: "Moderator" }],
         }),
       ],
       roles: [role()],
@@ -239,52 +269,117 @@ describe("CommunityMembersTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("assigns a role with a POST carrying {role_id}", async () => {
+  it("assigns a role with a PUT of the whole set", async () => {
     routeGet({
-      members: [member({ role_names: [] })],
-      roles: [role({ id: "r1", name: "Moderator" })],
+      members: [member({ roles: [{ id: "r0", name: "Owner" }] })],
+      roles: [role({ id: "r0", name: "Owner" }), role()],
     });
-    mockApi.post.mockResolvedValue(undefined);
+    mockApi.put.mockResolvedValue(undefined);
     renderPage();
     await awaitMembers();
 
     await screen.findByText("alice");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("communitySettings.members.assignRole"),
-      }),
-    );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Moderator" }));
+    await pickRoles("Moderator");
 
     await waitFor(() => {
-      expect(mockApi.post).toHaveBeenCalledWith(
+      expect(mockApi.put).toHaveBeenCalledWith(
         `/api/communities/${CID}/members/u1/roles`,
-        { body: JSON.stringify({ role_id: "r1" }) },
+        {
+          body: JSON.stringify({
+            role_ids: ["r0", "r1"],
+            expected_role_ids: ["r0"],
+          }),
+        },
       );
     });
   });
 
-  it("unassigns a role with a DELETE to the role route", async () => {
+  it("unassigns a role with a PUT of the set without it", async () => {
     routeGet({
-      members: [member({ role_names: ["Moderator"] })],
+      members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
       roles: [role({ id: "r1", name: "Moderator" })],
     });
-    mockApi.delete.mockResolvedValue(undefined);
+    mockApi.put.mockResolvedValue(undefined);
     renderPage();
     await awaitMembers();
 
     await screen.findByText("Moderator");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: `${t("communitySettings.members.unassignRole")}: Moderator`,
-      }),
-    );
+    fireEvent.click(unassignButton("Moderator"));
 
     await waitFor(() => {
-      expect(mockApi.delete).toHaveBeenCalledWith(
-        `/api/communities/${CID}/members/u1/roles/r1`,
+      expect(mockApi.put).toHaveBeenCalledWith(
+        `/api/communities/${CID}/members/u1/roles`,
+        { body: JSON.stringify({ role_ids: [], expected_role_ids: ["r1"] }) },
       );
     });
+  });
+
+  // #4097: a swap was a POST and a DELETE, each with a list read behind it.
+  it("swaps roles with one request, shown before it is answered", async () => {
+    routeGet({
+      members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
+      roles: [role(), role({ id: "r2", name: "Builder" })],
+    });
+    let answer = () => {};
+    mockApi.put.mockReturnValue(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    await awaitMembers();
+    await screen.findByText("Moderator");
+    const before = requestCount();
+
+    await pickRoles("Moderator", "Builder");
+
+    expect(
+      await screen.findByText("Builder", { selector: ".chip" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Moderator")).not.toBeInTheDocument();
+    expect(unassignButton("Builder")).toBeDisabled();
+    answer();
+    await waitFor(() => expect(unassignButton("Builder")).toBeEnabled());
+    expect(requestCount() - before).toBe(1);
+    expect(mockApi.put).toHaveBeenCalledWith(
+      `/api/communities/${CID}/members/u1/roles`,
+      {
+        body: JSON.stringify({ role_ids: ["r2"], expected_role_ids: ["r1"] }),
+      },
+    );
+  });
+
+  it("rolls a refused change back, its controls free while the list refetches", async () => {
+    routeGet({
+      members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
+      roles: [role(), role({ id: "r2", name: "Builder" })],
+    });
+    let refuse = () => {};
+    mockApi.put.mockReturnValue(
+      new Promise<void>((_resolve, reject) => {
+        refuse = () => reject(new ApiError(409, { reason: "roles_changed" }));
+      }),
+    );
+    const { queryClient } = renderPage();
+    await awaitMembers();
+    await screen.findByText("Moderator");
+
+    await pickRoles("Moderator", "Builder");
+    await screen.findByText("Builder", { selector: ".chip" });
+    // The list read behind the refusal is not answered.
+    mockApi.get.mockReturnValue(new Promise(() => {}));
+    refuse();
+
+    expect(
+      await screen.findByText(t("communitySettings.members.roleError")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Moderator", { selector: ".chip" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Builder")).not.toBeInTheDocument();
+    await waitFor(() => expect(unassignButton("Moderator")).toBeEnabled());
+    expect(assignButton()).toBeEnabled();
+    expect(queryClient.isFetching()).toBe(1);
   });
 
   it("removes a member after the typed confirm, with a DELETE", async () => {
@@ -344,7 +439,7 @@ describe("CommunityMembersTab", () => {
       code !== "member:remove" &&
       code !== "role:manage";
     routeGet({
-      members: [member({ role_names: ["Moderator"] })],
+      members: [member({ roles: [{ id: "r1", name: "Moderator" }] })],
       roles: [role()],
     });
     renderPage();
@@ -379,24 +474,19 @@ describe("CommunityMembersTab", () => {
     ).toBeInTheDocument();
   });
 
-  it("routes a 403 on assign through onForbidden (named-permission toast)", async () => {
+  it("routes a 403 on a role change through onForbidden (named-permission toast)", async () => {
     routeGet({
-      members: [member({ role_names: [] })],
+      members: [member({ roles: [] })],
       roles: [role({ id: "r1", name: "Moderator" })],
     });
-    mockApi.post.mockRejectedValue(
+    mockApi.put.mockRejectedValue(
       new ApiError(403, { reason: "forbidden", permission: "role:manage" }),
     );
     renderPage();
     await awaitMembers();
 
     await screen.findByText("alice");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("communitySettings.members.assignRole"),
-      }),
-    );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Moderator" }));
+    await pickRoles("Moderator");
 
     expect(
       await screen.findByText(
