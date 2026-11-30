@@ -40,7 +40,7 @@ class PaperCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_paper(server_type)
-        project = await self.fetcher.get_json(f"{_BASE}/versions")
+        project = await self.fetcher.get_json_cached(f"{_BASE}/versions")
         # The Fill /versions array is newest-first already, matching the vanilla
         # catalog's ordering, so it is presented as-is.
         return [
