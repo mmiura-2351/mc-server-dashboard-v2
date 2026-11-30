@@ -201,7 +201,9 @@ async def _resolve_catalog_content(
 
     Verifies the downloaded bytes against whichever integrity hash the source
     catalog publishes: Modrinth's SHA-512 or GeyserMC's SHA-256 (issue #1905).
-    Both paths reuse the content-addressed cache when the blob is present.
+    Both paths reuse the content-addressed cache when the blob is present, and
+    both hash the jar off the event loop, since that takes over half a second for
+    one near the 512 MiB cap (issue #4245).
     """
 
     if file.sha256:
@@ -244,14 +246,15 @@ async def _resolve_sha256_content(
 
     cached = await _read_cached(cache, file.sha256)
     if cached is not None:
-        if hashlib.sha256(cached).hexdigest() != file.sha256:
+        cached_hash = (await asyncio.to_thread(hashlib.sha256, cached)).hexdigest()
+        if cached_hash != file.sha256:
             raise CatalogChecksumMismatchError(
                 f"cached blob {file.sha256} failed SHA-256 re-verification"
             )
         return cached, file.sha256
 
     content = await catalog.download_file(file.url)
-    computed_hash = hashlib.sha256(content).hexdigest()
+    computed_hash = (await asyncio.to_thread(hashlib.sha256, content)).hexdigest()
     if computed_hash != file.sha256:
         raise CatalogChecksumMismatchError(
             f"expected {file.sha256}, got {computed_hash}"
@@ -286,14 +289,15 @@ async def _resolve_sha512_content(
         if cached is not None:
             # Re-verify integrity: the blob may have been corrupted or tampered
             # with in object storage since it was originally cached (issue #1402).
-            if hashlib.sha512(cached).hexdigest() != file.sha512:
+            cached_hash = (await asyncio.to_thread(hashlib.sha512, cached)).hexdigest()
+            if cached_hash != file.sha512:
                 raise CatalogChecksumMismatchError(
                     f"cached blob {cached_sha256} failed SHA-512 re-verification"
                 )
             return cached, cached_sha256
 
     content = await catalog.download_file(file.url)
-    computed_hash = hashlib.sha512(content).hexdigest()
+    computed_hash = (await asyncio.to_thread(hashlib.sha512, content)).hexdigest()
     if computed_hash != file.sha512:
         raise CatalogChecksumMismatchError(
             f"expected {file.sha512}, got {computed_hash}"
