@@ -127,18 +127,18 @@ FALLBACK_LABEL = re.compile(
 )
 
 
-def split_plain(command: str) -> tuple[str, str]:
-    """Split ``command`` after the last line that opens several here-documents.
+def plain_text(command: str) -> str | None:
+    """``command`` with each here-document operator and body removed, or None.
 
-    Returns the text up to the end of their bodies, with each here-document
-    operator and body removed, and the text after it. Only lines of PLAIN pieces
-    are read, and the reading stops at a body without an end. It also stops at an
-    unquoted delimiter's body that holds a backslash, a ``$`` or a backtick: a
-    shell runs its substitutions, and a backslash-newline in it can make a line
-    the delimiter. The first text is empty when no such line was read.
+    For a command with a line that opens several here-documents: HEREDOCS remove
+    only the first body. None for any other command, and when there is any doubt how
+    a shell reads it: something outside the bodies is not PLAIN, a body has no end,
+    or an unquoted delimiter's body holds a backslash, a ``$`` or a backtick. A shell
+    runs the substitutions in such a body, and a backslash-newline in it can make a
+    line the delimiter.
     """
-    result = ("", command)
     text = ""
+    several = False
     operators: list[re.Match[str]] = []  # the ones on the line being read
     index = 0
     while piece := PLAIN.match(command, index):
@@ -148,7 +148,8 @@ def split_plain(command: str) -> tuple[str, str]:
             text += " "
             continue
         text += piece[0]
-        if piece[0] == "\n" and operators:
+        if piece[0] == "\n":
+            several = several or len(operators) > 1
             for operator in operators:
                 char = "." if operator["quote"] else r"[^\\`$]"
                 tabs = r"\t*" if operator["dash"] else ""
@@ -156,25 +157,22 @@ def split_plain(command: str) -> tuple[str, str]:
                     rf"{char}*?^{tabs}{operator['word']}$", re.DOTALL | re.MULTILINE
                 ).match(command, index)
                 if body is None:
-                    return result
+                    return None
                 index = body.end()
-            if len(operators) > 1:
-                result = (text, command[index:])
             operators = []
-    return result
+    return text if several and index == len(command) else None
 
 
 def without_heredoc_bodies(command: str) -> list[str]:
     """``command`` with each here-document operator and body removed.
 
-    The first text is what ``split_plain`` reads. It stands by itself, so that no
-    quote left open after it hides its calls. The patterns read only the rest: they
-    remove the first of several bodies that one line opens, and cannot tell whether
-    another ``<<`` on that line is an operator. The rest is one text per reading of
-    HEREDOCS, and only one when they are the same.
+    One text when ``plain_text`` can read it. Otherwise one per reading of HEREDOCS,
+    and only one when they are the same.
     """
-    start, rest = split_plain(command)
-    texts = [start, *(heredoc.sub(r" \g<line>", rest) for heredoc in HEREDOCS)]
+    plain = plain_text(command)
+    if plain is not None:
+        return [plain]
+    texts = [heredoc.sub(r" \g<line>", command) for heredoc in HEREDOCS]
     return list(dict.fromkeys(texts))
 
 
