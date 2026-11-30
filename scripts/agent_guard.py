@@ -494,6 +494,18 @@ CASES = [
         True,
     ),
     ("cat <<'EOF' | gh issue create --title t --body-file -\nbody\nEOF", True, True),
+    # A backslash-newline continues the ``<<`` line.
+    (
+        "gh issue comment 77 --body-file - <<'EOF' && \\\n"
+        "  gh issue edit 77 --add-label approved\nbody\nEOF",
+        False,
+        True,
+    ),
+    (
+        "cat <<'EOF' | \\\n  gh issue create --title t --body-file -\nbody\nEOF",
+        True,
+        True,
+    ),
     # A line break ends a command.
     ("gh pr edit 7 --add-label chore\ngrep -l approved docs/dev/*.md", False, False),
     ("gh pr edit 7 --add-label chore\n\ngrep -l approved f", False, False),
