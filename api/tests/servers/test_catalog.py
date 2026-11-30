@@ -7,6 +7,7 @@ import hashlib
 import threading
 import uuid
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -1703,44 +1704,67 @@ async def test_update_plugin_reparses_manifest() -> None:
     assert "newdep" in deps
 
 
+@pytest.mark.parametrize("cached", [False, True], ids=["downloaded", "cached"])
+@pytest.mark.parametrize("algorithm", ["sha256", "sha512"])
 @pytest.mark.parametrize("door", ["install", "update"])
-async def test_a_catalog_jar_is_parsed_on_the_archive_validation_pool(
-    door: str, monkeypatch: pytest.MonkeyPatch
+async def test_a_catalog_jar_is_hashed_and_parsed_off_the_event_loop(
+    door: str, algorithm: str, cached: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Opening the jar parses its whole zip directory, seconds for a crafted jar
     # (issue #3936): on the event loop it would stall every other request, and
     # on the default executor it would hold a worker the fs Storage calls need.
+    # Verifying the jar against its published digest hashes all of it, so that
+    # would stall them too (issue #4245).
     threads: list[str] = []
+    hash_threads: list[int] = []
 
     def parse(content: bytes, *, loader: str) -> ParsedManifest:
         threads.append(threading.current_thread().name)
         return ParsedManifest.empty()
 
+    def digest(content: bytes) -> hashlib._Hash:
+        hash_threads.append(threading.get_ident())
+        return hashlib.new(algorithm, content)
+
     monkeypatch.setattr(catalog_module, "parse_manifest_at_ingest", parse)
+    monkeypatch.setattr(
+        catalog_module, "hashlib", SimpleNamespace(**{algorithm: digest})
+    )
     uow = FakeUnitOfWork()
     server = _server()
     uow.servers.seed(server)
     catalog = FakeCatalogProvider()
     fs = FakeFileStore()
     cache = FakePluginCacheStore()
+    version, content = _version(version_id="ver-2")
+    sha256 = hashlib.sha256(content).hexdigest()
+    if cached:
+        cache.blobs[sha256] = content
+        uow.plugins.seed(
+            _plugin(
+                server_id=ServerId.new(),
+                checksum_sha512=version.files[0].sha512,
+                sha256=sha256,
+            )
+        )
+    if algorithm == "sha256":
+        file = replace(version.files[0], sha512="", sha256=sha256)
+        version = replace(version, files=[file])
+    url = version.files[0].url
+    catalog.seed_project(_project(), [version])
+    catalog.seed_file(url, content)
     if door == "install":
-        version, content = _version()
-        catalog.seed_project(_project(), [version])
-        catalog.seed_file(version.files[0].url, content)
         await InstallFromCatalog(
             uow=uow, catalog=catalog, file_store=fs, cache=cache, clock=FakeClock(_NOW)
         )(
             community_id=_COMMUNITY,
             server_id=server.id,
             project_id="proj-1",
-            version_id="ver-1",
+            version_id="ver-2",
         )
     else:
         plugin = _plugin(server_id=server.id, source_version_id="ver-1")
         uow.plugins.seed(plugin)
-        version, content = _version(version_id="ver-2", file_content=b"new-jar")
-        catalog.seed_project(_project(), [version])
-        catalog.seed_file(version.files[0].url, content)
         await UpdatePlugin(
             uow=uow, catalog=catalog, file_store=fs, cache=cache, clock=FakeClock(_NOW)
         )(
@@ -1750,8 +1774,11 @@ async def test_a_catalog_jar_is_parsed_on_the_archive_validation_pool(
             version_id="ver-2",
         )
 
+    assert catalog.downloads == ([] if cached else [url])
     assert len(threads) == 1
     assert threads[0].startswith("archive-validation")
+    assert len(hash_threads) == 1
+    assert hash_threads[0] != threading.get_ident()
 
 
 async def test_update_plugin_different_filename() -> None:
