@@ -35,7 +35,7 @@ import {
   releaseErrorMessage,
 } from "./lifecycleErrors.ts";
 import { stripMinecraftCodes } from "./mcFormat.ts";
-import { stampedQueryFn } from "./restReads.ts";
+import { stamp, stampedQueryFn, writeMutationResponse } from "./restReads.ts";
 import { ServerAddressBadges } from "./ServerAddressBadges.tsx";
 import { ServerBackupsTab } from "./ServerBackupsTab.tsx";
 import { ServerFilesTab } from "./ServerFilesTab.tsx";
@@ -1807,7 +1807,7 @@ function Settings({
   };
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       // Re-merge the hidden system-managed keys (issue #645) so the full
       // config replace doesn't drop them, then layer the memory limit
       // (issue #709) and CPU allocation (issue #726): a number when set,
@@ -1823,7 +1823,8 @@ function Settings({
           ? {}
           : { [CPU_ALLOCATION_KEY]: Number(cpuAllocation) }),
       };
-      return api.patch(
+      const startedAt = stamp();
+      const saved = await api.patch(
         apiPath("/api/communities/{community_id}/servers/{server_id}", {
           community_id: communityId,
           server_id: server.id,
@@ -1854,13 +1855,17 @@ function Settings({
           }),
         },
       );
+      return { saved, startedAt };
     },
-    onSuccess: () => {
+    onSuccess: ({ saved, startedAt }) => {
       setSlugError(null);
       showToast(t("serverDetail.settings.saved"), "success");
-      queryClient.invalidateQueries({
-        queryKey: serverKey(communityId, server.id),
-      });
+      writeMutationResponse(
+        queryClient,
+        serverKey(communityId, server.id),
+        saved,
+        startedAt,
+      );
       queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
     },
     onError,

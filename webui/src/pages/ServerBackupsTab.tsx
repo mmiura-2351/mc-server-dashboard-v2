@@ -663,8 +663,8 @@ function tierValue(raw: string): number | null {
 // The scheduled-backup retention policy (#1841 API / #1843 UI), gated on
 // backup:schedule. Three shapes: none (Save clears via DELETE), keep-N (PUT
 // {keep_last}), and tiered (PUT {daily, weekly, monthly}). It prunes ONLY
-// `scheduled` backups. The editor is keyed on the persisted policy so a save's
-// refetch remounts it with the stored value; nothing mutates on mount. The
+// `scheduled` backups. The editor is keyed on the persisted policy so a save
+// remounts it with the stored value; nothing mutates on mount. The
 // client-side check mirrors the API's keep_last >= 1 XOR (each tier >= 0, at
 // least one > 0) rule, with the server's invalid_retention_policy as a backstop.
 function RetentionEditor({
@@ -692,10 +692,19 @@ function RetentionEditor({
     { community_id: communityId, server_id: server.id },
   );
 
-  const invalidate = () => {
-    queryClient.invalidateQueries({
-      queryKey: serverKey(communityId, server.id),
-    });
+  // The status frame of the write carries the policy into the cached server
+  // (#4169) and normally lands before the response: the server is read again
+  // only when it has not, as while the socket is down (#4097).
+  const onWritten = (policy: ServerResponse["backup_retention"]) => {
+    const key = serverKey(communityId, server.id);
+    const cached =
+      queryClient.getQueryData<ServerResponse>(key)?.backup_retention;
+    if (
+      JSON.stringify(readRetention(cached)) !==
+      JSON.stringify(readRetention(policy))
+    ) {
+      queryClient.invalidateQueries({ queryKey: key });
+    }
     queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
   };
 
@@ -710,17 +719,15 @@ function RetentionEditor({
   const save = useMutation({
     mutationFn: (body: RetentionPolicyBody) =>
       api.put(retentionPath, { body: JSON.stringify(body) }),
-    onSuccess: () => {
+    onSuccess: (policy) => {
       showToast(t("backups.retention.saved"), "success");
-      invalidate();
+      onWritten(policy);
       // A pruning PUT deletes scheduled-backup rows synchronously before
       // responding, so the backups table and stats strip must refetch too —
       // otherwise stale deleted rows remain visible until a manual refresh.
+      // The list's key is a prefix of the statistics', so this covers both.
       queryClient.invalidateQueries({
         queryKey: backupsKey(communityId, server.id),
-      });
-      queryClient.invalidateQueries({
-        queryKey: backupStatsKey(communityId, server.id),
       });
     },
     onError: onMutationError,
@@ -730,7 +737,7 @@ function RetentionEditor({
     mutationFn: () => api.delete(retentionPath),
     onSuccess: () => {
       showToast(t("backups.retention.cleared"), "success");
-      invalidate();
+      onWritten(null);
     },
     onError: onMutationError,
   });

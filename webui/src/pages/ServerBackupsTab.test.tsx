@@ -1189,30 +1189,76 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     ).toBeInTheDocument();
   });
 
-  it("refreshes backups and stats after a pruning save", async () => {
+  // The API publishes the policy's status frame before it answers the write.
+  function announce(policy: unknown) {
+    MockWebSocket.last().message(
+      JSON.stringify({
+        stream: "status",
+        ts: "t",
+        payload: { backup_retention: policy },
+      }),
+    );
+  }
+  // The GETs sent since the last call, by the end of their paths.
+  function takeReads(): string[] {
+    const paths = mockApi.get.mock.calls.map((call) =>
+      String(call[0]).replace(`/api/communities/${CID}/servers/`, ""),
+    );
+    mockApi.get.mockClear();
+    return paths.sort();
+  }
+
+  it("refetches only the backups and stats, once each, after a pruning save (#4097)", async () => {
     // A PUT that prunes deletes rows server-side before responding; the table
     // and stats must refetch so stale deleted rows don't linger (#1865 review).
-    mockApi.put.mockResolvedValue({ keep_last: 1 });
+    // The status frame carries the policy, so the server is not read again.
+    mockApi.put.mockImplementation(() => {
+      announce({ keep_last: 1 });
+      return Promise.resolve({
+        keep_last: 1,
+        daily: null,
+        weekly: null,
+        monthly: null,
+      });
+    });
     routeGet();
-    const { queryClient } = await openBackups();
-
-    // Spy on queryClient.invalidateQueries after the editor renders.
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    await openBackups();
+    act(() => MockWebSocket.last().open());
 
     fireEvent.change(await modeSelect(), { target: { value: "keepLast" } });
     fireEvent.change(
       screen.getByLabelText(t("backups.retention.keepLastLabel")),
       { target: { value: "1" } },
     );
+    takeReads();
     fireEvent.click(saveButton());
 
-    await waitFor(() => expect(retentionPut()).toBeDefined());
+    expect(
+      await screen.findByText(t("backups.retention.saved")),
+    ).toBeInTheDocument();
+    expect(takeReads()).toEqual([
+      `${SID}/backups`,
+      `${SID}/backups/statistics`,
+    ]);
+  });
 
-    const invalidatedKeys = invalidateSpy.mock.calls.map(
-      (call) => (call[0] as { queryKey: readonly unknown[] }).queryKey,
-    );
-    expect(invalidatedKeys).toContainEqual(["backups", CID, SID]);
-    expect(invalidatedKeys).toContainEqual(["backups", CID, SID, "statistics"]);
+  it("reads nothing again after a clear (#4097)", async () => {
+    mockApi.delete.mockImplementation(() => {
+      announce(null);
+      return Promise.resolve(undefined);
+    });
+    routeGet({ srv: { backup_retention: { keep_last: 5 } } });
+    await openBackups();
+    act(() => MockWebSocket.last().open());
+
+    fireEvent.change(await modeSelect(), { target: { value: "none" } });
+    takeReads();
+    fireEvent.click(saveButton());
+
+    expect(
+      await screen.findByText(t("backups.retention.cleared")),
+    ).toBeInTheDocument();
+    expect(takeReads()).toEqual([]);
   });
 
   it("sets a tiered policy via PUT (empty tier fields count as 0)", async () => {

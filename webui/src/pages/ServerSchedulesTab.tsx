@@ -115,6 +115,23 @@ function runsKey(communityId: string, serverId: string, scheduleId: string) {
 }
 
 /**
+ * The list with `saved` in it: in place of its old self, or where its new name
+ * puts it, as the API lists schedules by name.
+ */
+function withSchedule(
+  schedules: readonly ScheduleResponse[],
+  saved: ScheduleResponse,
+): ScheduleResponse[] {
+  if (schedules.some((s) => s.id === saved.id && s.name === saved.name)) {
+    return schedules.map((s) => (s.id === saved.id ? saved : s));
+  }
+  const others = schedules.filter((s) => s.id !== saved.id);
+  const next = others.findIndex((s) => s.name.localeCompare(saved.name) > 0);
+  const at = next === -1 ? others.length : next;
+  return [...others.slice(0, at), saved, ...others.slice(at)];
+}
+
+/**
  * Day-of-week labels keyed by ISO number (1=Mon, 7=Sun) for both the builder
  * UI and the humanized cadence display.
  */
@@ -272,6 +289,16 @@ export function ServerSchedulesTab({
     });
   };
 
+  // Show the schedule a write answered with, and refetch in the background
+  // (#4097). The refetch cancels a read already in flight, which may be older.
+  const onSaved = (saved: ScheduleResponse) => {
+    queryClient.setQueryData<ScheduleResponse[]>(
+      schedulesKey(communityId, serverId),
+      (schedules) => schedules && withSchedule(schedules, saved),
+    );
+    refresh();
+  };
+
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
       return;
@@ -292,7 +319,7 @@ export function ServerSchedulesTab({
         ),
         { body: JSON.stringify({ enabled: !schedule.enabled }) },
       ),
-    onSuccess: (_data, schedule) => {
+    onSuccess: (saved, schedule) => {
       showToast(
         t(
           schedule.enabled
@@ -301,7 +328,7 @@ export function ServerSchedulesTab({
         ),
         "success",
       );
-      refresh();
+      onSaved(saved);
     },
     onError,
   });
@@ -466,7 +493,7 @@ export function ServerSchedulesTab({
           retentionUnset={server.backup_retention == null}
           canReadBackups={can("backup:read", { serverId })}
           existing={dialog.mode === "edit" ? dialog.schedule : null}
-          onDone={refresh}
+          onSaved={onSaved}
           onClose={() => setDialog(null)}
         />
       )}
@@ -537,7 +564,7 @@ function ScheduleDialog({
   retentionUnset,
   canReadBackups,
   existing,
-  onDone,
+  onSaved,
   onClose,
 }: {
   communityId: string;
@@ -546,7 +573,7 @@ function ScheduleDialog({
   retentionUnset: boolean;
   canReadBackups: boolean;
   existing: ScheduleResponse | null;
-  onDone: () => void;
+  onSaved: (saved: ScheduleResponse) => void;
   onClose: () => void;
 }) {
   const { showToast } = useToast();
@@ -781,7 +808,10 @@ function ScheduleDialog({
   };
 
   const save = useMutation({
-    mutationFn: async (): Promise<"none" | "set" | "kept" | "failed"> => {
+    mutationFn: async (): Promise<{
+      saved: ScheduleResponse;
+      retention: "none" | "set" | "kept" | "failed";
+    }> => {
       const cadence = buildCadence();
       if (editing) {
         const body: UpdateScheduleRequest = {
@@ -794,7 +824,7 @@ function ScheduleDialog({
           warning_steps: showWarnings ? warningSteps() : null,
           only_when_running: action === "backup" ? onlyWhenRunning : null,
         };
-        await api.patch(
+        const saved = await api.patch(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/schedules/{schedule_id}",
             {
@@ -805,7 +835,7 @@ function ScheduleDialog({
           ),
           { body: JSON.stringify(body) },
         );
-        return "none";
+        return { saved, retention: "none" };
       }
       const body: CreateScheduleRequest = {
         name,
@@ -818,7 +848,7 @@ function ScheduleDialog({
         warning_steps: showWarnings ? warningSteps() : null,
         only_when_running: action === "backup" ? onlyWhenRunning : null,
       };
-      await api.post(
+      const saved = await api.post(
         apiPath(
           "/api/communities/{community_id}/servers/{server_id}/schedules",
           { community_id: communityId, server_id: serverId },
@@ -826,7 +856,7 @@ function ScheduleDialog({
         { body: JSON.stringify(body) },
       );
       if (!showRetention || retentionMode === "none") {
-        return "none";
+        return { saved, retention: "none" };
       }
       // The schedule exists now, so a failed retention write must not fail the
       // create: the dialog would stay open and a retry would refuse its own
@@ -842,7 +872,7 @@ function ScheduleDialog({
           }),
         );
         if (current.backup_retention != null) {
-          return "kept";
+          return { saved, retention: "kept" };
         }
         await api.put(
           apiPath(
@@ -851,14 +881,14 @@ function ScheduleDialog({
           ),
           { body: JSON.stringify({ keep_last: keepLastN }) },
         );
-        return "set";
+        return { saved, retention: "set" };
       } catch (error) {
         // A 403 means the cached capabilities are stale (WEBUI_SPEC.md 7.3).
         onForbidden(error);
-        return "failed";
+        return { saved, retention: "failed" };
       }
     },
-    onSuccess: (retention) => {
+    onSuccess: ({ saved, retention }) => {
       // "kept" sets none of the step's choice, so the toast says why.
       showToast(
         t(
@@ -890,7 +920,7 @@ function ScheduleDialog({
       if (retention === "failed") {
         showToast(t("schedules.error.retentionNotSet"), "error");
       }
-      onDone();
+      onSaved(saved);
       onClose();
     },
     onError: onMutationError,
