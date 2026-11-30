@@ -1785,7 +1785,8 @@ for any new code is in place before the worker starts emitting it.
 >     [`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.6.
 >   - One that fails any other way, such as the region check's
 >     `TRANSFER_FAILED`, releases the server and keeps the working set, and the
->     upgrade then hydrates over it.
+>     upgrade then hydrates over it. The server's page shows that failure
+>     (`final_snapshot_failure`).
 >
 >   So before upgrading, check that no stopped server is still assigned to the
 >   Worker, and that no `<id>` directory is left in `worker.scratch_dir`. Or

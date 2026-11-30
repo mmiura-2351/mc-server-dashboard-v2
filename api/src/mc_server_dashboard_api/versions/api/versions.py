@@ -5,8 +5,7 @@ Read-only catalog endpoints plus two platform-admin operational windows:
 - ``GET /versions`` — the server types the catalog can resolve at M1.
 - ``GET /versions/{server_type}`` — the versions offered for a type.
 - ``POST /versions/refresh[?server_type=]`` — invalidate the in-process manifest
-  cache (all types or one); the cache is a source-down fallback, so this clears
-  the last-good payloads (platform admin).
+  cache (all types or one), so the next listing asks the source (platform admin).
 - ``GET /versions/jar-pool/stats`` — count + total bytes of the pooled JARs
   (platform admin).
 - ``POST /versions/jar-pool/gc`` — reference-counted garbage collection of the
@@ -129,10 +128,10 @@ async def refresh_catalog(
 ) -> RefreshResponse:
     """Invalidate the manifest cache for one type or all of them (platform admin).
 
-    The cache is a source-down fallback, so this drops the last-good payloads (a
-    successful listing GET always refetches from the source anyway). ``server_type``
-    filters to one catalogued type; omitting it refreshes every type. An unknown
-    type is a 404 (mirroring the listing surface).
+    A listing answers from the cache while its last-good payload is fresh, so this
+    drops the last-good payloads: the next listing GET asks the source.
+    ``server_type`` filters to one catalogued type; omitting it refreshes every
+    type. An unknown type is a 404 (mirroring the listing surface).
     """
 
     parsed = _parse_server_type(server_type) if server_type is not None else None

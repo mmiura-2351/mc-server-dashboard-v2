@@ -578,6 +578,8 @@ async def test_server_stream_carries_the_desired_state_snapshot_and_change(
                 "crash_detail": None,
                 "crash_not_restarted": False,
                 "final_snapshot_refusal": None,
+                "final_snapshot_failure": None,
+                "final_snapshot_failed_worker_id": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
             },
@@ -624,6 +626,8 @@ async def test_community_stream_carries_the_desired_state_snapshot_and_change(
                         "crash_detail": None,
                         "crash_not_restarted": False,
                         "final_snapshot_refusal": None,
+                        "final_snapshot_failure": None,
+                        "final_snapshot_failed_worker_id": None,
                         "backup_retention": None,
                         "creation_incomplete": False,
                     }

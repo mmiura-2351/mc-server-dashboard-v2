@@ -46,6 +46,7 @@ import {
   type RetentionPolicy,
   ServerEventsClient,
   type ServerFrame,
+  type SnapshotFailure,
 } from "./serverEvents.ts";
 import { serverKey } from "./serverKey.ts";
 import {
@@ -231,15 +232,16 @@ export function useServerEvents(
     const key = serverKey(communityId, serverId);
 
     // The live observed and desired states, assignment, final-snapshot
-    // refusal, backup retention policy, whether the creation has yet to
-    // finish, last crash and whether the reconciler leaves it alone, not yet
-    // superseded by a REST read, each stamped with when it was received
-    // (#3213). They are stamped apart, as different frames carry them (#3428,
-    // #3818, #4054, #4169, #4068, #3281).
+    // refusal, failed final snapshot, backup retention policy, whether the
+    // creation has yet to finish, last crash and whether the reconciler leaves
+    // it alone, not yet superseded by a REST read, each stamped with when it
+    // was received (#3213). They are stamped apart, as different frames carry
+    // them (#3428, #3818, #4054, #3977, #4169, #4068, #3281).
     let observed: { value: string; at: number } | null = null;
     let desired: { value: string; at: number } | null = null;
     let assigned: { value: string | null; at: number } | null = null;
     let refusal: { value: string | null; at: number } | null = null;
+    let failure: { value: SnapshotFailure; at: number } | null = null;
     let retention: { value: RetentionPolicy | null; at: number } | null = null;
     let unfinished: { value: boolean; at: number } | null = null;
     let crash: { value: Crash; at: number } | null = null;
@@ -258,6 +260,8 @@ export function useServerEvents(
           | "desired_state"
           | "assigned_worker_id"
           | "final_snapshot_refusal"
+          | "final_snapshot_failure"
+          | "final_snapshot_failed_worker_id"
           | "backup_retention"
           | "creation_incomplete"
           | "crash_reason"
@@ -294,6 +298,9 @@ export function useServerEvents(
         if (refusal !== null && refusal.at < readStartedAt) {
           refusal = null;
         }
+        if (failure !== null && failure.at < readStartedAt) {
+          failure = null;
+        }
         if (retention !== null && retention.at < readStartedAt) {
           retention = null;
         }
@@ -311,6 +318,7 @@ export function useServerEvents(
           ...(desired !== null && { desired_state: desired.value }),
           ...(assigned !== null && { assigned_worker_id: assigned.value }),
           ...(refusal !== null && { final_snapshot_refusal: refusal.value }),
+          ...(failure !== null && snapshotFailureFields(failure.value)),
           ...(retention !== null && { backup_retention: retention.value }),
           ...(unfinished !== null && {
             creation_incomplete: unfinished.value,
@@ -341,6 +349,13 @@ export function useServerEvents(
     const applyRefusal = (value: string | null) => {
       refusal = { value, at: stamp() };
       patch({ final_snapshot_refusal: value });
+    };
+
+    // The failed final snapshot of the last stop, or none once it is cleared
+    // (#3977): the header's notice follows it.
+    const applyFailure = (value: SnapshotFailure) => {
+      failure = { value, at: stamp() };
+      patch(snapshotFailureFields(value));
     };
 
     // The backup retention policy, `null` once cleared (#4169): the Backups
@@ -405,6 +420,9 @@ export function useServerEvents(
         if (frame.finalSnapshotRefusal !== undefined) {
           applyRefusal(frame.finalSnapshotRefusal);
         }
+        if (frame.snapshotFailure !== undefined) {
+          applyFailure(frame.snapshotFailure);
+        }
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
         }
@@ -436,6 +454,9 @@ export function useServerEvents(
         }
         if (frame.finalSnapshotRefusal !== undefined) {
           applyRefusal(frame.finalSnapshotRefusal);
+        }
+        if (frame.snapshotFailure !== undefined) {
+          applyFailure(frame.snapshotFailure);
         }
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
@@ -547,4 +568,17 @@ function crashFields(
   value: Crash,
 ): Pick<ServerResponse, "crash_reason" | "crash_detail"> {
   return { crash_reason: value.reason, crash_detail: value.detail };
+}
+
+/** A {@link SnapshotFailure} as the detail query's fields. */
+function snapshotFailureFields(
+  value: SnapshotFailure,
+): Pick<
+  ServerResponse,
+  "final_snapshot_failure" | "final_snapshot_failed_worker_id"
+> {
+  return {
+    final_snapshot_failure: value.reason,
+    final_snapshot_failed_worker_id: value.workerId,
+  };
 }

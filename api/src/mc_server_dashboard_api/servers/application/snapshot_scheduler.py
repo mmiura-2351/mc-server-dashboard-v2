@@ -83,6 +83,18 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 _LOG = logging.getLogger(__name__)
 
 
+async def _clear_final_snapshot_failure(uow: UnitOfWork, server: Server) -> None:
+    """Clear the failure ``server`` was read with: its snapshot published (#3977)."""
+
+    if server.final_snapshot_failure is None:
+        return
+    async with uow:
+        await uow.servers.clear_final_snapshot_failure(
+            server.id, server.final_snapshot_failure
+        )
+        await uow.commit()
+
+
 @dataclass
 class RunSnapshotCadenceTick:
     """One pass of the periodic snapshot scheduler (FR-DATA-7).
@@ -283,6 +295,7 @@ class RunSnapshotCadenceTick:
                 outcome.message or outcome.status.value,
             )
             return
+        await _clear_final_snapshot_failure(self.uow, server)
         if server.observed_state is ObservedState.CRASHED:
             # The crash-time capture published, and the at-rest branch it took
             # drops the scratch after a publish, so the next trigger would only be
@@ -328,4 +341,5 @@ class SnapshotServer:
             raise dispatch_failure(
                 server_id=server_id, kind="SnapshotServer", outcome=outcome
             )
+        await _clear_final_snapshot_failure(self.uow, server)
         return server
