@@ -5,6 +5,7 @@ import {
   readsServerPropertiesAsUtf8,
   supportsResourcePackOptions,
 } from "./mcVersion.ts";
+import propertiesUtf8 from "./serverPropertiesUtf8.json";
 
 describe("supportsResourcePackOptions", () => {
   it.each([
@@ -19,27 +20,14 @@ describe("supportsResourcePackOptions", () => {
 });
 
 describe("readsServerPropertiesAsUtf8 (#2851)", () => {
-  it("returns false for a release below 1.20", () => {
-    expect(readsServerPropertiesAsUtf8("1.19.4")).toBe(false);
-    expect(readsServerPropertiesAsUtf8("1.19")).toBe(false);
-    expect(readsServerPropertiesAsUtf8("1.12.2")).toBe(false);
+  // The API's reads_properties_as_utf8 is tested against the same table in
+  // api/tests/servers/test_server_properties.py (#4276).
+  it.each(propertiesUtf8.rows)("$version answers $utf8", (row) => {
+    expect(readsServerPropertiesAsUtf8(row.version)).toBe(row.utf8);
   });
 
-  it("returns true for 1.20 and later releases", () => {
-    expect(readsServerPropertiesAsUtf8("1.20")).toBe(true);
-    expect(readsServerPropertiesAsUtf8("1.20.1")).toBe(true);
-    expect(readsServerPropertiesAsUtf8("1.21.6")).toBe(true);
-    expect(readsServerPropertiesAsUtf8("2.0")).toBe(true);
-  });
-
-  it("returns true for snapshot and pre-release versions", () => {
-    expect(readsServerPropertiesAsUtf8("23w12a")).toBe(true);
-    expect(readsServerPropertiesAsUtf8("1.20-pre1")).toBe(true);
-  });
-
-  it("returns true for null, undefined, and empty string", () => {
+  it("returns true for null and undefined", () => {
     expect(readsServerPropertiesAsUtf8(null)).toBe(true);
     expect(readsServerPropertiesAsUtf8(undefined)).toBe(true);
-    expect(readsServerPropertiesAsUtf8("")).toBe(true);
   });
 });
