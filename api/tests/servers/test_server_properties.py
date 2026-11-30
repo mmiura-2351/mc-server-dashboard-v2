@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     changed_platform_managed_keys,
     clear_resource_pack_properties,
+    reads_properties_as_utf8,
     remove_keys,
     set_rcon_properties,
     set_resource_pack_properties,
@@ -461,6 +463,30 @@ def test_ascii_platform_writes_are_byte_identical() -> None:
         f"require-resource-pack=true\n"
         f"resource-pack-prompt=Use this pack\n"
     ).encode("ascii")
+
+
+# --- the charset of a server's version (issue #4276) ---------------------------
+
+# The Web UI's ``readsServerPropertiesAsUtf8`` (mcVersion.ts) is tested against
+# the same table.
+_PROPERTIES_UTF8 = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "webui"
+        / "src"
+        / "serverPropertiesUtf8.json"
+    ).read_text()
+)["rows"]
+
+
+@pytest.mark.parametrize(
+    ("version", "utf8"),
+    [(row["version"], row["utf8"]) for row in _PROPERTIES_UTF8],
+)
+def test_reads_properties_as_utf8_by_the_servers_version(
+    version: str, utf8: bool
+) -> None:
+    assert reads_properties_as_utf8(version) is utf8
 
 
 # --- remove_keys (issue #1242) ------------------------------------------------

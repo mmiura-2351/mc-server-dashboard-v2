@@ -25,6 +25,7 @@ import uuid
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -586,23 +587,30 @@ async def test_restore_updates_shifted_plugin_checksum() -> None:
     assert rows[0].checksum_sha512 == hashlib.sha512(new_jar).hexdigest()
 
 
-# --- where the restored jars are parsed (issue #3936) ------------------------
+# --- where the restored jars are hashed and parsed (issues #3936, #4245) -----
 
 
 @pytest.mark.parametrize("jar", ["ghost", "shifted"])
-async def test_a_restored_jar_is_parsed_on_the_archive_validation_pool(
+async def test_a_restored_jar_is_hashed_and_parsed_off_the_event_loop(
     jar: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Opening a jar parses its whole zip directory, seconds for a crafted jar: on
     # the event loop it would stall every other request, and on the default
-    # executor it would hold a worker the fs Storage calls need.
+    # executor it would hold a worker the fs Storage calls need. Its SHA-512
+    # hashes all of it, so that would stall them too (issue #4245).
     threads: list[str] = []
+    hash_threads: list[int] = []
 
     def parse(content: bytes, *, loader: str) -> ParsedManifest:
         threads.append(threading.current_thread().name)
         return ParsedManifest.empty()
 
+    def sha512(content: bytes) -> hashlib._Hash:
+        hash_threads.append(threading.get_ident())
+        return hashlib.sha512(content)
+
     monkeypatch.setattr(backups_module, "parse_manifest_at_ingest", parse)
+    monkeypatch.setattr(backups_module, "hashlib", SimpleNamespace(sha512=sha512))
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -620,6 +628,8 @@ async def test_a_restored_jar_is_parsed_on_the_archive_validation_pool(
 
     assert len(threads) == 1
     assert threads[0].startswith("archive-validation")
+    assert len(hash_threads) == 1
+    assert hash_threads[0] != threading.get_ident()
 
 
 # --- a listing that could not be read (issue #3221) --------------------------

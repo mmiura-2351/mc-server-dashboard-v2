@@ -1730,6 +1730,8 @@ export const ja: Record<TranslationKey, string> = {
   "admin.communities.serversLoadError": "サーバーを読み込めませんでした。",
   "admin.communities.serversEmpty":
     "サーバーは残っていません。コミュニティを削除できます。",
+  "admin.communities.stopFinalSnapshotRefused":
+    "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。時間をおいてもう一度停止すると、すぐに再試行されます。スナップショットなしで切り離すには、停止の権限を持つコミュニティのメンバーに、保存せずに切り離すよう依頼してください。",
   "admin.communities.colState": "状態",
   "admin.communities.prev": "前へ",
   "admin.communities.next": "次へ",
