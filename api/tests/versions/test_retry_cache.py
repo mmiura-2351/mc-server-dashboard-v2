@@ -157,16 +157,3 @@ async def test_cached_read_refreshes_one_at_a_time_and_survives_a_failure(
     assert f"background refresh of {_URL} failed" in caplog.text
     assert await fetcher.get_json_cached(_URL) == "new"
     await _background_tasks_done()
-
-
-@pytest.mark.asyncio
-async def test_aclose_ends_a_running_refresh() -> None:
-    inner = GatedDocumentFetcher(texts={}, payloads={_URL: _PAYLOAD})
-    fetcher = RetryCachingFetcher(inner=inner)
-    await fetcher.get_json(_URL)  # primes the cache
-    inner.gate.clear()  # from here on the source never answers
-    await fetcher.get_json_cached(_URL)
-    await asyncio.sleep(0)
-    assert len(inner.started) == 2  # the refresh is running
-    await fetcher.aclose()
-    assert asyncio.all_tasks() == {asyncio.current_task()}

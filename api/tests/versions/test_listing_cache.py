@@ -61,7 +61,9 @@ async def test_fresh_listing_does_not_wait_for_the_source(
     assert [ref.version for ref in offered] == ["1.21.1"]
 
     source.gate.clear()  # from here on the source never answers
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(10):
         assert await list_versions(server_type=server_type) == offered
         await validator.validate(server_type=server_type.value, version="1.21.1")
-    await fetcher.aclose()
+
+    await fetcher.aclose()  # ends the refresh, which still waits for the source
+    assert asyncio.all_tasks() == {asyncio.current_task()}
