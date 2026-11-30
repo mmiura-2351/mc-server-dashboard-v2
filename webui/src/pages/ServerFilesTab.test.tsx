@@ -434,6 +434,54 @@ describe("ServerFilesTab listing", () => {
 });
 
 describe("ServerFilesTab viewer / editor", () => {
+  it("keeps the saved text in the cache until the refetch matches", async () => {
+    const original = "old text\n";
+    const saved = "saved text\n";
+    let resolveRefetch: ((content: {
+      path: string;
+      content_base64: string;
+    }) => void) | undefined;
+    routeGet({
+      detail: server(),
+      list: listing([{ name: "server.properties", kind: "file" }]),
+      content: {
+        path: "server.properties",
+        content_base64: encodeUtf8Base64(original),
+      },
+    });
+    const get = mockApi.get.getMockImplementation();
+    let contentRequests = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        contentRequests += 1;
+        if (contentRequests > 1) {
+          return new Promise<{ path: string; content_base64: string }>((resolve) => {
+            resolveRefetch = resolve;
+          });
+        }
+      }
+      return get?.(path);
+    });
+    mockApi.put.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/server\.properties/));
+    const editor = (await screen.findByLabelText(
+      t("files.editorLabel"),
+    )) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: saved } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.save") }));
+
+    await waitFor(() => expect(resolveRefetch).toBeDefined());
+    expect(editor.value).toBe(saved);
+    resolveRefetch?.({
+      path: "server.properties",
+      content_base64: encodeUtf8Base64(saved),
+    });
+    await waitFor(() => expect(editor.value).toBe(saved));
+  });
+
   it("opens a text file in an editor and round-trips a unicode save (base64 PUT)", async () => {
     const original = "motd=ようこそ 🐉\n";
     routeGet({
