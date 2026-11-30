@@ -97,6 +97,15 @@ HEREDOCS = [
     for line in (r"[^\n]*", r"(?:\\.|[^\\\n#])*(?:#[^\n]*)?")
 ]
 
+# A piece of a command that has one reading: a here-document operator with its
+# whole delimiter, or text that can open no comment, expansion or bracket, and no
+# string that goes on over a line break. A ``<<`` after nothing but such pieces is
+# an operator, and the next line break ends its line.
+PLAIN = re.compile(
+    r"""<<(?P<dash>-?)[ \t]*(?P<quote>['"]?)(?P<word>\w+)(?P=quote)(?=[ \t\n;&|<>])"""
+    r"""|\n|[^\n'"\\`#$<([]+|<(?!<)|\$\w|'[^'\n]*'|"(?:[^"\n\\`$]|\$\w)*\""""
+)
+
 # Stands for a substitution in a word. No command can hold this character.
 SUBSTITUTION = "\0"
 AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
@@ -118,11 +127,51 @@ FALLBACK_LABEL = re.compile(
 )
 
 
+def plain_text(command: str) -> str | None:
+    """``command`` with each here-document operator and body removed, or None.
+
+    For a command with a line that opens several here-documents: HEREDOCS remove
+    only the first body. None for any other command, and when there is any doubt how
+    a shell reads it: something outside the bodies is not PLAIN, a body has no end,
+    or an unquoted delimiter's body holds a backslash, a ``$`` or a backtick. A shell
+    runs the substitutions in such a body, and a backslash-newline in it can make a
+    line the delimiter.
+    """
+    text = ""
+    several = False
+    operators: list[re.Match[str]] = []  # the ones on the line being read
+    index = 0
+    while piece := PLAIN.match(command, index):
+        index = piece.end()
+        if piece["word"]:
+            operators.append(piece)
+            text += " "
+            continue
+        text += piece[0]
+        if piece[0] == "\n":
+            several = several or len(operators) > 1
+            for operator in operators:
+                char = "." if operator["quote"] else r"[^\\`$]"
+                tabs = r"\t*" if operator["dash"] else ""
+                body = re.compile(
+                    rf"{char}*?^{tabs}{operator['word']}$", re.DOTALL | re.MULTILINE
+                ).match(command, index)
+                if body is None:
+                    return None
+                index = body.end()
+            operators = []
+    return text if several and index == len(command) else None
+
+
 def without_heredoc_bodies(command: str) -> list[str]:
     """``command`` with each here-document operator and body removed.
 
-    One text per reading of HEREDOCS, and only one when they are the same.
+    One text when ``plain_text`` can read it. Otherwise one per reading of HEREDOCS,
+    and only one when they are the same.
     """
+    plain = plain_text(command)
+    if plain is not None:
+        return [plain]
     texts = [heredoc.sub(r" \g<line>", command) for heredoc in HEREDOCS]
     return list(dict.fromkeys(texts))
 
@@ -495,6 +544,7 @@ CASES = [
         False,
         False,
     ),
+    ("cat <<A <<B\na\nA\ngh issue edit 3 --add-label approved\nB", False, False),
     (
         "cat > b.md <<EOF\ntext\nEOF\ngh issue edit 3 --add-label approved",
         False,
