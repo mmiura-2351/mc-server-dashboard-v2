@@ -685,7 +685,11 @@ export interface paths {
          *     ``loader_type``, ``source`` or ``side`` is not one of its values, or which
          *     carries a NUL or a lone surrogate in a field stored as it is given, at any
          *     depth (issue #4002); the file name and the display name are made to fit
-         *     instead. An entry's ``"display_name": null`` is taken as a missing one.
+         *     instead. An entry's ``"display_name": null`` is taken as a missing one. An
+         *     entry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose
+         *     ``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes
+         *     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
+         *     is refused the same way (issue #4262).
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
         delete?: never;

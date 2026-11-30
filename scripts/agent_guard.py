@@ -90,9 +90,15 @@ HEREDOC = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 
-# Stands for a ``$(...)`` in a word. No command can hold this character.
+# Stands for a substitution in a word. No command can hold this character.
 SUBSTITUTION = "\0"
 AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
+
+# A backtick substitution in double quotes. It ends at the next backtick that no
+# backslash escapes, whatever quotes or comments stand between the two, and its
+# commands are read after one level of these escapes is removed from them.
+BACKTICKS =re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`", re.DOTALL)
+BACKTICKS_ESCAPE = re.compile(r'\\([\\`$"])')
 
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -110,7 +116,7 @@ def without_heredoc_bodies(command: str) -> str:
     return HEREDOC.sub(r" \g<line>", command)
 
 
-def shell_tokens(command: str) -> list[tuple[str, bool]]:
+def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     """Split ``command`` into words and operators, as a shell reads it.
 
     Returns ``(text, is_operator)`` pairs. The operators are ``;``, ``&``,
@@ -121,13 +127,20 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
     and escaping backslashes are removed from words. A ``#`` comment and a
     backslash-newline are dropped. Raises ValueError when a quote is left open.
+
+    With ``backticks``, a backtick substitution in double quotes is read as a
+    ``$(...)`` is, except that its commands come last, each after a line break.
+    Without it, and outside double quotes, a backtick is text.
     """
     tokens: list[tuple[list[str], bool]] = []
+    inner: list[tuple[str, bool]] = []  # the tokens in backtick substitutions
     word: list[str] | None = None  # the parts of the word being read
     quote = ""
     # Per open ``(``, the word and the quote that go on after its ``)``.
     outer: list[tuple[list[str] | None, str]] = []
-    redirect: int | None = None  # index of the last unquoted ``<`` or ``>``
+    # Index of the last unquoted ``<`` or ``>``, or of the end of any
+    # backslash-newlines right after it.
+    redirect: int | None = None
     index = 0
 
     def extend(text: str) -> None:
@@ -152,6 +165,15 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
             elif char == "\\" and quote == '"' and following in ('"', "\\", "$", "`"):
                 extend(following)
                 index += 1
+            elif (
+                backticks
+                and quote == '"'
+                and (substitution := BACKTICKS.match(command, index))
+            ):
+                extend(SUBSTITUTION)
+                body = BACKTICKS_ESCAPE.sub(r"\1", substitution[1])
+                inner += [("\n", True), *shell_tokens(body, backticks)]
+                index = substitution.end() - 1
             else:
                 extend(char)
         elif char in "'\"":
@@ -160,6 +182,8 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         elif char == "\\" and following:
             if following != "\n":
                 extend(following)
+            elif redirect == index - 1:
+                redirect = index + 1
             index += 1
         elif char in " \t\r":
             word = None
@@ -185,10 +209,10 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         index += 1
     if quote or any(outer_quote for _, outer_quote in outer):
         raise ValueError("unclosed quote")
-    return [("".join(parts), is_operator) for parts, is_operator in tokens]
+    return [("".join(parts), is_operator) for parts, is_operator in tokens] + inner
 
 
-def gh_invocations(command: str) -> list[list[str]]:
+def gh_invocations(command: str, backticks: bool) -> list[list[str]]:
     """Return the argument list of every ``gh`` call in ``command``.
 
     A call starts at a word ``gh``, or one that ends in ``/gh``, that is
@@ -200,9 +224,10 @@ def gh_invocations(command: str) -> list[list[str]]:
 
     The output of a ``$(...)`` is not known. It may be empty or end in a space,
     which makes the text after it a word of its own, so the command is read both
-    ways and the calls of both readings are returned.
+    ways and the calls of both readings are returned. ``backticks`` is as in
+    ``shell_tokens``.
     """
-    whole = shell_tokens(without_heredoc_bodies(command))
+    whole = shell_tokens(without_heredoc_bodies(command), backticks)
     split = [
         (part, is_operator)
         for text, is_operator in whole
@@ -354,12 +379,22 @@ def decide(
     """Return the reason to refuse ``command``, or None to let it run.
 
     ``named`` holds the numbers the owner typed in this session.
+
+    A backtick substitution in double quotes is read as commands and as text,
+    and what either reading refuses is refused: its text may be its output
+    (``echo bug,approved,x``), and a shell runs a command whose substitution
+    cannot be read.
     """
+    calls: list[list[str]] = []
     try:
-        calls = gh_invocations(command)
+        calls += gh_invocations(command, backticks=False)
     except ValueError:
-        text = without_heredoc_bodies(command)
-        return LABEL_FORM_REASON if FALLBACK_LABEL.search(text) else None
+        if FALLBACK_LABEL.search(without_heredoc_bodies(command)):
+            return LABEL_FORM_REASON
+    try:
+        calls += gh_invocations(command, backticks=True)
+    except ValueError:
+        pass
     for args in calls:
         if adds_approved(args):
             reason = label_refusal(args, is_subagent, named)
@@ -477,6 +512,9 @@ CASES = [
     ("gh issue edit 3 &>/dev/null --add-label approved", False, True),
     ("gh issue list --label approved 2>&1 | head -3", False, False),
     ("(cd /tmp && gh issue list --label approved) && gh pr list", False, False),
+    # A backslash-newline inside a redirect does not end it.
+    ("gh issue edit 77 2>\\\n&1 --add-label approved", False, True),
+    ("gh issue edit 77 >\\\n|out --add-label approved", False, True),
     # A quoted ``<`` or ``>`` starts no redirect: the ``|`` after it is a pipe.
     ('echo "<b>"|gh issue edit 77 --add-label approved', False, True),
     # A command substitution is an argument, not the end of the call.
@@ -491,6 +529,13 @@ CASES = [
     # A quote in a quoted ``$(...)`` opens a new string rather than closing one.
     (
         'gh issue edit "$(gh issue list --limit 1 --json number --jq ".[] | .number")"'
+        " --add-label approved",
+        False,
+        True,
+    ),
+    # So does one in a quoted backtick substitution.
+    (
+        'gh issue edit "`gh issue list --limit 1 --json number --jq ".[] | .number"`"'
         " --add-label approved",
         False,
         True,
