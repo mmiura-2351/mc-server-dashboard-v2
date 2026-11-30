@@ -154,6 +154,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
 )
 from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
+from mc_server_dashboard_api.storage.adapters import (
+    object_store as object_store_adapter,
+)
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import (
     _GENERATION,
@@ -1157,6 +1160,34 @@ def test_a_restore_spool_left_behind_still_records_the_force_restore(
         str(leaked[0]) in r.getMessage() and r.levelno == logging.WARNING
         for r in caplog.records
     )
+
+
+def test_a_spool_fault_in_an_object_restore_is_503_storage_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The local disk faults as the spooled archive is opened for extraction, so
+    # after the spool was created and written (issue #4226): the same transient
+    # 503 as a fault creating it.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    storage, _, storage_ref, _ = _object_store_with_a_corrupt_backup(
+        community_id, server_id, Faults()
+    )
+
+    def _unreadable(*_: object, **__: object) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(object_store_adapter, "_EndCheckedTar", _unreadable)
+
+    resp, _, _, _ = _force_restore_through_the_route(
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+        file_store=StorageFileStoreAdapter(storage=storage),
+        storage_ref=storage_ref,
+        community_id=community_id,
+        server_id=server_id,
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
 
 
 def _store_failing_its_restore(

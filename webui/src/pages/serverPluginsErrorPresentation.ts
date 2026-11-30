@@ -23,6 +23,8 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   // A change the stop's Worker still holds the server for (#3998, #4003).
   server_assigned: "common.serverAssigned",
   invalid_path: "plugins.error.invalidPath",
+  // A file where the content directory should be (#4233).
+  destination_exists: "plugins.error.contentDirIsFile",
   catalog_upstream_failed: "plugins.error.catalogUpstreamFailed",
   catalog_project_not_found: "plugins.error.catalogNotFound",
   checksum_mismatch: "plugins.error.checksumMismatch",

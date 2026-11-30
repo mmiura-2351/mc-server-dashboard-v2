@@ -902,10 +902,12 @@ and before its delete), the row and the file can then disagree (#4231). An
 update removes its old file after that step, outside the undo: a failure there
 leaves the new version recorded and the old file in place. A path the store
 refuses answers `422` with the
-store's reason (`invalid_path`, `name_too_long`). The one failure that is not
-undone is a jar missing from the content-addressed cache as well: no retry can
-bring its bytes back, so the change stands and enable, disable and side change
-answer `409 plugin_jar_missing` (#3437, Section 9).
+store's reason (`invalid_path`, `name_too_long`), and a content directory that
+is a regular file answers `409 destination_exists` on the fs backend (#4233).
+The one failure that is not undone is a jar missing from the content-addressed
+cache as well: no retry can bring its bytes back, so the change stands and
+enable, disable and side change answer `409 plugin_jar_missing` (#3437,
+Section 9).
 
 A server whose plugin set carries Geyser is what drives `server.bedrock_port`
 allocation (Section 7): the port is allocated on detection and released on

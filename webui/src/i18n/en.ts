@@ -2110,6 +2110,8 @@ export const en = {
   "plugins.error.busy": "Another operation is in progress. Please wait.",
   "plugins.error.invalidPath":
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
+  "plugins.error.contentDirIsFile":
+    "A file stands where the server's {nouns} folder should be, so the {noun} cannot be stored there.",
   "plugins.error.invalidFilename":
     "This file name cannot be used for a {noun}. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
   "plugins.error.catalogInvalidFilename":
