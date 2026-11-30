@@ -32,6 +32,9 @@ let clock = 0;
 /** The stamp of the latest query-function attempt, by query hash. */
 const attemptStarts = new Map<string, number>();
 
+/** The start stamp of the latest response written to the cache, by query hash. */
+const landedStarts = new Map<string, number>();
+
 /** The observers of each query's responses ({@link observeRestResponses}). */
 const responseObservers = new Set<{
   hash: string;
@@ -61,8 +64,10 @@ export function stampedQueryFn<T, K extends QueryKey>(
  * Write a mutation's response, the entity `queryKey` reads, to the cache, and
  * refetch the query in the background. `startedAt` is the {@link stamp} taken
  * when the mutation's request was sent: a live state stamped since then stays
- * on top of the response. The refetch cancels a read already in flight, which
- * may be older than the response.
+ * on top of the response. A read that started since then and has landed stays
+ * too, as the live states it superseded are gone: only the refetch can tell
+ * which is newer. The refetch cancels a read still in flight, which may be
+ * older than the response.
  */
 export function writeMutationResponse<T>(
   queryClient: QueryClient,
@@ -70,11 +75,14 @@ export function writeMutationResponse<T>(
   response: T,
   startedAt: number,
 ): void {
-  queryClient.setQueryData(queryKey, response);
   const hash = hashKey(queryKey);
-  for (const observer of responseObservers) {
-    if (observer.hash === hash) {
-      observer.onResponse(startedAt);
+  if ((landedStarts.get(hash) ?? 0) < startedAt) {
+    landedStarts.set(hash, startedAt);
+    queryClient.setQueryData(queryKey, response);
+    for (const observer of responseObservers) {
+      if (observer.hash === hash) {
+        observer.onResponse(startedAt);
+      }
     }
   }
   queryClient.invalidateQueries({ queryKey });
@@ -101,7 +109,9 @@ export function observeRestResponses(
       // `manual` marks a `setQueryData` write (ours included), not a response.
       !event.action.manual
     ) {
-      onResponse(attemptStarts.get(hash) ?? 0);
+      const readStartedAt = attemptStarts.get(hash) ?? 0;
+      landedStarts.set(hash, readStartedAt);
+      onResponse(readStartedAt);
     }
   });
   return () => {

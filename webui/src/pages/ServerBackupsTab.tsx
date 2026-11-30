@@ -663,8 +663,8 @@ function tierValue(raw: string): number | null {
 // The scheduled-backup retention policy (#1841 API / #1843 UI), gated on
 // backup:schedule. Three shapes: none (Save clears via DELETE), keep-N (PUT
 // {keep_last}), and tiered (PUT {daily, weekly, monthly}). It prunes ONLY
-// `scheduled` backups. The editor is keyed on the persisted policy so a save's
-// refetch remounts it with the stored value; nothing mutates on mount. The
+// `scheduled` backups. The editor is keyed on the persisted policy so a save
+// remounts it with the stored value; nothing mutates on mount. The
 // client-side check mirrors the API's keep_last >= 1 XOR (each tier >= 0, at
 // least one > 0) rule, with the server's invalid_retention_policy as a backstop.
 function RetentionEditor({
