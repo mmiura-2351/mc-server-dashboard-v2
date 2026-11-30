@@ -1565,6 +1565,8 @@ export const en = {
   "communitySettings.audit.targetType.worker": "Worker",
   "communitySettings.audit.targetType.file": "File",
   "communitySettings.audit.targetType.group": "Player group",
+  "communitySettings.audit.targetType.resource_pack": "Resource pack",
+  "communitySettings.audit.targetType.schedule": "Schedule",
 
   // Roles tab.
   "communitySettings.roles.heading": "Roles",
