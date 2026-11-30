@@ -1868,6 +1868,11 @@ export const en = {
   "admin.communities.serversLoadError": "Could not load the servers.",
   "admin.communities.serversEmpty":
     "No servers left. The community can be deleted now.",
+  // dashboard.lifecycle.finalSnapshotRefused for a platform admin who is not a
+  // member (#4282): the release without saving is on the server's page, which
+  // only a member can open.
+  "admin.communities.stopFinalSnapshotRefused":
+    "The server's host refused the final save again, so the server stays held. The save is retried automatically, and stopping the server again later retries it at once. To free the server without it, ask a community member who may stop the server to release it without saving.",
   "admin.communities.colState": "State",
   "admin.communities.prev": "Previous",
   "admin.communities.next": "Next",
