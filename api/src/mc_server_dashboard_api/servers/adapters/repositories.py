@@ -637,9 +637,9 @@ class SqlAlchemyServerRepository(ServerRepository):
             if released and row.assigned_worker_id is not None:
                 payload["assigned_worker_id"] = None
                 payload["final_snapshot_refusal"] = None
-            # A retry's first attempt may have cleared it unannounced (#4062).
-            if "final_snapshot_failure" in (values or {}) and (
-                row.final_snapshot_failure is not None or retry
+            if (
+                "final_snapshot_failure" in (values or {})
+                and row.final_snapshot_failure is not None
             ):
                 payload |= _failure_payload(None)
             if not payload:

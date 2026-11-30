@@ -1102,11 +1102,10 @@ async def test_stale_assignment_release_publishes_the_release(
         worker_connected=False,
     )
 
-    # The owed snapshot of a settled working set was never taken (#3977). An
-    # unknown row is owed none: its process may still be alive.
+    # The stop's final snapshot was never taken (#3977).
     assert [event.payload for event in await _received(watching)] == [
         _RELEASED,
-        *([] if wedged_at == "unknown" else [_failed("not_connected", worker)]),
+        _failed("not_connected", worker),
     ]
     assert await world.observed(server) is ObservedState(wedged_at)
     world.assert_published_after_commit()

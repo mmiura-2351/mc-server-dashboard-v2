@@ -7261,6 +7261,48 @@ async def test_redispatch_stop_failure_keeps_assignment() -> None:
 # --- clear_stale_assignment (issue #1599: stopped/unknown/assigned) --------
 
 
+async def test_a_final_snapshot_lost_to_a_session_end_is_recorded_by_its_release() -> (
+    None
+):
+    # Issue #3977: the disconnect marks the held row unknown, and the release
+    # after its grace is made without the snapshot.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+    cp = _ScriptedSnapshots([_session_ended(worker)])
+    stop = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    c, s = CommunityId(community), ServerId(server_id)
+
+    await stop(community_id=c, server_id=s)
+    held = uow.servers.by_id[s]
+    assert held.assigned_worker_id == WorkerId(worker)
+    assert held.final_snapshot_failure is None
+
+    dropped_at = _NOW + dt.timedelta(seconds=1)
+    cp.end_session(WorkerId(worker), at=dropped_at)
+    await uow.servers.mark_worker_servers_unknown(WorkerId(worker), dropped_at)
+    released = await stop.clear_stale_assignment(
+        community_id=c, server_id=s, worker_connected=False
+    )
+
+    recorded = FinalSnapshotFailure(reason="not_connected", worker_id=WorkerId(worker))
+    stored = uow.servers.by_id[s]
+    assert (stored.observed_state, stored.assigned_worker_id) == (
+        ObservedState.UNKNOWN,
+        None,
+    )
+    assert stored.final_snapshot_failure == recorded
+    assert released.final_snapshot_failure == recorded
+
+
 async def test_clear_stale_assignment_stopped_unknown_disconnected_clears() -> None:
     # Issue #1599: (stopped, unknown, assigned) + worker disconnected -> clears.
     community, server_id, worker = _ids()

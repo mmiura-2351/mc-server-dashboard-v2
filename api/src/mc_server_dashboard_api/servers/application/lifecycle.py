@@ -3203,8 +3203,10 @@ class StopServer:
         generation was never advanced. Without this, a cross-worker re-placement
         hydrates stale store-gen and rolls back. A worker DISCONNECTED when the
         caller chose this convergence and still at Step A skips the snapshot (the
-        worker is gone; same exposure as today, logged loud, and recorded on the row
-        as ``not_connected``, issue #3977). A snapshot TIMEOUT
+        worker is gone; same exposure as today, logged loud). Every release made with
+        the Worker gone, this one and the unknown and stopping ones, records the
+        missing snapshot on the row as ``not_connected`` (issue #3977). A snapshot
+        TIMEOUT
         raises ``WorkerUnavailableError`` so the reconciler backs off. A snapshot
         the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
@@ -3335,27 +3337,28 @@ class StopServer:
         # --- Step B: re-drive the final snapshot when the process is gone and
         # the worker is still reachable (observed stopped, #1004; crashed, #2439)
         snapshot = _FinalSnapshot()
-        if server.observed_state in (ObservedState.STOPPED, ObservedState.CRASHED):
-            if connected:
-                snapshot = await self._final_snapshot(
-                    server=server, worker_id=worker_id
+        if (
+            server.observed_state in (ObservedState.STOPPED, ObservedState.CRASHED)
+            and connected
+        ):
+            snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
+            if snapshot.upload_may_be_live:
+                # The connected Worker has not answered the snapshot yet.
+                raise WorkerUnavailableError(
+                    str(worker_id.value),
+                    upload_may_be_live=True,
+                    worker_state=UnavailableWorkerState.NO_ANSWER,
                 )
-                if snapshot.upload_may_be_live:
-                    # The connected Worker has not answered the snapshot yet.
-                    raise WorkerUnavailableError(
-                        str(worker_id.value),
-                        upload_may_be_live=True,
-                        worker_state=UnavailableWorkerState.NO_ANSWER,
-                    )
-            elif not server.awaiting_hydrate:
-                # The snapshot was owed and its Worker is gone, so the release
-                # below is made without it (issue #3977). A row awaiting its
-                # hydrate is owed none (``_final_snapshot``).
-                snapshot = _FinalSnapshot(
-                    failure=FinalSnapshotFailure(
-                        reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
-                    )
+        elif not server.awaiting_hydrate:
+            # The Worker is gone, so the release below is made without the stop's
+            # final snapshot (issue #3977). One that met a session end comes here
+            # as ``unknown``, since the disconnect marked the row. A row awaiting
+            # its hydrate is owed no snapshot (``_final_snapshot``).
+            snapshot = _FinalSnapshot(
+                failure=FinalSnapshotFailure(
+                    reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
                 )
+            )
 
         # --- Step C: clear the assignment ---------------------------------
         # The state the row was wedged at, read before Step C rewrites it: the
@@ -3389,6 +3392,8 @@ class StopServer:
                     # #3766), so a row that moved on since Step A is left untouched.
                     expected_worker=worker_id,
                 )
+                if cleared:
+                    await _record_final_snapshot(self.uow, server, snapshot)
                 await self.uow.commit()
             # Keep the return honest (issue #292): mutate the entity only when the
             # guarded write landed.
