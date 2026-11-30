@@ -58,6 +58,7 @@ from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
+    aclose_stream,
     counted,
     started,
 )
@@ -341,15 +342,22 @@ async def download_resource_pack(
         # 503 the client retries rather than a generic 500 (issue #2455).
         raise _service_unavailable("storage_unavailable") from exc
 
-    await recorder.record(
-        AuditEvent(
-            operation=ops.RESOURCE_PACK_DOWNLOAD,
-            outcome=Outcome.SUCCESS,
-            actor_id=user.id.value,
-            target_type=ops.TARGET_RESOURCE_PACK,
-            target_id=resource_pack_id,
+    try:
+        await recorder.record(
+            AuditEvent(
+                operation=ops.RESOURCE_PACK_DOWNLOAD,
+                outcome=Outcome.SUCCESS,
+                actor_id=user.id.value,
+                target_type=ops.TARGET_RESOURCE_PACK,
+                target_id=resource_pack_id,
+            )
         )
-    )
+    except BaseException:
+        # No response will consume the stream now, and a begun stream holds the
+        # store client it opened. Close it here rather than leave it to be
+        # collected (issue #4263).
+        await aclose_stream(stream)
+        raise
     # Fail the response if the body ends below the declared length (issue #2337).
     # The blob store is object storage only: the length comes from a HEAD and the
     # bytes from a separate GET, so a store serving fewer bytes than it reported
