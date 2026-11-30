@@ -138,7 +138,9 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     quote = ""
     # Per open ``(``, the word and the quote that go on after its ``)``.
     outer: list[tuple[list[str] | None, str]] = []
-    redirect: int | None = None  # index of the last unquoted ``<`` or ``>``
+    # Index of the last unquoted ``<`` or ``>``, or of the end of any
+    # backslash-newlines right after it.
+    redirect: int | None = None
     index = 0
 
     def extend(text: str) -> None:
@@ -180,6 +182,8 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
         elif char == "\\" and following:
             if following != "\n":
                 extend(following)
+            elif redirect == index - 1:
+                redirect = index + 1
             index += 1
         elif char in " \t\r":
             word = None
@@ -508,6 +512,9 @@ CASES = [
     ("gh issue edit 3 &>/dev/null --add-label approved", False, True),
     ("gh issue list --label approved 2>&1 | head -3", False, False),
     ("(cd /tmp && gh issue list --label approved) && gh pr list", False, False),
+    # A backslash-newline inside a redirect does not end it.
+    ("gh issue edit 77 2>\\\n&1 --add-label approved", False, True),
+    ("gh issue edit 77 >\\\n|out --add-label approved", False, True),
     # A quoted ``<`` or ``>`` starts no redirect: the ``|`` after it is a pipe.
     ('echo "<b>"|gh issue edit 77 --add-label approved', False, True),
     # A command substitution is an argument, not the end of the call.
