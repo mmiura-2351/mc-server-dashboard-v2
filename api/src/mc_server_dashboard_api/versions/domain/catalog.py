@@ -30,6 +30,7 @@ class VersionCatalog(abc.ABC):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         """List the versions offered for ``server_type``, newest-first.
 
+        May answer from a recent copy of the source's listing (issue #4097).
         Raises :class:`~.errors.CatalogUnavailableError` if the source is down and
         no cached payload can serve the listing (FR-VER-2).
         """
@@ -38,6 +39,7 @@ class VersionCatalog(abc.ABC):
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         """Resolve the downloadable JAR for ``(server_type, version)``.
 
+        Asks the source, so a start sees its latest build (issue #1676).
         Raises :class:`~.errors.UnknownVersionError` for a version the source does
         not offer, and :class:`~.errors.CatalogUnavailableError` if the source is
         unreachable with no cache to fall back on (FR-VER-2).

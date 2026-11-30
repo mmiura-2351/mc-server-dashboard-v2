@@ -434,7 +434,7 @@ def _build_plugin_cache_store(
 
 
 # Per-type source-host prefixes for the manual refresh (issue #286). The shared
-# manifest cache is a source-down fallback keyed by URL; a per-type refresh drops
+# manifest cache is keyed by URL; a per-type refresh drops
 # the cached last-good entries whose URL starts with that type's source host.
 # Vanilla also fetches per-version detail JSON from a different host, which a
 # host-prefix match does not cover — the per-type refresh targets the type's source
@@ -453,14 +453,15 @@ _CATALOG_SOURCE_PREFIXES: dict[CatalogServerType, str] = {
 def _build_version_catalog() -> tuple[VersionCatalog, RetryCachingFetcher]:
     """Build the process-wide :class:`VersionCatalog` (ARCHITECTURE.md Section 7.3).
 
-    One httpx2 fetcher wrapped in the retry + in-process TTL-cache fallback
+    One httpx2 fetcher wrapped in the retry + in-process TTL cache
     (FR-VER-2), shared by the vanilla (Mojang), Paper (PaperMC), Fabric
     (meta.fabricmc.net), and Forge (Forge Maven) catalogs so the last-good
     manifest cache is process-wide. A
     jittered, asyncio-backed backoff spaces retries; the cache TTL keeps the catalog
     serving through a transient source outage. The cache lives for the process
     lifetime, so this is built once and stored on app state. The fetcher is returned
-    alongside the catalog so the manual-refresh seam (issue #286) can invalidate it.
+    alongside the catalog so the manual-refresh seam (issue #286) can invalidate it
+    and the lifespan can end its background refreshes (issue #4097).
     """
 
     fetcher = RetryCachingFetcher(
@@ -1581,6 +1582,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # does not wait for it; it writes through the engine disposed below.
             if worker_sessions is not None:
                 await worker_sessions.drain_teardowns()
+            await version_fetcher.aclose()
             await assignment_fence_engine.dispose()
             await engine.dispose()
 

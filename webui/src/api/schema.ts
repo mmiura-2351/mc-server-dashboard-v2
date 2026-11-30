@@ -3071,10 +3071,10 @@ export interface paths {
          * Refresh Catalog
          * @description Invalidate the manifest cache for one type or all of them (platform admin).
          *
-         *     The cache is a source-down fallback, so this drops the last-good payloads (a
-         *     successful listing GET always refetches from the source anyway). ``server_type``
-         *     filters to one catalogued type; omitting it refreshes every type. An unknown
-         *     type is a 404 (mirroring the listing surface).
+         *     A listing answers from the cache while its last-good payload is fresh, so this
+         *     drops the last-good payloads: the next listing GET asks the source.
+         *     ``server_type`` filters to one catalogued type; omitting it refreshes every
+         *     type. An unknown type is a 404 (mirroring the listing surface).
          */
         post: operations["refresh_catalog_api_versions_refresh_post"];
         delete?: never;

@@ -1,12 +1,12 @@
 """Manual catalog refresh: invalidate the in-process manifest cache (issue #286).
 
 The platform-admin operational window over the versions context. The shared
-:class:`RetryCachingFetcher` keys its source-down fallback cache by URL; this use
+:class:`RetryCachingFetcher` keys its manifest cache by URL; this use
 case owns the per-type URL-prefix map and drops the cached last-good payloads that
 belong to a type (or every type) through the :class:`CacheInvalidator` seam.
-Because the cache is a fallback (a successful GET always refetches), the practical
-effect is to clear a stale last-good payload so a subsequent source-down GET fails
-fast rather than serving data the admin knows is stale.
+A listing answers from a fresh entry (issue #4097), so the practical effect is that
+the next listing asks the source, and fails fast if the source is down rather than
+serving data the admin knows is stale.
 
 All-or-one-type: ``server_type=None`` invalidates every catalogued type;
 ``server_type=X`` invalidates only X. A type absent from the prefix map (i.e. not
