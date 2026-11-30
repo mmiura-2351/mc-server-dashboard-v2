@@ -1986,7 +1986,10 @@ exists. It judges each member by the path rule (Section 6) there too, and
 answers a member whose name carries a C0 control character or DEL as
 `422 invalid_archive`, which no write could create (issue #4008). The backup
 upload gate refuses one as `422 invalid_archive`, its `detail` naming the member
-and the reason, before the archive is stored.
+and the reason, before the archive is stored. A server import also answers
+`422 invalid_archive`, before its row exists, for a member below a path another
+member is the file at (`a/b` beside `a`): fs could not hold both, and object
+would store both keys (issue #4255).
 
 The files-API doors also refuse the characters an uploaded file's name may not
 carry (issues #3922, #3969, #3988): a `\`, a control character (C0, DEL or C1),
