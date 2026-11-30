@@ -150,6 +150,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     CrashReason,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -1077,6 +1078,9 @@ class FakeServerRepository(ServerRepository):
         # owes no hydrate.
         if unassign or observed_state is ObservedState.RUNNING:
             server.awaiting_hydrate = False
+        # Mirror the real adapter (issue #3977): the server has started since.
+        if observed_state is ObservedState.RUNNING:
+            server.final_snapshot_failure = None
         return True
 
     async def clear_assignment_after_final_snapshot(
@@ -1172,6 +1176,31 @@ class FakeServerRepository(ServerRepository):
         ):
             return False
         server.final_snapshot_refusal = refusal
+        return True
+
+    async def record_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #3977): the row as a stop's
+        # release left it.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.desired_state is not DesiredState.STOPPED
+            or server.assigned_worker_id is not None
+        ):
+            return False
+        server.final_snapshot_failure = failure
+        return True
+
+    async def clear_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #3977): only the record read.
+        server = self.by_id.get(server_id)
+        if server is None or server.final_snapshot_failure != failure:
+            return False
+        server.final_snapshot_failure = None
         return True
 
     async def mark_worker_servers_unknown(

@@ -4547,6 +4547,10 @@ export interface components {
             creation_incomplete: boolean;
             /** Desired State */
             desired_state: string;
+            /** Final Snapshot Failed Worker Id */
+            final_snapshot_failed_worker_id: string | null;
+            /** Final Snapshot Failure */
+            final_snapshot_failure: string | null;
             /** Final Snapshot Refusal */
             final_snapshot_refusal: string | null;
             /** Game Port */

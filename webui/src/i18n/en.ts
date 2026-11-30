@@ -515,6 +515,19 @@ export const en = {
     "The server's host is still busy with this server, so it has not taken the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
   "serverDetail.held.unavailable":
     "The server's host could not take the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
+  // The last stop was released without its final snapshot (#3977). {reason} is
+  // one of the lines below; {worker} is the host's short id. The API takes the
+  // notice down, so it says what does.
+  "serverDetail.snapshotFailed.title": "The final save failed",
+  "serverDetail.snapshotFailed.body":
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. This notice clears once the server runs again or a snapshot of it succeeds.",
+  "serverDetail.snapshotFailed.reason.transferFailed":
+    "the host could not take the save or send it to storage (transfer_failed)",
+  "serverDetail.snapshotFailed.reason.notConnected":
+    "the host was not connected, so the save was not taken (not_connected)",
+  "serverDetail.snapshotFailed.reason.notSent":
+    "the dashboard is not configured to ask the host for the save (not_sent)",
+  "serverDetail.snapshotFailed.reason.other": "the host answered {status}",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip).
