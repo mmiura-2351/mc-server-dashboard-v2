@@ -1354,6 +1354,59 @@ describe("ServerFilesTab history + rollback", () => {
     );
   });
 
+  it("shows a previewed version's text after its rollback while the refetch is held (#4097)", async () => {
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/version")) {
+        return Promise.resolve({
+          path: "a b.txt",
+          content_base64: encodeUtf8Base64("restored"),
+        });
+      }
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve({
+              path: "a b.txt",
+              content_base64: encodeUtf8Base64("current"),
+            })
+          : new Promise(() => {});
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a b.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a b\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "draft" } });
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByText(versionDate(VID1).toLocaleString()),
+    );
+    await screen.findByDisplayValue("restored");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.preview.close") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+
+    expect(await screen.findByText(t("files.rolledBack"))).toBeInTheDocument();
+    expect(reads).toBe(2);
+    expect(editor).toHaveValue("restored");
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {

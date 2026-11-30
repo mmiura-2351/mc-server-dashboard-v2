@@ -15,6 +15,9 @@
  * retries and restarted fetches included. The response that lands is always
  * the latest attempt's: TanStack discards a cancelled fetch's result, and
  * retries run one after another.
+ *
+ * A mutation's response that carries the whole entity is ordered as a read
+ * that started with the mutation's request ({@link writeMutationResponse}).
  */
 
 import {
@@ -29,7 +32,13 @@ let clock = 0;
 /** The stamp of the latest query-function attempt, by query hash. */
 const attemptStarts = new Map<string, number>();
 
-/** Stamp a live state received now. */
+/** The observers of each query's responses ({@link observeRestResponses}). */
+const responseObservers = new Set<{
+  hash: string;
+  onResponse: (readStartedAt: number) => void;
+}>();
+
+/** Stamp a live state received, or a mutation's request sent, now. */
 export function stamp(): number {
   return ++clock;
 }
@@ -49,9 +58,32 @@ export function stampedQueryFn<T, K extends QueryKey>(
 }
 
 /**
+ * Write a mutation's response, the entity `queryKey` reads, to the cache, and
+ * refetch the query in the background. `startedAt` is the {@link stamp} taken
+ * when the mutation's request was sent: a live state stamped since then stays
+ * on top of the response. The refetch cancels a read already in flight, which
+ * may be older than the response.
+ */
+export function writeMutationResponse<T>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  response: T,
+  startedAt: number,
+): void {
+  queryClient.setQueryData(queryKey, response);
+  const hash = hashKey(queryKey);
+  for (const observer of responseObservers) {
+    if (observer.hash === hash) {
+      observer.onResponse(startedAt);
+    }
+  }
+  queryClient.invalidateQueries({ queryKey });
+}
+
+/**
  * Run `onResponse` after each REST response for `queryKey` has been written to
- * the cache, with the stamp of the attempt that produced it. Returns the
- * unsubscribe function.
+ * the cache, with the stamp of the attempt that produced it, or of the mutation
+ * ({@link writeMutationResponse}). Returns the unsubscribe function.
  */
 export function observeRestResponses(
   queryClient: QueryClient,
@@ -59,7 +91,9 @@ export function observeRestResponses(
   onResponse: (readStartedAt: number) => void,
 ): () => void {
   const hash = hashKey(queryKey);
-  return queryClient.getQueryCache().subscribe((event) => {
+  const observer = { hash, onResponse };
+  responseObservers.add(observer);
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (
       event.type === "updated" &&
       event.query.queryHash === hash &&
@@ -70,4 +104,8 @@ export function observeRestResponses(
       onResponse(attemptStarts.get(hash) ?? 0);
     }
   });
+  return () => {
+    responseObservers.delete(observer);
+    unsubscribe();
+  };
 }

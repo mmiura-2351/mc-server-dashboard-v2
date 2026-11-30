@@ -2534,7 +2534,15 @@ function Viewer({
           held={held}
           heldReason={heldReason}
           onClose={() => setHistoryOpen(false)}
-          onRolledBack={() => {
+          onRolledBack={(versionId) => {
+            // A previewed version's text is known: it replaces the cached one
+            // before the draft goes, as a save's does (#4097).
+            const restored = queryClient.getQueryData<FileContent>(
+              versionContentKey(communityId, serverId, path, versionId),
+            );
+            if (restored !== undefined) {
+              queryClient.setQueryData(contentKey, restored);
+            }
             queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
@@ -2576,6 +2584,15 @@ function Viewer({
 
 // ── History drawer + rollback ────────────────────────────────────────────────
 
+function versionContentKey(
+  communityId: string,
+  serverId: string,
+  path: string,
+  versionId: string | null,
+) {
+  return ["files", "version", communityId, serverId, path, versionId];
+}
+
 function HistoryDrawer({
   path,
   communityId,
@@ -2601,7 +2618,7 @@ function HistoryDrawer({
   /** Why it is held, shown beside the held confirm. */
   heldReason: TranslationKey;
   onClose: () => void;
-  onRolledBack: () => void;
+  onRolledBack: (versionId: string) => void;
   onError: (error: unknown) => void;
 }) {
   const { showToast } = useToast();
@@ -2630,7 +2647,7 @@ function HistoryDrawer({
   });
 
   const preview = useQuery({
-    queryKey: ["files", "version", communityId, serverId, path, previewing],
+    queryKey: versionContentKey(communityId, serverId, path, previewing),
     enabled: previewing !== null,
     queryFn: ({ signal }) =>
       api.get(
@@ -2647,11 +2664,11 @@ function HistoryDrawer({
         `${filesBase(communityId, serverId)}/rollback?path=${encodeURIComponent(path)}` as never,
         { body: JSON.stringify({ version_id: versionId }) },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, versionId) => {
       showToast(t("files.rolledBack"), "success");
       // The rolled-over current is itself retained, so refresh the list too.
       queryClient.invalidateQueries({ queryKey: historyKey });
-      onRolledBack();
+      onRolledBack(versionId);
       setConfirming(null);
     },
     onError: (error) => {

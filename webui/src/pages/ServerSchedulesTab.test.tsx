@@ -833,6 +833,93 @@ function routePost(
   });
 }
 
+// A create, an update and a toggle show the schedule the response carries,
+// before any refetch (#4097).
+describe("ServerSchedulesTab mutation responses", () => {
+  // Answer the first read of the list and hold every later one.
+  function holdRefetch(schedules: object[]) {
+    routeGet({ schedules });
+    const get = mockApi.get.getMockImplementation() as (
+      path: string,
+    ) => Promise<unknown>;
+    let reads = 0;
+    mockApi.get.mockImplementation((path: string) => {
+      if (!path.endsWith("/schedules")) {
+        return get(path);
+      }
+      reads += 1;
+      return reads === 1 ? get(path) : new Promise(() => {});
+    });
+  }
+  const rowNames = () =>
+    screen
+      .getAllByRole("checkbox")
+      .map((box) => box.closest("tr")?.querySelector("td")?.textContent);
+
+  it("shows a created schedule at its place in the list", async () => {
+    holdRefetch([
+      schedule({ id: "a", name: "hourly backup" }),
+      schedule({ id: "b", name: "weekly restart" }),
+    ]);
+    routePost({ create: schedule({ id: "c", name: "nightly backup" }) });
+    renderTab(canFor(ALL_CODES));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("schedules.create") }),
+    );
+    fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
+      target: { value: "typed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.dialog.create") }),
+    );
+
+    expect(await screen.findByText("nightly backup")).toBeInTheDocument();
+    expect(rowNames()).toEqual([
+      "hourly backup",
+      "nightly backup",
+      "weekly restart",
+    ]);
+  });
+
+  it("shows an updated schedule at its place in the list", async () => {
+    holdRefetch([
+      schedule({ id: "a", name: "hourly backup" }),
+      schedule({ id: "b", name: "weekly restart" }),
+    ]);
+    routePost();
+    mockApi.patch.mockResolvedValue(schedule({ id: "a", name: "zzz" }));
+    renderTab(canFor(ALL_CODES));
+
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: t("schedules.edit") }))[0],
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.dialog.save") }),
+    );
+
+    expect(await screen.findByText("zzz")).toBeInTheDocument();
+    expect(rowNames()).toEqual(["weekly restart", "zzz"]);
+  });
+
+  it("shows a toggled schedule", async () => {
+    holdRefetch([schedule()]);
+    mockApi.patch.mockResolvedValue(
+      schedule({ enabled: false, next_run_at: null }),
+    );
+    renderTab(canFor(ALL_CODES));
+
+    const toggle = await screen.findByLabelText(
+      t("schedules.enabledLabel", { name: "nightly backup" }),
+    );
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(screen.getByText(t("schedules.none"))).toBeInTheDocument();
+  });
+});
+
 describe("ServerSchedulesTab daily/weekly builder", () => {
   it("composes a daily cron expression when every-day is selected", async () => {
     routeGet({ schedules: [] });
