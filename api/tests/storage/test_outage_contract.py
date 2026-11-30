@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import errno
 import functools
 import os
@@ -133,6 +134,9 @@ class _Rig:
                 return submit(executor, fn, *args)
 
             def _eio() -> None:
+                # A close that faults has let its handle go all the same.
+                if isinstance(getattr(fn, "__self__", None), contextvars.Context):
+                    fn(*args)
                 raise OSError(errno.EIO, os.strerror(errno.EIO))
 
             return submit(executor, _eio)

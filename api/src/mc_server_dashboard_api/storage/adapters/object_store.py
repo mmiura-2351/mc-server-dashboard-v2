@@ -1735,7 +1735,8 @@ class ObjectStorage(Storage):
                     # extraction below condemn the archive (issue #3230). Past this
                     # check every declared byte is in the spool, so an archive that
                     # will not extract is a verdict about its bytes.
-                    delivered = (await asyncio.to_thread(spool.stat)).st_size
+                    with _translating_io_faults():
+                        delivered = (await asyncio.to_thread(spool.stat)).st_size
                     if delivered < declared:
                         raise ObjectStoreUnavailableError(
                             f"object store delivered {delivered} of the {declared} "
@@ -3042,6 +3043,9 @@ class _HandleJobs:
 
     The jobs run one at a time, as a handle's operations must: a job started while
     an earlier one is still running, or after the close, is refused.
+
+    The handle is a spool's, so a fault of a job or of the awaited close is
+    translated by the fs errno policy (issue #4226).
     """
 
     def __init__(self) -> None:
@@ -3058,7 +3062,8 @@ class _HandleJobs:
         )
         self._last = job
         try:
-            return await asyncio.shield(job)
+            with _translating_io_faults():
+                return await asyncio.shield(job)
         except asyncio.CancelledError:
             job.add_done_callback(_retrieve_fault)
             raise
@@ -3073,7 +3078,8 @@ class _HandleJobs:
         if last is not None and not last.done():
             last.add_done_callback(lambda _job: _close_abandoned(handle))
         else:
-            await _close_off_loop(handle)
+            with _translating_io_faults():
+                await _close_off_loop(handle)
 
 
 async def _member_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[bytes]:
