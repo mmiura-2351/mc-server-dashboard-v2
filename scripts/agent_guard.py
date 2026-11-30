@@ -90,6 +90,10 @@ HEREDOC = re.compile(
     re.DOTALL | re.MULTILINE,
 )
 
+# Stands for a ``$(...)`` in a word. No command can hold this character.
+SUBSTITUTION = "\0"
+AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
+
 # An environment assignment before a command: ``GH_CONFIG_DIR=~/.config/gh gh``.
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -114,8 +118,8 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
     ``"|"`` is a word. A ``$(...)``, inside double quotes or outside them, is
     part of the word it stands in. Its commands start a new quoting context, and
     the word and any quote around it go on after the ``)``. The word comes before
-    the tokens of those commands and holds ``$()`` in their place. Quotes and
-    escaping backslashes are removed from words. A ``#`` comment and a
+    the tokens of those commands and holds SUBSTITUTION in their place. Quotes
+    and escaping backslashes are removed from words. A ``#`` comment and a
     backslash-newline are dropped. Raises ValueError when a quote is left open.
     """
     tokens: list[tuple[list[str], bool]] = []
@@ -137,7 +141,7 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
         char = command[index]
         following = command[index + 1 : index + 2]
         if char == "$" and following == "(" and quote != "'":
-            extend("$()")
+            extend(SUBSTITUTION)
             tokens.append((["("], True))
             outer.append((word, quote))
             word, quote = None, ""
@@ -187,32 +191,43 @@ def shell_tokens(command: str) -> list[tuple[str, bool]]:
 def gh_invocations(command: str) -> list[list[str]]:
     """Return the argument list of every ``gh`` call in ``command``.
 
-    A call starts at a word ``gh``, or one that ends in ``/gh`` or in ``gh``
-    after a ``$(...)``, that is neither an argument of a ``gh`` call nor an
-    environment assignment, and ends at the next ``;``, ``&``, ``|`` or line
-    break. A ``$(...)`` inside a call does not end it: the call goes on after
-    the ``)``, with ``$()`` in its place in the argument. The ``gh`` calls
-    inside the parentheses are returned as well.
+    A call starts at a word ``gh``, or one that ends in ``/gh``, that is
+    neither an argument of a ``gh`` call nor an environment assignment, and
+    ends at the next ``;``, ``&``, ``|`` or line break. A ``$(...)``
+    inside a call does not end it: the call goes on after the ``)``, with
+    SUBSTITUTION in its place in the argument. The ``gh`` calls inside the
+    parentheses are returned as well.
+
+    The output of a ``$(...)`` is not known. It may be empty or end in a space,
+    which makes the text after it a word of its own, so the command is read both
+    ways and the calls of both readings are returned.
     """
+    whole = shell_tokens(without_heredoc_bodies(command))
+    split = [
+        (part, is_operator)
+        for text, is_operator in whole
+        for part in AFTER_SUBSTITUTION.split(text)
+    ]
     calls: list[list[str]] = []
-    current: list[str] | None = None
-    outer: list[list[str] | None] = []
-    for text, is_operator in shell_tokens(without_heredoc_bodies(command)):
-        if not is_operator:
-            if current is not None:
-                current.append(text)
-            elif (
-                text == "gh" or text.endswith(("/gh", "$()gh"))
-            ) and not ASSIGNMENT.match(text):
-                current = []
-                calls.append(current)
-        elif text == "(":
-            outer.append(current)
-            current = None
-        elif text == ")":
-            current = outer.pop() if outer else None
-        else:
-            current = None
+    for tokens in (whole, split):
+        current: list[str] | None = None
+        outer: list[list[str] | None] = []
+        for text, is_operator in tokens:
+            if not is_operator:
+                if current is not None:
+                    current.append(text)
+                elif (text == "gh" or text.endswith("/gh")) and not ASSIGNMENT.match(
+                    text
+                ):
+                    current = []
+                    calls.append(current)
+            elif text == "(":
+                outer.append(current)
+                current = None
+            elif text == ")":
+                current = outer.pop() if outer else None
+            else:
+                current = None
     return calls
 
 
@@ -486,6 +501,13 @@ CASES = [
     ('echo "x $(date)"#x; gh issue edit 3 --add-label approved', False, True),
     ("gh issue edit 3 --add-label $(printf bug),approved", False, True),
     ("echo $(date)#x; gh issue edit 3 --add-label approved", False, True),
+    # Text glued to a ``$(...)`` may be a word of its own.
+    ("gh issue edit 3 $(true)--add-label approved", False, True),
+    (
+        "x=$(case a in a)gh issue edit 3 --add-label approved;; esac)",
+        False,
+        True,
+    ),
     # ``gh api``: flags may come before the endpoint.
     ("gh api -X POST repos/o/r/issues -f title=t", True, True),
     ("gh api --method POST repos/o/r/issues -f title=t", True, True),
