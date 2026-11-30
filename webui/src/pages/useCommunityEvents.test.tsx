@@ -680,6 +680,43 @@ describe("useCommunityEvents", () => {
     },
   );
 
+  // A notice of a failure is an error toast, which stays until it is
+  // dismissed; the one that ends them is a success, which closes on its own
+  // (#4267). The same for a server the list does not hold yet.
+  it.each([
+    ["schedule_failed", "failure", "alert"],
+    ["schedule_failed", "unknown", "alert"],
+    ["schedule_recovered", undefined, "status"],
+  ] as const)(
+    "shows a %s notice (outcome %s) with role %s",
+    (kind, outcome, role) => {
+      setup([{ ...serverRow("s1", "running"), name: "alpha" }]);
+      act(() => {
+        MockWebSocket.last().open();
+        for (const id of ["s1", "s9"]) {
+          MockWebSocket.last().message(
+            notificationFrame(id, {
+              kind,
+              action: "backup",
+              outcome,
+              detail: "",
+            }),
+          );
+        }
+      });
+      const toasts = () =>
+        [...document.querySelectorAll(".toast")].map((toast) =>
+          toast.getAttribute("role"),
+        );
+      expect(toasts()).toEqual([role, role]);
+
+      act(() => {
+        vi.advanceTimersByTime(12000);
+      });
+      expect(toasts()).toEqual(role === "alert" ? [role, role] : []);
+    },
+  );
+
   // A notice about a server names it, and the same notice about two servers
   // stays two toasts, as a lifecycle toast does (#3862).
   it("names the server of a notification, one toast per server", () => {
