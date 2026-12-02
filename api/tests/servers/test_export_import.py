@@ -701,6 +701,32 @@ async def test_import_oversized_is_too_large() -> None:
     assert len(dst_uow.servers.by_id) == 0
 
 
+async def test_import_counts_directory_members_toward_the_entry_cap() -> None:
+    # A directory member is not written, but it is a member all the same, so it
+    # counts toward the entry cap (issue #3841): two files and four directories
+    # are six members, one past the cap.
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    archive = _zip(
+        {
+            EXPORT_METADATA_FILENAME: _metadata(),
+            **{f"world/d{i}/": b"" for i in range(4)},
+            "world/region.bin": b"x",
+        }
+    )
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store),
+        file_store=dst_store,
+        max_entries=5,
+    )
+    with pytest.raises(FileTooLargeError):
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="fresh",
+            content=io.BytesIO(archive),
+        )
+    assert len(dst_uow.servers.by_id) == 0
+
+
 async def test_import_zip_slip_entry_creates_no_row() -> None:
     # A zip-slip member (422) is a property of the archive and is rejected by the
     # pre-commit validate pass, so no server row is created (#277).
