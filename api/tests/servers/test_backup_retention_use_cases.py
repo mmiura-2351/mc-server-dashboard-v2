@@ -472,6 +472,15 @@ async def test_a_failed_deletion_does_not_stop_the_rest_of_the_prune(
         if r.levelno == logging.WARNING and str(failed.id.value) in r.getMessage()
     ]
     assert str(env.server.id.value) in warning
+    # The run as a whole reports that it was partial.
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "partial" in r.getMessage()
+    ] == [
+        f"retention prune of server {env.server.id.value} was partial: deleted 2 "
+        "of the 3 scheduled backups it selected; the next run retries the rest"
+    ]
 
 
 async def test_a_row_whose_deletion_failed_is_left_for_the_next_prune() -> None:
