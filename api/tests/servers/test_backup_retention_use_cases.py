@@ -643,7 +643,9 @@ async def test_the_sizing_warning_names_the_backup_the_store_failed_on(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # The HEADs stop at the first failure, whose error may name no key, so the
-    # WARNING names the backup that failed: its server, id and storage ref.
+    # WARNING names the backup that failed: its server, id and storage ref. A
+    # HEAD that fails partway records no size, not even the one an earlier HEAD
+    # read (issue #4162).
     store = _DeniedStore()
     env = _Env(store=store)
     await env.seed_retention({"keep_last": 1})
@@ -658,6 +660,7 @@ async def test_the_sizing_warning_names_the_backup_the_store_failed_on(
             await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
 
     assert store.size_calls == [sized.storage_ref, failed.storage_ref]
+    assert env.uow.backups.by_id[sized.id].size_bytes is None
     [warning] = [
         r.getMessage() for r in caplog.records if "could not be sized" in r.getMessage()
     ]
