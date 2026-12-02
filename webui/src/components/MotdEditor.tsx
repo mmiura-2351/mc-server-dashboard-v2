@@ -8,6 +8,7 @@ import {
   type MotdStyle,
   motdChars,
   motdHasHiddenCodes,
+  motdPlainText,
   restyleMotd,
   serializeMotd,
   typingStyle,
@@ -27,6 +28,34 @@ const FORMAT_GLYPH: Record<MotdFormat, string> = {
 // The code point index of a UTF-16 offset into `text`, such as a selection end.
 function codePointIndex(text: string, offset: number): number {
   return Array.from(text.slice(0, offset)).length;
+}
+
+// Where undo or redo leaves the cursor when it turns `text` into `next`: after
+// the text it changed, as a UTF-16 offset into `next`. Null when the text is
+// the same, as after a recolour is undone, so the selection stays.
+function changeEnd(text: string, next: string): number | null {
+  if (text === next) {
+    return null;
+  }
+  const before = Array.from(text);
+  const after = Array.from(next);
+  let prefix = 0;
+  while (
+    prefix < before.length &&
+    prefix < after.length &&
+    before[prefix] === after[prefix]
+  ) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  return after.slice(0, after.length - suffix).join("").length;
 }
 
 /**
@@ -58,8 +87,17 @@ export function MotdEditor({
   const [draft, setDraft] = useState<string | null>(null);
   const composing = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  // Raw mode: the cursor to put back after a code is inserted.
+  // The cursor to put back after a code is inserted in raw mode, or after
+  // undo or redo.
   const caret = useRef<number | null>(null);
+  // Undo and redo in the text box (issue #4291). The box holds the text
+  // without its codes, so the browser's own undo would bring text back in the
+  // style of the text around it. The editor keeps the values it wrote over
+  // instead, and puts one back whole.
+  const history = useRef<{ undo: string[]; redo: string[] }>({
+    undo: [],
+    redo: [],
+  });
   const hintId = useId();
 
   const chars = motdChars(value);
@@ -101,6 +139,29 @@ export function MotdEditor({
     );
   };
 
+  // Write `next`, keeping the value it replaces for undo.
+  const commit = (next: string) => {
+    if (next !== value) {
+      history.current.undo.push(value);
+      history.current.redo = [];
+    }
+    onChange(next);
+  };
+
+  // Put back the last value of `from`, keeping the current one in `to`.
+  const step = (from: string[], to: string[]) => {
+    const previous = from.pop();
+    if (previous === undefined) {
+      return;
+    }
+    to.push(value);
+    caret.current = changeEnd(plain, motdPlainText(previous));
+    setTyped(null);
+    onChange(previous);
+  };
+  const undo = () => step(history.current.undo, history.current.redo);
+  const redo = () => step(history.current.redo, history.current.undo);
+
   const restyle = (change: (style: MotdStyle) => MotdStyle) => {
     const { start, end } = readSelection();
     // Typing matches a picked style against the selection held here, so hold
@@ -109,7 +170,7 @@ export function MotdEditor({
     if (start === end) {
       setTyped({ at: start, style: change(typedAt(start)) });
     } else {
-      onChange(serializeMotd(restyleMotd(chars, start, end, change)));
+      commit(serializeMotd(restyleMotd(chars, start, end, change)));
     }
     textarea.current?.focus();
   };
@@ -122,7 +183,7 @@ export function MotdEditor({
       : serializeMotd(editMotdText(chars, text, caretAfter, typed));
     setTyped(null);
     if (next !== value) {
-      onChange(next);
+      commit(next);
     }
   };
 
@@ -199,6 +260,9 @@ export function MotdEditor({
             onClick={() => {
               setRaw(!raw);
               setTyped(null);
+              // Raw mode leaves undo to the browser, so the text box's
+              // history starts again whenever the mode changes.
+              history.current = { undo: [], redo: [] };
             }}
           >
             {t("motd.raw")}
@@ -214,6 +278,26 @@ export function MotdEditor({
         value={draft ?? (raw ? value : plain)}
         disabled={disabled}
         onSelect={() => setSelection(readSelection())}
+        onKeyDown={(e) => {
+          // Ctrl+Z (Cmd+Z on a Mac) undoes, and with Shift, or as Ctrl+Y,
+          // redoes. The browser would not see a recolour, nor redo an undo it
+          // did not make. Cmd+Y stays the browser's: on a Mac it is History.
+          if (raw || composing.current || !(e.ctrlKey || e.metaKey)) {
+            return;
+          }
+          const key = e.key.toLowerCase();
+          if (key === "z") {
+            e.preventDefault();
+            if (e.shiftKey) {
+              redo();
+            } else {
+              undo();
+            }
+          } else if (key === "y" && e.ctrlKey) {
+            e.preventDefault();
+            redo();
+          }
+        }}
         onCompositionStart={(e) => {
           composing.current = true;
           setDraft(e.currentTarget.value);
@@ -223,9 +307,27 @@ export function MotdEditor({
           setDraft(null);
           write(e.currentTarget.value, e.currentTarget.selectionEnd);
         }}
+        onInput={(e) => {
+          // The browser's own undo or redo, as its Edit menu makes it. Its
+          // input event comes even when the browser's history is out of date
+          // and changes nothing, so it is handled here and not on change.
+          const { inputType } = e.nativeEvent as InputEvent;
+          if (!raw && inputType === "historyUndo") {
+            undo();
+          } else if (!raw && inputType === "historyRedo") {
+            redo();
+          }
+        }}
         onChange={(e) => {
           if (composing.current) {
             setDraft(e.target.value);
+            return;
+          }
+          const { inputType } = e.nativeEvent as InputEvent;
+          if (
+            !raw &&
+            (inputType === "historyUndo" || inputType === "historyRedo")
+          ) {
             return;
           }
           write(e.target.value, e.target.selectionEnd);
