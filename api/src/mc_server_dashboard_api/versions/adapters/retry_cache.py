@@ -24,6 +24,11 @@ answer as old as the read before it, not as old as the TTL allows. A failed
 refresh, a 404 included, keeps the entry, whose TTL runs on from its last good
 fetch.
 
+A payload is cached only once the reader's ``validate`` accepts it, so a 200
+whose body the catalog cannot parse never replaces a good entry (issue #4315):
+a refresh that gets one fails like any other, and a foreground read raises the
+reader's error.
+
 This is deliberately *not* persisted to Storage: the manifest payloads are small
 and re-fetched cheaply on a cold process, and the content-addressed JarStore is a
 blob store, not a key/value cache — a disk-backed manifest cache would add a
@@ -42,9 +47,13 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import TypeVar
 
 from mc_server_dashboard_api.versions.domain.cache import CacheInvalidator
-from mc_server_dashboard_api.versions.domain.errors import CatalogUnavailableError
+from mc_server_dashboard_api.versions.domain.errors import (
+    CatalogUnavailableError,
+    UnknownVersionError,
+)
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchError,
     FetchNotFoundError,
@@ -52,6 +61,8 @@ from mc_server_dashboard_api.versions.domain.fetcher import (
 )
 
 _LOG = logging.getLogger(__name__)
+
+_Payload = TypeVar("_Payload")
 
 
 @dataclass
@@ -86,42 +97,56 @@ class RetryCachingFetcher(JsonFetcher, CacheInvalidator):
     # How often ``invalidate`` ran, so a fetch it overtook does not store.
     _invalidations: int = 0
 
-    async def get_json(self, url: str) -> object:
-        return await self._fetch_or_fall_back(url, self.inner.get_json)
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
+        return await self._fetch_or_fall_back(url, self.inner.get_json, validate)
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         # Raw-text documents (the Forge maven-metadata.xml) flow through the same
         # retry + TTL-cache fallback as JSON; the cached value is the text body.
-        payload = await self._fetch_or_fall_back(url, self.inner.get_text)
+        payload = await self._fetch_or_fall_back(url, self.inner.get_text, validate)
         assert isinstance(payload, str)
         return payload
 
-    async def get_json_cached(self, url: str) -> object:
-        return await self._cached_or_fetch(url, self.inner.get_json)
+    async def get_json_cached(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
+        return await self._cached_or_fetch(url, self.inner.get_json, validate)
 
-    async def get_text_cached(self, url: str) -> str:
-        payload = await self._cached_or_fetch(url, self.inner.get_text)
+    async def get_text_cached(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
+        payload = await self._cached_or_fetch(url, self.inner.get_text, validate)
         assert isinstance(payload, str)
         return payload
 
     async def _cached_or_fetch(
-        self, url: str, fetch: Callable[[str], Awaitable[object]]
+        self,
+        url: str,
+        fetch: Callable[[str], Awaitable[_Payload]],
+        validate: Callable[[_Payload], object] | None,
     ) -> object:
         cached = self._fresh_cache(url)
         if cached is None:
-            return await self._fetch_or_fall_back(url, fetch)
+            return await self._fetch_or_fall_back(url, fetch, validate)
         if url not in self._refreshes:
-            refresh = asyncio.create_task(self._refresh(url, fetch))
+            refresh = asyncio.create_task(self._refresh(url, fetch, validate))
             self._refreshes[url] = refresh
             refresh.add_done_callback(lambda _: self._refreshes.pop(url))
         return cached.payload
 
     async def _refresh(
-        self, url: str, fetch: Callable[[str], Awaitable[object]]
+        self,
+        url: str,
+        fetch: Callable[[str], Awaitable[_Payload]],
+        validate: Callable[[_Payload], object] | None,
     ) -> None:
         try:
-            await self._fetch(url, fetch)
-        except FetchError as exc:
+            await self._fetch(url, fetch, validate)
+        except (FetchError, UnknownVersionError) as exc:
             _LOG.warning(
                 "background refresh of %s failed; keeping the cached payload: %s",
                 url,
@@ -129,10 +154,13 @@ class RetryCachingFetcher(JsonFetcher, CacheInvalidator):
             )
 
     async def _fetch_or_fall_back(
-        self, url: str, fetch: Callable[[str], Awaitable[object]]
+        self,
+        url: str,
+        fetch: Callable[[str], Awaitable[_Payload]],
+        validate: Callable[[_Payload], object] | None,
     ) -> object:
         try:
-            return await self._fetch(url, fetch)
+            return await self._fetch(url, fetch, validate)
         except FetchNotFoundError:
             # A 404 is definitive ("this resource does not exist"), not a
             # transient outage. Re-raise it so catalog adapters can translate it
@@ -151,9 +179,15 @@ class RetryCachingFetcher(JsonFetcher, CacheInvalidator):
             raise CatalogUnavailableError(str(exc)) from exc
 
     async def _fetch(
-        self, url: str, fetch: Callable[[str], Awaitable[object]]
-    ) -> object:
-        """Fetch ``url`` within the retry budget and cache the payload."""
+        self,
+        url: str,
+        fetch: Callable[[str], Awaitable[_Payload]],
+        validate: Callable[[_Payload], object] | None,
+    ) -> _Payload:
+        """Fetch ``url`` within the retry budget and cache the payload.
+
+        ``validate`` runs first, and its error leaves the cache as it was.
+        """
 
         invalidations = self._invalidations
         last_error: FetchError | None = None
@@ -168,6 +202,8 @@ class RetryCachingFetcher(JsonFetcher, CacheInvalidator):
                 if attempt + 1 < self.attempts:
                     await self._backoff(attempt)
                 continue
+            if validate is not None:
+                validate(payload)
             if invalidations == self._invalidations:
                 self._cache[url] = _CacheEntry(
                     payload=payload, stored_monotonic=self.monotonic()

@@ -39,7 +39,9 @@ class FakeJsonFetcher(JsonFetcher):
         self._not_found_urls = not_found_urls or set()
         self.calls: list[str] = []
 
-    async def get_json(self, url: str) -> object:
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         self.calls.append(url)
         if self.fail:
             raise FetchError(f"forced failure for {url}")
@@ -49,7 +51,9 @@ class FakeJsonFetcher(JsonFetcher):
             raise FetchError(f"no fixture for {url}")
         return self._payloads[url]
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         if url in self._not_found_urls:
             raise FetchNotFoundError(f"404 for {url}")
         raise FetchError(f"no text fixture for {url}")
@@ -63,14 +67,18 @@ class FlakyJsonFetcher(JsonFetcher):
         self._remaining_failures = fail_times
         self.calls = 0
 
-    async def get_json(self, url: str) -> object:
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         self.calls += 1
         if self._remaining_failures > 0:
             self._remaining_failures -= 1
             raise FetchError(f"transient failure for {url}")
         return self._payloads[url]
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         raise FetchError(f"no text fixture for {url}")
 
 
@@ -91,7 +99,9 @@ class FakeDocumentFetcher(JsonFetcher):
         self._not_found_urls = not_found_urls or set()
         self.calls: list[str] = []
 
-    async def get_json(self, url: str) -> object:
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         self.calls.append(url)
         if self.fail:
             raise FetchError(f"forced failure for {url}")
@@ -99,7 +109,9 @@ class FakeDocumentFetcher(JsonFetcher):
             raise FetchError(f"no fixture for {url}")
         return self._payloads[url]
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         self.calls.append(url)
         if self.fail:
             raise FetchError(f"forced failure for {url}")
@@ -120,12 +132,16 @@ class GatedDocumentFetcher(FakeDocumentFetcher):
         # Each call as it starts; ``calls`` gets it only once the gate opens.
         self.started: list[str] = []
 
-    async def get_json(self, url: str) -> object:
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         self.started.append(url)
         await self.gate.wait()
         return await super().get_json(url)
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         self.started.append(url)
         await self.gate.wait()
         return await super().get_text(url)
