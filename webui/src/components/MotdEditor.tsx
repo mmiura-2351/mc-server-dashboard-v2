@@ -307,19 +307,27 @@ export function MotdEditor({
           setDraft(null);
           write(e.currentTarget.value, e.currentTarget.selectionEnd);
         }}
+        onInput={(e) => {
+          // The browser's own undo or redo, as its Edit menu makes it. Its
+          // input event comes even when the browser's history is out of date
+          // and changes nothing, so it is handled here and not on change.
+          const { inputType } = e.nativeEvent as InputEvent;
+          if (!raw && inputType === "historyUndo") {
+            undo();
+          } else if (!raw && inputType === "historyRedo") {
+            redo();
+          }
+        }}
         onChange={(e) => {
           if (composing.current) {
             setDraft(e.target.value);
             return;
           }
-          // The browser's own undo or redo, as its Edit menu makes it.
           const { inputType } = e.nativeEvent as InputEvent;
-          if (!raw && inputType === "historyUndo") {
-            undo();
-            return;
-          }
-          if (!raw && inputType === "historyRedo") {
-            redo();
+          if (
+            !raw &&
+            (inputType === "historyUndo" || inputType === "historyRedo")
+          ) {
             return;
           }
           write(e.target.value, e.target.selectionEnd);
