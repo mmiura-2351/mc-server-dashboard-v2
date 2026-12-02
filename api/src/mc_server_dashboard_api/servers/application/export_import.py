@@ -254,8 +254,9 @@ def _validate_import_archive(
         # refuses: the platform's own export of names a running server created
         # must import again.
         _refuse_unstorable(entry_path, is_dir=False)
-        if entry_path != EXPORT_METADATA_FILENAME:
-            written.add(f"{PurePosixPath(entry_path)}/")
+        path = str(PurePosixPath(entry_path))
+        if path != EXPORT_METADATA_FILENAME:
+            written.add(f"{path}/")
     # Sorted, a path with any below it is followed by one of those.
     for path, following in pairwise(sorted(written)):
         if following.startswith(path):
@@ -717,10 +718,14 @@ class ImportServer:
 
         try:
             for member in spill.members:
-                if member.path == EXPORT_METADATA_FILENAME:
+                # The path the store writes the member at, however the archive
+                # spells it: ``./server.properties`` is the root file too (issue
+                # #4323).
+                path = str(PurePosixPath(member.path))
+                if path == EXPORT_METADATA_FILENAME:
                     continue
                 data: bytes | BinaryIO = spill.open(member)
-                if member.path == _PROPERTIES_FILENAME:
+                if path == _PROPERTIES_FILENAME:
                     # Re-apply every platform-managed key to the archive's
                     # server.properties (#2623's key set, issue #2621) before it is
                     # published: the archive carries the SOURCE server's values, and

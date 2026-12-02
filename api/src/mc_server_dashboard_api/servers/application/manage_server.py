@@ -768,6 +768,11 @@ class UpdateServer:
             # Range is a pure 422 that runs before the state gate (the precedence
             # ruling), so an out-of-range port on a running server is a 422.
             raise PortOutOfRangeError(str(game_port))
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            found = await self.uow.servers.get_by_id(server_id)
+        if found is None or found.community_id != community_id:
+            raise ServerNotFoundError(str(server_id.value))
         # Hold the per-server lifecycle lock around the read-check-mutate-commit
         # transaction (issue #827): the at-rest gate and the same-transaction
         # server.properties rewrite must serialize against a concurrent start, so a
@@ -1079,6 +1084,11 @@ class DeleteServer:
     deleted_server_reclaim: DeletedServerReclaim = NullDeletedServerReclaim()
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            found = await self.uow.servers.get_by_id(server_id)
+        if found is None or found.community_id != community_id:
+            raise ServerNotFoundError(str(server_id.value))
         # Hold the per-server lifecycle lock across the at-rest check, the
         # (possibly minutes-long) pack, and the final row-delete commit (issue
         # #827): a start cannot flip desired=running anywhere in this window, since

@@ -3353,9 +3353,13 @@ def _valid_archive() -> bytes:
 def test_upload_while_the_server_lock_is_held_is_409_server_busy() -> None:
     # The upload takes the lifecycle lock (issue #3219), so a long delete,
     # restore or backup holding it surfaces the same retryable 409 the other
-    # backup routes give, not a 500.
+    # backup routes give, not a 500. The server is of the caller's community:
+    # another community's is not found before the lock (issue #4220).
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    servers.seed(_stopped_server(community_id, server_id))
     upload = UploadBackup(
-        uow=ServersFakeUnitOfWork(),
+        uow=ServersFakeUnitOfWork(servers=servers),
         backup_store=FakeBackupArchiveStore(),
         clock=ServersFakeClock(_NOW),
         lifecycle_lock=_HeldLifecycleLock(),
@@ -3364,7 +3368,7 @@ def test_upload_while_the_server_lock_is_held_is_409_server_busy() -> None:
     cast(FastAPI, app).dependency_overrides[get_upload_backup] = lambda: upload
     client = _client(app)
     files = {"file": ("backup.tar.gz", _valid_archive(), "application/gzip")}
-    resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "/upload"), files=files)
+    resp = client.post(_url(community_id, server_id, "/upload"), files=files)
     assert resp.status_code == 409
     assert resp.json()["reason"] == "server_busy"
 

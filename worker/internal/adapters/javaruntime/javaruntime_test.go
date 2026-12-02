@@ -23,6 +23,14 @@ func TestMajorsForMapping(t *testing.T) {
 		{"1.21.11", 21},
 		{"26.0", 25},
 		{"27.3", 25},
+		// A pre-release or release candidate runs on the Java of the release it
+		// precedes (issue #4338), in each spelling a catalog lists: Paper's
+		// (Mojang's ids) and Forge's.
+		{"1.13-pre7", 8},
+		{"1.21.9-rc1", 21},
+		{"26.3-rc-3", 25},
+		{"26.4-pre-3", 25},
+		{"1.7.10_pre4", 8},
 	}
 
 	for _, tc := range cases {
@@ -56,9 +64,14 @@ func TestMajorsForLegacyBracketHasJava11Fallback(t *testing.T) {
 	}
 }
 
+// A string that is not a Minecraft version is refused, including one that only
+// resembles a pre-release.
 func TestMajorsForUnparseableVersion(t *testing.T) {
-	_, err := MajorsFor("not-a-version")
-	if err == nil {
-		t.Fatalf("MajorsFor(garbage) expected error")
+	for _, version := range []string{"not-a-version", "1.13-foo7", "1.20-pre", "1.20.1-forge-47.1.0"} {
+		t.Run(version, func(t *testing.T) {
+			if majors, err := MajorsFor(version); err == nil {
+				t.Fatalf("MajorsFor(%q) = %v, want an error", version, majors)
+			}
+		})
 	}
 }

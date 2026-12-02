@@ -10,12 +10,12 @@ dependencies = [
     # grpcio and protobuf 7.x runtime for the generated gRPC + message code. The
     # stubs refuse a grpcio older than the GRPC_GENERATED_VERSION they embed, so
     # the floor is that version and rises with it (#4221, pinned by
-    # tests/tooling/test_grpcio_floor.py); 1.85.3 (2026-11-18) is outside the
+    # tests/tooling/test_grpcio_floor.py); 1.85.4 (2026-11-24) is outside the
     # 7-day cooldown. The cap is the next minor, as for grpcio-tools below. The
     # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.85.3
     # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
     # outside the 7-day cooldown when it moved (#4196).
-    "grpcio>=1.85.3,<1.86",
+    "grpcio>=1.85.4,<1.86",
     "protobuf>=7.36.2,<8",
     # API framework stack (ARCHITECTURE.md Section 7.4). 0.x libraries cap the
     # next minor; 1.x+/2.x cap the next major (docs/dev/DEPENDENCIES.md Section 1). All

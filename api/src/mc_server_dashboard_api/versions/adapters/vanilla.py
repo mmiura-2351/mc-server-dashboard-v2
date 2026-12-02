@@ -45,7 +45,9 @@ class VanillaCatalog(VersionCatalog):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_vanilla(server_type)
         try:
-            manifest = await self.fetcher.get_json_cached(_MANIFEST_URL)
+            manifest = await self.fetcher.get_json_cached(
+                _MANIFEST_URL, validate=_versions
+            )
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
@@ -57,7 +59,7 @@ class VanillaCatalog(VersionCatalog):
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         _require_vanilla(server_type)
-        manifest = await self.fetcher.get_json(_MANIFEST_URL)
+        manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_versions)
         entry = next(
             (e for e in _versions(manifest) if str(e.get("id")) == version), None
         )
