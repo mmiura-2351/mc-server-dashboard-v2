@@ -21,7 +21,6 @@ own faults (issue #3365).
 from __future__ import annotations
 
 import contextlib
-import errno
 import os
 import struct
 import zipfile
@@ -54,13 +53,18 @@ class _FileReadFault(Exception):
 
 class _FaultsKeptApart:
     """``source`` as ``zipfile`` reads it, its read and write faults raising
-    :class:`_FileReadFault`, and a seek past its end refused."""
+    :class:`_FileReadFault`."""
 
     def __init__(self, source: IO[bytes]) -> None:
         self._source = source
 
     def read(self, size: int = -1) -> bytes:
         try:
+            position = self._source.tell()
+            end = self._source.seek(0, os.SEEK_END)
+            self._source.seek(position)
+            if position > end:
+                return b""
             return self._source.read(size)
         except OSError as exc:
             raise _FileReadFault(exc) from exc
@@ -72,10 +76,7 @@ class _FaultsKeptApart:
             raise _FileReadFault(exc) from exc
 
     def seek(self, offset: int, whence: int = 0) -> int:
-        position = self._source.seek(offset, whence)
-        if position > self._source.seek(0, os.SEEK_END):
-            raise OSError(errno.EINVAL, "seek past the end of the file")
-        return self._source.seek(position)
+        return self._source.seek(offset, whence)
 
     def tell(self) -> int:
         return self._source.tell()
@@ -96,11 +97,11 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
     Inside the block such a fault is a type nothing there catches, and it leaves
     the block as the ``OSError`` it was, the answer a fault reading the spool
     gets everywhere else. So is a fault writing ``archive``, when it is the file
-    an extract decompresses its members into. A seek does no I/O, and fails only
-    for an offset the archive gave, so its ``OSError`` is left as it is. A seek
-    past the end of the file fails too: nothing lies there to read, and on tmpfs
-    a read from near 2**63 fails with ``EINVAL`` for its offset, as if the file
-    were at fault (issue #4342).
+    an extract decompresses its members into. A seek is left as it is: it does no
+    I/O, and fails only for an offset the archive gave. A read past the end of the
+    file reads nothing, as on any file, and never reaches the OS: on tmpfs one
+    from near 2**63 fails with ``EINVAL`` for its offset, as if the file were at
+    fault (issue #4342).
     """
 
     try:
