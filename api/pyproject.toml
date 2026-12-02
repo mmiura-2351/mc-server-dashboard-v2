@@ -24,7 +24,7 @@ dependencies = [
     # 0.162.2 (2026-11-07) is the newest release outside the 7-day cooldown
     # (Section 3) as of this change; cap the next minor. 0.142.0+ ships the
     # native OpenTelemetry HTTP metrics the app records with (#3563).
-    "fastapi>=0.163.1,<0.164",          # 2026-11-07
+    "fastapi>=0.165.0,<0.166",          # 2026-11-07
     "uvicorn>=0.48.0,<0.55",            # 2026-05-24
     # Structured-concurrency primitives. Already in the tree through Starlette,
     # which cancels a streaming response through an anyio cancel scope when the
@@ -46,7 +46,7 @@ dependencies = [
     # still ships (deprecated since 14.0) — dropping it is what would break #507,
     # so the guard test there stays the tripwire.
     "websockets>=16.0,<18",             # 2026-07-31
-    "pydantic-settings>=2.14.2,<3",     # 2026-06-19
+    "pydantic-settings>=2.16.3,<3",     # 2026-06-19
     # FastAPI multipart parsing for the file-upload endpoint (issue #259):
     # ``UploadFile``/``Form`` need python-multipart. 0.0.x library, so the
     # standing cap is the next minor (Section 1); a tighter temporary cap holds
@@ -85,7 +85,7 @@ dependencies = [
     # the test env, no separate dev pin is needed. 2.13.1 (2026-09-23) is outside
     # the 7-day cooldown (Section 3); cap the next major. The floor is a security
     # floor: every release below 2.12.0 carries published advisories (#3325).
-    "httpx2>=2.16.0,<3",                # 2026-09-23
+    "httpx2>=2.16.2,<3",                # 2026-09-23
     # Prometheus exposition + metric primitives behind the /metrics endpoint
     # (issue #282, NFR-OBS): the standard client library renders the text format
     # and provides the Counter/Histogram/Gauge primitives and the custom-collector
@@ -119,7 +119,7 @@ dev = [
     "ruff>=0.17.5,<0.18",
     "mypy>=2.4.1,<3",
     "pytest>=9.0.3,<10",
-    "import-linter>=2.11,<3",
+    "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
     # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the
     # cooldown (grpcio-tools 1.85.3 2026-11-18; mypy-protobuf 5.1.0 2026-04-28).
