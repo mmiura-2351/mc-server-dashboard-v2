@@ -539,10 +539,17 @@ func (c Config) validate() error {
 		return fmt.Errorf("config: driver.container.game_bind_ip: %q is not a valid IP address", c.Driver.Container.GameBindIP)
 	}
 
-	// The Engine would refuse a malformed bound at every container create, so
-	// every server start would fail; refuse it at boot instead (issue #4150).
+	// The Engine accepts a bound it cannot use at container create and refuses
+	// it at every start, so every server start would fail; refuse it at boot
+	// instead (issue #4150). Measured on Docker 29.5.3 (issue #4201): a
+	// malformed size is created (201) and fails at start with "failed to
+	// initialize logging driver: invalid size", and an overflowing one with
+	// "max-size must be a positive number".
 	if !logSize.MatchString(c.Driver.Container.LogMaxSize) {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is not a size like 50m (a positive integer plus k, m or g)", c.Driver.Container.LogMaxSize)
+	}
+	if logSizeOverflows(c.Driver.Container.LogMaxSize) {
+		return fmt.Errorf("config: driver.container.log_max_size: %q is too large: Docker refuses a size of 2^63 bytes or more", c.Driver.Container.LogMaxSize)
 	}
 	if c.Driver.Container.LogMaxFile < 1 {
 		return fmt.Errorf("config: driver.container.log_max_file: %d is not a positive number of files", c.Driver.Container.LogMaxFile)
@@ -554,6 +561,28 @@ func (c Config) validate() error {
 // logSize is a driver.container.log_max_size value: the json-file driver's
 // max-size, a positive integer plus a unit k, m or g, in either case.
 var logSize = regexp.MustCompile(`^[1-9][0-9]*[kKmMgG]$`)
+
+// logSizeOverflows reports whether Docker refuses a size that logSize matches.
+// The json-file driver parses max-size with go-units' FromHumanSize: the number
+// as a float64, times the unit in decimal (k 1e3, m 1e6, g 1e9), converted to
+// an int64. A product of 2^63 or more does not fit, and Docker 29.5.3 refuses
+// it. This repeats Docker's float64 arithmetic, so a size just below 2^63 bytes
+// that rounds up to it is refused too, as Docker refuses it.
+func logSizeOverflows(s string) bool {
+	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
+	if err != nil {
+		return true
+	}
+	switch strings.ToLower(s[len(s)-1:]) {
+	case "k":
+		n *= 1e3
+	case "m":
+		n *= 1e6
+	case "g":
+		n *= 1e9
+	}
+	return n >= 1<<63
+}
 
 func setString(dst *string, src *string) {
 	if src != nil {
