@@ -1699,6 +1699,11 @@ export const ja: Record<TranslationKey, string> = {
   "admin.versions.gcDone":
     "未使用のJAR {count} 個を削除し、{bytes} を解放しました。",
   "admin.versions.gcError": "ディスク容量を解放できませんでした。",
+  // See en.ts for the cases these cover (issue #3887).
+  "admin.versions.gcDoneWithFailures":
+    "未使用のJAR {count} 個を削除し、{bytes} を解放しました。{failed} 個は削除できなかったため、次回の実行で再試行します。",
+  "admin.versions.gcStoreNotOwned":
+    "何も削除していません。このストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。ほかのダッシュボードがこのストレージを使っていなければ、このストレージを使うすべての API を停止し、mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。以後のクリーンアップでは、このデータベースに記録されていないストレージ内のファイルがすべて削除されます。",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "プラットフォーム上のすべてのコミュニティ。プロビジョニングは管理者専用で、セルフサービスでの作成には対応していません。",
