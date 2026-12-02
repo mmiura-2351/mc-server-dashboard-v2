@@ -173,10 +173,11 @@ MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 # member-count bomb: a tiny archive of hundreds of thousands of 1-byte members
 # stays under MAX_UPLOAD_BYTES yet each member is a separate versioned write
 # (an atomic temp+fsync+rename plus a retained version), so an unbounded member
-# count is a DoS amplification independent of total size. A tar.gz's directory
-# members count too (issue #3810): they are not written, but each is a header
-# the walk reads and a member ``tarfile`` keeps. 10_000 entries comfortably
-# covers a real mod/datapack/world archive while refusing a pathological count.
+# count is a DoS amplification independent of total size. Directory members
+# count too (issues #3810, #3841): they are not written, but each is a member
+# the reader parses, a tar.gz header or a zip directory record. 10_000 entries
+# comfortably covers a real mod/datapack/world archive while refusing a
+# pathological count.
 # Exceeding it is reported as :class:`FileTooLargeError` (413) — the same
 # response the size cap uses, since both are "this archive is too costly to
 # extract" rejections and a single response keeps the edge mapping simple. A
@@ -730,6 +731,9 @@ class WriteFile:
         self.file_store.validate_rel_path(rel_path)
         _refuse_unnamable(rel_path, is_dir=False)
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # Storage write (issue #827): a start that flips desired=running must
         # serialize with an at-rest edit, not race the authoritative write. The
@@ -969,6 +973,9 @@ class RollbackFile:
         # A version retained before the guard would republish a reserved root
         # entry, a child path recreating the directory (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # republish so a concurrent start cannot race the rollback (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1033,7 +1040,7 @@ def _archive_entries(
     is the zip-slip vector), and only regular files are accepted — a symlink,
     device, or other special member is refused outright rather than materialized.
     Directory members carry no bytes and are not written (their files re-create
-    them); a tar.gz's count toward the entry cap all the same (issue #3810).
+    them); they count toward the entry cap all the same (issues #3810, #3841).
     Raises :class:`InvalidFilePathError` for an unsafe or special member, and
     :class:`UnreadableArchiveError` when the reader itself fails on the archive's
     bytes (truncated, not an archive, damaged, encrypted; issue #3769).
@@ -1270,11 +1277,12 @@ def _zip_entries(
     count = 0
     with zipfile.ZipFile(content) as zf:
         for info in zf.infolist():
-            if info.is_dir():
-                continue
+            # Every member counts, a directory too, as on the tar.gz path.
             count += 1
             if count > max_entries:
                 raise FileTooLargeError(str(count))
+            if info.is_dir():
+                continue
             _check_entry_path(info.filename)
             # A zip can encode a symlink in the external-attrs unix mode; refuse
             # any member whose type bits are set to a non-regular type (a symlink,
@@ -1389,6 +1397,9 @@ class UploadFile:
         self.file_store.validate_rel_path(dir_path)
         _check_entry_path(filename)
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # (multi-file) republish so a concurrent start cannot race the upload
         # writing into the authoritative copy (issue #827).
@@ -1755,6 +1766,9 @@ class DeleteFile:
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
         _refuse_root(rel_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # delete so a concurrent start cannot race the mutation (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1832,6 +1846,9 @@ class MakeDir:
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # make-dir so a concurrent start cannot race the mutation (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1940,6 +1957,9 @@ class RenameFile:
         # Only the destination: moving a marker-named entry AWAY is how one planted
         # before the guard is cleared (issue #3433).
         _refuse_reserved_root_name(to_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # write+delete republish so a concurrent start cannot race it (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
