@@ -402,7 +402,16 @@ async def test_restore_sanitises_a_ghost_filename(rel_path: str, filename: str) 
     assert row.rel_path == rel_path
 
 
-async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry() -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("a" * 243 + ".jar", id="over-246-bytes"),
+        # 249 bytes on disk, 149 once each U+2028 is replaced with ``_``: the
+        # row keeps the name on disk, which its disable renames (issue #4307).
+        pytest.param(" " * 50 + "a" * 95 + ".jar", id="over-246-bytes-on-disk"),
+    ],
+)
+async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry(name: str) -> None:
     # The catalog's check too (issue #4002): a jar's name is at most 246 bytes,
     # so the ``.disabled`` its file takes when disabled still fits ``NAME_MAX``.
     # A ghost over it is not ingested, as a bad jar is not.
@@ -410,7 +419,7 @@ async def test_restore_skips_a_ghost_whose_name_no_plugin_may_carry() -> None:
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
     file_store = FakeFileStore()
-    file_store.files["mods/" + "a" * 243 + ".jar"] = _minimal_jar()
+    file_store.files["mods/" + name] = _minimal_jar()
     uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
 
     await _make_restore(
