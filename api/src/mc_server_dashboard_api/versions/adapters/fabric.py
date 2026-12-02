@@ -27,7 +27,10 @@ from typing import Any
 from urllib.parse import quote
 
 from mc_server_dashboard_api.versions.domain.catalog import VersionCatalog
-from mc_server_dashboard_api.versions.domain.errors import UnknownVersionError
+from mc_server_dashboard_api.versions.domain.errors import (
+    CatalogUnavailableError,
+    UnknownVersionError,
+)
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchNotFoundError,
     JsonFetcher,
@@ -65,7 +68,11 @@ class FabricCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_fabric(server_type)
-        games = await self.fetcher.get_json_cached(_GAME_URL)
+        try:
+            games = await self.fetcher.get_json_cached(_GAME_URL)
+        except FetchNotFoundError as exc:
+            # The listing itself is missing: the source is unusable (#4316).
+            raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FABRIC, version=str(entry["version"]))
             for entry in _entries(games)

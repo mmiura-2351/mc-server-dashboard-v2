@@ -396,6 +396,55 @@ class TestUploadCorruptZip:
         assert store.blobs == {}
 
 
+def _pack_with_mcmeta(mcmeta: str) -> bytes:
+    """A pack holding ``mcmeta`` as its root pack.mcmeta, deflated so the upload
+    stays under the body cap of a request that carries no credential.
+    """
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("pack.mcmeta", mcmeta)
+    return buf.getvalue()
+
+
+class TestUploadUnparsablePackMcmeta:
+    """A pack.mcmeta the JSON parser refuses with an error other than a decode
+    error is refused as invalid JSON is, where it was a 500 (issue #4336).
+    """
+
+    @pytest.mark.parametrize(
+        "mcmeta",
+        [
+            pytest.param(
+                '{"pack": {"pack_format": ' + "1" * 5000 + "}}", id="huge-integer"
+            ),
+            pytest.param("[" * 200_000, id="deep-nesting"),
+        ],
+    )
+    def test_is_422(self, mcmeta: str) -> None:
+        store = FakeResourcePackStore()
+        upload = UploadResourcePack(
+            uow=FakeUnitOfWork(), store=store, clock=FakeClock(_NOW)
+        )
+        app = cast(FastAPI, _app())
+        app.dependency_overrides[get_upload_resource_pack] = lambda: upload
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/resource-packs",
+                data={"display_name": "My Pack"},
+                files={
+                    "file": (
+                        "my-pack.zip",
+                        _pack_with_mcmeta(mcmeta),
+                        "application/zip",
+                    )
+                },
+            )
+        assert resp.status_code == 422
+        assert resp.json()["reason"] == "invalid_resource_pack"
+        assert store.blobs == {}
+
+
 class TestUploadFilename:
     """The upload filename ends up in the object key, the public download URL and
     the GC's log lines, so the upload refuses one they cannot carry (issue #3907).
