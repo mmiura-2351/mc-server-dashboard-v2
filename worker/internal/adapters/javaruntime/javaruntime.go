@@ -8,6 +8,7 @@ package javaruntime
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -61,10 +62,17 @@ func (v version) atMost(major, minor, patch int) bool {
 	return v.patch <= patch
 }
 
-// parseVersion parses up to three dot-separated numeric components. A version
-// with no parseable leading number is an error.
+// preRelease matches the suffix of a pre-release or release candidate, in each
+// spelling a catalog lists: Mojang's ids as Paper lists them ("1.13-pre7",
+// "1.21.9-rc1", "26.3-rc-3", "26.4-pre-3") and Forge's "1.7.10_pre4".
+var preRelease = regexp.MustCompile(`[-_](?:pre|rc)-?[0-9]+$`)
+
+// parseVersion parses up to three dot-separated numeric components. A
+// pre-release or release candidate parses as the release it precedes (issue
+// #4338): "1.13-pre7" as 1.13. A version with no parseable leading number is an
+// error.
 func parseVersion(s string) (version, error) {
-	parts := strings.Split(strings.TrimSpace(s), ".")
+	parts := strings.Split(preRelease.ReplaceAllString(strings.TrimSpace(s), ""), ".")
 	nums := make([]int, 3)
 	for i := 0; i < 3 && i < len(parts); i++ {
 		n, err := strconv.Atoi(parts[i])

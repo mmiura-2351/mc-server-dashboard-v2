@@ -154,8 +154,9 @@ class _RacingServerRepository(FakeServerRepository):
     in-memory transition check), then runs its compare-and-set. This double
     mutates the *stored* row right after the use case reads it, so the CAS sees
     the row already moved and matches no row (the lost-race signal). ``reads``
-    is the read it waits for: a stop reads the row twice, for its community
-    check and then for the load the CAS follows (issue #4077).
+    is the read it waits for: a stop or a start reads the row twice, for its
+    community check and then for the load the CAS follows (issues #4077,
+    #4220).
     """
 
     def __init__(self, *, winner: Server, reads: int = 1) -> None:
@@ -2431,11 +2432,12 @@ async def test_start_compensation_skips_decrement_when_revert_loses_race() -> No
         async def get_by_id(self, server_id: ServerId) -> Server | None:
             loaded = await super().get_by_id(server_id)
             self._reads += 1
-            # Reads: 1 = the start's load, 2 = the re-read after the wait for
-            # the Worker's uploads (issue #3950), 3 = the re-read before the
-            # send. Right after that one, simulate the concurrent stop having
-            # reverted the stored row, so the compensation's load sees it.
-            if self._reads == 3:
+            # Reads: 1 = the start's community check (issue #4220), 2 = its
+            # load, 3 = the re-read after the wait for the Worker's uploads
+            # (issue #3950), 4 = the re-read before the send. Right after that
+            # one, simulate the concurrent stop having reverted the stored row,
+            # so the compensation's load sees it.
+            if self._reads == 4:
                 stored = self.by_id[server_id]
                 stored.desired_state = DesiredState.STOPPED
                 stored.assigned_worker_id = None
@@ -2476,7 +2478,7 @@ async def test_start_lost_race_is_conflict_without_dispatch_or_count() -> None:
         observed=ObservedState.RUNNING,
         worker_id=winner_worker,
     )
-    uow = FakeUnitOfWork(servers=_RacingServerRepository(winner=winner))
+    uow = FakeUnitOfWork(servers=_RacingServerRepository(winner=winner, reads=2))
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     cp = FakeControlPlane(place_to=WorkerId(placed_worker))
     use_case = StartServer(
@@ -2612,8 +2614,11 @@ async def test_start_confirms_reservation_when_cancelled_after_commit() -> None:
 
     class _CancelOnExitUnitOfWork(FakeUnitOfWork):
         async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
-            # Cancellation delivered at the teardown await, after a successful commit.
-            raise asyncio.CancelledError()
+            # Cancellation delivered at the teardown await, after a successful
+            # commit. The block of the start's community check (issue #4220)
+            # commits nothing, so it closes normally.
+            if self.commits:
+                raise asyncio.CancelledError()
 
     uow = _CancelOnExitUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))

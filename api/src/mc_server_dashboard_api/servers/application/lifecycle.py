@@ -618,6 +618,11 @@ class StartServer:
         server_id: ServerId,
         accept_eula: bool = False,
     ) -> Server:
+        # A server of another community is not found before the lock (issue
+        # #4220): the lock's 409 server_busy would say that it exists and that
+        # another operation holds it.
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Take the per-server lifecycle lock around the desired-state flip (issue
         # #827): an at-rest-gated operation (restore, delete, file edit) holds the
         # same lock for its whole check-mutate-commit, so this start blocks until

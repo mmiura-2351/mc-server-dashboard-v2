@@ -69,7 +69,7 @@ class FabricCatalog(VersionCatalog):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_fabric(server_type)
         try:
-            games = await self.fetcher.get_json_cached(_GAME_URL)
+            games = await self.fetcher.get_json_cached(_GAME_URL, validate=_entries)
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc

@@ -476,6 +476,23 @@ describe("Toast", () => {
     expect(screen.getByText("Second")).toBeInTheDocument();
   });
 
+  // The clock is frozen here, and a fixed Math.random makes an id built from
+  // the time and a random number the same for both toasts (#4365).
+  it("dismisses each of two toasts raised in the same millisecond on its own", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    renderToasts();
+    show("First", "error");
+    show("Second", "error");
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+
+    fireEvent.click(dismissButton("First"));
+    expect(screen.queryByText("First")).not.toBeInTheDocument();
+    expect(screen.getByText("Second")).toBeInTheDocument();
+
+    fireEvent.click(dismissButton("Second"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps the Escape that dismisses a toast from the page underneath", () => {
     // Modal and Popover close on an Escape that reaches the document.
     const onDocumentKeyDown = vi.fn();

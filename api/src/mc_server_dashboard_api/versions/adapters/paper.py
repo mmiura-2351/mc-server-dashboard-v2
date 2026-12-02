@@ -44,7 +44,9 @@ class PaperCatalog(VersionCatalog):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_paper(server_type)
         try:
-            project = await self.fetcher.get_json_cached(f"{_BASE}/versions")
+            project = await self.fetcher.get_json_cached(
+                f"{_BASE}/versions", validate=_version_ids
+            )
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc

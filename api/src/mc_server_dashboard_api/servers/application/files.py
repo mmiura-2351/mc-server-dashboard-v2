@@ -731,6 +731,9 @@ class WriteFile:
         self.file_store.validate_rel_path(rel_path)
         _refuse_unnamable(rel_path, is_dir=False)
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # Storage write (issue #827): a start that flips desired=running must
         # serialize with an at-rest edit, not race the authoritative write. The
@@ -970,6 +973,9 @@ class RollbackFile:
         # A version retained before the guard would republish a reserved root
         # entry, a child path recreating the directory (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # republish so a concurrent start cannot race the rollback (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1391,6 +1397,9 @@ class UploadFile:
         self.file_store.validate_rel_path(dir_path)
         _check_entry_path(filename)
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # (multi-file) republish so a concurrent start cannot race the upload
         # writing into the authoritative copy (issue #827).
@@ -1757,6 +1766,9 @@ class DeleteFile:
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
         _refuse_root(rel_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # delete so a concurrent start cannot race the mutation (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1834,6 +1846,9 @@ class MakeDir:
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # make-dir so a concurrent start cannot race the mutation (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:
@@ -1942,6 +1957,9 @@ class RenameFile:
         # Only the destination: moving a marker-named entry AWAY is how one planted
         # before the guard is cleared (issue #3433).
         _refuse_reserved_root_name(to_path)
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check and the
         # write+delete republish so a concurrent start cannot race it (issue #827).
         async with self.lifecycle_lock.hold(server_id) as lock:

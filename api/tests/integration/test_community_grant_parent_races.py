@@ -430,8 +430,9 @@ async def test_grant_racing_server_deletion_leaves_no_grant(
 class _DeletePidServersUnitOfWork(ServersUnitOfWork):
     """Servers unit of work reporting the pid of the transaction that deletes.
 
-    :class:`DeleteServer` enters its unit of work twice (an at-rest check, then
-    the deleting transaction); the second entry is the one a lock would block.
+    :class:`DeleteServer` enters its unit of work three times (a community check
+    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
+    transaction); the third entry is the one a lock would block.
     """
 
     def __init__(
@@ -446,7 +447,7 @@ class _DeletePidServersUnitOfWork(ServersUnitOfWork):
     async def __aenter__(self) -> _DeletePidServersUnitOfWork:
         await super().__aenter__()
         self._entries += 1
-        if self._entries == 2:
+        if self._entries == 3:
             assert self._session is not None
             value = (
                 await self._session.execute(text("SELECT pg_backend_pid()"))

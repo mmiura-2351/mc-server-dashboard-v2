@@ -522,6 +522,9 @@ class RemovePlugin:
         server_id: ServerId,
         plugin_id: PluginId,
     ) -> None:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
@@ -585,6 +588,9 @@ class TogglePlugin:
         plugin_id: PluginId,
         enable: bool,
     ) -> ServerPlugin:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
@@ -676,6 +682,9 @@ class SetPluginSide:
             raise InvalidPluginSideError(side)
         new_side: PluginSide = side  # type: ignore[assignment]
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
