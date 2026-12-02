@@ -171,9 +171,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       scope?: string,
       detail?: string,
     ) => {
-      const id = Date.now() + Math.random();
       raisesRef.current += 1;
       const raisedAt = raisesRef.current;
+      // A new toast takes its raise's number as its id: unique, where two
+      // raises in one millisecond share a timestamp (#4365).
+      const id = raisedAt;
       setToasts((prev) => {
         const same =
           variant === "error"
