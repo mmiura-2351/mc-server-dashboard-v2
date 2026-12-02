@@ -504,7 +504,11 @@ A stop released without its final snapshot publishes a `status` frame
 `{final_snapshot_failure, final_snapshot_failed_worker_id}` too, right after its
 release's frame (#3977). A snapshot of the server that publishes later clears the
 record and publishes the frame with both `null`. The next `running` clears it as
-well, in the frame of that observed transition.
+well, in the frame of that observed transition. The held retries publish it even
+when nothing changes, since the attempt they repeat may have committed
+unpublished (#4314): a retried `running` carries both `null`, and the retry of a
+late final-snapshot result that finds the server already released follows the
+release's frame with the record the server holds.
 
 Every write of a server's backup retention policy publishes a `status` frame
 `{backup_retention}` too, after the write that made it commits (#4169): the

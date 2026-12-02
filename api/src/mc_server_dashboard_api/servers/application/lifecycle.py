@@ -3595,8 +3595,10 @@ class StopServer:
         failed (issue #4062). That attempt may have committed the release with
         its answer lost, so a retry also takes a row it finds already unassigned,
         under the same stopped intent, as released, and announces and logs the
-        release that attempt could not. That log line says the server was found
-        already released, since another flow may have made the release.
+        release that attempt could not. It records nothing, and announces the
+        final-snapshot record the row holds (issue #4314). That log line says the
+        server was found already released, since another flow may have made the
+        release.
 
         A late refusal that keeps the Worker (``BUSY`` or ``UNAVAILABLE``, issue
         #3697) releases nothing: the row is held exactly as on a refusal answered
@@ -3671,8 +3673,13 @@ class StopServer:
                             server_id, worker_id, retry=retry
                         )
                     )
-                    # A row found released holds what its release recorded.
-                    if cleared and not found_released:
+                    # A row found released holds what its release recorded,
+                    # which may not have been announced either (issue #4314).
+                    if cleared and found_released:
+                        await self.uow.servers.announce_final_snapshot_failure(
+                            server_id
+                        )
+                    elif cleared:
                         await _record_final_snapshot(
                             self.uow,
                             server,

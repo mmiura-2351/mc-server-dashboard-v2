@@ -70,6 +70,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     FinalSnapshotRefusal,
     ObservedState,
 )
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    WorkerId as ServerWorkerId,
+)
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock, FakeDatabasePing
 from tests.fleet.test_grpc_session import (
@@ -79,7 +82,6 @@ from tests.fleet.test_grpc_session import (
     _T0,
     _TIMEOUT,
     _WORKER_ID,
-    _command_result_message,
     _Harness,
     _logged,
     _RealWriteSink,
@@ -91,6 +93,7 @@ from tests.fleet.test_grpc_session import (
 from tests.integration.test_lifecycle_scenarios import _load
 from tests.integration.test_observed_state_status_events import (  # noqa: F401
     _RELEASED,
+    _failed,
     _received,
     _status,
     _wedged_stop,
@@ -303,7 +306,18 @@ async def test_a_report_whose_commit_answer_was_lost_reaches_subscribers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
-    server = await world.server("survival", worker=uuid.UUID(_WORKER_ID))
+    # The server's last stop was released without its final snapshot (#3977),
+    # and it starts again: the report clears that record (issue #4314).
+    worker = uuid.UUID(_WORKER_ID)
+    server = await world.server("survival", worker=worker, reported="running")
+    await world.stop_server(
+        FakeControlPlane(
+            outcomes={"snapshot": CommandOutcome(status=CommandStatus.TRANSFER_FAILED)}
+        )
+    )(community_id=world.community, server_id=server.id)
+    await world.start_server(FakeControlPlane(place_to=ServerWorkerId(worker)))(
+        community_id=world.community, server_id=server.id
+    )
     watching = world.watch(server)
     async with _first_commit_answer_lost() as (proxy, engine):
         sink = ServersServerStateSink(
@@ -336,7 +350,7 @@ async def test_a_report_whose_commit_answer_was_lost_reaches_subscribers(
     assert _logged(caplog, _HOLD_STARTED) != []
     assert _applied_attempts(caplog) == [2]
     assert (await world.observed(server)) is ObservedState.RUNNING
-    assert frames == [_status("running")]
+    assert frames == [_status("running") | _failed(None, None)]
 
 
 async def test_a_repeated_report_through_the_servicer_publishes_nothing(
@@ -371,10 +385,28 @@ async def test_a_repeated_report_through_the_servicer_publishes_nothing(
 
 
 @pytest.mark.usefixtures("fast_hold")
+@pytest.mark.parametrize(
+    ("result", "record"),
+    [
+        (pb.CommandResult(success=True), _failed(None, None)),
+        (
+            pb.CommandResult(
+                success=False,
+                error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED),
+            ),
+            _failed("transfer_failed", uuid.UUID(_WORKER_ID)),
+        ),
+    ],
+    ids=["published", "failed"],
+)
 async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced(
     world: _World,  # noqa: F811
     caplog: pytest.LogCaptureFixture,
+    result: pb.CommandResult,
+    record: dict[str, object],
 ) -> None:
+    # The retry finds the release made, and announces it with the final
+    # snapshot's record the server holds (issue #4314).
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
@@ -407,7 +439,9 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
                 snapshot_server_id=str(server.id.value),
             )
             state.discard_pending("snapshot-1")
-            await call.write(_command_result_message("snapshot-1"))
+            await call.write(
+                pb.WorkerMessage(correlation_id="snapshot-1", command_result=result)
+            )
             await _wait_until(
                 lambda: _logged(caplog, _HOLD_APPLIED), "the result was not applied"
             )
@@ -422,7 +456,7 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
     assert row is not None and row.assigned_worker_id is None
     assert proxy.cuts == 1
     assert _applied_attempts(caplog) == [2]
-    assert frames == [_RELEASED]
+    assert frames == [_RELEASED, record]
     released = _late_releases(caplog)
     assert len(released) == 1
     # The retry found the release made, and its line says so.
@@ -433,7 +467,9 @@ async def test_a_retry_that_changes_the_state_publishes_one_frame(
     world: _World,  # noqa: F811
 ) -> None:
     # The attempt a retry repeats did not land: the retry's write changes the
-    # row, and stages its one frame, not a second for being a retry.
+    # row, and stages its one frame, not a second for being a retry. Like any
+    # retry of ``running``, it carries the cleared final-snapshot record
+    # (issue #4314).
     worker = uuid.UUID(_WORKER_ID)
     server = await world.server("survival", worker=worker, reported="starting")
     watching = world.watch(server)
@@ -447,7 +483,7 @@ async def test_a_retry_that_changes_the_state_publishes_one_frame(
     )
 
     assert [event.payload for event in await _received(watching)] == [
-        _status("running")
+        _status("running") | _failed(None, None)
     ]
 
 
