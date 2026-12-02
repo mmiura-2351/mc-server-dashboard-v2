@@ -12,6 +12,9 @@
  *
  * Parsing rules:
  * - Standard release: `"1.16.4"` -> major=1, minor=16 -> false
+ * - Pre-release or release candidate -> the release it precedes (issue
+ *   #4339): `"1.13-pre7"` as 1.13 -> false, `"1.17-pre1"` as 1.17 -> true.
+ *   The suffix grammar is the Worker's (`[-_](pre|rc)-?N`, javaruntime).
  * - Snapshot (e.g. `"24w03a"`, `"21w15a"`) -> true (treat as latest)
  * - Null / undefined / empty -> true (safe default: show fields)
  */
@@ -20,9 +23,11 @@ export function supportsResourcePackOptions(
 ): boolean {
   if (mcVersion == null || mcVersion === "") return true;
 
-  const match = mcVersion.match(/^(\d+)\.(\d+)(?:\.\d+)?$/);
+  const match = mcVersion.match(
+    /^(\d+)\.(\d+)(?:\.\d+)?(?:[-_](?:pre|rc)-?\d+)?$/,
+  );
   if (!match) {
-    // Non-standard format (snapshot, pre-release, etc.) — treat as latest.
+    // Non-standard format (snapshot, etc.) — treat as latest.
     return true;
   }
 

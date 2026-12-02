@@ -422,6 +422,17 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def announce_final_snapshot_failure(self, server_id: ServerId) -> None:
+        """Announce the final-snapshot failure the row holds, or none (#4314).
+
+        Writes nothing. For a retry that finds a release made: the release's
+        record, written by the attempt it retries with its answer lost, or by
+        another flow, may not have reached live subscribers. Called after that
+        release in its transaction, whose write holds the row, so the status
+        event carries the record that commits.
+        """
+
+    @abc.abstractmethod
     async def mark_worker_servers_unknown(
         self, worker_id: WorkerId, observed_at: dt.datetime
     ) -> int:

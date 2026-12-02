@@ -158,6 +158,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     NullLifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
+    MAX_PLUGIN_FILENAME_BYTES,
     PluginId,
     PluginSource,
     ServerPlugin,
@@ -1037,18 +1038,22 @@ async def _ingest_ghost(
     (issue #4002): each character the upload rule refuses is replaced with
     ``_``, and a name the plugin upload's rule still refuses, one over 246 bytes,
     is :class:`InvalidFilePathError`, which skips the jar. The row's
-    ``rel_path`` names the file on disk, so it is kept as it is.
+    ``rel_path`` names the file on disk, so it is kept as it is, and is held to
+    the same 246 bytes, less a ``.disabled`` it carries: a disable renames the
+    file to ``<name>.disabled``, so a name sanitizing shortened under the bound
+    from over it skips the jar too (issue #4307).
     """
 
     raw_name = jar_path.removeprefix(f"{content_dir}/")
     # A .jar.disabled file is a disabled plugin; strip the suffix for the
     # clean filename and derive enabled from it.
     disabled = raw_name.lower().endswith(".jar.disabled")
-    filename = sanitize_plugin_filename(
-        raw_name.removesuffix(".disabled") if disabled else raw_name
-    )
+    clean_name = raw_name.removesuffix(".disabled") if disabled else raw_name
+    filename = sanitize_plugin_filename(clean_name)
     if not is_valid_plugin_filename(filename):
         raise InvalidFilePathError(f"ghost jar name cannot name a plugin: {filename!r}")
+    if len(clean_name.encode("utf-8")) > MAX_PLUGIN_FILENAME_BYTES:
+        raise InvalidFilePathError(f"ghost jar name is too long: {raw_name!r}")
     loader_type = loader_type_for_server_type(server.server_type)
     loader = modrinth_loader_for_server_type(server.server_type)
     manifest = await run_archive_validation(
