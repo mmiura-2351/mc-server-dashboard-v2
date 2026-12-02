@@ -1292,7 +1292,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
   delete some JARs names their count in an error toast; a `409
   store_not_owned` says nothing was deleted and gives the steps of
-  [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their precondition, with
+  [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their preconditions, with
   the API's `detail` under it (#3887).
 - **Audit**: global log with community filter added.
 

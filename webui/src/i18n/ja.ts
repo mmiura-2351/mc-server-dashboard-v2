@@ -1703,7 +1703,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.versions.gcDoneWithFailures":
     "未使用のJAR {count} 個を削除し、{bytes} を解放しました。{failed} 個は削除できなかったため、次回の実行で再試行します。",
   "admin.versions.gcStoreNotOwned":
-    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。ほかのダッシュボードがこのストレージを使っていない場合は、ストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。その後は、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。",
+    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。このダッシュボードのデータベースがこのストレージを所有すべきもので、他のダッシュボードが使っていない場合は、ストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。その後は、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "プラットフォーム上のすべてのコミュニティ。プロビジョニングは管理者専用で、セルフサービスでの作成には対応していません。",
