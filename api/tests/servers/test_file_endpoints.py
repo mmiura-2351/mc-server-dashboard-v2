@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.application.export_import import (
 )
 from mc_server_dashboard_api.servers.application.files import (
     MAX_EDIT_BYTES,
+    DeleteFile,
     DirListing,
     DownloadFile,
     ReadFile,
@@ -156,7 +157,7 @@ from tests.servers.upload_filenames import (
     post_raw_upload,
     refused_filenames,
 )
-from tests.storage.fake_s3 import FakeS3Store
+from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
 from tests.test_http_body_limit import _request
 
@@ -3287,6 +3288,99 @@ def test_upload_under_root_properties_path_is_422_platform_managed_path() -> Non
     )
     assert resp.status_code == 422
     assert resp.json()["reason"] == "platform_managed_path"
+
+
+# --- a content directory that is a regular file (issue #4350) ---------------
+#
+# The content directory is guarded while it is a directory. A regular file at
+# its name holds no managed jar and is in the way of every one, so the Files
+# tab's delete and rename clear it, on either backend. Through the real routes,
+# DeleteFile / RenameFile and Storage, for a Fabric server's ``mods``.
+
+
+async def _content_dir_client(
+    backend: str, shape: str, tmp_path: Path
+) -> tuple[TestClient, StorageFileStoreAdapter, uuid.UUID, uuid.UUID]:
+    community, server = uuid.uuid4(), uuid.uuid4()
+    fabric = _stopped_server(community, server)
+    fabric.server_type = ServerType.FABRIC
+    uow = FakeUnitOfWork()
+    uow.servers.seed(fabric)
+    file_store = StorageFileStoreAdapter(
+        storage=FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="mods" if shape == "file" else "mods/fabric-api.jar",
+        content=b"in the way",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_delete_file] = lambda: DeleteFile(
+        uow=uow, file_store=file_store
+    )
+    app.dependency_overrides[get_rename_file] = lambda: RenameFile(
+        uow=uow, file_store=file_store
+    )
+    return _client(app), file_store, community, server
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize("shape", ["file", "dir"])
+async def test_deleting_the_content_dir_name_is_refused_only_for_a_directory(
+    backend: str, shape: str, tmp_path: Path
+) -> None:
+    client, file_store, community, server = await _content_dir_client(
+        backend, shape, tmp_path
+    )
+
+    resp = client.delete(_url(community, server), params={"path": "mods"})
+
+    if shape == "file":
+        assert resp.status_code == 204
+    else:
+        assert resp.status_code == 409
+        assert resp.json()["reason"] == "content_dir_protected"
+    assert await file_store.path_exists(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="mods",
+    ) == (shape == "dir")
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize("shape", ["file", "dir"])
+async def test_renaming_the_content_dir_name_is_refused_only_for_a_directory(
+    backend: str, shape: str, tmp_path: Path
+) -> None:
+    client, file_store, community, server = await _content_dir_client(
+        backend, shape, tmp_path
+    )
+
+    resp = client.post(
+        _url(community, server, "/rename"), json={"from": "mods", "to": "mods.old"}
+    )
+
+    if shape == "file":
+        assert resp.status_code == 204
+        assert (
+            await file_store.read_file(
+                community_id=ServerCommunityId(community),
+                server_id=ServerScopeId(server),
+                rel_path="mods.old",
+            )
+            == b"in the way"
+        )
+    else:
+        assert resp.status_code == 409
+        assert resp.json()["reason"] == "content_dir_protected"
+    assert await file_store.path_exists(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="mods",
+    ) == (shape == "dir")
 
 
 # --- store outage (issue #3233) --------------------------------------------
