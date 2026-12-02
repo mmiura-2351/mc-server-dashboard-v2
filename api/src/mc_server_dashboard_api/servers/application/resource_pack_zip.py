@@ -150,9 +150,12 @@ def _validate_and_normalize(
 
 def _validate_pack_mcmeta(raw: bytes) -> None:
     """Validate that raw bytes are a valid pack.mcmeta."""
+    # ``ValueError`` covers a decode error, bytes that are not text, and an
+    # integer past the digit limit; ``RecursionError`` covers deep nesting
+    # (issue #4336).
     try:
         data = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         raise InvalidResourcePackError("invalid pack.mcmeta: not valid JSON")
 
     if not isinstance(data, dict):
