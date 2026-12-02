@@ -795,3 +795,33 @@ func TestHandOverCountsEntries(t *testing.T) {
 		t.Fatalf("hand-over = %+v, %v; want 5 entries, 5 changed", stats, err)
 	}
 }
+
+// The walk holds one descriptor per directory level, so it refuses a working set
+// nested deeper than 128 directories, the bound of the Worker's other walks of
+// the tree, instead of spending descriptors without limit; a tree at the bound
+// is handed over in full (issue #3978).
+func TestHandOverBoundsItsDepth(t *testing.T) {
+	nested := func(t *testing.T, levels int) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "s1")
+		if err := os.MkdirAll(filepath.Join(dir, strings.Repeat("d/", levels)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	t.Run("at the bound", func(t *testing.T) {
+		d, _ := hardenedDriver(newFakeDocker())
+		stats, err := d.handOverWorkingSet(context.Background(), nested(t, 128))
+		// the root and the 128 directories nested in it
+		if err != nil || stats.entries != 129 {
+			t.Fatalf("hand-over = %+v, %v; want 129 entries and no error", stats, err)
+		}
+	})
+	t.Run("one level deeper", func(t *testing.T) {
+		d, _ := hardenedDriver(newFakeDocker())
+		_, err := d.handOverWorkingSet(context.Background(), nested(t, 129))
+		if err == nil || !strings.Contains(err.Error(), "nested deeper than 128 directories") {
+			t.Fatalf("hand-over error = %v, want the working set refused on its depth", err)
+		}
+	})
+}
