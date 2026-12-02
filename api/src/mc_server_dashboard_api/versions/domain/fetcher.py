@@ -16,7 +16,7 @@ sites; treat it as a document fetcher.
 Every read takes an optional ``validate``: the reader's own parse of the
 document. It raises :class:`~.errors.UnknownVersionError` for a payload the
 reader cannot use, and a fetcher that keeps copies keeps none that it raised on,
-so a malformed answer never replaces a good copy (issue #4315).
+so such an answer does not replace a good copy (issue #4315).
 """
 
 from __future__ import annotations

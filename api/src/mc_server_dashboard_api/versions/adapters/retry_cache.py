@@ -24,10 +24,10 @@ answer as old as the read before it, not as old as the TTL allows. A failed
 refresh, a 404 included, keeps the entry, whose TTL runs on from its last good
 fetch.
 
-A payload is cached only once the reader's ``validate`` accepts it, so a 200
-whose body the catalog cannot parse never replaces a good entry (issue #4315):
-a refresh that gets one fails like any other, and a foreground read raises the
-reader's error.
+A read that passes ``validate`` caches a payload only once ``validate`` accepts
+it, so a 200 whose body the catalog cannot parse does not replace a good entry
+(issue #4315): a refresh that gets one fails like any other, and a foreground
+read raises the reader's error. Every read of a listing URL passes it.
 
 This is deliberately *not* persisted to Storage: the manifest payloads are small
 and re-fetched cheaply on a cold process, and the content-addressed JarStore is a
