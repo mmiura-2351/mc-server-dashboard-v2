@@ -29,7 +29,10 @@ from urllib.parse import quote
 from xml.etree import ElementTree
 
 from mc_server_dashboard_api.versions.domain.catalog import VersionCatalog
-from mc_server_dashboard_api.versions.domain.errors import UnknownVersionError
+from mc_server_dashboard_api.versions.domain.errors import (
+    CatalogUnavailableError,
+    UnknownVersionError,
+)
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchNotFoundError,
     JsonFetcher,
@@ -65,7 +68,11 @@ class ForgeCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_forge(server_type)
-        metadata = await self.fetcher.get_text_cached(_METADATA_URL)
+        try:
+            metadata = await self.fetcher.get_text_cached(_METADATA_URL)
+        except FetchNotFoundError as exc:
+            # The listing itself is missing: the source is unusable (#4316).
+            raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FORGE, version=mc)
             for mc in _distinct_mc_versions(metadata)

@@ -141,6 +141,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidBackupArchiveError,
     InvalidFilePathError,
     InvalidRetentionPolicyError,
+    LifecycleLockLostError,
     PluginReconcileIncompleteError,
     ServerBusyError,
     ServerFileNotFoundError,
@@ -1203,7 +1204,12 @@ class PruneScheduledBackups:
     archive-first/row-last :func:`_delete_archive_then_row` core (no second
     delete path). Each deletion is audited post-commit as ``backup:delete``
     with actor ``None`` (no operator is behind a retention prune — the
-    integrity-sweep posture); the retention cause is logged. Prune emits
+    integrity-sweep posture); the retention cause is logged. Each deletion is
+    isolated (issue #4061): one that fails is logged at WARNING and audited as
+    ``backup:delete`` with outcome ``error``, its row stays for the next run,
+    and the prune goes on with the next row. It returns the rows it deleted,
+    with a WARNING when that is fewer than it selected. A lost lifecycle lock is
+    not isolated: it stops the prune (issue #3927). Prune emits
     nothing on the notification stream (owner spec: notifications are for run
     failures only), and its triggers (the schedule runner, the policy write)
     isolate a prune failure so it never fails the operation that fired it.
@@ -1259,16 +1265,44 @@ class PruneScheduledBackups:
                     raise
             await _record_sizes(self.uow, sizes)
             pruned = backups_to_prune(policy, scheduled, self.clock.now())
+            deleted: list[Backup] = []
             for backup in pruned:
-                await _delete_archive_then_row(
-                    self.uow,
-                    self.backup_store,
-                    lock,
-                    community_id=community_id,
-                    server_id=server_id,
-                    backup_id=backup.id,
-                    storage_ref=backup.storage_ref,
-                )
+                try:
+                    await _delete_archive_then_row(
+                        self.uow,
+                        self.backup_store,
+                        lock,
+                        community_id=community_id,
+                        server_id=server_id,
+                        backup_id=backup.id,
+                        storage_ref=backup.storage_ref,
+                    )
+                except LifecycleLockLostError:
+                    # No later deletion is safe without the lock (issue #3927).
+                    raise
+                except Exception:
+                    # One row's failure must not stop the others (issue #4061).
+                    _LOG.warning(
+                        "retention prune: scheduled backup %s of server %s "
+                        "(storage_ref %s) could not be deleted; its row stays "
+                        "and the next run retries it",
+                        backup.id.value,
+                        server_id.value,
+                        backup.storage_ref,
+                        exc_info=True,
+                    )
+                    await self.audit.record(
+                        AuditEvent(
+                            operation=BACKUP_DELETE,
+                            outcome=Outcome.ERROR,
+                            actor_id=None,
+                            community_id=community_id.value,
+                            target_type=TARGET_BACKUP,
+                            target_id=backup.id.value,
+                        )
+                    )
+                    continue
+                deleted.append(backup)
                 _LOG.info(
                     "retention prune: deleted scheduled backup %s of server %s "
                     "(created %s, health %s, policy %s)",
@@ -1288,7 +1322,16 @@ class PruneScheduledBackups:
                         target_id=backup.id.value,
                     )
                 )
-            return pruned
+            if len(deleted) < len(pruned):
+                _LOG.warning(
+                    "retention prune of server %s was partial: deleted %d of the "
+                    "%d scheduled backups it selected; the next run retries the "
+                    "rest",
+                    server_id.value,
+                    len(deleted),
+                    len(pruned),
+                )
+            return deleted
 
 
 @dataclass(frozen=True)

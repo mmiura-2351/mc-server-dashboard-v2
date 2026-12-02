@@ -10,9 +10,14 @@ boundary sees a typed error rather than a bare ``FetchError`` leaking out as a 5
   ``jar_unavailable`` at the edge)
 - the create path's ``VersionValidator`` -> ``CatalogUnavailableError`` (-> 503
   ``catalog_unavailable`` at the edge)
+
+A 404 on a type's listing URL with a cold cache is the same case for the listing
+and the create path: the source is unusable, not a version unknown (issue #4316).
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import pytest
 from fastapi import FastAPI
@@ -34,8 +39,17 @@ from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError as ServersCatalogUnavailableError,
 )
 from mc_server_dashboard_api.versions.adapters.composite import CompositeCatalog
+from mc_server_dashboard_api.versions.adapters.fabric import _GAME_URL, FabricCatalog
+from mc_server_dashboard_api.versions.adapters.forge import (
+    _METADATA_URL,
+    ForgeCatalog,
+)
+from mc_server_dashboard_api.versions.adapters.paper import _BASE, PaperCatalog
 from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
-from mc_server_dashboard_api.versions.adapters.vanilla import VanillaCatalog
+from mc_server_dashboard_api.versions.adapters.vanilla import (
+    _MANIFEST_URL,
+    VanillaCatalog,
+)
 from mc_server_dashboard_api.versions.application.ensure_jar import EnsureJar
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 from tests.identity.fakes import make_user
@@ -59,6 +73,24 @@ def _down_catalog() -> CompositeCatalog:
     )
 
 
+def _listing_not_found_catalog() -> CompositeCatalog:
+    """Real catalogs whose real wrapper gets a 404 on every type's listing URL."""
+
+    inner = FakeJsonFetcher(
+        {},
+        not_found_urls={_MANIFEST_URL, f"{_BASE}/versions", _GAME_URL, _METADATA_URL},
+    )
+    fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
+    return CompositeCatalog(
+        by_type={
+            ServerType.VANILLA: VanillaCatalog(fetcher=fetcher),
+            ServerType.PAPER: PaperCatalog(fetcher=fetcher),
+            ServerType.FABRIC: FabricCatalog(fetcher=fetcher),
+            ServerType.FORGE: ForgeCatalog(fetcher=fetcher),
+        }
+    )
+
+
 def _fake_user() -> User:
     return make_user()
 
@@ -72,10 +104,10 @@ def _bind_shared_app(shared_app: FastAPI) -> None:
     _shared_app = shared_app
 
 
-def _client() -> TestClient:
+def _client(catalog: Callable[[], CompositeCatalog] = _down_catalog) -> TestClient:
     app = _shared_app
     app.dependency_overrides.clear()
-    app.dependency_overrides[get_version_catalog] = _down_catalog
+    app.dependency_overrides[get_version_catalog] = catalog
     app.dependency_overrides[get_current_user] = _fake_user
     return TestClient(app)
 
@@ -84,6 +116,17 @@ def test_versions_endpoint_is_503_when_source_down_cold_cache() -> None:
     client = _client()
     with client:
         resp = client.get("/api/versions/vanilla")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "catalog_unavailable"
+
+
+@pytest.mark.parametrize("server_type", list(ServerType))
+def test_versions_endpoint_is_503_when_listing_404s_cold_cache(
+    server_type: ServerType,
+) -> None:
+    client = _client(_listing_not_found_catalog)
+    with client:
+        resp = client.get(f"/api/versions/{server_type.value}")
     assert resp.status_code == 503
     assert resp.json()["reason"] == "catalog_unavailable"
 
@@ -109,3 +152,15 @@ async def test_create_validator_raises_typed_error_when_source_down() -> None:
     validator = CatalogVersionValidator(catalog=_down_catalog())
     with pytest.raises(ServersCatalogUnavailableError):
         await validator.validate(server_type="vanilla", version="1.21.1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("server_type", list(ServerType))
+async def test_create_validator_raises_typed_error_when_listing_404s(
+    server_type: ServerType,
+) -> None:
+    # The create edge answers this error with 503 catalog_unavailable
+    # (test_server_endpoints.py::test_create_catalog_unavailable_is_503).
+    validator = CatalogVersionValidator(catalog=_listing_not_found_catalog())
+    with pytest.raises(ServersCatalogUnavailableError):
+        await validator.validate(server_type=server_type.value, version="1.21.1")
