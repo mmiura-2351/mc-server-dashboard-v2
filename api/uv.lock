@@ -812,7 +812,7 @@ requires-dist = [
     { name = "bcrypt", specifier = ">=5.0.0,<6" },
     { name = "cronsim", specifier = ">=2.8,<3" },
     { name = "fastapi", specifier = ">=0.165.0,<0.166" },
-    { name = "grpcio", specifier = ">=1.85.3,<1.86" },
+    { name = "grpcio", specifier = ">=1.85.4,<1.86" },
     { name = "httpx2", specifier = ">=2.16.2,<3" },
     { name = "opentelemetry-exporter-prometheus", specifier = ">=0.66b2,<0.67" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2,<2" },
