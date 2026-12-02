@@ -74,7 +74,7 @@ from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock, FakeDatabasePing
 from tests.fleet.test_grpc_session import (
     _GRPC_SERVER_LOGGER,
-    _HOLD_APPLIED,
+    _HOLD_HANDLED,
     _HOLD_STARTED,
     _T0,
     _TIMEOUT,
@@ -188,7 +188,7 @@ async def test_a_commit_answered_after_the_deadline_still_reaches_subscribers(
         call = await _registered(await h.start())
         await call.write(_status_message(str(server.id.value), pb.SERVER_STATE_RUNNING))
         await _wait_until(
-            lambda: _logged(caplog, _HOLD_APPLIED), "the report was not applied"
+            lambda: _logged(caplog, _HOLD_HANDLED), "the report was not applied"
         )
         frames = [event.payload for event in await _received(watching)]
         await call.done_writing()
@@ -286,7 +286,7 @@ async def _first_commit_answer_lost() -> AsyncIterator[
 
 
 def _applied_attempts(caplog: pytest.LogCaptureFixture) -> list[object]:
-    return [record.__dict__["attempts"] for record in _logged(caplog, _HOLD_APPLIED)]
+    return [record.__dict__["attempts"] for record in _logged(caplog, _HOLD_HANDLED)]
 
 
 def _late_releases(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -323,7 +323,7 @@ async def test_a_report_whose_commit_answer_was_lost_reaches_subscribers(
                 _status_message(str(server.id.value), pb.SERVER_STATE_RUNNING)
             )
             await _wait_until(
-                lambda: _logged(caplog, _HOLD_APPLIED), "the report was not applied"
+                lambda: _logged(caplog, _HOLD_HANDLED), "the report was not applied"
             )
             frames = [event.payload for event in await _received(watching)]
             await call.done_writing()
@@ -409,7 +409,7 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
             state.discard_pending("snapshot-1")
             await call.write(_command_result_message("snapshot-1"))
             await _wait_until(
-                lambda: _logged(caplog, _HOLD_APPLIED), "the result was not applied"
+                lambda: _logged(caplog, _HOLD_HANDLED), "the result was not applied"
             )
             frames = [event.payload for event in await _received(watching)]
             await call.done_writing()
@@ -602,7 +602,7 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
                 )
             )
             await _wait_until(
-                lambda: _logged(caplog, _HOLD_APPLIED), "the result was not applied"
+                lambda: _logged(caplog, _HOLD_HANDLED), "the result was not applied"
             )
             frames = [event.payload for event in await _received(watching)]
             await call.done_writing()
