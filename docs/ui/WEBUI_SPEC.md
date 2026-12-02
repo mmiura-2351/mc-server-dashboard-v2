@@ -1029,6 +1029,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Text files open in an editor (save = versioned write); binary → download
   only. Path breadcrumbs; upload (w/ "extract ZIP" toggle), mkdir, rename,
   delete; search box (`files/search`).
+- A folder whose listing answers 404 is gone: on the object backend a folder
+  exists only while it holds a file, so deleting or moving its last one removes
+  it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
+  that still lists, without adding a history entry, so it never keeps showing
+  the removed file. A link to a folder that does not exist lands there too
+  (#4271).
 - Bulk download ("Download selected"): one selected file is a single capped
   download, and one selected folder takes a download grant (Section 7.1).
   Two or more items are fetched one by one and zipped in the tab as

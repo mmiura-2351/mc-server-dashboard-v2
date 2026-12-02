@@ -887,6 +887,114 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
+  it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
+    // The object backend drops a folder with its last file, and a parent that
+    // held only that folder with it: their listings then answer 404.
+    let deleted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const dir = new URL(url, "http://x").searchParams.get("path");
+      if (deleted && (dir === "plugins/Foo/data" || dir === "plugins/Foo")) {
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      const entries = {
+        "": [{ name: "plugins", kind: "directory" as const }],
+        plugins: [
+          { name: "Foo", kind: "directory" as const },
+          { name: "Bar.jar", kind: "file" as const },
+        ],
+        "plugins/Foo": [{ name: "data", kind: "directory" as const }],
+        "plugins/Foo/data": [{ name: "config.yml", kind: "file" as const }],
+      }[dir ?? ""];
+      return Promise.resolve(
+        listing(
+          deleted && dir === "plugins"
+            ? [{ name: "Bar.jar", kind: "file" }]
+            : (entries ?? []),
+        ),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      deleted = true;
+      return Promise.resolve(undefined);
+    });
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/Foo/));
+    fireEvent.click(await screen.findByText(/data/));
+
+    fireEvent.contextMenu(
+      (await screen.findByText(/config\.yml/)).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    await waitFor(() =>
+      expect(mockApi.delete).toHaveBeenCalledWith(
+        `${FILES_BASE}?path=plugins%2FFoo%2Fdata%2Fconfig.yml`,
+      ),
+    );
+
+    // Bar.jar shows in plugins' cached listing first; Foo leaves with the
+    // refetch, from the listing and from the breadcrumbs.
+    expect(await screen.findByText(/Bar\.jar/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText(/Foo/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/config\.yml/)).not.toBeInTheDocument();
+    });
+  });
+
+  it("stays in the folder when a delete leaves a file in it (#4271)", async () => {
+    let deleted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const dir = new URL(url, "http://x").searchParams.get("path");
+      if (dir === "") {
+        return Promise.resolve(
+          listing([
+            { name: "plugins", kind: "directory" },
+            { name: "server.properties", kind: "file" },
+          ]),
+        );
+      }
+      return Promise.resolve(
+        listing([
+          ...(deleted ? [] : [{ name: "a.yml", kind: "file" as const }]),
+          { name: "b.yml", kind: "file" },
+        ]),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      deleted = true;
+      return Promise.resolve(undefined);
+    });
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+
+    fireEvent.contextMenu(
+      (await screen.findByText(/a\.yml/)).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText(/a\.yml/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/b\.yml/)).toBeInTheDocument();
+    expect(screen.queryByText(/server\.properties/)).not.toBeInTheDocument();
+  });
+
   it("downloads a file via context menu", async () => {
     routeGet({
       detail: server(),

@@ -173,10 +173,11 @@ MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 # member-count bomb: a tiny archive of hundreds of thousands of 1-byte members
 # stays under MAX_UPLOAD_BYTES yet each member is a separate versioned write
 # (an atomic temp+fsync+rename plus a retained version), so an unbounded member
-# count is a DoS amplification independent of total size. A tar.gz's directory
-# members count too (issue #3810): they are not written, but each is a header
-# the walk reads and a member ``tarfile`` keeps. 10_000 entries comfortably
-# covers a real mod/datapack/world archive while refusing a pathological count.
+# count is a DoS amplification independent of total size. Directory members
+# count too (issues #3810, #3841): they are not written, but each is a member
+# the reader parses, a tar.gz header or a zip directory record. 10_000 entries
+# comfortably covers a real mod/datapack/world archive while refusing a
+# pathological count.
 # Exceeding it is reported as :class:`FileTooLargeError` (413) — the same
 # response the size cap uses, since both are "this archive is too costly to
 # extract" rejections and a single response keeps the edge mapping simple. A
@@ -1033,7 +1034,7 @@ def _archive_entries(
     is the zip-slip vector), and only regular files are accepted — a symlink,
     device, or other special member is refused outright rather than materialized.
     Directory members carry no bytes and are not written (their files re-create
-    them); a tar.gz's count toward the entry cap all the same (issue #3810).
+    them); they count toward the entry cap all the same (issues #3810, #3841).
     Raises :class:`InvalidFilePathError` for an unsafe or special member, and
     :class:`UnreadableArchiveError` when the reader itself fails on the archive's
     bytes (truncated, not an archive, damaged, encrypted; issue #3769).
@@ -1270,11 +1271,12 @@ def _zip_entries(
     count = 0
     with zipfile.ZipFile(content) as zf:
         for info in zf.infolist():
-            if info.is_dir():
-                continue
+            # Every member counts, a directory too, as on the tar.gz path.
             count += 1
             if count > max_entries:
                 raise FileTooLargeError(str(count))
+            if info.is_dir():
+                continue
             _check_entry_path(info.filename)
             # A zip can encode a symlink in the external-attrs unix mode; refuse
             # any member whose type bits are set to a non-regular type (a symlink,
