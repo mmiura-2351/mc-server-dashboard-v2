@@ -1046,8 +1046,9 @@ async def _delete_the_community(world: _World, pid: asyncio.Future[int]) -> None
 class _ServersUnitOfWork(ServersUnitOfWork):
     """Reports the backend pid of the transaction that deletes the server.
 
-    :class:`DeleteServer` enters its unit of work twice (an at-rest check, then
-    the deleting transaction); the second entry is the one a lock would block.
+    :class:`DeleteServer` enters its unit of work three times (a community check
+    before its lifecycle lock (issue #4220), an at-rest check, then the deleting
+    transaction); the third entry is the one a lock would block.
     """
 
     def __init__(
@@ -1062,7 +1063,7 @@ class _ServersUnitOfWork(ServersUnitOfWork):
     async def __aenter__(self) -> _ServersUnitOfWork:
         await super().__aenter__()
         self._entries += 1
-        if self._entries == 2:
+        if self._entries == 3:
             assert self._session is not None
             result = await self._session.execute(text("SELECT pg_backend_pid()"))
             self._pid.set_result(result.scalar_one())

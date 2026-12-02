@@ -16,6 +16,8 @@ the fakes serve recorded fixtures keyed by URL. The pinned upstream shapes
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from mc_server_dashboard_api.versions.adapters.forge import (
@@ -144,13 +146,17 @@ class _RetryCacheStyleFetcher(JsonFetcher):
         self._not_found_urls = not_found_urls or set()
         self.calls: list[str] = []
 
-    async def get_json(self, url: str) -> object:
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         self.calls.append(url)
         if url not in self._payloads:
             raise CatalogUnavailableError(url)
         return self._payloads[url]
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         self.calls.append(url)
         if url in self._not_found_urls:
             raise FetchNotFoundError(f"404 for {url}")

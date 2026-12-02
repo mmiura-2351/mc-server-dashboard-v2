@@ -31,15 +31,20 @@ function select(box: HTMLTextAreaElement, start: number, end: number) {
 }
 
 // An edit as the browser makes it: the box's new text, the caret where the
-// edit leaves it, then the input event. The native setter keeps React's value
-// tracker from swallowing the change.
-function edit(box: HTMLTextAreaElement, value: string, caret: number) {
+// edit leaves it, then the input event, with its `inputType` when given. The
+// native setter keeps React's value tracker from swallowing the change.
+function edit(
+  box: HTMLTextAreaElement,
+  value: string,
+  caret: number,
+  inputType = "",
+) {
   Object.getOwnPropertyDescriptor(
     HTMLTextAreaElement.prototype,
     "value",
   )?.set?.call(box, value);
   box.setSelectionRange(caret, caret);
-  fireEvent.input(box);
+  fireEvent.input(box, { inputType });
 }
 
 function textBox(): HTMLTextAreaElement {
@@ -76,6 +81,53 @@ describe("MotdEditor", () => {
     expect(box.value).toBe("Sakura漢");
     fireEvent.compositionEnd(box);
     expect(onWrite).toHaveBeenLastCalledWith("§aSakura漢");
+  });
+
+  it("undoes an edit in the text box with its colours", () => {
+    const onWrite = vi.fn();
+    render(<Harness initial="§aAB§cCD" onWrite={onWrite} />);
+    const box = textBox();
+    // Delete the green B and the red C, then press Ctrl+Z.
+    edit(box, "AD", 1);
+    expect(onWrite).toHaveBeenLastCalledWith("§aA§cD");
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    expect(onWrite).toHaveBeenLastCalledWith("§aAB§cCD");
+    expect(box.value).toBe("ABCD");
+    // The browser's own undo, as its Edit menu makes it, puts back only the
+    // text: the C must come back red, not green like the B before it.
+    edit(box, "AD", 1);
+    edit(box, "ABCD", 3, "historyUndo");
+    expect(onWrite).toHaveBeenLastCalledWith("§aAB§cCD");
+    // A recolour is undone too.
+    select(box, 0, 4);
+    fireEvent.click(screen.getByRole("button", { name: t("motd.color.gold") }));
+    expect(onWrite).toHaveBeenLastCalledWith("§6ABCD");
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    expect(onWrite).toHaveBeenLastCalledWith("§aAB§cCD");
+  });
+
+  it("redoes an undone edit with its colours", () => {
+    const onWrite = vi.fn();
+    render(<Harness initial="§aAB§cCD" onWrite={onWrite} />);
+    const box = textBox();
+    // Make B and C gold, type x after the C, then undo both.
+    select(box, 1, 3);
+    fireEvent.click(screen.getByRole("button", { name: t("motd.color.gold") }));
+    edit(box, "ABCxD", 4);
+    expect(onWrite).toHaveBeenLastCalledWith("§aA§6BCx§cD");
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    expect(onWrite).toHaveBeenLastCalledWith("§aAB§cCD");
+    // Ctrl+Shift+Z and Ctrl+Y redo them, in order.
+    fireEvent.keyDown(box, { key: "Z", ctrlKey: true, shiftKey: true });
+    expect(onWrite).toHaveBeenLastCalledWith("§aA§6BC§cD");
+    fireEvent.keyDown(box, { key: "y", ctrlKey: true });
+    expect(onWrite).toHaveBeenLastCalledWith("§aA§6BCx§cD");
+    expect(box.value).toBe("ABCxD");
+    // So does the browser's own redo.
+    fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+    edit(box, "ABCxD", 4, "historyRedo");
+    expect(onWrite).toHaveBeenLastCalledWith("§aA§6BCx§cD");
   });
 
   it("warns that the text box drops codes it cannot show, until raw mode", () => {
