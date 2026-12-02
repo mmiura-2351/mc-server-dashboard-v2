@@ -1203,6 +1203,10 @@ class FakeServerRepository(ServerRepository):
         server.final_snapshot_failure = None
         return True
 
+    async def announce_final_snapshot_failure(self, server_id: ServerId) -> None:
+        # Writes nothing, and this fake stages no status events.
+        return None
+
     async def mark_worker_servers_unknown(
         self, worker_id: WorkerId, observed_at: dt.datetime
     ) -> int:
