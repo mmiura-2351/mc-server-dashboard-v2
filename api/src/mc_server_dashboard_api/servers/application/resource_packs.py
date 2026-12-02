@@ -342,6 +342,11 @@ class AssignResourcePack:
         assigned_by: uuid.UUID,
         public_base_url: str,
     ) -> tuple[ResourcePackAssignment, ResourcePack]:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            found = await self.uow.servers.get_by_id(server_id)
+        if found is None or found.community_id != community_id:
+            raise ServerNotFoundError(str(server_id.value))
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 server = await _load_quiescent_server(self.uow, community_id, server_id)
@@ -445,6 +450,11 @@ class UnassignResourcePack:
         community_id: CommunityId,
         server_id: ServerId,
     ) -> None:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            found = await self.uow.servers.get_by_id(server_id)
+        if found is None or found.community_id != community_id:
+            raise ServerNotFoundError(str(server_id.value))
         async with self.lifecycle_lock.hold(server_id) as lock:
             async with self.uow:
                 await _load_quiescent_server(self.uow, community_id, server_id)

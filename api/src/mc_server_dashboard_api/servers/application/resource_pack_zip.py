@@ -209,6 +209,11 @@ def _repack_stripping_prefix(zf: zipfile.ZipFile, prefix: str) -> BinaryIO:
                 new_name = info.filename[len(prefix_slash) :]
                 if not new_name:
                     continue  # skip the directory entry for the prefix itself
+                # The name is written as UTF-8, and a zip header holds its length
+                # in 16 bits. A cp437 name read under that bound can grow past it
+                # in UTF-8 (issue #4341).
+                if len(new_name.encode("utf-8")) > 0xFFFF:
+                    raise InvalidResourcePackError("member name too long")
                 if info.is_dir():
                     out.writestr(new_name, b"")
                     continue

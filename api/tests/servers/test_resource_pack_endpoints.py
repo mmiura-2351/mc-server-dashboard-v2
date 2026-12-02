@@ -445,6 +445,52 @@ class TestUploadUnparsablePackMcmeta:
         assert store.blobs == {}
 
 
+def _wrapped_pack_with_a_long_cp437_name() -> bytes:
+    """A pack wrapped in a folder, with a member whose name is 22000 cp437 bytes.
+
+    Each ``\\xb0`` reads as ``░``, three bytes in UTF-8, so the repacked name is
+    66000 bytes, past the 65535 a zip header holds. ``zipfile`` writes a name
+    that is not ASCII as UTF-8, so the name is written in ASCII and its bytes
+    replaced after.
+    """
+
+    placeholder = "x" * 22_000
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("my-pack/pack.mcmeta", '{"pack": {"pack_format": 15}}')
+        zf.writestr("my-pack/" + placeholder, "a")
+    return buf.getvalue().replace(placeholder.encode(), b"\xb0" * len(placeholder))
+
+
+class TestUploadLongMemberName:
+    """A folder-wrapped pack with a member name too long to repack is refused,
+    where it was a 500 (issue #4341).
+    """
+
+    def test_is_422(self) -> None:
+        store = FakeResourcePackStore()
+        upload = UploadResourcePack(
+            uow=FakeUnitOfWork(), store=store, clock=FakeClock(_NOW)
+        )
+        app = cast(FastAPI, _app())
+        app.dependency_overrides[get_upload_resource_pack] = lambda: upload
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/resource-packs",
+                data={"display_name": "My Pack"},
+                files={
+                    "file": (
+                        "my-pack.zip",
+                        _wrapped_pack_with_a_long_cp437_name(),
+                        "application/zip",
+                    )
+                },
+            )
+        assert resp.status_code == 422
+        assert resp.json()["reason"] == "invalid_resource_pack"
+        assert store.blobs == {}
+
+
 class TestUploadFilename:
     """The upload filename ends up in the object key, the public download URL and
     the GC's log lines, so the upload refuses one they cannot carry (issue #3907).

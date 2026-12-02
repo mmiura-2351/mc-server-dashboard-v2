@@ -9,11 +9,16 @@ command failure 409, not-running 409), and the success serialisation.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
+import errno
+import hashlib
 import json
+import os
+import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +51,9 @@ from mc_server_dashboard_api.dependencies import (
     get_start_server,
     get_stop_server,
 )
+from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
+    CatalogJarProvisioner,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import (
     SendServerCommand,
     StartServer,
@@ -74,11 +82,16 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    ServerBusyError,
     ServerFileStorageUnavailableError,
     ServerNotFoundError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
     WorkingSetSeedFailedError,
+)
+from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
+    HeldLifecycleLock,
+    LifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -91,6 +104,19 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.port import Storage
+from mc_server_dashboard_api.versions.adapters.composite import CompositeCatalog
+from mc_server_dashboard_api.versions.adapters.storage_jar_pool import StorageJarPool
+from mc_server_dashboard_api.versions.adapters.vanilla import (
+    _MANIFEST_URL,
+    VanillaCatalog,
+)
+from mc_server_dashboard_api.versions.application.ensure_jar import EnsureJar
+from mc_server_dashboard_api.versions.domain.value_objects import (
+    ServerType as CatalogServerType,
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
@@ -106,6 +132,9 @@ from tests.servers.fakes import (
     FakeUnitOfWork,
     RefusalWriteFailsRepository,
 )
+from tests.storage.fake_s3 import FakeS3Store
+from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.versions.fakes import FakeJarFetcher, FakeJsonFetcher
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -333,6 +362,92 @@ def test_start_store_outage_is_503() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
+
+
+_JAR = b"PK\x03\x04 fake jar bytes"
+_JAR_URL = "https://example.test/server.jar"
+_VERSION_URL = "https://example.test/1.21.1.json"
+
+
+def _pooling_start(storage: Storage, cp: FakeControlPlane, server: Server) -> object:
+    """A start whose JAR is downloaded and pooled in ``storage``."""
+
+    catalog = VanillaCatalog(
+        fetcher=FakeJsonFetcher(
+            {
+                _MANIFEST_URL: {
+                    "versions": [
+                        {"id": "1.21.1", "type": "release", "url": _VERSION_URL}
+                    ]
+                },
+                _VERSION_URL: {
+                    "downloads": {
+                        "server": {
+                            "sha1": hashlib.sha1(_JAR).hexdigest(),
+                            "url": _JAR_URL,
+                        }
+                    }
+                },
+            }
+        )
+    )
+    ensure_jar = EnsureJar(
+        catalog=CompositeCatalog(by_type={CatalogServerType.VANILLA: catalog}),
+        fetcher=FakeJarFetcher({_JAR_URL: _JAR}),
+        pool=StorageJarPool(jars=storage),
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=CatalogJarProvisioner(ensure_jar=ensure_jar),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    return app
+
+
+def _eio(*_: object, **__: object) -> None:
+    raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+
+@pytest.mark.parametrize(
+    ("backend", "fault"),
+    [("object", "store_outage"), ("object", "spool_eio"), ("fs", "spool_eio")],
+)
+def test_start_whose_jar_pooling_hits_a_store_outage_is_503_jar_unavailable(
+    backend: str, fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The store fails only as the start pools its JAR (issue #4354). That runs
+    # before placement, so nothing started and the caller retries.
+    faults = Faults()
+    storage: Storage = (
+        ObjectStorage(faulty_s3_factory(FakeS3Store(), faults))
+        if backend == "object"
+        else FsStorage(tmp_path)
+    )
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    cp = FakeControlPlane(place_to=WorkerId(uuid.uuid4()))
+    app = _pooling_start(storage, cp, server)
+    if fault == "store_outage":
+        faults.always()
+    else:
+        monkeypatch.setattr(tempfile, "mkstemp", _eio)
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "jar_unavailable"
+    assert cp.dispatched == []
 
 
 def test_start_worker_unavailable_is_503() -> None:
@@ -1403,3 +1518,59 @@ def test_a_release_of_another_communitys_converging_server_is_404_unaudited() ->
     assert resp.status_code == 404
     assert resp.json()["reason"] == "not_found"
     assert recorder.events == []
+
+
+# --- a start while the server's lifecycle lock is held (issue #4220) ---------
+
+
+class _BusyLifecycleLock(LifecycleLock):
+    """A lifecycle lock another operation holds past the acquire budget."""
+
+    @contextlib.asynccontextmanager
+    async def hold(self, server_id: ServerId) -> AsyncIterator[HeldLifecycleLock]:
+        raise ServerBusyError(str(server_id.value))
+        yield  # pragma: no cover
+
+
+@pytest.mark.parametrize(
+    ("own", "status_code", "reason", "outcomes"),
+    [
+        pytest.param(False, 404, "not_found", [], id="another-community"),
+        pytest.param(True, 409, "server_busy", [Outcome.DENIED], id="its-community"),
+    ],
+)
+def test_a_start_while_the_server_lock_is_held(
+    own: bool, status_code: int, reason: str, outcomes: list[Outcome]
+) -> None:
+    # The community check comes before the lock, so another community's id
+    # answers as a missing one would, not 409 server_busy and a DENIED row
+    # saying that it exists and that an operation holds it.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    use_case = StartServer(
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=WorkerId(uuid.uuid4())),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+        lifecycle_lock=_BusyLifecycleLock(),
+    )
+    app = _app(member=True, allow=True)
+    recorder = RecordingAuditRecorder()
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+
+    resp = _client(app).post(
+        _url(community if own else uuid.uuid4(), server.id.value, "start")
+    )
+
+    assert resp.status_code == status_code
+    assert resp.json()["reason"] == reason
+    assert [event.outcome for event in recorder.events] == outcomes
