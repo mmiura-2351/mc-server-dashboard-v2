@@ -4075,11 +4075,19 @@ async def test_upload_extract_tar_that_seeks_back_writes_nothing() -> None:
     assert store.writes == []
 
 
-async def test_upload_extract_tar_counts_directory_members_toward_the_entry_cap() -> (
-    None
-):
-    # A directory member carries no bytes and is not written, but the walk still
-    # reads it, so it counts toward the entry cap (issue #3810).
+@pytest.mark.parametrize(
+    ("filename", "archive"),
+    [
+        ("dirs.tar.gz", archive_cap_shapes.directories(5)),
+        ("dirs.zip", _zip_bytes({**{f"d{i}/": b"" for i in range(5)}, "a.txt": b"A"})),
+    ],
+    ids=["tar.gz", "zip"],
+)
+async def test_upload_extract_counts_directory_members_toward_the_entry_cap(
+    filename: str, archive: bytes
+) -> None:
+    # A directory member carries no bytes and is not written, but it is a member
+    # all the same, so it counts toward the entry cap (issues #3810, #3841).
     community, server_id = uuid.uuid4(), uuid.uuid4()
     store = FakeFileStore()
     use_case = UploadFile(
@@ -4091,8 +4099,8 @@ async def test_upload_extract_tar_counts_directory_members_toward_the_entry_cap(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
             dir_path=".",
-            filename="dirs.tar.gz",
-            content=io.BytesIO(archive_cap_shapes.directories(5)),
+            filename=filename,
+            content=io.BytesIO(archive),
             extract=True,
         )
     assert store.writes == []

@@ -417,6 +417,96 @@ async def test_prune_confirms_the_lock_before_each_deletion_and_stops_once_lost(
     assert env.events[-2:] == [(env.server.id, "check"), (env.server.id, "release")]
 
 
+class _FirstDeleteFailsStore(FakeBackupArchiveStore):
+    """Fails the first archive delete with a store outage, then deletes normally.
+
+    By call count rather than by ref, so the failure comes before the other
+    deletions whatever order the selection returns; ``failed_refs`` names it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failures = 1
+        self.failed_refs: list[str] = []
+
+    async def delete(
+        self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
+    ) -> None:
+        if self.failures > 0:
+            self.failures -= 1
+            self.failed_refs.append(storage_ref)
+            raise BackupStorageUnavailableError(str(server_id.value))
+        await super().delete(
+            community_id=community_id, server_id=server_id, storage_ref=storage_ref
+        )
+
+
+async def test_a_failed_deletion_does_not_stop_the_rest_of_the_prune(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Issue #4061: one row's failed delete is logged and audited as an error
+    # for that row, and the prune goes on to delete the other selected rows.
+    store = _FirstDeleteFailsStore()
+    env = _Env(store=store)
+    await env.seed_retention({"keep_last": 1})
+    prunable = [_backup(env.server.id, _NOW - dt.timedelta(days=i)) for i in (1, 2, 3)]
+    for backup in (_backup(env.server.id, _NOW), *prunable):
+        env.seed_backup(backup)
+
+    with caplog.at_level(logging.WARNING):
+        pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+
+    [failed] = [b for b in prunable if b.storage_ref in store.failed_refs]
+    others = [b for b in prunable if b is not failed]
+    assert {b.id for b in pruned} == {b.id for b in others}
+    assert all(b.id not in env.uow.backups.by_id for b in others)
+    assert {(e.target_id, e.outcome) for e in env.audit.events} == {
+        (failed.id.value, Outcome.ERROR),
+        *((b.id.value, Outcome.SUCCESS) for b in others),
+    }
+    assert len(env.audit.events) == 3
+    assert all(e.operation == BACKUP_DELETE for e in env.audit.events)
+    [warning] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and str(failed.id.value) in r.getMessage()
+    ]
+    assert str(env.server.id.value) in warning
+    # The run as a whole reports that it was partial.
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "partial" in r.getMessage()
+    ] == [
+        f"retention prune of server {env.server.id.value} was partial: deleted 2 "
+        "of the 3 scheduled backups it selected; the next run retries the rest"
+    ]
+
+
+async def test_a_row_whose_deletion_failed_is_left_for_the_next_prune() -> None:
+    # Issue #4061: the failed row keeps both its archive and its row, so the
+    # next prune, once the store is healthy, deletes it.
+    store = _FirstDeleteFailsStore()
+    env = _Env(store=store)
+    await env.seed_retention({"keep_last": 1})
+    for backup in (
+        _backup(env.server.id, _NOW),
+        _backup(env.server.id, _NOW - dt.timedelta(days=1)),
+        _backup(env.server.id, _NOW - dt.timedelta(days=2)),
+    ):
+        env.seed_backup(backup)
+
+    await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+
+    [failed] = [
+        b for b in env.uow.backups.by_id.values() if b.storage_ref in store.failed_refs
+    ]
+    assert failed.storage_ref in store.archives
+    pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+    assert [b.id for b in pruned] == [failed.id]
+    assert failed.id not in env.uow.backups.by_id
+
+
 # --- PruneScheduledBackups: sizing NULL-size rows before ranking (issue #4107) --
 
 
