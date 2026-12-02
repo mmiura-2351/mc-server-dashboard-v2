@@ -309,6 +309,11 @@ export const en = {
   // finish, and no retry clears that.
   "dashboard.lifecycle.creationIncomplete":
     "This server's creation did not finish, so it cannot be started. Delete it and create or import it again.",
+  // 409 member_name_refused on start (#3976): the stored files hold a folder or
+  // path the host could not save again, so it refused to load them. No retry
+  // clears it.
+  "dashboard.lifecycle.memberNameRefused":
+    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 4,095 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
