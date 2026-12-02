@@ -17,7 +17,10 @@ from typing import Any
 from urllib.parse import quote
 
 from mc_server_dashboard_api.versions.domain.catalog import VersionCatalog
-from mc_server_dashboard_api.versions.domain.errors import UnknownVersionError
+from mc_server_dashboard_api.versions.domain.errors import (
+    CatalogUnavailableError,
+    UnknownVersionError,
+)
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchNotFoundError,
     JsonFetcher,
@@ -40,7 +43,11 @@ class PaperCatalog(VersionCatalog):
 
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_paper(server_type)
-        project = await self.fetcher.get_json_cached(f"{_BASE}/versions")
+        try:
+            project = await self.fetcher.get_json_cached(f"{_BASE}/versions")
+        except FetchNotFoundError as exc:
+            # The listing itself is missing: the source is unusable (#4316).
+            raise CatalogUnavailableError(str(exc)) from exc
         # The Fill /versions array is newest-first already, matching the vanilla
         # catalog's ordering, so it is presented as-is.
         return [
