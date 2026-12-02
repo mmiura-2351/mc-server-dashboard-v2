@@ -345,7 +345,11 @@ change has committed, answer 503 `seed_failed`, as for their other failures
 after that commit. A create or import that answers it leaves a server that
 cannot start (`creation_incomplete`), unless only an import's plugin rows
 failed, and its 503 names that server in a `server_id` member
-([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). A loss found only when
+([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). Once an import's lock
+is lost, a delete can take it and remove the server before its plugin rows
+are restored. The import then answers the same 503, but leaves nothing: the
+server its `server_id` names no longer exists, and importing again is the
+remedy (#3065). A loss found only when
 the operation releases the lock,
 after its last write, changes nothing: the operation answers as it finished.
 
