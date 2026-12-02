@@ -135,6 +135,11 @@ func TestOpenFromWorkingDirReadsThePasswordAsTheServerVersionDoes(t *testing.T) 
 		{"year-numbered versions read UTF-8", "26.3", "caf\xc3\xa9", "café"},
 		{"1.20 falls back to latin-1 for a file that is not UTF-8", "1.20.1", "caf\xe9", "café"},
 		{"before 1.20 reads latin-1", "1.19.4", "caf\xc3\xa9", "cafÃ©"},
+		// A pre-release or release candidate reads as the release it precedes,
+		// as the API's reads_properties_as_utf8 does (issue #4340).
+		{"a 1.20 pre-release reads UTF-8", "1.20-pre1", "caf\xc3\xa9", "café"},
+		{"a 1.21 pre-release reads UTF-8", "1.21-pre1", "caf\xc3\xa9", "café"},
+		{"a pre-release before 1.20 reads latin-1", "1.13-pre7", "caf\xc3\xa9", "cafÃ©"},
 		{"an unknown version reads latin-1", "", "caf\xc3\xa9", "cafÃ©"},
 		// A pre-1.20 server rewrites the file with Properties.store(OutputStream)
 		// at every start, which re-escapes every non-ASCII character as \uXXXX --

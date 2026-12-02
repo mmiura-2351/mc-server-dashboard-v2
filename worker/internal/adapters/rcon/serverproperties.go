@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -79,12 +80,20 @@ func readProperties(workingDir, mcVersion string) (map[string]string, error) {
 	return javaproperties.Parse(data), nil
 }
 
+// preRelease matches the suffix of a pre-release or release candidate, in the
+// spellings javaruntime accepts: "1.20-pre1", "1.20-rc1", "26.3-rc-3",
+// "1.7.10_pre4".
+var preRelease = regexp.MustCompile(`[-_](?:pre|rc)-?[0-9]+$`)
+
 // readsUTF8 reports whether a Minecraft server of version mcVersion loads its
 // server.properties as UTF-8 first, which it does from 1.20 on, the
-// year-numbered releases (26.1 and later) included. An empty or unparseable
-// version keeps latin-1, the reader the Worker used before it knew the version.
+// year-numbered releases (26.1 and later) included. A pre-release or release
+// candidate reads as the release it precedes, as the API's
+// reads_properties_as_utf8 does (issue #4340): "1.20-pre1" as 1.20. An empty or
+// unparseable version keeps latin-1, the reader the Worker used before it knew
+// the version.
 func readsUTF8(mcVersion string) bool {
-	parts := strings.Split(mcVersion, ".")
+	parts := strings.Split(preRelease.ReplaceAllString(mcVersion, ""), ".")
 	major, err := strconv.Atoi(parts[0])
 	if err != nil {
 		return false
