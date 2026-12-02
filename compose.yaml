@@ -113,7 +113,7 @@ services:
     # CopyObject-heavy and small-object-heavy (thousands of region/.mca per world).
     # Pinned to an explicit version tag (never `latest`) so a rebuild is
     # reproducible.
-    image: chrislusf/seaweedfs:4.54
+    image: chrislusf/seaweedfs:4.55
     restart: unless-stopped
     logging: *bounded-logging
     # Gated behind the `object` compose profile so an fs-backend operator can drop
@@ -768,7 +768,7 @@ services:
         condition: service_healthy
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.11.0
+    image: cloudflare/cloudflared:2026.11.2
     restart: unless-stopped
     logging: *bounded-logging
     # Gated behind the `tunnel` compose profile so default bring-up is unchanged
