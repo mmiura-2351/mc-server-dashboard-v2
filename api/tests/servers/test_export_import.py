@@ -1369,6 +1369,15 @@ async def test_import_sanitises_a_plugin_filename(filename: str, stored: str) ->
     assert plugin.rel_path == "mods/fabric-api.jar"
 
 
+def _nested(levels: int) -> object:
+    """A value ``levels`` levels deep, a string in lists, the string one level."""
+
+    value: object = "a"
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
 # A plugin entry whose file name is still refused once sanitised, or whose
 # ``rel_path`` is no safe relative path, refuses the whole import before the row
 # is created.
@@ -1434,6 +1443,8 @@ async def test_import_sanitises_a_plugin_filename(filename: str, stored: str) ->
             id="nul-in-a-key",
         ),
         pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
+        # A JSON field nests at most 8 levels (issue #4332).
+        pytest.param(_plugin_entry(dependencies=_nested(9)), id="nests-9-levels"),
         # A display name is fitted from the file's name when the entry's shows
         # nothing, so a file's name that shows nothing either refuses the entry.
         pytest.param(
@@ -1460,6 +1471,26 @@ async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
                     }
                 )
             ),
+        )
+    assert len(dst_uow.servers.by_id) == 0
+    assert dst_store.files == {}
+
+
+async def test_import_refuses_metadata_nested_deeper_than_the_parser_goes() -> None:
+    # ``json.loads`` raises RecursionError at about 10,000 levels (issue #4332).
+    # 40,000 bytes of brackets, under the metadata cap.
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    metadata = _metadata(
+        server_type="fabric", plugins=[_plugin_entry(provides="DEEP")]
+    ).replace(b'"DEEP"', b"[" * 20_000 + b"]" * 20_000)
+    with pytest.raises(InvalidExportMetadataError):
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=io.BytesIO(_zip({EXPORT_METADATA_FILENAME: metadata})),
         )
     assert len(dst_uow.servers.by_id) == 0
     assert dst_store.files == {}
