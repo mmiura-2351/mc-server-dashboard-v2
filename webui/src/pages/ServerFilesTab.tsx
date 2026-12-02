@@ -576,9 +576,10 @@ export function ServerFilesTab({
   // delete or move of its last one removes it, and a parent that held only it
   // (docs/app/STORAGE.md Section 3.4). Its listing then answers 404, and the
   // failed refetch keeps the old listing on screen (#4271). Step up instead,
-  // replacing the entry so Back does not return to it; each parent that is
-  // gone too answers 404 in turn, until one lists. The root always lists. A
-  // 404 still held from an earlier fetch waits for the current one.
+  // like in-app Back: no new history entry, and the URL is replaced. Each
+  // parent that is gone too answers 404 in turn, until one lists. The root
+  // always lists. A 404 still held from an earlier fetch waits for the
+  // current one.
   const listingGone =
     dir !== "" &&
     !listing.isFetching &&
