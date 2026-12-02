@@ -1691,7 +1691,12 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   pushes out an error, nor an error a timed toast. An error raised again while
   its toast still shows, about the same server when it is about one, does not
   stack a copy: that toast shows a count badge and counts as the newest for
-  the drop order. An error may show a line under its message: an API
+  the drop order. An error the cap drops does not go unseen (#3915): a
+  "+N more" marker at the top of the stack counts the errors dropped, and
+  stays until the last error showing is dismissed. It is a `role="status"`
+  that reads as "Older errors not shown: N", and takes no focus; focus
+  leaving a toast passes it by.
+  An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
   never translated. Only the Files and Backups `invalid_archive` toasts and
   the dashboard's schedule notices carry one (6.6, 6.7, 6.13). An error
