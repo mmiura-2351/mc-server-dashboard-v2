@@ -1833,11 +1833,12 @@ export interface paths {
          *     refuses the whole extract with nothing written.
          *
          *     **A member the store cannot hold (issue #4317).** With ``extract=true``, a
-         *     member landing on the working-set root or an existing directory is 422
-         *     ``invalid_path``, and one landing below an existing file is 409
-         *     ``destination_exists``. Every member is judged against the store before the
-         *     first write, so one such member refuses the whole extract with nothing
-         *     written.
+         *     member landing on the working-set root or a directory is 422
+         *     ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
+         *     whether the store holds that directory or file already or an earlier member
+         *     creates it. Every member is judged before the first write, so one such member
+         *     refuses the whole extract with nothing written. Duplicate members are
+         *     admitted, and the last one wins.
          *
          *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
          *     route and the backup upload validate on one small pool, and admit at most four

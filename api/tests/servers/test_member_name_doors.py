@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.application.files import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileAlreadyExistsError,
     InvalidFilePathError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -591,6 +592,27 @@ async def test_an_extract_member_onto_a_directory_writes_nothing(
     assert await _refusal(doors.upload(".", "a.tar.gz", content, extract=True)) == (
         "invalid_path"
     )
+    assert await _working_set(doors) == before
+
+
+@pytest.mark.parametrize(
+    ("members", "error"),
+    [
+        (["d/x", "d"], InvalidFilePathError),
+        (["d", "d/x"], FileAlreadyExistsError),
+    ],
+    ids=["file-onto-a-member-directory", "file-below-a-member-file"],
+)
+async def test_an_extract_whose_members_collide_writes_nothing(
+    doors: _Doors, members: list[str], error: type[Exception]
+) -> None:
+    # The later member collides with what an earlier one writes: refused as the
+    # same name already in the store is, before the earlier one is written.
+    before = await _working_set(doors)
+    content = _tar_gz(dict.fromkeys(members, b"x"))
+
+    with pytest.raises(error):
+        await doors.upload(".", "a.tar.gz", content, extract=True)
     assert await _working_set(doors) == before
 
 

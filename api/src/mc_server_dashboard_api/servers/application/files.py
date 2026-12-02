@@ -1263,14 +1263,20 @@ async def _refuse_unwritable_targets(
     The store refuses a file written onto the root or an existing directory
     (``invalid_path``), and fs one below an existing file (``destination_exists``),
     only when the write reaches that member, after the members before it were
-    written (issue #4317). Judged here against the store as it stands, one such
-    member refuses the whole extract with nothing written (issue #269). A target
-    below a file is refused on either backend. Each path is probed once, however
-    many members share it.
+    written (issue #4317). Judged here against the store as it stands, and
+    against what the members before it write, one such member refuses the whole
+    extract with nothing written (issue #269): a member onto a directory an
+    earlier one implies answers as onto an existing directory, one below an
+    earlier member's file as below an existing file. A target below a file is
+    refused on either backend. Duplicate members stay admitted (the last one
+    wins). Each path is probed once, however many members share it.
     """
 
     # True for a directory, False for anything else, None when nothing is there.
     kinds: dict[str, bool | None] = {}
+    # The files the members judged so far write, and the directories they imply.
+    member_files: set[str] = set()
+    member_dirs: set[str] = set()
 
     async def is_dir(path: str) -> bool | None:
         if path not in kinds:
@@ -1291,6 +1297,14 @@ async def _refuse_unwritable_targets(
     for target in targets:
         _refuse_root(target)
         parts = PurePosixPath(target).parts
+        name = "/".join(parts)
+        ancestors = ["/".join(parts[:depth]) for depth in range(1, len(parts))]
+        if name in member_dirs:
+            raise InvalidFilePathError(target)
+        if any(ancestor in member_files for ancestor in ancestors):
+            raise FileAlreadyExistsError(target)
+        member_files.add(name)
+        member_dirs.update(ancestors)
         for depth in range(1, len(parts) + 1):
             found = await is_dir("/".join(parts[:depth]))
             if found is None:
@@ -1421,8 +1435,8 @@ class UploadFile:
     extracted size is capped. No target may land UNDER the root
     ``server.properties`` name (422 ``platform_managed_path``, issue #2846) —
     the write would create the name as a directory. Nor may a member land on the
-    root or an existing directory, or below an existing file: every member is
-    judged against the store before the first write (issue #4317).
+    root or a directory, or below a file, that the store holds or an earlier
+    member creates: every member is judged before the first write (issue #4317).
 
     Versioning: each written file captures a version exactly as
     :class:`WriteFile` does (one published version per file). An archive extract
