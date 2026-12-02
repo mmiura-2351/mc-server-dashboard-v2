@@ -3000,7 +3000,7 @@ async def test_drain_cancels_a_teardown_handed_off_while_settling(
 _SERVER_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _SERVER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 _HOLD_STARTED = "holding a worker message while the database is unavailable"
-_HOLD_APPLIED = "applied a held worker message"
+_HOLD_HANDLED = "handled a held worker message"
 _HOLD_LOST = "lost a held worker message: its session ended"
 _HOLD_REFUSED = (
     "dropping a held worker message: the database answers, yet the message "
@@ -3121,7 +3121,7 @@ async def test_a_report_held_through_an_outage_is_applied_in_order(
         assert [r.levelno for r in started] == [logging.WARNING]
         assert started[0].exc_info is not None
         assert started[0].exc_info[0] is ConnectionRefusedError
-        assert [r.levelno for r in _logged(caplog, _HOLD_APPLIED)] == [logging.INFO]
+        assert [r.levelno for r in _logged(caplog, _HOLD_HANDLED)] == [logging.INFO]
         await call.done_writing()
     finally:
         await h.stop()
@@ -3596,16 +3596,26 @@ async def test_a_held_report_tells_the_sink_its_retries_are_retries() -> None:
 
 
 class _OutageLateSnapshotSink(LateSnapshotResultSink):
-    """Fails the first clear with an outage, then records each server it clears,
-    and whether each clear was told it retries an earlier attempt, and when the
-    result was read.
+    """Fails the first ``outages`` clears with an outage, then records each server
+    it clears, and whether each clear was told it retries an earlier attempt, and
+    when the result was read.
 
     With ``clock``, each attempt moves that clock a second on, so a stamp taken
-    at a later attempt differs from the one taken as the result was read.
+    at a later attempt differs from the one taken as the result was read. With
+    ``releases`` False, an attempt that does not fail releases nothing, as one
+    the stop-convergence guard refuses (issue #3491).
     """
 
-    def __init__(self, clock: FakeClock | None = None) -> None:
+    def __init__(
+        self,
+        clock: FakeClock | None = None,
+        *,
+        outages: int = 1,
+        releases: bool = True,
+    ) -> None:
         self._clock = clock
+        self._outages = outages
+        self._releases = releases
         self.attempts = 0
         self.cleared: list[str] = []
         self.retries: list[bool] = []
@@ -3626,9 +3636,10 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
         self.received.append(received_at)
         if self._clock is not None:
             self._clock.set(self._clock.now() + dt.timedelta(seconds=1))
-        if self.attempts == 1:
+        if self.attempts <= self._outages:
             raise _OUTAGE("connect call failed")
-        self.cleared.append(server_id)
+        if self._releases:
+            self.cleared.append(server_id)
 
 
 @pytest.mark.usefixtures("fast_hold")
@@ -3723,6 +3734,77 @@ async def test_a_held_late_final_snapshot_results_retry_keeps_its_receipt_stamp(
         await _wait_until(lambda: sink.cleared, "the held release was not applied")
 
         assert sink.received == [_T0, _T0]
+        await call.done_writing()
+    finally:
+        await h.stop()
+
+
+@pytest.mark.usefixtures("fast_hold")
+async def test_a_held_late_final_snapshot_result_releasing_nothing_is_not_applied(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Issue #4039: the retry of a held late final-snapshot result can release
+    # nothing, refused because another flow's final snapshot of the server is in
+    # flight (issue #3491). The servicer cannot tell, so the line that ends the
+    # hold claims only that the message was handled; the sink's own line says
+    # what the result did.
+    caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
+    sink = _OutageLateSnapshotSink(releases=False)
+    state = ControlPlaneState(late_snapshot_sink=sink)
+    h = _Harness(
+        InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
+        FakeClock(_T0),
+        control_plane=state,
+        database_ping=FakeDatabasePing(reachable=False),
+    )
+    try:
+        call = await _registered(await h.start())
+        state.register_pending(
+            "snapshot-1", WorkerId(_WORKER_ID), snapshot_server_id=_SERVER_A
+        )
+        state.discard_pending("snapshot-1")
+        await call.write(_command_result_message("snapshot-1"))
+        await _wait_until(lambda: _logged(caplog, _HOLD_HANDLED), "the hold not ended")
+
+        assert sink.attempts == 2
+        assert sink.cleared == []
+        assert _logged(caplog, "applied a held worker message") == []
+        await call.done_writing()
+    finally:
+        await h.stop()
+
+
+@pytest.mark.usefixtures("fast_hold")
+async def test_a_dropped_held_late_final_snapshot_result_releases_nothing_later() -> (
+    None
+):
+    # Issue #4039: the retry of a held late final-snapshot result fails as an
+    # outage while the database answers both pings, so the servicer drops the
+    # result as failing for its own reason. Its record goes with it: a
+    # duplicate of the result on the session that stays up releases nothing.
+    sink = _OutageLateSnapshotSink(outages=2)
+    state = ControlPlaneState(late_snapshot_sink=sink)
+    h = _Harness(
+        InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
+        FakeClock(_T0),
+        control_plane=state,
+        database_ping=FakeDatabasePing(reachable=True),
+    )
+    try:
+        call = await _registered(await h.start())
+        state.register_pending(
+            "snapshot-1", WorkerId(_WORKER_ID), snapshot_server_id=_SERVER_A
+        )
+        state.discard_pending("snapshot-1")
+        await call.write(_command_result_message("snapshot-1"))
+        await call.write(_command_result_message("snapshot-1"))
+        await call.write(_status_message(_SERVER_B, pb.SERVER_STATE_STOPPED))
+        await _wait_until(
+            lambda: h.state_sink.observed, "the report behind the results not applied"
+        )
+
+        assert sink.attempts == 2
+        assert sink.cleared == []
         await call.done_writing()
     finally:
         await h.stop()
@@ -3919,7 +4001,7 @@ async def test_a_hold_purges_the_log_lines_queued_before_it_started(
         )
         # Only a line the stopped reader had already taken can still be relayed.
         relayed = [e.payload["line"] for _, e in h.real_time_events.published][:-1]
-        assert len(relayed) <= 1
+        assert relayed in ([], ["1022"])
         assert _logged(caplog, _dropped(flood - len(relayed), 0)) != []
         await call.done_writing()
     finally:
@@ -4183,7 +4265,7 @@ async def test_a_first_attempt_past_its_deadline_still_publishes_its_frame(
         await call.write(_status_message(_SERVER_A, pb.SERVER_STATE_RUNNING))
 
         await _wait_until(
-            lambda: _logged(caplog, _HOLD_APPLIED), "the report was not applied"
+            lambda: _logged(caplog, _HOLD_HANDLED), "the report was not applied"
         )
         assert sink.frames == [(_SERVER_A, "running")]
         assert _logged(caplog, _HOLD_STARTED) != []
@@ -4375,7 +4457,7 @@ async def test_a_report_that_times_out_while_the_database_answers_stays_held(
         await _wait_until(lambda: sink.observed, "the report did not land")
         assert sink.observed == [(_SERVER_A, _WORKER_ID, "running")]
         assert _logged(caplog, _HOLD_REFUSED) == []
-        assert _logged(caplog, _HOLD_APPLIED) != []
+        assert _logged(caplog, _HOLD_HANDLED) != []
         await call.done_writing()
     finally:
         await h.stop()
