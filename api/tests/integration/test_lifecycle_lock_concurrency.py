@@ -29,7 +29,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import QueuePool
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
@@ -73,7 +73,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     WorkerId,
 )
-from tests.integration.migrate import downgrade_base, upgrade_head
+from tests.integration.races import race_database
 from tests.servers.fakes import (
     FakeBackupArchiveStore,
     FakeControlPlane,
@@ -136,15 +136,14 @@ class _BlockingBackupStore(FakeBackupArchiveStore):
 
 @pytest.fixture
 async def engine() -> AsyncIterator[AsyncEngine]:
+    # A failing run can leave a transaction open: a plugin install that leaks
+    # its connection fails the no-connection assertion with the connection
+    # still checked out. pytest-timeout disarms once a test has failed, so a
+    # teardown downgrade waiting on that transaction's locks hung the process
+    # (issue #4246). race_database ends such transactions before it downgrades.
     assert _DB_URL is not None
-    await downgrade_base(_DB_URL)
-    await upgrade_head(_DB_URL)
-    eng = create_async_engine(_DB_URL)
-    try:
+    async with race_database(_DB_URL) as eng:
         yield eng
-    finally:
-        await eng.dispose()
-        await downgrade_base(_DB_URL)
 
 
 async def _seed_community(engine: AsyncEngine) -> uuid.UUID:
