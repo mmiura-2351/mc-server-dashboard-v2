@@ -264,6 +264,9 @@ class CreateBackup:
         source: BackupSource,
         created_by: uuid.UUID | None = None,
     ) -> Backup:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check, the
         # (possibly running-path snapshot) source preparation, and the
         # archive of ``current`` (issue #827, #876): a lock-holding restore that
@@ -596,6 +599,9 @@ class RestoreBackup:
         backup_id: BackupId,
         force: bool = False,
     ) -> RestoreResult:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the at-rest check, the Storage
         # republish, and the quarantine commit (issue #827): a start that flips
         # desired=running must serialize with this restore, not race the
@@ -1124,6 +1130,9 @@ class DeleteBackup:
         server_id: ServerId,
         backup_id: BackupId,
     ) -> None:
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the archive delete and the row
         # delete (issue #827): a concurrent restore that republishes from this same
         # backup, or a delete-server pruning the working set, must serialize with
@@ -1783,6 +1792,9 @@ class UploadBackup:
             max_decompressed_bytes=self.max_decompressed_bytes,
         )
 
+        # Another community's server is not found before the lock (issue #4220).
+        async with self.uow:
+            await _load(self.uow, community_id, server_id)
         # Hold the per-server lifecycle lock across the server check, the archive
         # write and the row commit, as CreateBackup does (issue #3219). Without it
         # a DeleteServer landing between the check and the write prunes the
