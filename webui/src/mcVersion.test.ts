@@ -14,6 +14,9 @@ describe("supportsResourcePackOptions", () => {
     ["after the 1.17 boundary", "1.21.6", true],
     ["a snapshot", "24w03a", true],
     ["an unknown version", null, true],
+    // A pre-release answers as the release it precedes (#4339).
+    ["a pre-release below the 1.17 boundary", "1.13-pre7", false],
+    ["a pre-release at the 1.17 boundary", "1.17-pre1", true],
   ])("returns %s", (_partition, version, expected) => {
     expect(supportsResourcePackOptions(version)).toBe(expected);
   });
