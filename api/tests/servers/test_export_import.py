@@ -32,11 +32,13 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
+from pathlib import Path
 from types import ModuleType
 from typing import Any, BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import export_import, files
 from mc_server_dashboard_api.servers.application.export_import import (
     EXPORT_FORMAT_VERSION,
@@ -65,6 +67,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -81,6 +84,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.servers.executor_starvation import (
     IN_FLIGHT,
     InFlight,
@@ -104,6 +109,7 @@ from tests.servers.test_files import (
     _with_a_damaged_member,
     _with_its_last_member_encrypted,
 )
+from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _PORT_RANGE = PortRange(start=25565, end=25600)
@@ -136,7 +142,7 @@ def _server(
 
 def _create_server(
     uow: FakeUnitOfWork,
-    store: FakeFileStore,
+    store: FileStore,
     port_range: PortRange = _PORT_RANGE,
 ) -> CreateServer:
     return CreateServer(
@@ -515,6 +521,71 @@ async def test_import_clears_the_archives_resource_pack_keys() -> None:
     assert "require-resource-pack" not in props
     assert "resource-pack-prompt" not in props
     assert props["motd"] == "hi"
+
+
+# --- import: a member under another spelling of its path (issue #4323) ------
+
+
+def _storage_file_store(backend: str, tmp_path: Path) -> StorageFileStoreAdapter:
+    storage = (
+        FsStorage(tmp_path, version_retention=10)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()), version_retention=10)
+    )
+    return StorageFileStoreAdapter(storage=storage)
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_import_reapplies_the_platform_keys_to_a_dot_slash_properties_member(
+    backend: str, tmp_path: Path
+) -> None:
+    # The store writes ``./server.properties`` to the root server.properties, so
+    # the platform's keys are re-applied to it as to the plain spelling.
+    store = _storage_file_store(backend, tmp_path)
+    community = CommunityId(uuid.uuid4())
+    archive = _zip(
+        {
+            EXPORT_METADATA_FILENAME: _metadata(),
+            "./server.properties": b"server-port=1\nenable-rcon=false\nmotd=hi\n",
+        }
+    )
+    server = await ImportServer(
+        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+    )(community_id=community, name="fresh", content=io.BytesIO(archive))
+
+    props = _parse_properties(
+        await store.read_file(
+            community_id=community, server_id=server.id, rel_path="server.properties"
+        )
+    )
+    assert props["server-port"] == str(server.game_port)
+    assert props["enable-rcon"] == "true"
+    assert props["rcon.port"] == "25575"
+    assert props["rcon.password"] != ""
+    assert props["motd"] == "hi"
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_import_does_not_publish_a_dot_slash_metadata_member(
+    backend: str, tmp_path: Path
+) -> None:
+    # ``./export_metadata.json`` lands where the metadata member would, which is
+    # never written into the working set.
+    store = _storage_file_store(backend, tmp_path)
+    community = CommunityId(uuid.uuid4())
+    archive = _zip(
+        {
+            EXPORT_METADATA_FILENAME: _metadata(),
+            f"./{EXPORT_METADATA_FILENAME}": _metadata(),
+        }
+    )
+    server = await ImportServer(
+        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+    )(community_id=community, name="fresh", content=io.BytesIO(archive))
+
+    assert not await store.path_exists(
+        community_id=community, server_id=server.id, rel_path=EXPORT_METADATA_FILENAME
+    )
 
 
 # --- import validation -----------------------------------------------------

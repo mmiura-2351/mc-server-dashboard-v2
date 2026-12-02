@@ -8,7 +8,10 @@ import logging
 import pytest
 
 from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
-from mc_server_dashboard_api.versions.domain.errors import CatalogUnavailableError
+from mc_server_dashboard_api.versions.domain.errors import (
+    CatalogUnavailableError,
+    UnknownVersionError,
+)
 from mc_server_dashboard_api.versions.domain.fetcher import FetchNotFoundError
 from tests.versions.fakes import (
     FakeJsonFetcher,
@@ -157,3 +160,30 @@ async def test_cached_read_refreshes_one_at_a_time_and_survives_a_failure(
     assert f"background refresh of {_URL} failed" in caplog.text
     assert await fetcher.get_json_cached(_URL) == "new"
     await _background_tasks_done()
+
+
+def _reject_bad(payload: object) -> object:
+    if payload == "bad":
+        raise UnknownVersionError("malformed")
+    return payload
+
+
+@_both_reads
+@pytest.mark.asyncio
+async def test_a_payload_validate_rejects_is_not_cached(read: str) -> None:
+    """A 200 the reader cannot parse never replaces a good entry (issue #4315)."""
+
+    payloads: dict[str, object] = {_URL: "good"}
+    inner = FakeJsonFetcher(payloads)
+    fetcher = RetryCachingFetcher(inner=inner, attempts=1, sleep=_no_sleep)
+    assert await fetcher.get_json(_URL, _reject_bad) == "good"  # primes the cache
+    payloads[_URL] = "bad"
+    if read == "get_json":
+        with pytest.raises(UnknownVersionError):
+            await fetcher.get_json(_URL, _reject_bad)
+    else:
+        # Served from the cache; the refresh it starts gets the bad payload.
+        assert await fetcher.get_json_cached(_URL, _reject_bad) == "good"
+        await _background_tasks_done()
+    inner.fail = True  # from here on only the cache answers
+    assert await fetcher.get_json(_URL) == "good"
