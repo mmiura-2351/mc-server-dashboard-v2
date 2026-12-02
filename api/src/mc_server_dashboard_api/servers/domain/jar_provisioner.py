@@ -22,9 +22,9 @@ class JarProvisioningError(Exception):
     """The resolved JAR could not be fetched / verified / stored.
 
     Wraps any versions-context failure (catalog unavailable, hash mismatch,
-    download error) so the lifecycle layer surfaces one typed start failure without
-    importing the versions domain. The edge maps it to a clean failure before
-    placement.
+    download error) and a store outage while the JAR is pooled, so the lifecycle
+    layer surfaces one typed start failure without importing the versions domain.
+    The edge maps it to a clean failure before placement.
     """
 
 
