@@ -23,6 +23,10 @@ export interface SettingsErrorPresentation {
 const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   server_not_stopped: "serverDetail.error.notStopped",
   server_unsettled: "serverDetail.error.unsettled",
+  // A save or delete that waited out the lifecycle lock's acquire budget
+  // behind another operation (#876, #3876): refused unapplied, so a retry is
+  // the remedy.
+  server_busy: "serverDetail.error.serverBusy",
   // A rename the server-name rule refuses (#3957). The save sends the name
   // only when it changed (#3988), so a server stored with such a name before
   // the rule still saves its other settings.

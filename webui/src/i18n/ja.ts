@@ -526,6 +526,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.deleteButton": "削除…",
   "serverDetail.danger.deleteAwaitsRelease":
     "削除する前にサーバーを停止し、サーバーが切り離されるまでお待ちください。",
+  "serverDetail.danger.deleteNotAtRest": "削除にはサーバーの停止が必要です。",
   "serverDetail.delete.dialogTitle": "サーバーを削除",
   "serverDetail.delete.dialogBody":
     "サーバー、そのデータおよびバックアップを完全に削除します。この操作は元に戻せません。確認のためサーバー名を入力してください。",
@@ -538,6 +539,8 @@ export const ja: Record<TranslationKey, string> = {
     "この変更を行う前にサーバーを停止してください。",
   // The at-rest precondition (409 server_unsettled); action-agnostic (#2360).
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
+  "serverDetail.error.serverBusy":
+    "このサーバーでは別の操作が実行中のため、何も変更されていません。しばらくしてからもう一度お試しください。",
   "serverDetail.error.invalidServerName":
     "そのサーバー名は使用できません。空欄にせず、制御文字を含まない名前を入力してください。",
   "serverDetail.error.serverNameExists":
