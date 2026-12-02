@@ -2046,6 +2046,133 @@ async def test_a_held_retry_released_after_its_skip_applied_writes_its_own_row()
     assert env.runner._backup_retry == {}
 
 
+async def _a_held_retry_whose_skip_applied(
+    env: _Env, bound: dt.timedelta
+) -> tuple[Schedule, dt.datetime]:
+    """A failed backup's retry, held past the bound: its skip's COMMIT applies and
+    raises, so the retry stays armed with that skip's id. Returns the schedule and
+    the instant of the skip."""
+
+    schedule = _backup_schedule(env)
+    await _tick_at(env, _NOW)  # the occurrence fails, and arms its retry
+    env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+        env.uow.schedules.by_id[schedule.id], _NOW + dt.timedelta(days=1)
+    )
+    env.uow.servers.by_id[schedule.server_id].assigned_worker_id = _WORKER
+    retry_at = _NOW + dt.timedelta(minutes=30)
+    await _tick_at(env, retry_at)  # deferred
+    lost = _RecordAnswerLost(env)
+    past = retry_at + bound + _TICK
+    await _tick_at(env, past)
+    assert lost.cuts == 1
+    assert _rows(env, schedule)[1:] == [(ScheduleRunOutcome.SKIPPED, "server_assigned")]
+    return schedule, past
+
+
+@pytest.mark.parametrize("route", ["precondition skip", "edit"])
+async def test_a_held_retry_given_up_again_a_bound_later_writes_a_second_row(
+    route: str,
+) -> None:
+    bound = dt.timedelta(seconds=60)
+    env = _env(backup_store=FakeBackupArchiveStore(missing=True), deferral_bound=bound)
+    schedule, past = await _a_held_retry_whose_skip_applied(env, bound)
+
+    # An occurrence comes due with the retry still armed, and ends its deferral.
+    occurrence = past + _TICK
+    env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+        env.uow.schedules.by_id[schedule.id], occurrence
+    )
+    server = env.uow.servers.by_id[schedule.server_id]
+    if route == "precondition skip":
+        # The server is starting: the occurrence is skipped on its precondition.
+        server.desired_state = DesiredState.RUNNING
+        server.observed_state = ObservedState.STARTING
+        await _tick_at(env, occurrence)
+        server.desired_state = DesiredState.STOPPED
+        server.observed_state = ObservedState.STOPPED
+    else:
+        await _tick_at(env, occurrence)  # deferred
+        # An edit moves the occurrence on.
+        env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+            env.uow.schedules.by_id[schedule.id], _NOW + dt.timedelta(days=1)
+        )
+
+    # Held again, the retry is deferred afresh and given up a bound later: a
+    # second give-up, with a row of its own.
+    again = occurrence + _TICK
+    await _tick_at(env, again)
+    await _tick_at(env, again + bound + _TICK)
+
+    skipped_occurrence = (
+        [(ScheduleRunOutcome.SKIPPED, "server transitional")]
+        if route == "precondition skip"
+        else []
+    )
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.FAILURE, "action failed"),
+        (ScheduleRunOutcome.SKIPPED, "server_assigned"),
+        *skipped_occurrence,
+        (ScheduleRunOutcome.SKIPPED, "server_assigned"),
+    ]
+    assert env.runner._backup_retry == {}
+
+
+async def test_a_retry_a_failure_arms_carries_no_earlier_skips_id() -> None:
+    bound = dt.timedelta(seconds=60)
+    store = FakeBackupArchiveStore(missing=True)  # every backup fails
+    env = _env(backup_store=store, deferral_bound=bound)
+    schedule, past = await _a_held_retry_whose_skip_applied(env, bound)
+
+    # Released, an occurrence fails and arms a retry of its own.
+    env.uow.servers.by_id[schedule.server_id].assigned_worker_id = None
+    occurrence = past + _TICK
+    env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+        env.uow.schedules.by_id[schedule.id], occurrence
+    )
+    await _tick_at(env, occurrence)
+
+    assert _runs(env, schedule)[2:] == [ScheduleRunOutcome.FAILURE]
+    assert env.runner._backup_retry == {
+        schedule.id: (occurrence + dt.timedelta(minutes=30), None)
+    }
+
+
+async def test_a_held_occurrence_skip_whose_commit_applied_takes_a_due_retry() -> None:
+    store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
+    env = _env(backup_store=store)
+    schedule = _backup_schedule(env)
+    await _tick_at(env, _NOW)  # arms the retry 30 minutes on
+    retry_at = _NOW + dt.timedelta(minutes=30)
+
+    # An occurrence held from a bound and a tick before the retry is skipped at
+    # the retry's own instant, and that skip's COMMIT applies and raises.
+    first = retry_at - _DEFERRAL_BOUND - _TICK
+    env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+        env.uow.schedules.by_id[schedule.id], first
+    )
+    env.uow.servers.by_id[schedule.server_id].assigned_worker_id = _WORKER
+    store._missing = False
+    at = first
+    while at < retry_at:
+        await _tick_at(env, at)
+        at += _TICK
+    lost = _RecordAnswerLost(env)
+    await _tick_at(env, retry_at)
+    assert lost.cuts == 1
+
+    # The hold lasts more than another bound: the retry went with the skip.
+    at = retry_at + _TICK
+    while at <= retry_at + _DEFERRAL_BOUND + 2 * _TICK:
+        await _tick_at(env, at)
+        at += _TICK
+
+    assert _runs(env, schedule) == [
+        ScheduleRunOutcome.FAILURE,
+        ScheduleRunOutcome.SKIPPED,
+    ]
+    assert env.runner._backup_retry == {}
+
+
 async def test_backup_storage_timeout_records_distinguishable_detail() -> None:
     env = _env(backup_store=_StorageTimeoutBackupStore())
     server = _stopped_server()

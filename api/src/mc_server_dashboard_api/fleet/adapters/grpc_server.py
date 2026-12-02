@@ -865,6 +865,10 @@ class WorkerSessionServicer(WorkerServiceServicer):
             except asyncio.CancelledError:
                 raise
             except Exception:
+                # A dropped late final-snapshot result takes its release's record
+                # with it (issue #4039).
+                if message.WhichOneof("payload") == "command_result":
+                    self._control_plane.forget_late_result(message.correlation_id)
                 consecutive_failures += 1
                 if consecutive_failures > _MAX_CONSECUTIVE_HANDLER_FAILURES:
                     _LOG.error(
@@ -901,11 +905,14 @@ class WorkerSessionServicer(WorkerServiceServicer):
         A failure :func:`is_transient_database_error` classifies as an outage is
         retried in place, with a capped backoff and no time budget, so the
         messages behind it wait and keep their order. The hold ends when the
-        message is applied, or when the session ends, which loses it. At a clean
-        EOF the message first gets one last attempt, as each message behind it
-        does. Any other failure is raised, and so is an outage's failure on a
-        retry the database answered a ping both just before and just after: that
-        error is the message's own, and holding it would block the queue for good.
+        message is handled, or when the session ends, which loses it. The line
+        that ends it claims no more: the retry of a late final-snapshot result
+        can release nothing, and the sink's own line says what it did (issue
+        #4039). At a clean EOF the message first gets one last attempt, as each
+        message behind it does. Any other failure is raised, and so is an
+        outage's failure on a retry the database answered a ping both just
+        before and just after: that error is the message's own, and holding it
+        would block the queue for good.
         Each retry is handled as one (:meth:`_handle`'s ``retry``): a failed
         attempt may have committed, so its retry publishes the frame of a write
         it finds already made (issue #4062). Every attempt carries the message's
@@ -945,7 +952,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             else:
                 if hold.active:
                     _LOG.info(
-                        "applied a held worker message",
+                        "handled a held worker message",
                         extra={"worker_id": worker_id.value, "attempts": attempts},
                     )
                 return
@@ -1004,7 +1011,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
                         raise
                     continue
                 _LOG.info(
-                    "applied a held worker message",
+                    "handled a held worker message",
                     extra={"worker_id": worker_id.value, "attempts": attempts},
                 )
                 return

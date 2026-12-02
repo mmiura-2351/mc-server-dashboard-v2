@@ -558,6 +558,23 @@ async def test_a_rename_refuses_every_spelling_of_the_root(
     await _assert_refuses_the_root(doors, lambda: doors.rename(root, "moved"))
 
 
+# --- a directory renamed below itself (issue #4320) -------------------------------
+
+
+@pytest.mark.parametrize("to_path", ["world/x", "./world/x", "world/sub/x"])
+async def test_a_directory_renamed_below_itself_is_refused(
+    doors: _Doors, to_path: str
+) -> None:
+    # fs ``rename(2)`` fails on it and the object copy loop nests the subtree in
+    # itself, so both backends refuse it with nothing moved.
+    await doors.write("world/level.dat", b"l")
+    await doors.write("world/sub/r.txt", b"r")
+    before = await _working_set(doors)
+
+    assert await _refusal(doors.rename("world", to_path)) == "invalid_path"
+    assert await _working_set(doors) == before
+
+
 # --- names that already exist stay reachable --------------------------------------
 
 
