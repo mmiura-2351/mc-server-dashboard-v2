@@ -1252,6 +1252,55 @@ def _judge_extract_target(
     _refuse_unnamable(target, is_dir=False)
 
 
+async def _refuse_unwritable_targets(
+    file_store: FileStore,
+    community_id: CommunityId,
+    server_id: ServerId,
+    targets: list[str],
+) -> None:
+    """Refuse an extract whose member the store would refuse, before any write.
+
+    The store refuses a file written onto the root or an existing directory
+    (``invalid_path``), and fs one below an existing file (``destination_exists``),
+    only when the write reaches that member, after the members before it were
+    written (issue #4317). Judged here against the store as it stands, one such
+    member refuses the whole extract with nothing written (issue #269). A target
+    below a file is refused on either backend. Each path is probed once, however
+    many members share it.
+    """
+
+    # True for a directory, False for anything else, None when nothing is there.
+    kinds: dict[str, bool | None] = {}
+
+    async def is_dir(path: str) -> bool | None:
+        if path not in kinds:
+            if not await file_store.path_exists(
+                community_id=community_id, server_id=server_id, rel_path=path
+            ):
+                kinds[path] = None
+            else:
+                try:
+                    await file_store.list_dir(
+                        community_id=community_id, server_id=server_id, rel_path=path
+                    )
+                    kinds[path] = True
+                except ServerFileNotFoundError:
+                    kinds[path] = False
+        return kinds[path]
+
+    for target in targets:
+        _refuse_root(target)
+        parts = PurePosixPath(target).parts
+        for depth in range(1, len(parts) + 1):
+            found = await is_dir("/".join(parts[:depth]))
+            if found is None:
+                break
+            if depth < len(parts) and not found:
+                raise FileAlreadyExistsError(target)
+            if depth == len(parts) and found:
+                raise InvalidFilePathError(target)
+
+
 def _check_entry_path(name: str) -> None:
     parts = name.split("/")
     if name.startswith("/") or ".." in parts:
@@ -1371,7 +1420,9 @@ class UploadFile:
     archive member is validated per entry (zip-slip defence) and the total
     extracted size is capped. No target may land UNDER the root
     ``server.properties`` name (422 ``platform_managed_path``, issue #2846) —
-    the write would create the name as a directory.
+    the write would create the name as a directory. Nor may a member land on the
+    root or an existing directory, or below an existing file: every member is
+    judged against the store before the first write (issue #4317).
 
     Versioning: each written file captures a version exactly as
     :class:`WriteFile` does (one published version per file). An archive extract
@@ -1490,6 +1541,15 @@ class UploadFile:
                             await _refuse_platform_key_change(
                                 properties_baseline, incoming
                             )
+                    # A member landing on the root or a directory, or below a file,
+                    # is refused by the store only at its own write: judge them all
+                    # against the store first (issue #4317).
+                    await _refuse_unwritable_targets(
+                        self.file_store,
+                        community_id,
+                        server_id,
+                        [_join(dir_path, member.path) for member in spill.members],
+                    )
                     # Duplicate entry names (two members with the same path) are
                     # written in archive order, so the last occurrence wins — the
                     # same last-write semantics a sequence of plain writes would

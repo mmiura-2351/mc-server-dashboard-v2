@@ -1832,6 +1832,13 @@ export interface paths {
          *     joined to ``path``, in the same pre-write scan, so one refused member
          *     refuses the whole extract with nothing written.
          *
+         *     **A member the store cannot hold (issue #4317).** With ``extract=true``, a
+         *     member landing on the working-set root or an existing directory is 422
+         *     ``invalid_path``, and one landing below an existing file is 409
+         *     ``destination_exists``. Every member is judged against the store before the
+         *     first write, so one such member refuses the whole extract with nothing
+         *     written.
+         *
          *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
          *     route and the backup upload validate on one small pool, and admit at most four
          *     archive uploads at a time between them: two validating and two waiting. One

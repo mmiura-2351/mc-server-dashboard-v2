@@ -575,6 +575,25 @@ async def test_a_directory_renamed_below_itself_is_refused(
     assert await _working_set(doors) == before
 
 
+# --- an extract member the store would refuse (issue #4317) -----------------------
+
+
+@pytest.mark.parametrize("member", [".", "", "world"])
+async def test_an_extract_member_onto_a_directory_writes_nothing(
+    doors: _Doors, member: str
+) -> None:
+    # The store refuses a file write onto the root or a directory only when it
+    # reaches that member, which left the members before it written.
+    await doors.write("world/level.dat", b"l")
+    before = await _working_set(doors)
+    content = _tar_gz({"first.txt": b"1", member: b"x"})
+
+    assert await _refusal(doors.upload(".", "a.tar.gz", content, extract=True)) == (
+        "invalid_path"
+    )
+    assert await _working_set(doors) == before
+
+
 # --- names that already exist stay reachable --------------------------------------
 
 
