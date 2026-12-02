@@ -21,6 +21,7 @@ own faults (issue #3365).
 from __future__ import annotations
 
 import contextlib
+import os
 import struct
 import zipfile
 from collections.abc import Iterator
@@ -59,6 +60,11 @@ class _FaultsKeptApart:
 
     def read(self, size: int = -1) -> bytes:
         try:
+            position = self._source.tell()
+            end = self._source.seek(0, os.SEEK_END)
+            self._source.seek(position)
+            if position > end:
+                return b""
             return self._source.read(size)
         except OSError as exc:
             raise _FileReadFault(exc) from exc
@@ -92,7 +98,10 @@ def file_faults_kept_apart(archive: IO[bytes]) -> Iterator[BinaryIO]:
     the block as the ``OSError`` it was, the answer a fault reading the spool
     gets everywhere else. So is a fault writing ``archive``, when it is the file
     an extract decompresses its members into. A seek is left as it is: it does no
-    I/O, and fails only for an offset the archive gave.
+    I/O, and fails only for an offset the archive gave. A read past the end of the
+    file reads nothing, as on any file, and never reaches the OS: on tmpfs one
+    from near 2**63 fails with ``EINVAL`` for its offset, as if the file were at
+    fault (issue #4342).
     """
 
     try:

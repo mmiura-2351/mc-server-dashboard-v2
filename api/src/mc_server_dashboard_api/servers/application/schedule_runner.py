@@ -70,8 +70,8 @@ own before it clears the row. Past the bound, timed from the first deferral, the
 occurrence is recorded as SKIPPED ``server_assigned``, with one WARNING line, and
 advances. A pending backup retry is deferred and bounded the same way, without
 advancing. An occurrence skipped this way takes a pending retry with it only when
-that retry is already due, since it would meet the same hold; a retry not yet due
-stays armed for its own time.
+that retry is already due, since it would meet the same hold, and takes it before
+its record (issue #4175); a retry not yet due stays armed for its own time.
 
 Missed-run semantics: a non-``backup`` occurrence executes only while it is at
 most :data:`LATE_RUN_GRACE` past its due instant; a staler occurrence does *not*
@@ -128,9 +128,10 @@ follow it. The run keeps the id it was given when it finished, and its row is
 inserted once per id (issue #4141): a COMMIT that applied although it raised,
 its answer lost with the connection, leaves its row, and the record retried
 after it writes no second one. A retry's skip past the bound keeps its id while
-the retry stays armed (issue #4166), so the next tick, deciding the same skip
-again, writes no second row either. The audit event and the notification go out
-once, after the record that returns.
+its deferral stands (issue #4166), so the next tick, deciding the same skip
+again, writes no second row either. A deferral that starts over drops the id, so
+the skip it ends in writes a row of its own (issue #4175). The audit event and
+the notification go out once, after the record that returns.
 Accepted: a replayed ``backup`` is one more archive, not a harmless duplicate. It
 takes storage, and under a keep-last retention it can push an older backup out.
 A replayed lifecycle/command occurrence is bounded by the same
@@ -675,7 +676,8 @@ class RunScheduleTick:
     prune_backups: PruneScheduledBackups | None = None
     # Per-schedule pending backup retry: its armed instant, and the run id of
     # its skip past a deferral's bound once that skip is decided (issue #4166),
-    # else None. In-memory (lost on restart).
+    # until a deferral starts over (issue #4175), else None. In-memory (lost on
+    # restart).
     _backup_retry: dict[ScheduleId, tuple[dt.datetime, ScheduleRunId | None]] = field(
         default_factory=dict
     )
@@ -862,6 +864,16 @@ class RunScheduleTick:
             # The hold, if there was one, has ended.
             self._deferred.pop(schedule.id, None)
         ran = _Ran(schedule, result, started_at, finished_at, ScheduleRunId.new())
+        if gave_up:
+            # One skipped run stands for the backup the schedule owes: a retry
+            # already due would meet the same hold. One not yet due keeps its
+            # own time (issue #4047). Taken before the record, which can raise
+            # although its COMMIT applied and advanced the occurrence (issue
+            # #4175).
+            pending = self._backup_retry.get(schedule.id)
+            if pending is not None and pending[0] <= now:
+                del self._backup_retry[schedule.id]
+                self._retry_unclaimed.pop(schedule.id, None)
         try:
             recorded = await self._settle(ran)
         except Exception:
@@ -872,13 +884,6 @@ class RunScheduleTick:
             raise
         if gave_up:
             self._end_deferral(schedule, "occurrence", recorded=recorded)
-            # One skipped run stands for the backup the schedule owes: a retry
-            # already due would meet the same hold. One not yet due keeps its
-            # own time (issue #4047).
-            pending = self._backup_retry.get(schedule.id)
-            if pending is not None and pending[0] <= now:
-                del self._backup_retry[schedule.id]
-                self._retry_unclaimed.pop(schedule.id, None)
 
     async def _settle(self, ran: _Ran) -> bool:
         """Record and advance an occurrence that ran, then arm its retry and prune.
@@ -1013,14 +1018,17 @@ class RunScheduleTick:
         gave_up = False
         if isinstance(result, Deferred):
             if not self._deferral_outlived(schedule, retry_at, finished_at, "retry"):
-                # Not spent: nothing was attempted (issue #3998).
+                # Not spent: nothing was attempted (issue #3998). A deferral
+                # within its bound has decided no skip, so the id of one decided
+                # before it started over is dropped (issue #4175).
+                self._backup_retry[schedule_id] = (retry_at, None)
                 return
             gave_up = True
             result = _SKIPPED_ASSIGNED
             # Armed until the skipped run is recorded: a record that fails
             # leaves it to the next tick, still past the bound. The skip keeps
-            # the id it got first, so a record whose COMMIT applied although it
-            # raised leaves the one row (issue #4166).
+            # the id it got first while its deferral stands, so a record whose
+            # COMMIT applied although it raised leaves the one row (issue #4166).
             run_id = ScheduleRunId.new() if skip_id is None else skip_id
             self._backup_retry[schedule_id] = (retry_at, run_id)
         else:
