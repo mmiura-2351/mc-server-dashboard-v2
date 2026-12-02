@@ -183,6 +183,20 @@ class FileAccessReason(enum.Enum):
     PAYLOAD_TOO_LARGE = "payload_too_large"
 
 
+class TransferFailureReason(enum.Enum):
+    """Refines a ``TRANSFER_FAILED`` outcome (issue #3976).
+
+    Same names as the wire/fleet enum, a distinct type on this side of the seam.
+    ``UNSPECIFIED`` is a transfer failure the Worker did not name.
+    """
+
+    UNSPECIFIED = "unspecified"
+    # A hydrate refused the stored working set: it holds a member the Worker's
+    # snapshot walk would refuse to pack, past the member-name rule's depth or
+    # path bound.
+    MEMBER_NAME_REFUSED = "member_name_refused"
+
+
 @dataclass(frozen=True)
 class FileEntry:
     """One child of a running server's directory listing (file:read).
@@ -239,6 +253,8 @@ class CommandOutcome:
     # have": the Worker says it on a hydrate's TRANSFER_FAILED only, and an older
     # Worker never does.
     swap_began: bool | None = None
+    # Refines a TRANSFER_FAILED status (issue #3976); UNSPECIFIED otherwise.
+    transfer_failure_reason: TransferFailureReason = TransferFailureReason.UNSPECIFIED
     # The instant the API read the Worker's answer, before any await, as it
     # stamps a Worker's report (issues #4117, #4118). The observed state a
     # lifecycle operation converges from the answer is stamped with it, so a

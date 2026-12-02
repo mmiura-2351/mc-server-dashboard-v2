@@ -1048,6 +1048,11 @@ var (
 	}
 )
 
+// readDirNames lists a directory the walk has open. It is a variable so a test can
+// list a name no filesystem it runs on can hold (issue #3976); production never
+// reassigns it.
+var readDirNames = func(dir *os.File) ([]string, error) { return dir.Readdirnames(-1) }
+
 // packTar writes a tar of srcDir's contents (entries relative to srcDir) into w,
 // in a deterministic (lexicographic) order. The Worker-private generation marker
 // at the scratch root is excluded (issue #763); nothing else is. log is used to
@@ -1097,7 +1102,7 @@ func packTar(ctx context.Context, srcDir string, w io.Writer, log *slog.Logger) 
 func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth int, log *slog.Logger) error {
 	dir := os.NewFile(uintptr(dirFd), rel)
 	defer func() { _ = dir.Close() }()
-	names, err := dir.Readdirnames(-1)
+	names, err := readDirNames(dir)
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: rel, Err: err}
 	}
