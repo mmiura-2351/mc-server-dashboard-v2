@@ -1879,8 +1879,12 @@ table.data.schedules-runs td {
 .files .notice.warn .btn {
   margin-left: auto;
 }
+/* Wraps: at tablet widths, in Japanese, the bulk controls and the progress
+ * label do not fit one line, and a non-wrapping row squeezes the selection
+ * count onto several (#4268). */
 .files-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 10px;

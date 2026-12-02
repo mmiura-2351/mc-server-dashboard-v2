@@ -318,6 +318,22 @@ def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
         raise ContentDirProtectedError(rel_path)
 
 
+def _names_content_dir(server_type: ServerType, rel_path: str) -> bool:
+    """True when *rel_path* is the content directory's own name (issue #4350).
+
+    A delete or a rename source at that name is guarded only once the path is
+    resolved, and only when a directory stands there: a regular file at the name
+    holds no managed jar and is in the way of every one, so it is cleared like
+    any other file. A name nothing stands at is the 404 the resolve answers.
+    """
+
+    try:
+        content_dir = content_dir_for_server_type(server_type)
+    except UnsupportedPluginServerTypeError:
+        return False
+    return str(PurePosixPath(rel_path)) == content_dir
+
+
 def _is_root_server_properties(rel_path: str) -> bool:
     """True when *rel_path* is the root-level ``server.properties`` (issue #2623).
 
@@ -1777,7 +1793,10 @@ class DeleteFile:
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
 
-            _guard_content_dir(server.server_type, rel_path)
+            # The content directory's own name waits for the probe (issue #4350).
+            content_dir_name = _names_content_dir(server.server_type, rel_path)
+            if not content_dir_name:
+                _guard_content_dir(server.server_type, rel_path)
 
             # A leaf symlink is deletable even though its listing is refused
             # (issue #2429): route its probe to ``delete_file`` rather than
@@ -1790,6 +1809,8 @@ class DeleteFile:
                 rel_path,
                 treat_symlink_as_file=True,
             )
+            if is_dir and content_dir_name:
+                raise ContentDirProtectedError(rel_path)
             if is_dir:
                 # A DIRECTORY named server.properties (possible only while the real
                 # file is absent) carries no keys, and a baseline read of it would
@@ -1970,12 +1991,17 @@ class RenameFile:
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
 
-            _guard_content_dir(server.server_type, from_path)
+            # The content directory's own name waits for the probe (issue #4350).
+            from_content_dir = _names_content_dir(server.server_type, from_path)
+            if not from_content_dir:
+                _guard_content_dir(server.server_type, from_path)
             _guard_content_dir(server.server_type, to_path)
 
             is_dir = await _path_is_dir(
                 self.file_store, community_id, server_id, from_path
             )
+            if is_dir and from_content_dir:
+                raise ContentDirProtectedError(from_path)
 
             if from_path == to_path:
                 # A no-op rename onto itself: _path_is_dir already confirmed the

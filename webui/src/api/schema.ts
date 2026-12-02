@@ -689,7 +689,9 @@ export interface paths {
          *     entry whose ``size_bytes`` is neither ``null`` nor a 64-bit integer, whose
          *     ``sha256`` is over 64 characters, whose ``checksum_sha512`` is over 2,692 bytes
          *     in UTF-8, or which carries a NaN or an infinity in a JSON field, at any depth,
-         *     is refused the same way (issue #4262).
+         *     is refused the same way (issue #4262), and so is one with a field nested more
+         *     than 8 levels deep, a scalar counted as one level and each list or object
+         *     around it as one more (issue #4332).
          */
         post: operations["import_server_api_communities__community_id__servers_import_post"];
         delete?: never;

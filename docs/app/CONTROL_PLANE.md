@@ -595,7 +595,10 @@ whose commit lands but whose answer is lost with the connection fails as an
 outage. Its retry then finds the write already made: the row at the reported
 state, or, for a late final-snapshot result (Section 5.1), already released, or
 holding the refusal it records (Section 5; issue #4104). It still publishes the
-frame the attempt would have, and logs the release. An
+frame the attempt would have, and logs the release. That includes the
+final-snapshot failure (Section 5.1): a `running` report's frame carries it
+cleared, and a release is followed by the failure the server holds, or its
+absence (issue #4314). An
 attempt can also fail as an outage after it has committed and published: a
 `StatusChange` for a server with a Bedrock port then syncs the server's Bedrock
 tunnel ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md) Section 3), and that sync

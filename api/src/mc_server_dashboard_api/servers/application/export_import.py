@@ -177,6 +177,14 @@ _PLUGIN_STORED_FIELDS = (
     "catalog_dependencies",
 )
 
+# The deepest a field of an exported plugin entry may nest, a scalar counted as
+# one level (issue #4332). What the platform writes nests three at most: a list
+# of strings or a list of objects of scalars, as the manifest's dependencies and
+# the catalog's are. 8 is the headroom the server config's bound allows too
+# (``MAX_CONFIG_DEPTH``), and far short of the about 10,000 levels at which the
+# plugin insert's JSON encoder fails, after the server row has committed.
+_MAX_PLUGIN_FIELD_DEPTH = 8
+
 # The longest ``sha256`` its column holds, in characters, and the longest
 # ``checksum_sha512`` that always fits the index on its column, in UTF-8 bytes: a
 # btree row is at most 2,704 bytes, 12 of them not the value's (issue #4262).
@@ -636,8 +644,10 @@ class ImportServer:
         surrogate, which no stored text can hold. Nor may a JSON field carry a
         NaN or an infinity, at any depth; ``size_bytes`` must be ``null`` or an
         integer its column holds; and ``sha256`` and ``checksum_sha512`` must fit
-        the column and the index they are stored in (issue #4262). Raises
-        :class:`InvalidExportMetadataError` for an entry that fails any of these.
+        the column and the index they are stored in (issue #4262). No field may
+        nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
+        Raises :class:`InvalidExportMetadataError` for an entry that fails any of
+        these.
         """
 
         if not isinstance(raw, dict):
@@ -650,6 +660,8 @@ class ImportServer:
             raise InvalidExportMetadataError(
                 "plugin entry carries a NUL, a lone surrogate, a NaN or an infinity"
             )
+        if not all(_nests_within(raw.get(key)) for key in _PLUGIN_STORED_FIELDS):
+            raise InvalidExportMetadataError("plugin entry nests too deeply")
         try:
             safe = sanitize_plugin_filename(filename)
         except ValueError as exc:
@@ -886,9 +898,10 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
         except _ZIP_READ_ERRORS as exc:
             raise UnreadableArchiveError("server import archive") from exc
 
+    # ``RecursionError`` is JSON nested deeper than the parser goes (issue #4332).
     try:
         parsed = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise InvalidExportMetadataError("malformed metadata json") from exc
     if not isinstance(parsed, dict):
         raise InvalidExportMetadataError("metadata is not an object")
@@ -949,6 +962,25 @@ def _storable(value: object) -> bool:
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
+    return True
+
+
+def _nests_within(value: object) -> bool:
+    """Whether ``value`` nests at most :data:`_MAX_PLUGIN_FIELD_DEPTH` levels, a
+    scalar counted as one (issue #4332).
+
+    The walk keeps its own stack, as :func:`_storable`'s does.
+    """
+
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > _MAX_PLUGIN_FIELD_DEPTH:
+            return False
+        if isinstance(item, dict):
+            stack.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
     return True
 
 

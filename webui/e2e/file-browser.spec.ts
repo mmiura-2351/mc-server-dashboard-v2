@@ -135,6 +135,79 @@ async function dropFileOnTree(
   );
 }
 
+// During a bulk download the toolbar keeps the selection count on one line at
+// 768 px, the narrowest width the UI supports (WEBUI_SPEC.md Section 8), in
+// either UI language, and does not widen the page (issue #4268). No worker
+// runs here, so the browser answers the listing itself and holds the
+// download unanswered, which keeps the progress label up.
+test("the bulk toolbar keeps the selection count on one line at 768 px", async ({
+  page,
+  request,
+}) => {
+  const { owner, communityId, serverId } = await setupServer(request);
+  await page.route(
+    (url) =>
+      url.pathname.endsWith(`/servers/${serverId}/files`) &&
+      url.searchParams.get("list") === "true",
+    (route) =>
+      route.fulfill({
+        json: {
+          path: "",
+          truncated: false,
+          entries: [
+            { name: "a.txt", kind: "file", size: 10 },
+            { name: "b.txt", kind: "file", size: 10 },
+          ],
+        },
+      }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith(`/servers/${serverId}/files/download`),
+    () => {},
+  );
+
+  await page.setViewportSize({ width: 768, height: 900 });
+  await signIn(page, owner.username, owner.password);
+  for (const [language, tab, download] of [
+    ["en", "Files", "Download selected"],
+    ["ja", "ファイル", "選択項目をダウンロード"],
+  ]) {
+    await page.evaluate(
+      (lang) => localStorage.setItem("mcsd.lang", lang),
+      language,
+    );
+    await page.goto(`/communities/${communityId}/servers/${serverId}`);
+    await page.getByRole("tab", { name: tab }).click();
+    await page.getByRole("checkbox", { name: "a.txt" }).click();
+    await page.getByRole("checkbox", { name: "b.txt" }).click();
+    await page.getByRole("button", { name: download }).click();
+    await expect(page.locator(".bulk-progress")).toBeVisible();
+    const fit = await page.evaluate(() => {
+      const toolbar = document.querySelector(".files-toolbar") as Element;
+      const count = document.querySelector(".files-selected-count") as Node;
+      const range = document.createRange();
+      range.selectNodeContents(count);
+      return {
+        countLines: new Set(
+          Array.from(range.getClientRects(), (r) => Math.round(r.top)),
+        ).size,
+        toolbarScrollWidth: toolbar.scrollWidth,
+        toolbarClientWidth: toolbar.clientWidth,
+        pageScrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    // Soft, so one run measures both languages.
+    expect.soft(fit.countLines, `${language} count lines`).toBe(1);
+    expect
+      .soft(fit.toolbarScrollWidth, `${language} toolbar`)
+      .toBeLessThanOrEqual(fit.toolbarClientWidth);
+    expect
+      .soft(fit.pageScrollWidth, `${language} page`)
+      .toBeLessThanOrEqual(fit.innerWidth);
+  }
+});
+
 test.describe("file browser drag-and-drop upload", () => {
   test.skip(
     !HAS_WORKER,

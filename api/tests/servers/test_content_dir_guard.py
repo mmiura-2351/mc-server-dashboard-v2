@@ -287,6 +287,7 @@ async def test_delete_content_dir_itself_rejected() -> None:
     server = _server(server_type=ServerType.PAPER)
     uow.servers.seed(server)
     fs = FakeFileStore()
+    fs.files["plugins/essentials.jar"] = b"bytes"
     uc = DeleteFile(uow=uow, file_store=fs)
 
     with pytest.raises(ContentDirProtectedError):

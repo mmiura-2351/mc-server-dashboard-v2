@@ -582,7 +582,8 @@ class SqlAlchemyServerRepository(ServerRepository):
         assignment and the refusal it clears. A ``retry`` stages the state
         anyway (issue #4062): the attempt it retries may have committed with its
         answer lost, so the row's state may be that attempt's, whose frame no
-        subscriber received.
+        subscriber received. For the same reason it stages the failed final
+        snapshot it clears even when the row holds none (issue #4314).
 
         The same UPDATE stores the last crash (issue #3281): ``reason`` and
         ``detail`` when ``observed_state`` is ``crashed``, NULL for every other
@@ -637,9 +638,8 @@ class SqlAlchemyServerRepository(ServerRepository):
             if released and row.assigned_worker_id is not None:
                 payload["assigned_worker_id"] = None
                 payload["final_snapshot_refusal"] = None
-            if (
-                "final_snapshot_failure" in (values or {})
-                and row.final_snapshot_failure is not None
+            if "final_snapshot_failure" in (values or {}) and (
+                row.final_snapshot_failure is not None or retry
             ):
                 payload |= _failure_payload(None)
             if not payload:
@@ -834,6 +834,33 @@ class SqlAlchemyServerRepository(ServerRepository):
             ],
             server_id,
             None,
+        )
+
+    async def announce_final_snapshot_failure(self, server_id: ServerId) -> None:
+        row = (
+            await self._session.execute(
+                select(
+                    ServerModel.final_snapshot_failure,
+                    ServerModel.final_snapshot_failed_worker_id,
+                ).where(ServerModel.id == server_id.value)
+            )
+        ).one()
+        self._staged_status_events.append(
+            (
+                str(server_id.value),
+                RealTimeEvent(
+                    stream=EventStream.STATUS,
+                    payload=_failure_payload(
+                        None
+                        if row.final_snapshot_failure is None
+                        or row.final_snapshot_failed_worker_id is None
+                        else FinalSnapshotFailure(
+                            reason=row.final_snapshot_failure,
+                            worker_id=WorkerId(row.final_snapshot_failed_worker_id),
+                        )
+                    ),
+                ),
+            )
         )
 
     async def _write_final_snapshot_failure(
