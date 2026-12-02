@@ -692,7 +692,9 @@ may stay in the working set. A path the store refuses on that step is a
 routes, with nothing changed (#4001). On the fs backend, a content directory that
 is a regular file is a `409 destination_exists`, as on the file routes, on these
 six and on `POST …/plugins/resolve/apply`, with the refused jar's row and file as
-they were (#4233). Enable, disable and side change ask the
+they were (#4233). On either backend, a directory at the name enable or disable
+renames the jar to is the same `409 destination_exists`, with the row and the
+working set as they were (#4351). Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
 refuses is the same `422` with the rule's reason (`path_too_deep`,
 `name_too_long` or `path_too_long`) on either storage backend (#4008).

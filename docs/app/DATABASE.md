@@ -903,7 +903,9 @@ update removes its old file after that step, outside the undo: a failure there
 leaves the new version recorded and the old file in place. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
-is a regular file answers `409 destination_exists` on the fs backend (#4233).
+is a regular file answers `409 destination_exists` on the fs backend (#4233). So
+does a directory at the name enable or disable renames the jar to, on either
+backend (#4351).
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
