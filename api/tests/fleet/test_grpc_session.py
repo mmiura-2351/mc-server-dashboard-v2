@@ -4001,7 +4001,7 @@ async def test_a_hold_purges_the_log_lines_queued_before_it_started(
         )
         # Only a line the stopped reader had already taken can still be relayed.
         relayed = [e.payload["line"] for _, e in h.real_time_events.published][:-1]
-        assert len(relayed) <= 1
+        assert relayed in ([], ["1022"])
         assert _logged(caplog, _dropped(flood - len(relayed), 0)) != []
         await call.done_writing()
     finally:
