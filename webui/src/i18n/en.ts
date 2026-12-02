@@ -1848,7 +1848,7 @@ export const en = {
   // says which. The steps are STORAGE.md Section 4.3's way to settle a refusal,
   // with the precondition and what the claim then lets the GCs delete.
   "admin.versions.gcStoreNotOwned":
-    "Nothing was deleted: the API could not confirm that this storage belongs to this dashboard's database. If no other dashboard uses the storage, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. Its clean-ups then delete every file in the storage that this database does not list.",
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If no other dashboard uses the storage, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",

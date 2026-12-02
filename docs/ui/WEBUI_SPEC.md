@@ -1289,7 +1289,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - **Workers**: table (id, version, status incl. draining, drivers,
   assigned/max, cpu/mem, heartbeat age); drain/undrain toggle with confirm.
 - **Versions**: per-type catalog freshness, refresh button (all or one type);
-  JAR pool stats + GC trigger showing reclaimed bytes.
+  JAR pool stats + GC trigger showing reclaimed bytes. A pass that could not
+  delete some JARs names their count in an error toast; a `409
+  store_not_owned` says nothing was deleted and gives the steps of
+  [`STORAGE.md`](../app/STORAGE.md) Section 4.3 under their precondition, with
+  the API's `detail` under it (#3887).
 - **Audit**: global log with community filter added.
 
 ### 6.13 Server detail — Schedules
@@ -1693,8 +1697,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   stack a copy: that toast shows a count badge and counts as the newest for
   the drop order. An error may show a line under its message: an API
   `detail`, the API's own English text, shown as it is, marked as English and
-  never translated. Only the Files and Backups `invalid_archive` toasts and
-  the dashboard's schedule notices carry one (6.6, 6.7, 6.13). An error
+  never translated. Only the Files and Backups `invalid_archive` toasts, the
+  JAR GC's `store_not_owned` toast and the dashboard's schedule notices carry
+  one (6.6, 6.7, 6.12, 6.13). An error
   counts as raised again only with the same line. A
   toast is at most 32rem wide, never wider than the screen less 2rem, and its
   message wraps anywhere; the stack is at most the
