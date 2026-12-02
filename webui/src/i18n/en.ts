@@ -112,6 +112,10 @@ export const en = {
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.toastRepeated": "Raised {count} times",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "+{count} more",
+  "common.toastDropped": "Older errors not shown: {count}",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
