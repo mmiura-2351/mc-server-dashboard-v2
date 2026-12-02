@@ -1929,7 +1929,9 @@ class RenameFile:
 
     **Directory rename** delegates to :meth:`FileStore.rename_dir` which moves the
     subtree atomically (fs ``os.rename``; object storage copy+delete). Like
-    :meth:`FileStore.delete_dir`, no per-file version capture. Its DESTINATION may
+    :meth:`FileStore.delete_dir`, no per-file version capture. A destination
+    below the source itself is 422 ``invalid_path`` on either backend, with
+    nothing moved (issue #4320). Its DESTINATION may
     not be the root ``server.properties`` path (422 ``platform_managed_path``,
     issue #2812); moving a directory already standing there AWAY is the cleanup
     path and stays open. A FILE rename shares the refusal for a destination UNDER
@@ -1988,6 +1990,11 @@ class RenameFile:
                 raise FileAlreadyExistsError(to_path)
 
             if is_dir:
+                # A directory cannot move below itself (issue #4320): fs
+                # rename(2) fails on it and the object copy loop would nest the
+                # subtree in itself.
+                if PurePosixPath(from_path) in PurePosixPath(to_path).parents:
+                    raise InvalidFilePathError(to_path)
                 _refuse_dir_at_root_properties(to_path)
                 # Every name the move creates below the destination (issue #3973).
                 await _refuse_unstorable_subtree(
