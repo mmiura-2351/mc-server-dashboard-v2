@@ -212,6 +212,8 @@ async def test_a_dry_run_lists_the_dangling_rows_and_deletes_nothing() -> None:
 
     assert [b.id for b in report.dangling] == [dangling.id]
     assert report.servers_scanned == 1
+    # The community locates the row's archive with its storage_ref (#4162).
+    assert report.communities == {sid: _COMMUNITY}
     assert env.rows() == {dangling.id, sound.id}
     assert env.store.deleted == []
     assert env.audit.events == []
@@ -258,22 +260,34 @@ async def test_apply_deletes_each_dangling_row_under_the_lock_and_audits_it() ->
         assert event.target_type == TARGET_BACKUP
 
 
-async def test_a_false_not_found_deletes_the_row_and_keeps_the_archive() -> None:
+async def test_a_false_not_found_deletes_the_row_and_keeps_the_archive(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     # A HEAD can answer NotFound for an archive the store still holds, as a
     # store that flaps can. The pass deletes the row only, so the archive
-    # survives in the store, with no row, rather than going with it.
+    # survives in the store, with no row, rather than going with it. The
+    # deletion's INFO line names the row's storage_ref, the only record of
+    # where that archive is (issue #4162).
     sid = ServerId.new()
     row = _backup(sid, "flapped")
     env = _Env([_server(sid)], [row], missing=set())
     env.store.false_not_found.add("flapped")
 
-    report = await env.delete(apply=True)
+    with caplog.at_level(logging.INFO):
+        report = await env.delete(apply=True)
 
     assert [b.id for b in report.dangling] == [row.id]
     assert env.rows() == set()
     assert "flapped" in env.store.archives
     assert env.store.deleted == []
     assert [e.target_id for e in env.audit.events] == [row.id.value]
+    [deleted] = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "dangling backups: deleted" in r.getMessage()
+    ]
+    assert str(row.id.value) in deleted
+    assert "(storage_ref flapped)" in deleted
 
 
 async def test_a_store_that_stops_being_this_databases_mid_pass_stops_it() -> None:
