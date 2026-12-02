@@ -818,12 +818,18 @@ func unpackTar(r io.Reader, destFd int) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
+			if err := checkMemberBounds(target, true); err != nil {
+				return err
+			}
 			dirFd, err := openDirAllAt(destFd, target)
 			if err != nil {
 				return err
 			}
 			_ = unix.Close(dirFd)
 		case tar.TypeReg:
+			if err := checkMemberBounds(target, false); err != nil {
+				return err
+			}
 			dirFd, err := openDirAllAt(destFd, path.Dir(target))
 			if err != nil {
 				return err
@@ -843,6 +849,29 @@ func unpackTar(r io.Reader, destFd int) error {
 			continue
 		}
 	}
+}
+
+// checkMemberBounds refuses a member the snapshot walk would refuse to pack (issue
+// #3976): one in a directory deeper than maxPackDepth, or one whose path is longer
+// than maxMemberPath. target is the member's clean path (safeRel) and isDir says
+// whether it is a directory. Depth is counted as the walk counts it: the root is
+// level 0 and only directories count, so a directory's last component is a level
+// and a file's is not. A tree the walk cannot pack would start and then never
+// snapshot, so the hydrate refuses it whole, before its swap.
+func checkMemberBounds(target string, isDir bool) error {
+	depth := strings.Count(target, "/")
+	if isDir {
+		depth++
+	}
+	if depth > maxPackDepth {
+		return fmt.Errorf("datatransfer: member %q is nested deeper than %d directories: %w",
+			target, maxPackDepth, scratchformat.ErrMemberNameRefused)
+	}
+	if len(target) > maxMemberPath {
+		return fmt.Errorf("datatransfer: member path is longer than %d bytes at %q: %w",
+			maxMemberPath, target, scratchformat.ErrMemberNameRefused)
+	}
+	return nil
 }
 
 // isRootGenerationMarkerMember reports whether a tar member lies at or under a
@@ -1030,6 +1059,11 @@ const maxPackDepth = 128
 // before, PATH_MAX-2 less the length of the source root.
 const maxMemberPath = unix.PathMax - 1
 
+// maxComponentBytes is the longest name one snapshot member may have, in bytes:
+// NAME_MAX, the member-name rule's component bound (issue #3976). The walk checks
+// it itself rather than leave it to the scratch filesystem's own limit.
+const maxComponentBytes = unix.NAME_MAX
+
 // statAt lstats the entry name of the directory behind dirFd (the walk's hint),
 // and openAt opens it. Both act relative to a descriptor only. They are variables
 // so a test can make an entry vanish, or replace it, at an exact point of the
@@ -1126,6 +1160,10 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 		entryRel := name
 		if rel != "" {
 			entryRel = rel + "/" + name
+		}
+		if len(name) > maxComponentBytes {
+			return fmt.Errorf("datatransfer: snapshot member name is longer than %d bytes at %q: %w",
+				maxComponentBytes, entryRel, scratchformat.ErrMemberNameRefused)
 		}
 		if len(entryRel) > maxMemberPath {
 			return fmt.Errorf("datatransfer: snapshot member path is longer than %d bytes at %q: %w",
