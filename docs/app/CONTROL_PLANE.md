@@ -576,9 +576,10 @@ Log lines and metrics wait in the same queue, except while a message is held
 (issue #4028). As the hold starts, the API drops the ones already queued, which
 a busy log stream may have queued while the message's first attempt was still
 failing. It drops the ones it reads during the hold as well, rather than
-queueing them. As the hold ends, one WARNING gives how many of each it dropped.
-So a busy log stream cannot keep the queue full during a hold. Only a line the
-API had read but could not yet queue when the hold started is still queued.
+queueing them. As the hold ends, one WARNING gives how many of each it dropped,
+if it dropped any. So a busy log stream cannot keep the queue full during a
+hold. Only a line or sample the API had read but could not yet queue when the
+hold started is still queued.
 Dropping moves nothing, so the lines and samples relayed keep their order
 against status frames, which the Web UI relies on: a status frame that puts a
 server at rest clears its metrics. At most 1024 messages wait. Once that many
@@ -594,7 +595,10 @@ whose commit lands but whose answer is lost with the connection fails as an
 outage. Its retry then finds the write already made: the row at the reported
 state, or, for a late final-snapshot result (Section 5.1), already released, or
 holding the refusal it records (Section 5; issue #4104). It still publishes the
-frame the attempt would have, and logs the release. An
+frame the attempt would have, and logs the release. That includes the
+final-snapshot failure (Section 5.1): a `running` report's frame carries it
+cleared, and a release is followed by the failure the server holds, or its
+absence (issue #4314). An
 attempt can also fail as an outage after it has committed and published: a
 `StatusChange` for a server with a Bedrock port then syncs the server's Bedrock
 tunnel ([`BEDROCK_TUNNEL.md`](BEDROCK_TUNNEL.md) Section 3), and that sync
