@@ -46,7 +46,7 @@ dependencies = [
     # still ships (deprecated since 14.0) — dropping it is what would break #507,
     # so the guard test there stays the tripwire.
     "websockets>=16.0,<18",             # 2026-07-31
-    "pydantic-settings>=2.14.2,<3",     # 2026-06-19
+    "pydantic-settings>=2.16.3,<3",     # 2026-06-19
     # FastAPI multipart parsing for the file-upload endpoint (issue #259):
     # ``UploadFile``/``Form`` need python-multipart. 0.0.x library, so the
     # standing cap is the next minor (Section 1); a tighter temporary cap holds
