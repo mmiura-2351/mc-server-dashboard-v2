@@ -147,6 +147,8 @@ from mc_server_dashboard_api.servers.domain.store_generation import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_KEY_CONFIG_FIELD,
+    JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -1039,6 +1041,23 @@ class FakeServerRepository(ServerRepository):
             current.config = deepcopy(server.config)
         current.updated_at = server.updated_at
         return True
+
+    async def restore_resolved_jar(
+        self, server_id: ServerId, *, key: str | None, source: str | None
+    ) -> None:
+        # Mirror the real adapter's narrow write (issue #3891): only the two JAR
+        # fields change, and one given None is removed. A missing id is a no-op.
+        server = self.by_id.get(server_id)
+        if server is None:
+            return
+        for field, value in (
+            (JAR_KEY_CONFIG_FIELD, key),
+            (JAR_SOURCE_CONFIG_FIELD, source),
+        ):
+            if value is None:
+                server.config.pop(field, None)
+            else:
+                server.config[field] = value
 
     async def record_observed_state(
         self,

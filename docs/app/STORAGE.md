@@ -2503,7 +2503,9 @@ the generation-gated skip ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1)
 decides. A start that reuses a retained working set at `held >= store` runs the
 `server.jar` that set already holds, because hydrating would roll back the newer
 world it keeps (issue #1676). Only the start that records the change logs a
-warning; a later start that skips the hydrate is silent. The recorded JAR
+warning; a later start that skips the hydrate is silent. A failed start that is
+reverted puts back the key and source fingerprint the row had (issue #3891), so
+the next start records the change again. The recorded JAR
 arrives with the first start that hydrates: once the set is gone (a clean stop's
 final snapshot removes it), on another Worker, or after a store write (a backup
 restore, an at-rest edit) moves the store past the held generation. A publish
