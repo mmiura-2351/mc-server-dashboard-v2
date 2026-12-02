@@ -8,6 +8,8 @@ decide between a retry, a cached fallback, or surfacing catalog-unavailable.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx2
 
 from mc_server_dashboard_api.versions.adapters.ssrf_guard import (
@@ -25,9 +27,14 @@ _TIMEOUT = httpx2.Timeout(10.0)
 
 
 class HttpxJsonFetcher(JsonFetcher):
-    """Fetch a document over HTTP with httpx2, mapping failures to FetchError."""
+    """Fetch a document over HTTP with httpx2, mapping failures to FetchError.
 
-    async def get_json(self, url: str) -> object:
+    It keeps no copies, so it has no use for ``validate``.
+    """
+
+    async def get_json(
+        self, url: str, validate: Callable[[object], object] | None = None
+    ) -> object:
         try:
             pinned = await assert_url_allowed(url)
             async with httpx2.AsyncClient(timeout=_TIMEOUT) as client:
@@ -44,7 +51,9 @@ class HttpxJsonFetcher(JsonFetcher):
         except (httpx2.HTTPError, ValueError) as exc:
             raise FetchError(str(exc)) from exc
 
-    async def get_text(self, url: str) -> str:
+    async def get_text(
+        self, url: str, validate: Callable[[str], object] | None = None
+    ) -> str:
         try:
             pinned = await assert_url_allowed(url)
             async with httpx2.AsyncClient(timeout=_TIMEOUT) as client:
