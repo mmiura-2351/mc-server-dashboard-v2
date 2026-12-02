@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import random
+import struct
 import threading
 import uuid
 import zipfile
@@ -92,6 +93,38 @@ def _make_valid_zip(entries: dict[str, str | bytes] | None = None) -> bytes:
 
 
 _ZIP_CONTENT = _make_valid_zip({"assets/test.png": b"PNG"})
+
+
+def _pack_with_a_header_at(offset: int) -> bytes:
+    """A pack whose ``pack.mcmeta`` local header lies at ``offset``, in its zip64
+    field."""
+
+    pack = _make_valid_zip()
+    entry = pack.find(b"PK\x01\x02")
+    end = pack.rfind(b"PK\x05\x06")
+    name_len, extra_len = struct.unpack_from("<HH", pack, entry + 28)
+    zip64 = struct.pack("<HHQ", 0x0001, 8, offset)  # header id 1: the zip64 field
+    head = bytearray(pack[entry : entry + 46 + name_len])
+    struct.pack_into("<H", head, 30, extra_len + len(zip64))
+    struct.pack_into("<I", head, 42, 0xFFFFFFFF)  # the offset is in the zip64 field
+    central = bytes(head) + zip64 + pack[entry + 46 + name_len : end]
+    record = bytearray(pack[end:])
+    struct.pack_into("<I", record, 12, len(central))  # the central directory size
+    return pack[:entry] + central + bytes(record)
+
+
+class _TmpfsSpool(io.BytesIO):
+    """An upload's spool on tmpfs, where a read near 2**63 fails with ``EINVAL``.
+
+    The kernel refuses a read whose span passes the largest offset, and a buffered
+    read asks for 8 KiB: a read from 2**63 - 4096 fails, one from 2**63 - 8193
+    reads nothing (issue #4342).
+    """
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self.tell() > 2**63 - 8193:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return super().read(size)
 
 
 def _make_upload(
@@ -215,6 +248,29 @@ class TestUploadResourcePack:
             assert raised.value.errno == errno.EIO, fault_on
             assert store.blobs == {}, fault_on
             assert uow.resource_packs.packs == {}, fault_on
+
+    @pytest.mark.parametrize(
+        "offset",
+        [
+            pytest.param(2**63 - 1, id="2**63-1"),
+            pytest.param(2**63 - 4096, id="2**63-4096"),
+        ],
+    )
+    async def test_a_header_offset_near_2_63_on_tmpfs_is_no_pack(
+        self, offset: int
+    ) -> None:
+        # On tmpfs the seek to the offset the pack gives succeeds, and the read
+        # there fails with EINVAL. That is the pack's fault, not the spool's: 422
+        # ``invalid_resource_pack``, where it was a 500 (issue #4342).
+        store = FakeResourcePackStore()
+        with pytest.raises(InvalidResourcePackError):
+            await _make_upload(store=store)(
+                filename="pack.zip",
+                display_name="Pack",
+                content=_TmpfsSpool(_pack_with_a_header_at(offset)),
+                uploaded_by=uuid.uuid4(),
+            )
+        assert store.blobs == {}
 
     async def test_upload_rejects_oversized(self) -> None:
         uc = _make_upload()
