@@ -222,7 +222,8 @@ class ControlPlaneState:
         # here from ``_late_snapshots`` as the result arrives, so it no longer
         # counts as outstanding, and stays until the write commits: a write that
         # fails because the database is down is retried with the same result
-        # (issue #3614), and the retry must still find the record.
+        # (issue #3614), and the retry must still find the record. The servicer
+        # drops it with a result it gives up on (:meth:`forget_late_result`).
         self._clearing_snapshots: dict[str, tuple[WorkerId, str]] = {}
         self._late_snapshot_sink = late_snapshot_sink
         # Monotonic high-water mark of the latest session token opened per worker
@@ -447,7 +448,8 @@ class ControlPlaneState:
         for the servicer's held retry of this result, which applies the release as
         this attempt would have, and announces it even if this attempt's commit
         landed unanswered (``retry``, issue #4062). Any other failure drops it,
-        with the result.
+        with the result. So does the servicer when it drops the result itself
+        (:meth:`forget_late_result`).
         """
 
         snapshot = self._late_snapshots.get(command_id)
@@ -485,6 +487,18 @@ class ControlPlaneState:
             if not is_transient_database_error(exc):
                 self._clearing_snapshots.pop(command_id, None)
             raise
+        self._clearing_snapshots.pop(command_id, None)
+
+    def forget_late_result(self, command_id: str) -> None:
+        """Drop the record a dropped late final-snapshot result kept (issue #4039).
+
+        :meth:`_clear_on_late_snapshot` keeps the record when the release's write
+        fails because the database is down, for the servicer's held retry of the
+        result. The servicer calls this when it drops the result instead, as
+        failing for its own reason, so the session that stays up holds no record
+        a duplicate of the result would release again.
+        """
+
         self._clearing_snapshots.pop(command_id, None)
 
     def fail_worker_pending(
