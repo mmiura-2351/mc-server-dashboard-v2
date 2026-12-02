@@ -572,6 +572,26 @@ export function ServerFilesTab({
   });
   const listingState = classifyQueryResult(listing);
 
+  // On the object backend a folder exists only while it holds a file, so the
+  // delete or move of its last one removes it, and a parent that held only it
+  // (docs/app/STORAGE.md Section 3.4). Its listing then answers 404, and the
+  // failed refetch keeps the old listing on screen (#4271). Step up instead,
+  // replacing the entry so Back does not return to it; each parent that is
+  // gone too answers 404 in turn, until one lists. The root always lists. A
+  // 404 still held from an earlier fetch waits for the current one.
+  const listingGone =
+    dir !== "" &&
+    !listing.isFetching &&
+    listing.error instanceof ApiError &&
+    listing.error.status === 404;
+  useEffect(() => {
+    if (!listingGone) return;
+    const parent = parentDir(dir);
+    skipUrlSync.current += 1;
+    jumpTo({ dir: parent, openFile });
+    setUrlParams(parent, openFile, { replace: true });
+  }, [listingGone, dir, openFile, jumpTo, setUrlParams]);
+
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
 
