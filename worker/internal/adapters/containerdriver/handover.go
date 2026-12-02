@@ -167,7 +167,7 @@ func (d *Driver) handOverWorkingSet(ctx context.Context, workingDir string) (han
 	if _, err := d.handOverNamed(rootFd, ".", workingDir, w); err != nil {
 		return w.stats, &os.PathError{Op: "chown", Path: workingDir, Err: err}
 	}
-	if err := d.handOverDir(ctx, rootFd, workingDir, w); err != nil {
+	if err := d.handOverDir(ctx, rootFd, workingDir, 0, w); err != nil {
 		return w.stats, err
 	}
 	// What is still held has a name the walk never met.
@@ -180,9 +180,18 @@ func (d *Driver) handOverWorkingSet(ctx context.Context, workingDir string) (han
 	return w.stats, nil
 }
 
+// maxHandOverDepth bounds how deep the walk descends. The walk holds one
+// descriptor per level, and the tree's shape is the server's to choose, so a
+// deliberately deep tree must not run out the Worker's descriptor table, which
+// every other server on the Worker shares. It is the bound the Worker's other
+// walks of the tree hold (datatransfer's maxPackDepth among them); a working set
+// nested deeper fails its start.
+const maxHandOverDepth = 128
+
 // handOverDir hands over every entry of the directory behind dirFd, descending
-// into subdirectories. dirPath only labels errors; it is never resolved.
-func (d *Driver) handOverDir(ctx context.Context, dirFd int, dirPath string, w *handOverWalk) error {
+// into subdirectories. dirPath only labels errors; it is never resolved. depth is
+// the directory's level below the working dir.
+func (d *Driver) handOverDir(ctx context.Context, dirFd int, dirPath string, depth int, w *handOverWalk) error {
 	names, err := readDirNames(dirFd)
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: dirPath, Err: err}
@@ -199,13 +208,16 @@ func (d *Driver) handOverDir(ctx context.Context, dirFd int, dirPath string, w *
 		if !isDir {
 			continue
 		}
+		if depth+1 > maxHandOverDepth {
+			return fmt.Errorf("working set is nested deeper than %d directories at %q", maxHandOverDepth, entryPath)
+		}
 		// O_NOFOLLOW: if the directory just re-owned was swapped for a symlink,
 		// the open fails here instead of leading the walk out of the tree.
 		childFd, err := unix.Openat(dirFd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return &os.PathError{Op: "open", Path: entryPath, Err: err}
 		}
-		err = d.handOverDir(ctx, childFd, entryPath, w)
+		err = d.handOverDir(ctx, childFd, entryPath, depth+1, w)
 		_ = unix.Close(childFd)
 		if err != nil {
 			return err
