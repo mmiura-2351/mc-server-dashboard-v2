@@ -976,6 +976,11 @@ newest+oldest from these rows.
 scheduled backup run — and on every policy write — the rows the policy no
 longer keeps are pruned through the same archive-first/row-last delete path as
 a manual delete, each deletion audited as `backup:delete` with no actor.
+Each deletion stands alone (issue #4061): one that fails is logged at WARNING
+and audited as `backup:delete` with outcome `error`, its row stays for the next
+run, and the prune goes on with the next row. A lost lifecycle lock still stops
+the prune (issue #3927). A prune failure never fails the backup run or the
+policy write that fired it.
 Rows are chosen as keepers in three ranks (issues #1864, #4105): first those
 whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or
 `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a
