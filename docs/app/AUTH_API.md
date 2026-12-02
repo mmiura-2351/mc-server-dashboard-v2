@@ -151,6 +151,19 @@ branches on exactly one contract:
   connected also carries a `detail`: the stop released nothing, and the
   detail names what releases the server (issue #4111; CONFIGURATION.md
   Section 5.6).
+- Some answers also carry RFC 9457's own `detail` member: an English text,
+  for a person, that says what the `reason` alone does not. A client branches
+  on `reason`, never on `detail`. These carry it, and no others (issue #3876):
+  - `409 server_assigned`, on every route that answers it: what holds the
+    server and when to try again (WEBUI_SPEC.md Section 2.3).
+  - `422 invalid_archive` from a backup upload (`POST …/backups/upload`): the
+    refused member and why, or the limit the archive passed. From a files
+    upload with `extract=true`, only for a tar.gz past the header limits or
+    the gzip member cap, naming the limit. Other `invalid_archive` answers, a
+    server import's among them, carry none.
+  - `409 store_not_owned` from `POST /versions/jar-pool/gc`: the store owner
+    marker and both installations ([`STORAGE.md`](STORAGE.md) Section 4.3).
+  - The held-stop `503 worker_unavailable` above.
 - A `503` with `reason: "seed_failed"` from a server create or import adds a
   `server_id` extension member naming the server the request created: its row
   committed, but its working set or, for an import, its plugin rows did not
