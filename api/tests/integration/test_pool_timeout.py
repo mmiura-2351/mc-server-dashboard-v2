@@ -41,7 +41,7 @@ from tests.core.fakes import first_failure
 from tests.fleet.fakes import FakeClock, FakeDatabasePing
 from tests.fleet.test_grpc_session import (
     _GRPC_SERVER_LOGGER,
-    _HOLD_APPLIED,
+    _HOLD_HANDLED,
     _HOLD_REFUSED,
     _HOLD_STARTED,
     _T0,
@@ -177,7 +177,7 @@ async def test_a_report_whose_retries_wait_out_the_pool_stays_held(
         await _wait_until(lambda: sink.attempts >= 3, "the report was not retried")
         await held.close()
         await _wait_until(
-            lambda: _logged(caplog, _HOLD_APPLIED), "the report was not applied"
+            lambda: _logged(caplog, _HOLD_HANDLED), "the report was not applied"
         )
         await call.done_writing()
     finally:
