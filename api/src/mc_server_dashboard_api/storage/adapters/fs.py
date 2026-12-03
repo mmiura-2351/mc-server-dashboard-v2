@@ -208,6 +208,11 @@ _FENCE_POLL_SECONDS = 0.1
 #   ENETDOWN     the local network is down
 #   ENETUNREACH  the file server's network is unreachable
 #
+# TRANSLATED — this process is out of file descriptors (issue #3989):
+#   EMFILE       ``delete_dir`` and the rename measure hold a descriptor a level
+#                of the tree they walk, so a few deep walks at once can meet the
+#                limit; the descriptors come free as the other work ends
+#
 # EXCLUDED as standing conditions — a 503 would invite a client to retry forever and
 # hide the real cause from the operator, so these stay a 500 (the honest "the server
 # is misconfigured / out of resources" signal), deliberately NOT translated:
@@ -237,6 +242,7 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
         errno.EHOSTUNREACH,
         errno.ENETDOWN,
         errno.ENETUNREACH,
+        errno.EMFILE,
     }
 )
 
@@ -246,11 +252,12 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
 # is one of them (issue #3906): a soft NFS mount reports a server that stopped
 # answering as EIO, and an unlink reads no file data, so a bad block in one file is
 # an unlikely cause. EBUSY is left out because it is about one file (a file in use),
-# and a GC pass skips such a file and goes on rather than ending. EROFS is not in the
-# set above at all: a read-only filesystem is a whole-filesystem state, but each
-# delete fails at once, so the pass skips the JAR and its consecutive-failure stop
-# ends it (``gc_pass``).
-_STORE_UNREACHABLE_ERRNOS = _STORE_UNAVAILABLE_ERRNOS - {errno.EBUSY}
+# and a GC pass skips such a file and goes on rather than ending. EMFILE is left out
+# because it is about this process, not the store. EROFS is not in the set above at
+# all: a read-only filesystem is a whole-filesystem state, but each delete fails at
+# once, so the pass skips the JAR and its consecutive-failure stop ends it
+# (``gc_pass``).
+_STORE_UNREACHABLE_ERRNOS = _STORE_UNAVAILABLE_ERRNOS - {errno.EBUSY, errno.EMFILE}
 
 _R = TypeVar("_R")
 _C = TypeVar("_C", bound=type)
