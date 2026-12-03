@@ -1196,11 +1196,15 @@ async def update_server(
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
     or a ``config`` the tracked port, and a ``config`` the overrides when it
-    changes them or equals the stored config. So re-sending the request that
-    answered 503 ``seed_failed`` writes what it did not. A ``config`` that
-    changes only other keys, such as the memory limit, leaves the file's
-    overrides alone. An override the failed request removed stays in the file,
-    where the files API can remove it.
+    changes them or equals the stored config. A ``config`` that changes only
+    other keys, such as the memory limit, leaves the file's overrides alone.
+    So re-sending the request that answered 503 ``seed_failed`` writes what it
+    did not, unless a ``config`` edit in between changed only such other keys:
+    the re-sent ``config`` then neither changes the overrides nor equals the
+    stored config, so it writes no overrides into ``server.properties``, though
+    it still commits and undoes that edit. Send the stored config then. An
+    override the failed request removed stays in the file, where the files API
+    can remove it.
     """
 
     authorized = authz.auth_user
@@ -1287,8 +1291,12 @@ async def update_server(
         # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
         # after the commit (#1705), so the row already carries the change while
         # the file does not; re-issuing the update rewrites the file, as the file
-        # still disagrees with the row (issue #2825). The committed change stands,
-        # so it is audited as the success path does (issue #3483).
+        # still disagrees with the row (issue #2825). The overrides are the
+        # exception once a config edit in between changed only other keys, such
+        # as the memory limit: the re-issued config then neither changes them nor
+        # equals the row's, so it does not write them; sending the stored config
+        # does. The committed change stands, so it is audited as the success path
+        # does (issue #3483).
         await _record(recorder, ops.SERVER_UPDATE, authorized, community_id, server_id)
         raise _service_unavailable("seed_failed") from exc
     await _record(

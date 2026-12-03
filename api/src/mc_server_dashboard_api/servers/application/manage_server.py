@@ -942,9 +942,15 @@ class UpdateServer:
         The comparison is with the file, not with what the row held before this
         edit (issue #2825). The row commits first (#1705), so a write that fails
         leaves the row changed and the file not, and a retry finds the row
-        already as it asks. The retry then writes what the failed edit did not.
-        So does any other edit that carries the same values, whatever split the
-        row and the file apart. A removal is the one thing it cannot write
+        already as it asks. The retry then writes what the failed edit did not,
+        and for the tracked port so does any other edit that carries a
+        ``game_port`` or a ``config``, whatever split the row and the file
+        apart. The overrides are the exception: they reach here only when
+        ``__call__`` finds them owed, and a ``config`` edit that changed only
+        other keys, such as the memory limit, leaves them unwritten. A retry
+        sent after such an edit leaves them unwritten too, as its ``config``
+        neither changes them nor equals the row's; a ``config`` equal to the
+        row's writes them. A removal is the one thing a retry cannot write
         again: the row no longer names the dropped key, so a retry leaves its
         line in the file.
 
