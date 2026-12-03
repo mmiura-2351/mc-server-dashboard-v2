@@ -316,20 +316,24 @@ class IntegritySweep:
             )
             raise
         health = BackupHealth.QUARANTINED if corrupt_count else BackupHealth.HEALTHY
+        if health is BackupHealth.QUARANTINED:
+            await self._condemn(lock, server, backup, health, actor_id)
+            outcome = _BackupOutcome.QUARANTINED
+        else:
+            await lock.ensure_held()
+            async with self.uow:
+                await self.uow.backups.update_health(backup.id, health)
+                await self.uow.commit()
+            outcome = _BackupOutcome.HEALTHY
+        # Logged once written (issue #4216): a sweep that stops at a lost lock
+        # leaves no line for a verdict it did not write.
         _LOG.info(
             "integrity sweep: backup %s -> %s (%d corrupt region files)",
             backup.id.value,
             health.value,
             corrupt_count,
         )
-        if health is BackupHealth.QUARANTINED:
-            await self._condemn(lock, server, backup, health, actor_id)
-            return _BackupOutcome.QUARANTINED
-        await lock.ensure_held()
-        async with self.uow:
-            await self.uow.backups.update_health(backup.id, health)
-            await self.uow.commit()
-        return _BackupOutcome.HEALTHY
+        return outcome
 
     async def _condemn(
         self,

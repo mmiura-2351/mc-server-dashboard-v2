@@ -544,10 +544,13 @@ async def test_backup_deleted_before_its_lock_is_taken_gets_no_verdict() -> None
 
 
 @pytest.mark.parametrize("ref", ["good", "bad", "missing"])
-async def test_a_sweep_that_lost_the_lock_writes_no_verdict(ref: str) -> None:
+async def test_a_sweep_that_lost_the_lock_writes_no_verdict(
+    ref: str, caplog: pytest.LogCaptureFixture
+) -> None:
     # The lock is what keeps a backup still being deleted out of the check
     # (issue #3220); one lost during the probe leaves no verdict safe to write
-    # (issue #3927), healthy or condemning.
+    # (issue #3927), healthy or condemning. Nor does the log claim one: the
+    # verdict line comes only once the verdict is written (issue #4216).
     sid = ServerId.new()
     backup = _backup(sid, ref, health=BackupHealth.UNKNOWN)
     lock = FakeLifecycleLock()
@@ -559,8 +562,9 @@ async def test_a_sweep_that_lost_the_lock_writes_no_verdict(ref: str) -> None:
     if ref == "missing":
         store.archives.discard(ref)
 
-    with pytest.raises(LifecycleLockLostError):
+    with caplog.at_level(logging.INFO), pytest.raises(LifecycleLockLostError):
         await sweep()
 
     assert uow.backups.by_id[backup.id].health is BackupHealth.UNKNOWN
     assert audit.events == []
+    assert not [r for r in caplog.records if " -> " in r.getMessage()]
