@@ -2593,17 +2593,20 @@ async def test_cancelled_stale_teardown_does_not_mark_servers_unknown(
         await h.stop()
 
 
+@pytest.mark.parametrize("error", [RuntimeError, TimeoutError])
 async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, error: type[Exception]
 ) -> None:
     # The teardown catches and logs its own write failure: once the RPC's cancel
     # has broken the shield, nothing else awaits the teardown's outcome, so a
-    # raised error would vanish (issue #3555).
+    # raised error would vanish (issue #3555). A TimeoutError of the sink's own
+    # is such a failure too: only a refused registration's bound running out is
+    # the skip (issue #4216).
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
 
     class _FailingUnknownSink(FakeServerStateSink):
         async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
-            raise RuntimeError("observed-state sink unavailable")
+            raise error("observed-state sink unavailable")
 
     h = _Harness(
         InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
@@ -2628,6 +2631,7 @@ async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
         ]
         assert len(failures) == 1
         assert failures[0].levelno == logging.ERROR
+        assert not [r for r in caplog.records if "abandoning it" in r.getMessage()]
         assert len(_disconnect_logs(caplog)) == 1
     finally:
         await h.stop()
@@ -3000,6 +3004,7 @@ async def test_drain_cancels_a_teardown_handed_off_while_settling(
 _SERVER_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _SERVER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 _HOLD_STARTED = "holding a worker message while the database is unavailable"
+_HOLD_STILL = "still holding a worker message while the database is unavailable"
 _HOLD_HANDLED = "handled a held worker message"
 _HOLD_LOST = "lost a held worker message: its session ended"
 _HOLD_REFUSED = (
@@ -3122,6 +3127,73 @@ async def test_a_report_held_through_an_outage_is_applied_in_order(
         assert started[0].exc_info is not None
         assert started[0].exc_info[0] is ConnectionRefusedError
         assert [r.levelno for r in _logged(caplog, _HOLD_HANDLED)] == [logging.INFO]
+        await call.done_writing()
+    finally:
+        await h.stop()
+
+
+class _ClockedOutageSink(_OutageSink):
+    """Fails ``failures`` writes of server A with an outage, each one advancing
+    ``clock`` by ``step``, as a write that takes that long to fail would."""
+
+    def __init__(self, clock: FakeClock, step: dt.timedelta, failures: int) -> None:
+        super().__init__(errors={_SERVER_A: [_OUTAGE] * failures})
+        self._clock = clock
+        self._step = step
+
+    async def record_observed_state(
+        self, *, server_id: str, worker_id: str, state: str, **frame: Any
+    ) -> bool:
+        try:
+            return await super().record_observed_state(
+                server_id=server_id, worker_id=worker_id, state=state, **frame
+            )
+        except _OUTAGE:
+            self._clock.set(self._clock.now() + self._step)
+            raise
+
+
+async def test_a_long_hold_warns_about_once_a_minute(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Issue #4216: past its first WARNING, a hold that lasts minutes says it is
+    # still holding, at most once a minute, with its age, its attempts and the
+    # last error's class. Each failed write takes 7 s on the servicer's clock, a
+    # step that does not divide a minute, so the first failure past a minute since
+    # the last WARNING logs the next one, 63 s later. The registry keeps its own
+    # clock, so the heartbeats do not lapse meanwhile.
+    caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
+    monkeypatch.setattr(grpc_server, "_HOLD_RETRY_INITIAL_SECONDS", 0)
+    monkeypatch.setattr(grpc_server, "_HOLD_RETRY_MAX_SECONDS", 0)
+    clock = FakeClock(_T0)
+    sink = _ClockedOutageSink(clock, dt.timedelta(seconds=7), failures=28)
+    h = _Harness(
+        InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
+        clock,
+        state_sink=sink,
+        database_ping=FakeDatabasePing(reachable=False),
+    )
+    try:
+        call = await _registered(await h.start())
+        await call.write(_status_message(_SERVER_A, pb.SERVER_STATE_RUNNING))
+        await _wait_until(lambda: sink.observed, "the held report was not applied")
+
+        assert sink.attempts == {_SERVER_A: 29}
+        assert len(_logged(caplog, _HOLD_STARTED)) == 1
+        still = _logged(caplog, _HOLD_STILL)
+        assert {r.levelno for r in still} == {logging.WARNING}
+        assert [
+            (
+                getattr(r, "held_seconds"),
+                getattr(r, "attempts"),
+                getattr(r, "last_error"),
+            )
+            for r in still
+        ] == [
+            (63, 10, "ConnectionRefusedError"),
+            (126, 19, "ConnectionRefusedError"),
+            (189, 28, "ConnectionRefusedError"),
+        ]
         await call.done_writing()
     finally:
         await h.stop()
@@ -4185,10 +4257,10 @@ async def test_a_first_attempt_that_fails_after_its_hold_started_logs_why(
     purges = 0
     purge = grpc_server._Hold.start
 
-    def _counted_purge(hold: Any) -> None:
+    def _counted_purge(hold: Any, now: dt.datetime) -> None:
         nonlocal purges
         purges += 1
-        purge(hold)
+        purge(hold, now)
 
     monkeypatch.setattr(grpc_server._Hold, "start", _counted_purge)
     sink = _SlowFailureSink(slow=0.4)

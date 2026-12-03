@@ -42,11 +42,11 @@ _ESCAPED = (
     *range(0x202A, 0x202F),
     *range(0x2066, 0x206A),
 )
-_LINE_ESCAPES = {
+LINE_ESCAPES = {
     code: f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" for code in _ESCAPED
 } | {ord("\t"): "\\t", ord("\n"): "\\n", ord("\r"): "\\r"}
 _BLOCK_ESCAPES = {
-    code: escape for code, escape in _LINE_ESCAPES.items() if code != ord("\n")
+    code: escape for code, escape in LINE_ESCAPES.items() if code != ord("\n")
 }
 
 
@@ -147,7 +147,7 @@ class TextFormatter(logging.Formatter):
                 f"{key}={_text_value(value)}" for key, value in fields.items()
             )
             line = f"{line} {rendered}"
-        return line.translate(_LINE_ESCAPES)
+        return line.translate(LINE_ESCAPES)
 
 
 def _text_value(value: Any) -> str:

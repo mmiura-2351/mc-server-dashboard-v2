@@ -18,9 +18,22 @@ from fastapi import FastAPI, Request
 
 from mc_server_dashboard_api.dependencies import get_archive_upload_admission
 from mc_server_dashboard_api.servers.application.archive_validation import (
+    _ARCHIVE_VALIDATION_EXECUTOR,
+    ARCHIVE_VALIDATION_WORKERS,
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.domain.errors import UploadBusyError
+
+# --- the pool ----------------------------------------------------------------
+
+
+def test_the_pool_validates_on_two_threads() -> None:
+    # The admission is sized on the pool, at twice the uploads it validates at
+    # once (issue #3917). A pool of another size, the constant's or the
+    # executor's own, would leave that sizing wrong.
+    assert ARCHIVE_VALIDATION_WORKERS == 2
+    assert _ARCHIVE_VALIDATION_EXECUTOR._max_workers == ARCHIVE_VALIDATION_WORKERS
+
 
 # --- the admission -----------------------------------------------------------
 
