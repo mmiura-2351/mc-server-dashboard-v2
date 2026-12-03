@@ -1238,6 +1238,44 @@ def test_upload_extract_of_headers_tarfile_cannot_hold_is_422_and_writes_nothing
     assert store.writes == []
 
 
+async def test_upload_extract_of_a_member_below_a_file_is_409_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    # fs refuses a write below a file only when it reaches that member, which left
+    # the members before it written and answered 500 (issue #4317). Through the
+    # real route, UploadFile and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a.txt", content=b"a"
+    )
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name in ("first.txt", "a.txt/x"):
+            info = tarfile.TarInfo(name)
+            info.size = 1
+            tf.addfile(info, io.BytesIO(b"x"))
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": "true"},
+        files={"file": ("pack.tar.gz", buf.getvalue(), "application/gzip")},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert not await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path="first.txt"
+    )
+
+
 # --- download --------------------------------------------------------------
 
 

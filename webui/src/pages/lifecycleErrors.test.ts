@@ -72,6 +72,15 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
+  // A start whose hydrate refused the stored files (issue #3976): not a race,
+  // so not the state-changed toast, and no retry clears it.
+  it("maps a 409 member_name_refused on start to its remedy message", () => {
+    const error = new ApiError(409, { reason: "member_name_refused" });
+    expect(lifecycleErrorMessage(error, "start")).toBe(
+      "dashboard.lifecycle.memberNameRefused",
+    );
+  });
+
   // Contention, not a race: the request was refused without being applied and
   // clears on its own (issue #2400).
   it.each(["worker_busy", "server_busy"])(
