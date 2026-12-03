@@ -89,6 +89,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     PortAlreadyTakenError,
     ServerAssignedError,
+    ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -157,10 +159,14 @@ class _FakeExport:
         *,
         chunks: list[bytes] | None = None,
         error: Exception | None = None,
+        stream_error: Exception | None = None,
         server_name: str = "survival",
     ) -> None:
         self._chunks = chunks or [b"zip-bytes"]
         self._error = error
+        # Raised on the stream's first iteration, where the adapter's zip pins
+        # the working set and lists its root.
+        self._stream_error = stream_error
         self._server_name = server_name
         # The real zip is built inside the returned generator (the adapter's
         # export_dir is lazy), so "the stream was opened" is that body running.
@@ -174,6 +180,8 @@ class _FakeExport:
 
         async def _gen() -> AsyncIterator[bytes]:
             self.stream_started = True
+            if self._stream_error is not None:
+                raise self._stream_error
             for chunk in self._chunks:
                 yield chunk
 
@@ -889,6 +897,38 @@ def test_export_head_without_credentials_is_401() -> None:
     resp = client.head(_export_url(uuid.uuid4(), uuid.uuid4()))
 
     assert resp.status_code == 401
+
+
+# --- the zip stream is begun before the headers (issue #3317) ---------------
+
+
+@pytest.mark.parametrize(
+    ("stream_error", "expected"),
+    [
+        (ServerFileNotFoundError("x"), (404, "not_found")),
+        (ServerFileStorageUnavailableError("x"), (503, "storage_unavailable")),
+    ],
+)
+def test_export_whose_store_fails_on_open_answers_a_status(
+    stream_error: Exception, expected: tuple[int, str]
+) -> None:
+    """The zip pins the working set and lists it on its first iteration. That
+    used to run after the 200 was sent, so a store that failed there was an
+    aborted 200 rather than a status the client could act on."""
+
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        export=_FakeExport(stream_error=stream_error),
+        recorder=recorder,
+    )
+
+    resp = _client(app).get(_export_url(uuid.uuid4(), uuid.uuid4()), headers=_bearer())
+
+    assert (resp.status_code, resp.json()["reason"]) == expected
+    # Nothing left the system, so no export is recorded.
+    assert recorder.events == []
 
 
 # --- import ----------------------------------------------------------------
