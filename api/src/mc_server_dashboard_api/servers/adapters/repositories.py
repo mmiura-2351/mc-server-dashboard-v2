@@ -14,15 +14,17 @@ from typing import Any, cast
 from sqlalchemy import (
     ColumnElement,
     CursorResult,
+    Text,
     and_,
     any_,
     bindparam,
     delete,
+    literal,
     or_,
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +43,8 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_from_config
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_KEY_CONFIG_FIELD,
+    JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -453,6 +457,23 @@ class SqlAlchemyServerRepository(ServerRepository):
                 )
             )
         return applied
+
+    async def restore_resolved_jar(
+        self, server_id: ServerId, *, key: str | None, source: str | None
+    ) -> None:
+        # A narrow write of the two JAR fields (issue #3891): ``jsonb - text[]``
+        # drops both, and ``||`` adds back the ones the row held, so no other
+        # config key rides on it.
+        fields = {JAR_KEY_CONFIG_FIELD: key, JAR_SOURCE_CONFIG_FIELD: source}
+        held = {field: value for field, value in fields.items() if value is not None}
+        without = ServerModel.config.op("-")(literal(list(fields), ARRAY(Text)))
+        config = without.op("||")(literal(held, JSONB))
+        stmt = (
+            update(ServerModel)
+            .where(ServerModel.id == server_id.value)
+            .values(config=config)
+        )
+        await self._session.execute(stmt)
 
     async def record_observed_state(
         self,
