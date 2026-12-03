@@ -131,6 +131,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -1857,6 +1858,50 @@ async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
     )
 
     def state() -> tuple[list[ServerPlugin], dict[Path, bytes | None]]:
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
+    ],
+)
+async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # Enable and disable rename the jar, and a directory already at the new name
+    # is in the way: the files routes' rename answer to an existing destination
+    # (issue #4351), on either backend, with the row and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    (plugin,) = rig.uow.plugins.by_id.values()
+    await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
+    await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
         tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
         return rig.state()[0], tree
 

@@ -95,6 +95,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
     PublisherFencedError,
@@ -2477,6 +2478,13 @@ class ObjectStorage(Storage):
                 dst_key = snapshot_prefix + to_sub
                 if await client.head_object(src_key) is None:
                     raise NotFoundError(f"file not found: {from_path.value!r}")
+                # A directory already at the destination is in the way (issue
+                # #4351): the copy would put a file key beside its prefix, where
+                # fs refuses the rename with EISDIR. The same 409 as fs.
+                if await client.list_objects(dst_key + "/"):
+                    raise PathOccupiedError(
+                        f"rel_path {to_path.value!r} is blocked by an existing entry"
+                    )
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
