@@ -743,27 +743,31 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # Entering the bound does not suspend, so the write is still entered
             # with no await after the check.
             # Logged here rather than raised: once the RPC's cancel has broken
-            # the shield, nothing awaits this task's outcome.
+            # the shield, nothing awaits this task's outcome. Only the bound
+            # running out is the skip; a TimeoutError the write raised itself is
+            # a failure like any other (issue #4216).
+            bound = asyncio.timeout(
+                _REGISTRATION_DATABASE_TIMEOUT_SECONDS if refused else None
+            )
             try:
-                async with asyncio.timeout(
-                    _REGISTRATION_DATABASE_TIMEOUT_SECONDS if refused else None
-                ):
+                async with bound:
                     await self._state_sink.mark_worker_servers_unknown(
                         worker_id=worker_id.value
                     )
-            except TimeoutError:
-                _LOG.warning(
-                    "the database did not answer the refused registration's "
-                    "mark-unknown within %.1fs; abandoning it",
-                    _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
-                    extra={"worker_id": worker_id.value},
-                )
-            except Exception:
-                _LOG.error(
-                    "failed to mark the disconnected worker's servers unknown",
-                    extra={"worker_id": worker_id.value},
-                    exc_info=True,
-                )
+            except Exception as exc:
+                if isinstance(exc, TimeoutError) and bound.expired():
+                    _LOG.warning(
+                        "the database did not answer the refused registration's "
+                        "mark-unknown within %.1fs; abandoning it",
+                        _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
+                        extra={"worker_id": worker_id.value},
+                    )
+                else:
+                    _LOG.error(
+                        "failed to mark the disconnected worker's servers unknown",
+                        extra={"worker_id": worker_id.value},
+                        exc_info=True,
+                    )
         _LOG.info("worker disconnected", extra={"worker_id": worker_id.value})
 
     async def _read_inbound(

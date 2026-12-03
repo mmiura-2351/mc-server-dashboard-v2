@@ -2593,17 +2593,20 @@ async def test_cancelled_stale_teardown_does_not_mark_servers_unknown(
         await h.stop()
 
 
+@pytest.mark.parametrize("error", [RuntimeError, TimeoutError])
 async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, error: type[Exception]
 ) -> None:
     # The teardown catches and logs its own write failure: once the RPC's cancel
     # has broken the shield, nothing else awaits the teardown's outcome, so a
-    # raised error would vanish (issue #3555).
+    # raised error would vanish (issue #3555). A TimeoutError of the sink's own
+    # is such a failure too: only a refused registration's bound running out is
+    # the skip (issue #4216).
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
 
     class _FailingUnknownSink(FakeServerStateSink):
         async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
-            raise RuntimeError("observed-state sink unavailable")
+            raise error("observed-state sink unavailable")
 
     h = _Harness(
         InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT),
@@ -2628,6 +2631,7 @@ async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
         ]
         assert len(failures) == 1
         assert failures[0].levelno == logging.ERROR
+        assert not [r for r in caplog.records if "abandoning it" in r.getMessage()]
         assert len(_disconnect_logs(caplog)) == 1
     finally:
         await h.stop()
