@@ -114,8 +114,8 @@ from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
+from tests.servers.fakes import ExitHookUnitOfWork, FakeFileStore, FakeVersionValidator
 from tests.servers.fakes import FakeClock as ServersFakeClock
-from tests.servers.fakes import FakeFileStore, FakeVersionValidator
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
@@ -1425,6 +1425,40 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
         )
     ]
     assert recorder.events[0].actor_id == _user.id.value
+
+
+def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
+    # Issue #3065: once the import's lifecycle lock is lost, a delete can take it
+    # and remove the server before its plugin rows are re-created. The re-read
+    # then finds no row, which is one more failure after the row's commit: the
+    # 503 the others answer, not an unmapped 500.
+    uow = ExitHookUnitOfWork()
+    deleted: list[ServerId] = []
+
+    def delete() -> None:
+        deleted.extend(uow.servers.by_id)
+        uow.servers.by_id.clear()
+
+    # The delete lands as the block that commits the row ends.
+    uow.arm(delete)
+    app = _app(member=True, allow=True, import_=_real_import(uow, FakeFileStore()))
+    plugin = {"rel_path": "mods/a.jar", "filename": "a.jar", "display_name": "A"}
+
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={
+            "file": (
+                "server.zip",
+                _export_zip(server_type="fabric", plugins=[plugin]),
+                "application/zip",
+            )
+        },
+        data={"name": "imported"},
+    )
+
+    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
+    [server_id] = deleted
+    assert resp.json()["server_id"] == str(server_id.value)
 
 
 # --- the archive's path rejections reach the wire (issue #2869) -------------
