@@ -796,6 +796,11 @@ file from the then-current union before it decides whether to hydrate:
   its `token` is still the one the start read, so a change committed meanwhile
   stays owed for the start after.
 
+The write at the time of the change follows its commit and is best-effort, for
+one server (attach, detach) as for several: a failure there is logged and the
+change still succeeds, since failing it would not take it back. The row
+stands, so the server's next start writes the file (#3317).
+
 **The rule: a group change takes effect at the server's next start or restart
 of any kind, crash recovery included** (issue #3271). An admin enforces one on a
 running server by restarting it. Which launches apply owed files, and how:
@@ -903,7 +908,9 @@ update removes its old file after that step, outside the undo: a failure there
 leaves the new version recorded and the old file in place. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
-is a regular file answers `409 destination_exists` on the fs backend (#4233).
+is a regular file answers `409 destination_exists` on the fs backend (#4233). So
+does a directory at the name enable or disable renames the jar to, on either
+backend (#4351).
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,

@@ -32,6 +32,7 @@ from pydantic_settings import (
 
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
 from mc_server_dashboard_api.identity.domain.password_policy import PRESETS
+from mc_server_dashboard_api.logging import LINE_ESCAPES
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CEILING_MB,
     MEMORY_LIMIT_FLOOR_MB,
@@ -1119,7 +1120,9 @@ def describe_settings_error(exc: ValueError | OSError) -> str:
     pydantic's own message runs over several lines, so a ``ValidationError`` is
     its first failing key and message and how many keys failed (issue #3942). A
     config file that cannot be read or parsed is its error's type and message.
-    No validator here puts a secret's value in its message.
+    No validator here puts a secret's value in its message. A control character,
+    such as one in a quoted TOML key, is written as an escape, as the log lines
+    write it, so the line stays one line and cannot drive the terminal.
     """
 
     if isinstance(exc, ValidationError):
@@ -1127,5 +1130,7 @@ def describe_settings_error(exc: ValueError | OSError) -> str:
         key = ".".join(str(part) for part in first["loc"]) or "settings"
         count = exc.error_count()
         errors = "1 error" if count == 1 else f"first of {count} errors"
-        return f"{key}: {first['msg']} ({errors})"
-    return f"{type(exc).__name__}: {exc}"
+        line = f"{key}: {first['msg']} ({errors})"
+    else:
+        line = f"{type(exc).__name__}: {exc}"
+    return line.translate(LINE_ESCAPES)

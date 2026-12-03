@@ -1297,6 +1297,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1333,6 +1339,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;
@@ -1831,6 +1843,14 @@ export interface paths {
          *     Judged on the resulting path, of the upload and of each member once
          *     joined to ``path``, in the same pre-write scan, so one refused member
          *     refuses the whole extract with nothing written.
+         *
+         *     **A member the store cannot hold (issue #4317).** With ``extract=true``, a
+         *     member landing on the working-set root or a directory is 422
+         *     ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
+         *     whether the store holds that directory or file already or an earlier member
+         *     creates it. Every member is judged before the first write, so one such member
+         *     refuses the whole extract with nothing written. Duplicate members are
+         *     admitted, and the last one wins.
          *
          *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
          *     route and the backup upload validate on one small pool, and admit at most four
