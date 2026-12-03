@@ -1981,4 +1981,5 @@ async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> N
     finally:
         tracemalloc.stop()
 
-    assert peak < 1024 * 1024
+    # The health walk's gzip reader reads its source 1 MiB at a time.
+    assert peak < object_store_mod._PART // 2
