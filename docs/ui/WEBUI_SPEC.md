@@ -1917,6 +1917,17 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   beyond "could not reach the server host" — hence the verb-agnostic message.
   The `worker_state` member does not resolve it: each state arises both before
   and after the dispatch.
+- **Two start 503s name the server's files, not the host** (#3317).
+  `storage_unavailable` says the storage holding the server's files is
+  unavailable: the start's EULA check or `accept_eula` write could not reach
+  it (Section 2.3, "Storage outages on the working-set routes").
+  `seed_failed` says a change to the server's player groups could not be
+  written to its `ops.json` or `whitelist.json`
+  ([`DATABASE.md`](../app/DATABASE.md) Section 7, "Player groups"). The API
+  raises both before the start commits anything, so each message says nothing
+  was started, to try again shortly, and to ask a platform administrator to
+  check the storage if it keeps failing. Only a start answers either, so
+  neither has a verb-specific form.
 - Destructive operations (delete server/community/user/backup-restore) use
   typed-confirm dialogs.
 
