@@ -1175,8 +1175,8 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
 
    | Route | Runs | Answers | Audit row |
    |---|---|---|---|
-   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned` | none (a read) |
-   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same five fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
+   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal` | none (a read) |
+   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same six fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
    | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success` |
 
    They run the member routes' use cases and give the member routes' answers.
@@ -1188,9 +1188,12 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    so the community's own audit log shows the intervention under a code a
    member's stop or delete does not use.
 
-   The five fields are what the stop and delete controls read: `name`
-   identifies the server and is the delete's typed confirmation, and the two
-   states with `worker_assigned` decide whether a stop or a delete applies. The
+   The six fields are what the stop and delete controls read: `name`
+   identifies the server and is the delete's typed confirmation, the two
+   states with `worker_assigned` decide whether a stop or a delete applies, and
+   `final_snapshot_refusal` says a refused final snapshot holds the server, so
+   a stop that finds its Worker gone is worded as one that releases nothing
+   (#4344). The
    member list and read answer `ServerResponse`, which carries the
    configuration, the join address and the crash detail, so those routes keep
    `allow_platform_admin` off.

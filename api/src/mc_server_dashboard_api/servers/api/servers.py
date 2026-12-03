@@ -91,7 +91,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
-from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    aclose_stream,
+    started,
+)
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
@@ -171,6 +175,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerBusyError,
     ServerCreationIncompleteError,
+    ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNameAlreadyExistsError,
@@ -993,6 +998,12 @@ async def export_server(
     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
     declares none either. It is the same endpoint behind the same gate; only the
     zip stream and the audit record are skipped.
+
+    **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+    before the response headers are written, so a storage outage is a 503
+    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+    the body is flowing closes the connection with the body unfinished (issue
+    #3321).
     """
 
     probing = request.method == "HEAD"
@@ -1030,16 +1041,34 @@ async def export_server(
         # sink and the snapshot lease all live inside its body -- so leaving it
         # unconsumed is the probe doing none of the export's work.
         return head_response(media_type=_EXPORT_MEDIA_TYPE, headers=headers)
+    try:
+        # Begun here, as the directory download's zip is (issue #3317): the zip
+        # pins its snapshot and lists the working set on its first iteration,
+        # which used to run after the 200 was sent. A store that fails there now
+        # still chooses a status. A failure deeper in the walk has none left to
+        # choose and aborts the body (issue #3321).
+        stream = await started(export.stream)
+    except ServerFileNotFoundError as exc:
+        raise _not_found() from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     # Only the GET reaches here, and deliberately so: a HEAD returned above
     # unrecorded (issue #2383). A metadata probe is not an export -- neither a
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
-    await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    try:
+        await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    except BaseException:
+        # No response will consume the stream now, and a begun stream holds the
+        # snapshot's reader lease. Close it here rather than leave it to be
+        # collected (issue #4263).
+        await aclose_stream(stream)
+        raise
     # The closing response closes the zip stream on every way out, so a client
     # that goes away mid-export does not leave the snapshot's reader lease and
     # the open member's client to the garbage collector (issue #3318).
     return ClosingStreamingResponse(
-        export.stream,
+        stream,
         media_type=_EXPORT_MEDIA_TYPE,
         headers=headers,
     )
@@ -1617,8 +1646,10 @@ class AdminServerResponse(BaseModel):
     a delete applies: a delete needs the server at rest (``desired_state``
     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
     still holding it, and under a stopped intent a stop applies only while one
-    does. Nothing of the server's content (configuration, join address, crash
-    detail, backups) is here.
+    does. ``final_snapshot_refusal`` is the member read's: it says a refused
+    final snapshot holds the server, so a stop that finds its Worker gone is
+    worded as one that releases nothing (#4344). Nothing of the server's content
+    (configuration, join address, crash detail, backups) is here.
     """
 
     id: str
@@ -1626,6 +1657,7 @@ class AdminServerResponse(BaseModel):
     desired_state: str
     observed_state: str
     worker_assigned: bool
+    final_snapshot_refusal: str | None
 
     @classmethod
     def from_entity(cls, server: Server) -> "AdminServerResponse":
@@ -1635,6 +1667,11 @@ class AdminServerResponse(BaseModel):
             desired_state=server.desired_state.value,
             observed_state=server.observed_state.value,
             worker_assigned=server.assigned_worker_id is not None,
+            final_snapshot_refusal=(
+                None
+                if server.final_snapshot_refusal is None
+                else server.final_snapshot_refusal.value
+            ),
         )
 
 

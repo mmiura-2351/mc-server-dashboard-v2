@@ -1301,6 +1301,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1337,6 +1343,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;
@@ -3230,12 +3242,16 @@ export interface components {
          *     a delete applies: a delete needs the server at rest (``desired_state``
          *     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
          *     still holding it, and under a stopped intent a stop applies only while one
-         *     does. Nothing of the server's content (configuration, join address, crash
-         *     detail, backups) is here.
+         *     does. ``final_snapshot_refusal`` is the member read's: it says a refused
+         *     final snapshot holds the server, so a stop that finds its Worker gone is
+         *     worded as one that releases nothing (#4344). Nothing of the server's content
+         *     (configuration, join address, crash detail, backups) is here.
          */
         AdminServerResponse: {
             /** Desired State */
             desired_state: string;
+            /** Final Snapshot Refusal */
+            final_snapshot_refusal: string | null;
             /** Id */
             id: string;
             /** Name */

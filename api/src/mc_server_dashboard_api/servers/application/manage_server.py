@@ -484,10 +484,11 @@ class CreateServer:
         There is no ``ensure_held()`` between attempts either, for the same
         reason: every write the clear vouches for is done. Any other failure of
         the write or its commit, or the last attempt's, is
-        :class:`WorkingSetSeedFailedError`, the row still unstartable.
+        :class:`WorkingSetSeedFailedError`, the row still unstartable. A retry
+        that succeeds logs one INFO with the attempts it took (issue #4216).
         """
 
-        for delay in (*_END_CREATION_RETRY_DELAYS, None):
+        for attempt, delay in enumerate((*_END_CREATION_RETRY_DELAYS, None), 1):
             try:
                 async with self.uow:
                     await self.uow.servers.clear_creation_incomplete(server.id)
@@ -504,6 +505,12 @@ class CreateServer:
                 await self.sleep(delay)
             else:
                 server.creation_incomplete = False
+                if attempt > 1:
+                    _logger.info(
+                        "ended the server's creation after %d attempts",
+                        attempt,
+                        extra={"server_id": str(server.id.value)},
+                    )
                 return
 
     async def _seed_initial_working_set(

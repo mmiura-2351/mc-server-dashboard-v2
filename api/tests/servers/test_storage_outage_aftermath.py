@@ -17,6 +17,9 @@ injected at a chosen call); only the database is a fake.
 - A plugin install's working-set write follows its commit too, but the failed
   write takes the row back out (issue #4001), so the repeat installs. The route
   still answers the 500.
+- A group attach or detach writes the server's player file after its commit,
+  and that write is best-effort: the change succeeds, and the server's next
+  start writes the file it owes (issue #3317).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import io
+import json
 import uuid
 import zipfile
 from typing import Any
@@ -50,6 +54,7 @@ from mc_server_dashboard_api.servers.application.files import (
     RenameFile,
     UploadFile,
 )
+from mc_server_dashboard_api.servers.application.groups import AttachGroup, DetachGroup
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
@@ -66,6 +71,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
+)
+from mc_server_dashboard_api.servers.domain.groups import (
+    GroupId,
+    GroupKind,
+    GroupName,
+    Player,
+    PlayerGroup,
 )
 from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePack,
@@ -476,6 +488,59 @@ async def test_remove_whose_working_set_delete_hits_an_outage_cannot_be_repeated
     with pytest.raises(PluginNotFoundError):
         await remove(**rig.scope, plugin_id=plugin.id)
     assert await rig.read(plugin.rel_path) == b"jar-bytes"
+
+
+# --- group attach / detach (issue #3317) ------------------------------------
+
+
+async def _op_uuids(rig: _Rig) -> list[str] | None:
+    try:
+        content = await rig.read("ops.json")
+    except ServerFileNotFoundError:
+        return None
+    return [entry["uuid"] for entry in json.loads(content)]
+
+
+@pytest.mark.parametrize("change", [AttachGroup, DetachGroup])
+async def test_group_change_whose_file_write_hits_an_outage_stands_and_starts_synced(
+    change: type[AttachGroup] | type[DetachGroup],
+) -> None:
+    """Both commit before they write the server's file, so the outage cannot
+    take them back, and a repeated detach finds no attachment. So the change
+    succeeds, and the regeneration it recorded as owed writes the file at the
+    server's next start."""
+
+    rig = _Rig()
+    await rig.seed({"eula.txt": b"eula=true\n"})
+    alice = Player(uuid.uuid4(), "alice")
+    group = PlayerGroup(
+        id=GroupId.new(),
+        community_id=_COMMUNITY,
+        name=GroupName("admins"),
+        kind=GroupKind.OP,
+        players=[alice],
+    )
+    rig.uow.groups.seed(group)
+    ids: dict[str, Any] = {
+        "community_id": _COMMUNITY,
+        "group_id": group.id,
+        "server_id": rig.server.id,
+    }
+    if change is DetachGroup:
+        await AttachGroup(uow=rig.uow, file_store=rig.files)(**ids)
+    before = await _op_uuids(rig)
+    rig.faults.always()
+
+    await change(uow=rig.uow, file_store=rig.files)(**ids)
+
+    rig.faults.clear()
+    attached = change is AttachGroup
+    assert await rig.uow.groups.is_attached(group.id, rig.server.id) is attached
+    assert await _op_uuids(rig) == before
+
+    await _start(rig, FakeControlPlane(place_to=WorkerId(uuid.uuid4())))(**rig.scope)
+
+    assert await _op_uuids(rig) == ([str(alice.uuid)] if attached else [])
 
 
 # --- the same writes with the file's version ring full ----------------------
