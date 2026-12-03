@@ -7728,6 +7728,15 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description The requested byte range of the archive */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": unknown;
+                };
+            };
             /** @description No valid credential */
             401: {
                 headers: {
@@ -10731,6 +10740,13 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description No published working set and no resolved JAR */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No valid credential */
             401: {
                 headers: {
@@ -11018,6 +11034,15 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessResponse"];
+                };
+            };
+            /** @description A critical component is not ready */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

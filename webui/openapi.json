@@ -8625,6 +8625,12 @@
             },
             "description": "Successful Response"
           },
+          "206": {
+            "content": {
+              "application/gzip": {}
+            },
+            "description": "The requested byte range of the archive"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13611,6 +13617,9 @@
             },
             "description": "Successful Response"
           },
+          "204": {
+            "description": "No published working set and no resolved JAR"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13977,6 +13986,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "A critical component is not ready"
           },
           "default": {
             "content": {
