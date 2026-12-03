@@ -957,7 +957,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   with "Stop the server and wait for it to be released before deleting it."
   beside it, and the release frame frees it. A `409 server_assigned` that a
   stale cache let through toasts the message the at-rest writes below show
-  for that reason (7.4).
+  for that reason (7.4). Delete needs the server at rest as well
+  (`409 server_not_stopped`), so with no Worker assigned it shows disabled
+  while the server is not at rest, as under a running intent no Worker has
+  taken yet, with "Deleting needs the server stopped." beside it (#3876).
 - The at-rest writes (the Files writes, the plugin and resource-pack changes,
   a backup restore and the Settings save) need the server at rest and
   released, for the same reason: the API refuses them until the release
@@ -1238,8 +1241,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Section 7), and one case table pins both readers. The API writes the
   value into `server.properties` as `\uXXXX` escapes, which pre-1.20 and
   1.20+ servers read alike.
-- Danger zone: delete server (typed confirm; held while a Worker is assigned,
-  6.4), export ZIP (needs the server at rest, and held with the release
+- Danger zone: delete server (typed confirm; held until the server is at rest
+  with no Worker assigned, 6.4), export ZIP (needs the server at rest, and held with the release
   reason while a Worker is still assigned, 6.4).
 
 ### 6.10 Community settings
