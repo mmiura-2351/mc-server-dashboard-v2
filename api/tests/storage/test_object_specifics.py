@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import gzip
 import io
 import json
 import logging
 import tarfile
+import tracemalloc
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -74,6 +76,7 @@ from tests.storage.helpers import (
     read_tar,
     region_targz,
     stream_of,
+    tar_bytes,
     tar_stream,
     tar_with_link_member,
 )
@@ -1952,3 +1955,31 @@ async def test_an_unconfirmable_pointer_write_reports_an_unknown_publication() -
         {"world/region/r.0.0.mca": corrupt},
         2,
     )
+
+
+@pytest.mark.parametrize("walk", ["snapshot-ingest", "backup-health"])
+async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> None:
+    # A member's data is read a part at a time, at most what is left of it
+    # (issue #3989): ``tarfile``'s member reader allocates the size it is asked
+    # for before it reads, so asking for a whole part cost each 1-byte member
+    # 8 MiB.
+    _store, storage = _store_and_storage()
+    community, server = new_scope()
+    files = {f"world/f{i}.txt": b"x" for i in range(8)}
+    handle = await storage.begin_snapshot(community, server)
+    key = await storage.put_backup(
+        community, server, stream_of(gzip.compress(tar_bytes(files)))
+    )
+
+    tracemalloc.start()
+    try:
+        if walk == "snapshot-ingest":
+            await storage.write_snapshot(handle, tar_stream(files))
+        else:
+            await storage.check_backup_health(community, server, key)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # The health walk's gzip reader reads its source 1 MiB at a time.
+    assert peak < object_store_mod._PART // 2

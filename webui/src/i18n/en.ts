@@ -627,6 +627,11 @@ export const en = {
   // toasts common.serverAssigned (#4003).
   "serverDetail.danger.deleteAwaitsRelease":
     "Stop the server and wait for it to be released before deleting it.",
+  // Delete held with no Worker assigned, as the server is not at rest: a
+  // running intent no Worker has taken yet (#3876). The API would answer 409
+  // server_not_stopped. Worded as a condition, like atRestHint: in a stale
+  // state the Stop button is not offered.
+  "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
     "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
@@ -640,6 +645,10 @@ export const en = {
   // and actions-bar surfaces via the lifecycle mapping, so it names no single
   // action (issue #2360).
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
+  // 409 server_busy on a save or delete (#3876): another operation held the
+  // server past the wait, and this one was refused without being applied.
+  "serverDetail.error.serverBusy":
+    "Another operation on this server is still running, so nothing was changed. Try again in a moment.",
   "serverDetail.error.invalidServerName":
     "That server name is not allowed. Enter a name that is not blank and has no control characters.",
   "serverDetail.error.serverNameExists":

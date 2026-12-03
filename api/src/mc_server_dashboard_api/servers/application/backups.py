@@ -1762,8 +1762,9 @@ class UploadBackup:
     at a time, so what an upload holds in memory does not grow with its size.
 
     Once the body is read, a client that disconnects does not cancel the request:
-    the validation runs to its end and the backup is stored. Only a shutdown
-    cancels the call. A cancelled call stops waiting at once and stores nothing.
+    the validation runs to its end and the backup is stored. Nor does a shutdown:
+    uvicorn keeps its defaults (``serve.py``), so its graceful shutdown waits for
+    the call to end. A cancelled call stops waiting at once and stores nothing.
     The thread cannot be stopped: it runs on to its own end, holding its pool
     thread and the spool, which stays open until it is garbage-collected.
 

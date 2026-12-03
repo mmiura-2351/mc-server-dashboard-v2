@@ -68,6 +68,9 @@ failure is WARN-logged (server id + group id + error) and the loop continues, so
 one failing server does not strand the rest. The failed at-rest server is left
 stale until its next start, which regenerates the file because the mark is still
 standing; re-attaching the group or editing it again reruns the fan-out sooner.
+An attach or detach writes its one server the same way (issue #3317): its change
+has committed too, so failing the request would not take it back, and a
+repeated detach would only find the attachment gone.
 
 Cross-community safety mirrors the servers use cases: a group or server whose
 ``community_id`` differs from the path community is reported not-found
@@ -354,12 +357,13 @@ class AttachGroup:
             await self.uow.groups.attach(group_id, server_id)
             await self.uow.groups.mark_sync_pending([server_id], group.kind)
             await self.uow.commit()
-        await _sync_server_file(
+        await _sync_servers_best_effort(
             self.uow,
             self.file_store,
             self.lifecycle_lock,
             community_id,
-            server_id,
+            [server_id],
+            group_id,
             group.kind,
         )
 
@@ -383,12 +387,13 @@ class DetachGroup:
             if not removed:
                 raise GroupAttachmentNotFoundError(str(group_id.value))
             await self.uow.commit()
-        await _sync_server_file(
+        await _sync_servers_best_effort(
             self.uow,
             self.file_store,
             self.lifecycle_lock,
             community_id,
-            server_id,
+            [server_id],
+            group_id,
             group.kind,
         )
 
@@ -430,7 +435,7 @@ async def _sync_servers_best_effort(
     group_id: GroupId,
     kind: GroupKind,
 ) -> None:
-    """Resync several attached servers, continuing past any single write failure.
+    """Resync the servers a change affects, continuing past any single failure.
 
     **Partial-failure posture (issue #276, PM ruling).** The DB change is already
     committed; this fan-out is best-effort. A per-server ``write_file`` failure is
@@ -439,6 +444,7 @@ async def _sync_servers_best_effort(
     until its next start, which regenerates the file because the regeneration is
     still recorded as owed (issue #3223). Re-attaching the group to that server,
     or editing the group again, runs this fan-out afresh and repairs it sooner.
+    An attach or detach passes its one server (issue #3317).
     """
 
     for server_id in server_ids:
@@ -448,7 +454,7 @@ async def _sync_servers_best_effort(
             )
         except Exception:
             _logger.warning(
-                "group file sync failed for one attached server; other servers "
+                "group file sync failed for one server; any other servers "
                 "still synced, this one is left stale until its next start or "
                 "until the sync is re-triggered (re-attach or edit the group)",
                 extra={

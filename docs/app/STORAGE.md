@@ -280,7 +280,10 @@ caller can tell "the store is down, retry" from a refusal or a miss (issues
 (`ObjectStoreUnavailableError`). On fs and remote-fs it is an `OSError` whose
 errno says the device or the mount is failing: `EIO`, `ENODEV`, `ENXIO`, `ESTALE`
 and `EBUSY`, and the networked-mount transport errnos `ETIMEDOUT`, `ENOTCONN`,
-`EHOSTDOWN`, `EHOSTUNREACH`, `ENETDOWN` and `ENETUNREACH`. The local spool an
+`EHOSTDOWN`, `EHOSTUNREACH`, `ENETDOWN` and `ENETUNREACH`. So is `EMFILE`, the
+process out of file descriptors (issue #3989): `delete_dir` and a directory
+rename's measure hold one a level of the tree they walk, and the descriptors
+come free as other work ends. The local spool an
 object operation stages through answers the same errnos the same way, from its
 creation to its last read (issue #4226): `write_snapshot`,
 `prune_to_final_snapshot`, `put_jar`, `create_backup_from_current`,
@@ -581,7 +584,7 @@ update, and the restore's plugin reconcile, issue #3936) and the resource-pack
 upload's validation run on that pool too, but are not admitted, so an admitted
 upload can wait behind them. The
 three archive upload routes admit at most four archive uploads at a time between
-them: two validating and two waiting. One past that is `503 upload_busy`, refused before
+them, twice as many as the pool has threads. One past that is `503 upload_busy`, refused before
 its archive is read. A validating thread still holds the GIL, so the
 event loop runs late while it decompresses: with one such thread, a 1 ms loop
 tick was measured late by up to 29 ms at the 99th percentile and 100 ms at
@@ -1864,6 +1867,15 @@ both backends (issue #3957). `rel_path` refuses C0 and DEL but not a C1
 character, and a traceback in the `text` log format keeps a message's own line
 breaks, so a raw path could split the line it is logged on.
 
+`rel_path` also refuses a component holding a lone surrogate other than a
+surrogate escape (U+DC80 to U+DCFF), on both backends and at every files-API
+use case, as `invalid_path` (issue #3989). Such a name has no bytes, so no
+backend can hold it: fs cannot encode it, and botocore cannot send it as a key.
+A surrogate escape stands for one byte of a name that is not UTF-8, as
+`tarfile` and `os.listdir` decode one, and fs holds such names, so it stays
+allowed. Over HTTP none arrives: the request validation refuses one in a JSON
+body as `422 validation_error`, and a query string decodes to none.
+
 ### 6.1 The per-component symlink rule
 
 **Symlinks in a working set are unsupported, full stop — at rest included.** The
@@ -1999,8 +2011,8 @@ would store both keys (issue #4255).
 The files-API doors also refuse the characters an uploaded file's name may not
 carry (issues #3922, #3969, #3988): a `\`, a control character (C0, DEL or C1),
 a line or paragraph separator, a lone surrogate or a Unicode noncharacter, in
-any component, as `422 invalid_name_character`. C0 and DEL keep the path's own
-`invalid_path` (Section 6). The import and the backup upload do not: a running
+any component, as `422 invalid_name_character`. C0, DEL and a lone surrogate
+with no bytes keep the path's own `invalid_path` (Section 6). The import and the backup upload do not: a running
 server can create any name its game or a plugin writes, its snapshot and backup
 carry it as it is, and the platform's own export or backup must upload again.
 
