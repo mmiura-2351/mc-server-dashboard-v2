@@ -39,6 +39,12 @@ def test_every_operation_defaults_to_the_problem_schema(shared_app: FastAPI) -> 
         if operation["responses"].get("default", {}).get("content") != _PROBLEM_CONTENT
     ]
     assert missing == []
+    # A status a route answers with another body is declared on the route, so
+    # ``default`` does not cover it: readyz's 503 is the readiness report.
+    readyz = schema["paths"]["/api/readyz"]["get"]["responses"]["503"]
+    assert readyz["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ReadinessResponse"
+    }
 
 
 def test_validation_errors_are_declared_as_problems(shared_app: FastAPI) -> None:

@@ -259,6 +259,12 @@ def _bearer(authorization: str | None) -> str | None:
 @router.get(
     "/communities/{community_id}/servers/{server_id}/working-set",
     dependencies=[Depends(require_worker_credential)],
+    # Not a problem+json body, so the 204 is declared here (issue #2883).
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "No published working set and no resolved JAR"
+        }
+    },
 )
 async def hydrate_working_set(
     community_id: uuid.UUID,
