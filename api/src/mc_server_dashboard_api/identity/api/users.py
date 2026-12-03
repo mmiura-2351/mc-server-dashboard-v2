@@ -67,6 +67,9 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
 )
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
+# Registration is the one route here that takes no credential, so it is kept
+# off ``router``, every route of which answers 401 without one (issue #2883).
+registration_router = APIRouter(route_class=RequestBodyLimitRoute)
 
 
 class RegisterUserRequest(BaseModel):
@@ -99,7 +102,7 @@ class UserResponse(BaseModel):
         )
 
 
-@router.post("/users", status_code=status.HTTP_201_CREATED)
+@registration_router.post("/users", status_code=status.HTTP_201_CREATED)
 async def register_user(
     body: RegisterUserRequest,
     response: Response,

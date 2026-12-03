@@ -47,6 +47,23 @@ from mc_server_dashboard_api.core.adapters.database import (
 
 PROBLEM_CONTENT_TYPE = "application/problem+json"
 
+# The body :func:`_problem_body` renders, as the OpenAPI document declares it
+# (issue #2883). Extension members such as ``errors`` or ``permission`` ride
+# beside the four members every body carries.
+_PROBLEM_SCHEMA: dict[str, Any] = {
+    "title": "Problem",
+    "description": "An RFC 9457 problem detail: the body of every error response.",
+    "type": "object",
+    "properties": {
+        "type": {"type": "string", "description": "urn:mcsd:error:<reason>"},
+        "title": {"type": "string", "description": "The HTTP status phrase."},
+        "status": {"type": "integer", "description": "The HTTP status code."},
+        "reason": {"type": "string", "description": "The machine-readable code."},
+    },
+    "required": ["type", "title", "status", "reason"],
+    "additionalProperties": True,
+}
+
 _logger = logging.getLogger(__name__)
 
 # URN scheme for the ``type`` member: ``urn:mcsd:error:<reason>``. A URN (RFC
@@ -389,6 +406,58 @@ async def unhandled_exception_middleware(
         if _is_client_disconnect(exc):
             raise  # let Starlette handle normally (issue #2161)
         return _unhandled_exception_response(request, exc)
+
+
+def problem_openapi_response(
+    description: str, *, headers: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """An OpenAPI response whose body is the ``Problem`` schema (issue #2883).
+
+    For a router's or a route's ``responses=``; :func:`install_problem_openapi`
+    registers the schema it refers to.
+    """
+
+    response: dict[str, Any] = {
+        "description": description,
+        "content": {
+            PROBLEM_CONTENT_TYPE: {"schema": {"$ref": "#/components/schemas/Problem"}}
+        },
+    }
+    if headers:
+        response["headers"] = dict(headers)
+    return response
+
+
+def install_problem_openapi(app: FastAPI) -> None:
+    """Declare the problem+json body in ``app``'s OpenAPI document (issue #2883).
+
+    Every error the handlers above render has one body, whatever its status, so
+    every operation gets a ``default`` response of the ``Problem`` schema. The
+    422 FastAPI declares by itself names ``HTTPValidationError``, a body no
+    response carries, so it is pointed at ``Problem`` too.
+    """
+
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        # Later calls get FastAPI's cached document back, already passed over;
+        # the pass changes nothing on it the second time.
+        schema = generate()
+        schemas = schema["components"]["schemas"]
+        schemas.pop("HTTPValidationError", None)
+        schemas.pop("ValidationError", None)
+        schemas["Problem"] = _PROBLEM_SCHEMA
+        for path_item in schema["paths"].values():
+            for operation in path_item.values():
+                responses = operation["responses"]
+                if "422" in responses:
+                    responses["422"] = problem_openapi_response(
+                        responses["422"]["description"]
+                    )
+                responses["default"] = problem_openapi_response("Error")
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 def install_problem_handlers(app: FastAPI) -> None:

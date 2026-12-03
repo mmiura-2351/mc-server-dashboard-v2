@@ -17,6 +17,7 @@ import random
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -88,6 +89,8 @@ from mc_server_dashboard_api.gc_pass import ResumePoint
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitMiddleware
 from mc_server_dashboard_api.http_problem import (
     install_problem_handlers,
+    install_problem_openapi,
+    problem_openapi_response,
     problem_response,
     unhandled_exception_middleware,
 )
@@ -1616,6 +1619,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Render every error response as RFC 9457 problem+json (issue #371): one body
     # shape for application errors, framework HTTPExceptions, and 422 validation.
     install_problem_handlers(app)
+    # The OpenAPI document declares that one shape (issue #2883).
+    install_problem_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).
@@ -1662,34 +1667,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # exact ``/users/me`` paths still register before templated
     # ``/users/{user_id}``).
     api_router = APIRouter(prefix="/api")
+    # Every route of a router included with this requires a credential, and
+    # answers 401 without a valid one (issue #2883).
+    unauthorized: dict[int | str, dict[str, Any]] = {
+        status.HTTP_401_UNAUTHORIZED: problem_openapi_response("No valid credential")
+    }
     api_router.include_router(health.router)
     api_router.include_router(readiness.router)
-    api_router.include_router(meta.router)
-    api_router.include_router(users.router)
-    api_router.include_router(admin_users.router)
+    api_router.include_router(meta.router, responses=unauthorized)
+    api_router.include_router(users.registration_router)
+    api_router.include_router(users.router, responses=unauthorized)
+    api_router.include_router(admin_users.router, responses=unauthorized)
     api_router.include_router(auth.router)
-    api_router.include_router(communities.router)
-    api_router.include_router(admin_communities.router)
-    api_router.include_router(me.router)
-    api_router.include_router(members.router)
-    api_router.include_router(roles.router)
-    api_router.include_router(grants.router)
-    api_router.include_router(servers.router)
-    api_router.include_router(server_ports.router)
-    api_router.include_router(server_files.router)
-    api_router.include_router(server_backups.router)
-    api_router.include_router(server_groups.router)
-    api_router.include_router(server_schedules.router)
-    api_router.include_router(server_plugins.router)
-    api_router.include_router(server_catalog.router)
-    api_router.include_router(server_resource_packs.router)
+    api_router.include_router(communities.router, responses=unauthorized)
+    api_router.include_router(admin_communities.router, responses=unauthorized)
+    api_router.include_router(me.router, responses=unauthorized)
+    api_router.include_router(members.router, responses=unauthorized)
+    api_router.include_router(roles.router, responses=unauthorized)
+    api_router.include_router(grants.router, responses=unauthorized)
+    api_router.include_router(servers.router, responses=unauthorized)
+    api_router.include_router(server_ports.router, responses=unauthorized)
+    api_router.include_router(server_files.router, responses=unauthorized)
+    api_router.include_router(server_backups.router, responses=unauthorized)
+    api_router.include_router(server_groups.router, responses=unauthorized)
+    api_router.include_router(server_schedules.router, responses=unauthorized)
+    api_router.include_router(server_plugins.router, responses=unauthorized)
+    api_router.include_router(server_catalog.router, responses=unauthorized)
+    api_router.include_router(server_resource_packs.router, responses=unauthorized)
     api_router.include_router(server_resource_packs.public_router)
-    api_router.include_router(server_resource_packs.assignment_router)
-    api_router.include_router(workers.router)
+    api_router.include_router(
+        server_resource_packs.assignment_router, responses=unauthorized
+    )
+    api_router.include_router(workers.router, responses=unauthorized)
     api_router.include_router(server_events.router)
-    api_router.include_router(transfers.router)
-    api_router.include_router(versions_api.router)
-    api_router.include_router(audit.router)
+    api_router.include_router(transfers.router, responses=unauthorized)
+    api_router.include_router(versions_api.router, responses=unauthorized)
+    api_router.include_router(audit.router, responses=unauthorized)
     app.include_router(api_router)
     # Serve the built Web UI from the same origin when a dist dir is configured
     # (WEBUI_SPEC 7.7, issue #490). Mounted last so the ``/api`` router and the
