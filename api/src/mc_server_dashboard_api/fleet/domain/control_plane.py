@@ -120,6 +120,19 @@ class FileAccessReason(enum.Enum):
     PAYLOAD_TOO_LARGE = "payload_too_large"
 
 
+class TransferFailureReason(enum.Enum):
+    """Refines a ``TRANSFER_FAILED`` result (issue #3976).
+
+    Mirrors the wire ``TransferFailureReason``. ``UNSPECIFIED`` is a transfer
+    failure the Worker did not name, and any other failure.
+    """
+
+    UNSPECIFIED = "unspecified"
+    # A hydrate refused the stored working set: it holds a member the Worker's
+    # snapshot walk would refuse to pack.
+    MEMBER_NAME_REFUSED = "member_name_refused"
+
+
 class FileEntryKind(enum.Enum):
     """What a listed entry itself is, mirroring the wire ``FileEntryKind`` (#3359).
 
@@ -187,6 +200,9 @@ class CommandResult:
     # it was. ``None`` is "not said": any other failure, or a Worker too old to
     # send the field.
     swap_began: bool | None = None
+    # Refines a TRANSFER_FAILED failure (issue #3976); UNSPECIFIED for any other
+    # code.
+    transfer_failure_reason: TransferFailureReason = TransferFailureReason.UNSPECIFIED
     # The instant the API read the Worker's answer off the stream, before any
     # await, as a report is stamped (issues #4117, #4118). A write that converges
     # observed state from the answer is stamped with it, so it orders against the

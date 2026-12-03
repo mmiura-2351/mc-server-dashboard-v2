@@ -2009,6 +2009,16 @@ rule, or by a running server, stays reachable: it can be listed, read,
 downloaded, deleted or renamed to one the rule admits. Restore, the health
 check and the snapshot ingest do not ask yet either (issue #3975).
 
+The Worker holds the same numbers (issue #3976). Its snapshot walk refuses a
+tree past any of them, and checks a name's 255 bytes itself rather than
+leave that to the scratch filesystem. A hydrate refuses a stored working set
+that holds a directory deeper than 128 levels or a path longer than 4,095
+bytes, which would start and then never snapshot. It refuses before its
+swap, so the Worker's working dir keeps the tree it had, and the start
+answers `409 member_name_refused` ([CONTROL_PLANE.md](CONTROL_PLANE.md)
+Section 7). A running write (`EditFile`) refuses a path past either bound
+before it creates a directory.
+
 On fs the write's temp sibling is not named after its target, so a 255-byte
 name is written there as on object (issue #3973); named after it, the temp was
 14 bytes longer than the target and fs refused a name past 241 bytes.

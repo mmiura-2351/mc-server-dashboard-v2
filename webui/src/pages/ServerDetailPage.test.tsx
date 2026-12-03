@@ -1313,18 +1313,31 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     screen.queryByText(t("serverDetail.snapshotFailed.title"));
 
   // Both the words of a known reason and the status of one this client does not
-  // word name the reason the API sent.
+  // word name the reason the API sent. A start on that same Worker loses the
+  // working set too while a player-group change is owed (#4311).
   it.each([
-    ["en", "transfer_failed", /transfer_failed.*Host 9d4adc8c still holds/],
-    ["en", "invalid_state", /invalid_state.*Host 9d4adc8c still holds/],
+    [
+      "en",
+      "transfer_failed",
+      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+    ],
+    [
+      "en",
+      "invalid_state",
+      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+    ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
     ],
-    ["ja", "invalid_state", /invalid_state.*ホスト 9d4adc8c に残っています/],
+    [
+      "ja",
+      "invalid_state",
+      /invalid_state.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+    ],
   ] as const)(
-    "names the reason and the Worker that holds the working set (%s, %s)",
+    "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
     async (language, reason, body) => {
       mockApi.get.mockResolvedValue(failed(reason));
       setLanguage(language);
@@ -1501,6 +1514,11 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     const dialog = await openRelease();
     expect(
       within(dialog).getByText(t("serverDetail.release.dialogBody")),
+    ).toBeInTheDocument();
+    // A start on that same Worker loses the progression too while a
+    // player-group change is owed (#4311).
+    expect(
+      within(dialog).getByText(/start on the same host .*player groups/),
     ).toBeInTheDocument();
     // Cancel takes the default focus: the confirm gives up the progression
     // since the last snapshot, and cannot be undone.

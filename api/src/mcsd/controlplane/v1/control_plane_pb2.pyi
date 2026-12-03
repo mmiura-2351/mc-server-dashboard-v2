@@ -119,6 +119,42 @@ FILE_ENTRY_KIND_OTHER: FileEntryKind.ValueType  # 4
 """Anything else: a FIFO, socket or device."""
 Global___FileEntryKind: _TypeAlias = FileEntryKind  # noqa: Y015
 
+class _TransferFailureReason:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _TransferFailureReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_TransferFailureReason.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    TRANSFER_FAILURE_REASON_UNSPECIFIED: _TransferFailureReason.ValueType  # 0
+    """Unspecified is the default: a transfer failure the Worker does not name, and
+    every failure that is not a TRANSFER_FAILED.
+    """
+    TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: _TransferFailureReason.ValueType  # 1
+    """A HydrateTrigger refused the stored working set because it holds a member
+    the Worker's snapshot walk would refuse to pack: a directory deeper than the
+    member-name rule's depth or a path longer than its path bound
+    (proto/contract/member_name_limits.json). The Worker refuses it before its
+    swap, so swap_began is false and the working dir is as it was.
+    """
+
+class TransferFailureReason(_TransferFailureReason, metaclass=_TransferFailureReasonEnumTypeWrapper):
+    """TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
+    API can answer a start with the reason instead of a generic failure.
+    """
+
+TRANSFER_FAILURE_REASON_UNSPECIFIED: TransferFailureReason.ValueType  # 0
+"""Unspecified is the default: a transfer failure the Worker does not name, and
+every failure that is not a TRANSFER_FAILED.
+"""
+TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: TransferFailureReason.ValueType  # 1
+"""A HydrateTrigger refused the stored working set because it holds a member
+the Worker's snapshot walk would refuse to pack: a directory deeper than the
+member-name rule's depth or a path longer than its path bound
+(proto/contract/member_name_limits.json). The Worker refuses it before its
+swap, so swap_began is false and the working dir is as it was.
+"""
+Global___TransferFailureReason: _TypeAlias = TransferFailureReason  # noqa: Y015
+
 class _FileAccessReason:
     ValueType = _typing.NewType("ValueType", _builtins.int)
     V: _TypeAlias = ValueType  # noqa: Y015
@@ -1605,6 +1641,7 @@ class CommandError(_message.Message):
     MESSAGE_FIELD_NUMBER: _builtins.int
     FILE_ACCESS_REASON_FIELD_NUMBER: _builtins.int
     SWAP_BEGAN_FIELD_NUMBER: _builtins.int
+    TRANSFER_FAILURE_REASON_FIELD_NUMBER: _builtins.int
     code: Global___CommandErrorCode.ValueType
     """code classifies the failure for programmatic handling."""
     message: _builtins.str
@@ -1630,6 +1667,13 @@ class CommandError(_message.Message):
     absent, which is what an older Worker sends, reads as "unknown", which the API
     treats as true.
     """
+    transfer_failure_reason: Global___TransferFailureReason.ValueType
+    """transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
+    the Worker named (issue #3976). It is UNSPECIFIED for every other code and
+    for a transfer failure the Worker does not name. The field is additive: an
+    older Worker never sets it, and the API then answers as for any failed
+    transfer.
+    """
     def __init__(
         self,
         *,
@@ -1637,10 +1681,11 @@ class CommandError(_message.Message):
         message: _builtins.str = ...,
         file_access_reason: Global___FileAccessReason.ValueType = ...,
         swap_began: _builtins.bool | None = ...,
+        transfer_failure_reason: Global___TransferFailureReason.ValueType = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["_swap_began", b"_swap_began", "swap_began", b"swap_began"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_swap_began", b"_swap_began", "code", b"code", "file_access_reason", b"file_access_reason", "message", b"message", "swap_began", b"swap_began"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_swap_began", b"_swap_began", "code", b"code", "file_access_reason", b"file_access_reason", "message", b"message", "swap_began", b"swap_began", "transfer_failure_reason", b"transfer_failure_reason"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__swap_began: _TypeAlias = _typing.Literal["swap_began"]  # noqa: Y015
     _WhichOneofArgType__swap_began: _TypeAlias = _typing.Literal["_swap_began", b"_swap_began"]  # noqa: Y015

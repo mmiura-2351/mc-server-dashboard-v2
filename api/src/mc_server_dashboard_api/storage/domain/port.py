@@ -811,13 +811,17 @@ class FileStore(abc.ABC):
     - a non-directory already occupying the target, or a component the mutation must
       descend through as a directory, is :class:`~.errors.PathOccupiedError` (the
       seam's 409), the same never-clobber conflict a rename onto an existing
-      destination returns.
+      destination returns. So is a directory at the ``to_path`` of
+      :meth:`rename_file` (issue #4351).
 
     Both of the last two are an **fs / remote-fs realization** (Section 7.3): object
     storage keys carry no ``NAME_MAX`` and object storage has no real directories (a
     directory is only the shared key-prefix of its files), so neither condition can
     arise on the object backend and it raises neither — the same way the symlink
-    refusal above is vacuous there.
+    refusal above is vacuous there. The one exception is a :meth:`rename_file` onto
+    a name that is such a prefix: the object backend raises
+    :class:`~.errors.PathOccupiedError` for it too, rather than leave a file key
+    beside the prefix (issue #4351).
     """
 
     @abc.abstractmethod
