@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api.core.adapters.database import (
+    _TRANSIENT_ERRORS,
     DatabaseConnectError,
     DatabaseTimeoutError,
     create_engine,
@@ -49,16 +50,19 @@ def _dbapi(cls: type[sqlalchemy.exc.DBAPIError], *, invalidated: bool) -> Except
             ),
             id="interface-connection-closed",
         ),
-        pytest.param(asyncpg.CannotConnectNowError("starting up"), id="starting-up"),
-        pytest.param(asyncpg.AdminShutdownError("shutting down"), id="shutting-down"),
-        pytest.param(asyncpg.TooManyConnectionsError("full"), id="too-many"),
-        pytest.param(
-            asyncpg.ConnectionFailureError("connection failure"), id="class-08"
-        ),
     ],
 )
 def test_outage_shapes_are_transient(exc: Exception) -> None:
     assert is_transient_database_error(exc) is True
+
+
+def test_no_asyncpg_class_is_an_outage_by_type() -> None:
+    # The 2.1 dialect raises every asyncpg error as its own ``Error``, so a raw
+    # asyncpg class never reaches a caller: a server's outage is read from the
+    # SQLSTATE that error carries (issue #4216).
+    assert [
+        cls for cls in _TRANSIENT_ERRORS if cls.__module__.startswith("asyncpg")
+    ] == []
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import asyncpg
 import sqlalchemy.exc
 from sqlalchemy import MetaData, event, text
 from sqlalchemy.engine import Dialect, ExceptionContext
@@ -180,19 +179,18 @@ class DatabaseTimeoutError(Exception):
 # generic ``DBAPIError`` or its ``InterfaceError`` ("connection is closed") too,
 # with the connection invalidated. No ``DBAPIError`` subclass is an outage by
 # type (#4010): an ``InterfaceError`` on a live connection is a concurrency bug
-# or a bad connect argument. asyncpg's own outage classes count for an error that
-# reaches a caller untranslated; through SQLAlchemy 2.1 none does. A statement
-# that outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A
-# cancel the server reports, 57014, is never that bound: it is someone's cancel or
-# the operator's own ``statement_timeout``, and not an outage.
+# or a bad connect argument. No asyncpg class is listed: on every call this API
+# makes, the SQLAlchemy 2.1 dialect raises an asyncpg error as its own ``Error``,
+# with asyncpg's as its ``__cause__`` (only a server-side cursor's fetch is left
+# raw, and none is used here). A statement that outlasts the engine's bound is
+# :class:`DatabaseTimeoutError` (#4042). A cancel the server reports, 57014, is
+# never that bound: it is someone's cancel or the operator's own
+# ``statement_timeout``, and not an outage.
 _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
     DatabaseConnectError,
     DatabaseTimeoutError,
     OSError,
     sqlalchemy.exc.TimeoutError,
-    asyncpg.PostgresConnectionError,
-    asyncpg.OperatorInterventionError,
-    asyncpg.TooManyConnectionsError,
 )
 
 # The SQLSTATEs of a server that cannot take the connection now, besides class
@@ -224,8 +222,6 @@ def is_transient_database_error(exc: BaseException) -> bool:
     outage's SQLSTATE. A protocol violation is not one in any shape.
     """
 
-    if isinstance(exc, asyncpg.ProtocolViolationError):
-        return False
     if isinstance(exc, _TRANSIENT_ERRORS):
         return True
     if not isinstance(exc, sqlalchemy.exc.DBAPIError):
