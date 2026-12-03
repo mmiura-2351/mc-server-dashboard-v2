@@ -173,10 +173,12 @@ entry of the Stop menu (Section 6.4; #4057): title "Release this server
 without its final save?"; body "The server's host has not saved this
 server's latest world. If you release it now, changes since the last
 snapshot can be lost: they are gone if the server next starts on another
-host, or as soon as its files are edited or restored. A copy of the server
-may still be running on that host, so starting it elsewhere could run the
-same world twice. This cannot be undone."; confirm (danger) "Release without
-saving"; Cancel has the default focus.
+host, or as soon as its files are edited or restored. A start on the same
+host loses them too if a change to the server's player groups made since it
+last started is not yet written to its files, because the start writes that
+change first. A copy of the server may still be running on that host, so
+starting it elsewhere could run the same world twice. This cannot be undone.";
+confirm (danger) "Release without saving"; Cancel has the default focus.
 
 **Request body limits.** Every route reads at most a fixed amount of request
 body and answers a larger one **413**, by `Content-Length` before reading
@@ -1008,8 +1010,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (`transfer_failed`, `not_connected` and `not_sent` in words with the code, any
   other status as the code), says that the Worker, by its short id, still holds
   the latest files, and what loses the changes since the last snapshot: a start
-  on another Worker, or an edit or restore of the files first. It does not hold
-  Start. There is nothing to dismiss: the notice follows the server read, the
+  on another Worker, an edit or restore of the files first, or a start on that
+  same Worker while a player-group change made since the server last started
+  is still owed, because the start writes it to the store first and the Worker
+  then hydrates over the files it holds (#4311). It does not hold Start. There
+  is nothing to dismiss: the notice follows the server read, the
   snapshot and the status frames (Section 2.6), and the API clears it once a
   snapshot of the server publishes or the server next runs. So it stays while
   the next start is under way, and after one that fails.

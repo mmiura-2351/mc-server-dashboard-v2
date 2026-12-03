@@ -45,7 +45,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
     StoreNotOwnedError,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters import ownership
 from mc_server_dashboard_api.storage.adapters.ownership import OWNER_MARKER
 from tests.core.fakes import (
@@ -544,6 +544,7 @@ async def test_the_sweep_bounds_each_engines_wait_for_a_free_connection(
 # --- --delete-dangling (issue #4107) ---------------------------------------------
 
 _DANGLING_AT = dt.datetime(2026, 10, 15, 12, 19, 36, tzinfo=dt.timezone.utc)
+_DANGLING_COMMUNITY = CommunityId(uuid.UUID("00000000-0000-4000-8000-00000000c0de"))
 
 
 def _dangling_row(server_id: ServerId) -> Backup:
@@ -560,7 +561,11 @@ def _dangling_row(server_id: ServerId) -> Backup:
 
 
 _NONE_FOUND = DanglingBackups(
-    servers_scanned=0, dangling=(), skipped_store_error=(), skipped_busy=()
+    servers_scanned=0,
+    dangling=(),
+    skipped_store_error=(),
+    skipped_busy=(),
+    communities={},
 )
 
 
@@ -628,9 +633,16 @@ def test_apply_without_delete_dangling_is_a_bad_argument(
 def test_a_dry_run_lists_each_dangling_row_and_says_nothing_was_deleted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # Each row names its community and storage_ref, which locate its archive,
+    # so the list can be reviewed against the store (issue #4162).
     sid = ServerId.new()
     row = _dangling_row(sid)
-    found = replace(_NONE_FOUND, servers_scanned=1, dangling=(row,))
+    found = replace(
+        _NONE_FOUND,
+        servers_scanned=1,
+        dangling=(row,),
+        communities={sid: _DANGLING_COMMUNITY},
+    )
     _stub_delete_dangling(monkeypatch, found)
 
     assert integrity_sweep_cli.main(["--delete-dangling"]) == 0
@@ -640,7 +652,8 @@ def test_a_dry_run_lists_each_dangling_row_and_says_nothing_was_deleted(
     assert "dangling backup rows (the store reports no archive): 1\n" in out
     assert (
         f"  backup {row.id.value} of server {sid.value}, created "
-        f"2026-10-15T12:19:36+00:00, source scheduled\n"
+        f"2026-10-15T12:19:36+00:00, source scheduled, community "
+        f"00000000-0000-4000-8000-00000000c0de, storage_ref {row.storage_ref}\n"
     ) in out
     assert "dry run: nothing was deleted" in out
 
@@ -653,6 +666,7 @@ def test_an_applied_pass_says_how_many_rows_it_deleted(
         _NONE_FOUND,
         servers_scanned=1,
         dangling=(_dangling_row(sid), _dangling_row(sid)),
+        communities={sid: _DANGLING_COMMUNITY},
     )
     _stub_delete_dangling(monkeypatch, found)
 
@@ -676,6 +690,7 @@ def test_a_row_the_store_could_not_answer_for_exits_1(
         servers_scanned=1,
         skipped_store_error=(row,),
         skipped_busy=(busy,),
+        communities={sid: _DANGLING_COMMUNITY},
     )
     _stub_delete_dangling(monkeypatch, found)
 
@@ -695,7 +710,12 @@ def test_a_row_the_store_could_not_answer_for_exits_1(
 def test_a_busy_row_alone_does_not_fail_the_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    found = replace(_NONE_FOUND, skipped_busy=(_dangling_row(ServerId.new()),))
+    sid = ServerId.new()
+    found = replace(
+        _NONE_FOUND,
+        skipped_busy=(_dangling_row(sid),),
+        communities={sid: _DANGLING_COMMUNITY},
+    )
     _stub_delete_dangling(monkeypatch, found)
 
     assert integrity_sweep_cli.main(["--delete-dangling"]) == 0
