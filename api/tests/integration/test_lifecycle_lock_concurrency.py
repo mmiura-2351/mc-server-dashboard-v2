@@ -25,7 +25,9 @@ import io
 import os
 import threading
 import uuid
+import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import TypeVar
 
 import pytest
 from sqlalchemy import text
@@ -51,8 +53,14 @@ from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleL
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
+from mc_server_dashboard_api.servers.application import files as files_module
 from mc_server_dashboard_api.servers.application import plugins as plugins_module
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ARCHIVE_VALIDATION_WORKERS,
+    run_archive_validation,
+)
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
+from mc_server_dashboard_api.servers.application.files import UploadFile
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
@@ -373,3 +381,92 @@ async def test_a_plugin_install_holds_no_lock_and_no_connection_while_it_parses(
     install.result()
 
     assert file_store.files["plugins/mod.jar"] == b"jar"
+
+
+_T = TypeVar("_T")
+
+
+@pytest.mark.parametrize(
+    "queued_call",
+    [
+        pytest.param(1, id="the-dry-run"),
+        pytest.param(2, id="the-read-that-spills-the-members"),
+    ],
+)
+async def test_a_files_extract_holds_no_lock_and_no_connection_while_it_queues(
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    queued_call: int,
+) -> None:
+    # An extract reads the archive twice on the archive-validation pool before
+    # it writes, and either read can queue behind validations of other servers
+    # for minutes (issue #3917). It holds nothing meanwhile: another operation on
+    # the server takes the lock at once, and no pooled connection is checked
+    # out. A short acquire budget turns a held lock into a prompt
+    # ServerBusyError.
+    monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_BUDGET_SECONDS", 0.3)
+    monkeypatch.setattr(lifecycle_lock_mod, "_ACQUIRE_POLL_SECONDS", 0.05)
+    server = await _create_at_rest_server(engine)
+    lock = PgLifecycleLock(engine=engine)
+    loop = asyncio.get_running_loop()
+    pool_taken = asyncio.Event()
+    queued = asyncio.Event()
+    release = threading.Event()
+    taken: list[None] = []
+    holders: list[asyncio.Future[None]] = []
+    calls = 0
+
+    def take_a_thread() -> None:
+        taken.append(None)
+        if len(taken) == ARCHIVE_VALIDATION_WORKERS:
+            loop.call_soon_threadsafe(pool_taken.set)
+        if not release.wait(60):
+            raise AssertionError("the pool thread was never released")
+
+    async def queue_behind_others(
+        func: Callable[..., _T], /, *args: object, **kwargs: object
+    ) -> _T:
+        # The chosen read finds every pool thread taken by another validation.
+        nonlocal calls
+        calls += 1
+        if calls == queued_call:
+            holders.extend(
+                asyncio.ensure_future(run_archive_validation(take_a_thread))
+                for _ in range(ARCHIVE_VALIDATION_WORKERS)
+            )
+            await asyncio.wait_for(pool_taken.wait(), 10)
+            queued.set()
+        return await run_archive_validation(func, *args, **kwargs)
+
+    monkeypatch.setattr(files_module, "run_archive_validation", queue_behind_others)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("a.txt", b"extracted")
+    file_store = FakeFileStore()
+    extract = asyncio.ensure_future(
+        UploadFile(
+            uow=ServersUnitOfWork(create_session_factory(engine)),
+            file_store=file_store,
+            lifecycle_lock=lock,
+        )(
+            community_id=server.community_id,
+            server_id=server.id,
+            dir_path=".",
+            filename="pack.zip",
+            content=archive,
+            extract=True,
+        )
+    )
+    try:
+        await asyncio.wait_for(queued.wait(), 10)
+        async with lock.hold(server.id):
+            pass
+        assert isinstance(engine.pool, QueuePool)
+        assert engine.pool.checkedout() == 0
+    finally:
+        release.set()
+        await asyncio.gather(*holders)
+        await asyncio.wait({extract})
+    extract.result()
+
+    assert file_store.files["a.txt"] == b"extracted"
