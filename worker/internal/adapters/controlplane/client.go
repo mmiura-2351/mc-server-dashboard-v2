@@ -259,6 +259,9 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 			// SwapBegan is carried through verbatim (issue #4041): nil stays
 			// absent, which the API reads as "may have begun".
 			SwapBegan: result.SwapBegan,
+			// TransferFailureReason refines a TRANSFER_FAILED failure (issue
+			// #3976); it is UNSPECIFIED for every other code.
+			TransferFailureReason: mapTransferFailureReason(result.TransferFailureReason),
 		}
 	}
 	msg := &controlplanev1.WorkerMessage{
@@ -519,6 +522,15 @@ func mapFileAccessReason(reason session.FileAccessReason) controlplanev1.FileAcc
 	default:
 		return controlplanev1.FileAccessReason_FILE_ACCESS_REASON_UNSPECIFIED
 	}
+}
+
+// mapTransferFailureReason translates the domain transfer-failure reason to the
+// wire enum (issue #3976). The zero value maps to UNSPECIFIED.
+func mapTransferFailureReason(reason session.TransferFailureReason) controlplanev1.TransferFailureReason {
+	if reason == session.TransferFailureReasonMemberNameRefused {
+		return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED
+	}
+	return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED
 }
 
 // mapServerState translates a domain status name to the wire ServerState enum

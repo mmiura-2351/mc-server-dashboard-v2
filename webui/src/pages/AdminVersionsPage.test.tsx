@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../api/schema";
 import { clearAccessToken } from "../auth/tokenStore.ts";
-import { t } from "../i18n/index.ts";
+import { type Language, setLanguage, t } from "../i18n/index.ts";
 import { renderApp } from "../test/render.tsx";
 
 // Admin Versions page (#478). Driven through the real router + providers via
@@ -51,6 +51,10 @@ const GC_RESULT: components["schemas"]["JarPoolGcResponse"] = {
   failed: 0,
 };
 
+// The API's detail on a 409 store_not_owned, in the words of a foreign marker.
+const STORE_NOT_OWNED_DETAIL =
+  "jar-pool GC refused: the store owner marker mcsd-owner.json names installation a, but this database is installation b: the store belongs to another database (STORAGE.md Section 4.3)";
+
 // Capture the requests the page issues so the tests can assert refresh/GC shapes.
 let calls: { url: string; method: string }[] = [];
 
@@ -59,6 +63,8 @@ interface MockOverrides {
   jarStatsError?: boolean;
   refreshError?: boolean;
   gcError?: boolean;
+  gcStoreNotOwned?: boolean;
+  gcFailed?: number;
 }
 
 function signedIn(overrides: MockOverrides = {}) {
@@ -98,8 +104,24 @@ function signedIn(overrides: MockOverrides = {}) {
         );
       }
       if (url === "/api/versions/jar-pool/gc") {
+        if (overrides.gcStoreNotOwned) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                reason: "store_not_owned",
+                detail: STORE_NOT_OWNED_DETAIL,
+              }),
+              {
+                status: 409,
+                headers: { "content-type": "application/problem+json" },
+              },
+            ),
+          );
+        }
         return Promise.resolve(
-          overrides.gcError ? errorResponse(500) : jsonResponse(GC_RESULT),
+          overrides.gcError
+            ? errorResponse(500)
+            : jsonResponse({ ...GC_RESULT, failed: overrides.gcFailed ?? 0 }),
         );
       }
 
@@ -279,6 +301,75 @@ describe("admin versions JAR pool", () => {
       await screen.findByText(t("admin.versions.gcError")),
     ).toBeInTheDocument();
   });
+
+  // A refused GC deleted nothing, and the generic message would hide why and
+  // what settles it (issue #3887). The API's detail says which refusal it was.
+  it.each<Language>(["en", "ja"])(
+    "explains a GC refused as store_not_owned (%s)",
+    async (language) => {
+      signedIn({ gcStoreNotOwned: true });
+      setLanguage(language);
+      try {
+        renderApp({ path: "/admin/versions" });
+
+        fireEvent.click(
+          await screen.findByRole("button", { name: t("admin.versions.gc") }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("admin.versions.gcDialog.confirm"),
+          }),
+        );
+
+        const alert = (
+          await screen.findByText(t("admin.versions.gcStoreNotOwned"))
+        ).closest<HTMLElement>('[role="alert"]');
+        if (alert === null) throw new Error("no alert toast");
+        expect(
+          within(alert).getByText(STORE_NOT_OWNED_DETAIL),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByText(t("admin.versions.gcError")),
+        ).not.toBeInTheDocument();
+      } finally {
+        setLanguage("en");
+      }
+    },
+  );
+
+  // A pass that skipped JARs whose delete failed is not a plain success
+  // (issue #3887). The toast tone for a partial success is an error's, as on
+  // the Files tab's bulk actions.
+  it.each<Language>(["en", "ja"])(
+    "warns with the count of JARs a GC could not delete (%s)",
+    async (language) => {
+      signedIn({ gcFailed: 2 });
+      setLanguage(language);
+      try {
+        renderApp({ path: "/admin/versions" });
+
+        fireEvent.click(
+          await screen.findByRole("button", { name: t("admin.versions.gc") }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("admin.versions.gcDialog.confirm"),
+          }),
+        );
+
+        const message = await screen.findByText(
+          t("admin.versions.gcDoneWithFailures", {
+            bytes: "412.0 MiB",
+            count: 3,
+            failed: 2,
+          }),
+        );
+        expect(message.closest('[role="alert"]')).not.toBeNull();
+      } finally {
+        setLanguage("en");
+      }
+    },
+  );
 
   it("shows the error state when the JAR pool stats fail to load", async () => {
     signedIn({ jarStatsError: true });

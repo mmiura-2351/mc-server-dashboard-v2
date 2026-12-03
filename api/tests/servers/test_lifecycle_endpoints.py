@@ -72,6 +72,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -997,6 +998,51 @@ def test_a_start_whose_hydrate_finds_the_server_live_is_409_invalid_transition()
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "invalid_transition"
+
+
+# --- a start whose hydrate refuses the stored files (issue #3976) -----------
+
+
+def test_a_start_whose_hydrate_refuses_the_stored_files_is_409_naming_it() -> None:
+    # The stored working set holds a member the Worker's snapshot walk would refuse,
+    # so the Worker refused the hydrate before its swap and named the refusal. The
+    # start answers with that reason instead of the generic command_failed.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        outcomes={
+            "hydrate": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="instancemanager: hydrate: datatransfer: unpack: member "
+                '"d/d" is nested deeper than 128 directories',
+                swap_began=False,
+                transfer_failure_reason=TransferFailureReason.MEMBER_NAME_REFUSED,
+            )
+        },
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "member_name_refused"
+    assert "nested deeper" not in resp.text
 
 
 # --- the start guard the Web UI gates Start on (issue #3860) ----------------
