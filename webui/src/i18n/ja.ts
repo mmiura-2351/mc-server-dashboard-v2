@@ -288,6 +288,9 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
   "dashboard.lifecycle.creationIncomplete":
     "このサーバーは作成が完了していないため、起動できません。サーバーを削除してから、作成またはインポートをやり直してください。",
+  // 409 member_name_refused on start (#3976); see en.ts.
+  "dashboard.lifecycle.memberNameRefused":
+    "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、4,095 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -451,7 +454,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストが最終スナップショットを取れませんでした。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.snapshotFailed.title": "最終スナップショットに失敗しました",
   "serverDetail.snapshotFailed.body":
-    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
+    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、ホスト {worker} で起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.snapshotFailed.reason.transferFailed":
     "ホストがスナップショットを取得できなかったか、ストレージに送信できませんでした (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
@@ -466,7 +469,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.release.dialogTitle":
     "最終スナップショットを取らずにこのサーバーを切り離しますか？",
   "serverDetail.release.dialogBody":
-    "サーバーホストはこのサーバーの最新のワールドをまだ保存していません。いま切り離すと、前回のスナップショット以降の変更が失われる可能性があります。次にサーバーが別のホストで起動したとき、またはファイルが編集・復元された時点で、その変更は失われます。元のホストでサーバーのコピーがまだ動いている可能性があり、別のホストで起動すると同じワールドが2つ同時に動く恐れがあります。この操作は取り消せません。",
+    "サーバーホストはこのサーバーの最新のワールドをまだ保存していません。いま切り離すと、前回のスナップショット以降の変更が失われる可能性があります。次にサーバーが別のホストで起動したとき、またはファイルが編集・復元された時点で、その変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、元のホストで起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。元のホストでサーバーのコピーがまだ動いている可能性があり、別のホストで起動すると同じワールドが2つ同時に動く恐れがあります。この操作は取り消せません。",
   "serverDetail.release.confirm": "保存せずに切り離す",
   "serverDetail.release.error.notHeld":
     "このサーバーはもう最終スナップショット待ちで保留されていないため、何も切り離していません。その間に最終スナップショットが成功した可能性があります。",
@@ -1703,6 +1706,11 @@ export const ja: Record<TranslationKey, string> = {
   "admin.versions.gcDone":
     "未使用のJAR {count} 個を削除し、{bytes} を解放しました。",
   "admin.versions.gcError": "ディスク容量を解放できませんでした。",
+  // See en.ts for the cases these cover (issue #3887).
+  "admin.versions.gcDoneWithFailures":
+    "未使用のJAR {count} 個を削除し、{bytes} を解放しました。{failed} 個は削除できなかったため、次回の実行で再試行します。",
+  "admin.versions.gcStoreNotOwned":
+    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。このダッシュボードのデータベースがこのストレージを所有すべきもので、他のダッシュボードが使っていない場合は、ストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。その後は、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "プラットフォーム上のすべてのコミュニティ。プロビジョニングは管理者専用で、セルフサービスでの作成には対応していません。",

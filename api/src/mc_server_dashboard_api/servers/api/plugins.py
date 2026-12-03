@@ -1154,8 +1154,9 @@ async def enable_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or a
+        # directory has the name the jar moves to (issue #4351): the files
+        # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1248,8 +1249,9 @@ async def disable_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or a
+        # directory has the name the jar moves to (issue #4351): the files
+        # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
