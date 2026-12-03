@@ -10,6 +10,9 @@ describe("serverSettingsErrorPresentation", () => {
   it.each([
     ["server_not_stopped", "serverDetail.error.notStopped"],
     ["server_unsettled", "serverDetail.error.unsettled"],
+    // A save or delete that waited out the lifecycle lock behind another
+    // operation (#3876): refused unapplied, so the remedy is a retry.
+    ["server_busy", "serverDetail.error.serverBusy"],
     ["port_taken", "serverDetail.error.portTaken"],
     ["port_out_of_range", "serverDetail.error.portOutOfRange"],
     ["invalid_snapshot_interval", "serverDetail.error.invalidSnapshotInterval"],

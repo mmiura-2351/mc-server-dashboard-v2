@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api.core.adapters.database import (
+    _TRANSIENT_ERRORS,
     DatabaseConnectError,
     DatabaseTimeoutError,
     create_engine,
@@ -49,16 +50,19 @@ def _dbapi(cls: type[sqlalchemy.exc.DBAPIError], *, invalidated: bool) -> Except
             ),
             id="interface-connection-closed",
         ),
-        pytest.param(asyncpg.CannotConnectNowError("starting up"), id="starting-up"),
-        pytest.param(asyncpg.AdminShutdownError("shutting down"), id="shutting-down"),
-        pytest.param(asyncpg.TooManyConnectionsError("full"), id="too-many"),
-        pytest.param(
-            asyncpg.ConnectionFailureError("connection failure"), id="class-08"
-        ),
     ],
 )
 def test_outage_shapes_are_transient(exc: Exception) -> None:
     assert is_transient_database_error(exc) is True
+
+
+def test_no_asyncpg_class_is_an_outage_by_type() -> None:
+    # The 2.1 dialect raises every asyncpg error as its own ``Error``, so a raw
+    # asyncpg class never reaches a caller: a server's outage is read from the
+    # SQLSTATE that error carries (issue #4216).
+    assert [
+        cls for cls in _TRANSIENT_ERRORS if cls.__module__.startswith("asyncpg")
+    ] == []
 
 
 @pytest.mark.parametrize(
@@ -218,12 +222,33 @@ async def test_an_unreachable_database_raises_a_transient_error() -> None:
     assert is_transient_database_error(caught.value) is True
 
 
+def _dialect_error(error: asyncpg.PostgresError) -> Exception:
+    # What the dialect's connect raises when the server refuses it: its own
+    # ``Error``, carrying the SQLSTATE, which SQLAlchemy wraps only after the
+    # hook has seen it.
+    orig: Exception = AsyncAdapt_asyncpg_dbapi.Error(error.args[0], error)  # type: ignore[no-untyped-call]
+    orig.__cause__ = error
+    return orig
+
+
 @pytest.mark.parametrize(
     ("error", "outage"),
     [
         pytest.param(ConnectionRefusedError(111, "refused"), True, id="refused"),
         pytest.param(
-            asyncpg.InvalidPasswordError("password authentication failed"),
+            _dialect_error(asyncpg.TooManyConnectionsError("too many clients")),
+            True,
+            id="53300-full",
+        ),
+        pytest.param(
+            _dialect_error(asyncpg.CannotConnectNowError("starting up")),
+            True,
+            id="57P03-starting-up",
+        ),
+        pytest.param(
+            _dialect_error(
+                asyncpg.InvalidPasswordError("password authentication failed")
+            ),
             False,
             id="credentials-refused",
         ),
@@ -233,7 +258,9 @@ async def test_the_connect_hook_types_an_outage_alone(
     monkeypatch: pytest.MonkeyPatch, error: Exception, outage: bool
 ) -> None:
     # The hook raises an outage at connect as DatabaseConnectError, caused by
-    # the driver's error, and any other failure as it was (issue #3994).
+    # the driver's error, and any other failure as it was (issue #3994). A
+    # server's refusal reaches it as the dialect's bare error, so it reads the
+    # SQLSTATE there (issue #4216).
     engine = create_engine("postgresql+asyncpg://u:p@127.0.0.1:5/none")
     translate_connect_outages(engine)
 
@@ -252,7 +279,8 @@ async def test_the_connect_hook_types_an_outage_alone(
         assert type(caught.value) is DatabaseConnectError
         assert caught.value.__cause__ is error
     else:
-        assert caught.value is error
+        assert type(caught.value) is sqlalchemy.exc.DBAPIError
+        assert caught.value.orig is error
 
 
 def _connect_error(cause: Exception) -> DatabaseConnectError:

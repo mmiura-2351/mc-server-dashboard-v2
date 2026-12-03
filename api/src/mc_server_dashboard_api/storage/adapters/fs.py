@@ -3092,7 +3092,9 @@ class FsStorage(Storage):
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433.
+        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. A
+        # directory already at ``to_path`` is in the way too (EISDIR -> 409, issue
+        # #4351).
         if not _existing_file(src):
             raise NotFoundError(f"file not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
@@ -3873,6 +3875,8 @@ def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
     - EEXIST / ENOTDIR — a regular file already sits at the target, or an ancestor is
       a file the path has to descend through. Something is in the way, so it is the
       never-clobber's conflict: :class:`PathOccupiedError` (the seam maps it to 409).
+    - EISDIR — a file rename whose target is a directory (issue #4351). The same
+      conflict, the directory being what is in the way.
 
     Every other ``OSError`` propagates unchanged (EACCES / EIO name a real failure,
     not a client-supplied bad name), mirroring the read-side filter's discipline.
@@ -3885,9 +3889,9 @@ def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
             raise NameTooLongError(
                 f"rel_path {rel_path.value!r} names an over-long destination"
             ) from exc
-        if exc.errno in (errno.EEXIST, errno.ENOTDIR):
+        if exc.errno in (errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
             raise PathOccupiedError(
-                f"rel_path {rel_path.value!r} is blocked by a non-directory component"
+                f"rel_path {rel_path.value!r} is blocked by an existing entry"
             ) from exc
         raise
 

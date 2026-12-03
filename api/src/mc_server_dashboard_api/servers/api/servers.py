@@ -796,8 +796,9 @@ async def import_server(
         # server cannot start, and the remedy is to delete it and import again
         # (same posture as create's seeding failure, #243/#252, #4065). Surface a
         # mapped 503. Every raise of this error on import follows the create
-        # commit, so the row stands and is audited as the success path does
-        # (issue #3483).
+        # commit, so the row was created and is audited as the success path does
+        # (issue #3483). It stands, unless a delete that took a lost lifecycle
+        # lock removed it before the plugin rows (issue #3065).
         await _record(
             recorder,
             ops.SERVER_IMPORT,

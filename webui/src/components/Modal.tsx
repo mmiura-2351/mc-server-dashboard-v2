@@ -44,10 +44,14 @@ export function setToastZone(zone: HTMLElement | null): void {
 }
 
 // `:disabled`, unlike `[disabled]`, also matches a control inside a disabled
-// fieldset. A control with tabindex -1, as a visually hidden field, is out of
-// the Tab order, so it is never a stop (#4180).
+// fieldset. It applies to the whole list, so a tabindex does not make a
+// disabled control a stop. A control with a negative tabindex, as -1 on a
+// visually hidden field, is out of the Tab order, so it is never a stop
+// (#4180). The test is on the attribute's leading "-", which holds for the
+// value React writes from a number; "-0" and a value with leading spaces would
+// be misread, and no dialog writes either.
 const CONTROLS =
-  ':is(a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]):not([tabindex="-1"])';
+  ':is(a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]):not(:disabled):not([tabindex^="-"])';
 
 // The controls under `root`, and the scrollers the browser also stops Tab on,
 // in document order.

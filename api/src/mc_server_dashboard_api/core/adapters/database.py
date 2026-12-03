@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import asyncpg
 import sqlalchemy.exc
 from sqlalchemy import MetaData, event, text
 from sqlalchemy.engine import Dialect, ExceptionContext
@@ -174,13 +173,16 @@ class DatabaseTimeoutError(Exception):
 # translates it. A pool that cannot hand out a connection is SQLAlchemy's
 # ``TimeoutError``. A server that is full, starting up or shutting down answers a
 # connect with an error that reaches the caller as the generic ``DBAPIError``,
-# its SQLSTATE on ``orig`` (``_OUTAGE_SQLSTATES``). A connection lost mid-query,
-# to a terminated backend or a server shutdown or crash, is the generic
-# ``DBAPIError`` or its ``InterfaceError`` ("connection is closed") too, with the
-# connection invalidated. No ``DBAPIError`` subclass is an outage by type
-# (#4010): an ``InterfaceError`` on a live connection is a concurrency bug or a
-# bad connect argument. asyncpg's own outage classes count for an error that
-# reaches a caller untranslated; through SQLAlchemy 2.1 none does. A statement
+# its SQLSTATE on ``orig`` (``_OUTAGE_SQLSTATES``), or as
+# :class:`DatabaseConnectError` on an engine that translates it. A connection
+# lost mid-query, to a terminated backend or a server shutdown or crash, is the
+# generic ``DBAPIError`` or its ``InterfaceError`` ("connection is closed") too,
+# with the connection invalidated. No ``DBAPIError`` subclass is an outage by
+# type (#4010): an ``InterfaceError`` on a live connection is a concurrency bug
+# or a bad connect argument. No asyncpg class is listed: the SQLAlchemy 2.1
+# dialect raises an asyncpg error from a connect, a statement, a commit or a
+# rollback as its own ``Error``, with asyncpg's as its ``__cause__`` (a
+# server-side cursor's fetches are left raw, and none is used here). A statement
 # that outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A
 # cancel the server reports, 57014, is never that bound: it is someone's cancel or
 # the operator's own ``statement_timeout``, and not an outage.
@@ -189,9 +191,6 @@ _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
     DatabaseTimeoutError,
     OSError,
     sqlalchemy.exc.TimeoutError,
-    asyncpg.PostgresConnectionError,
-    asyncpg.OperatorInterventionError,
-    asyncpg.TooManyConnectionsError,
 )
 
 # The SQLSTATEs of a server that cannot take the connection now, besides class
@@ -206,6 +205,15 @@ _OUTAGE_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
 _PROTOCOL_VIOLATION = "08P01"
 
 
+def _is_outage_sqlstate(sqlstate: str | None) -> bool:
+    """Whether a server error's SQLSTATE says the database is unavailable for now."""
+
+    sqlstate = sqlstate or ""
+    return sqlstate != _PROTOCOL_VIOLATION and (
+        sqlstate.startswith("08") or sqlstate in _OUTAGE_SQLSTATES
+    )
+
+
 def is_transient_database_error(exc: BaseException) -> bool:
     """Whether ``exc`` means the database is unavailable for now, not a bug.
 
@@ -214,20 +222,14 @@ def is_transient_database_error(exc: BaseException) -> bool:
     outage's SQLSTATE. A protocol violation is not one in any shape.
     """
 
-    if isinstance(exc, asyncpg.ProtocolViolationError):
-        return False
     if isinstance(exc, _TRANSIENT_ERRORS):
         return True
     if not isinstance(exc, sqlalchemy.exc.DBAPIError):
         return False
-    sqlstate = getattr(exc.orig, "sqlstate", None) or ""
+    sqlstate = getattr(exc.orig, "sqlstate", None)
     if sqlstate == _PROTOCOL_VIOLATION:
         return False
-    return (
-        exc.connection_invalidated
-        or sqlstate.startswith("08")
-        or sqlstate in _OUTAGE_SQLSTATES
-    )
+    return exc.connection_invalidated or _is_outage_sqlstate(sqlstate)
 
 
 def is_database_timeout(exc: BaseException) -> bool:
@@ -251,15 +253,20 @@ def translate_connect_outages(engine: AsyncEngine) -> None:
 
     Hooks the dialect's connect, so it covers every new connection the pool makes,
     a reconnect after a failed pre-ping included. Whether a failure is an outage is
-    :func:`is_transient_database_error`'s call; any other failure is raised as it
-    was.
+    :func:`is_transient_database_error`'s call. A server that refuses the connect
+    reaches the hook as the dialect's bare error, before SQLAlchemy wraps it in a
+    ``DBAPIError``, so the hook reads that error's SQLSTATE by the same rule. Any
+    other failure is raised as it was.
     """
 
     def _connect(dialect: Dialect, _record: object, cargs: Any, cparams: Any) -> Any:
         try:
             return dialect.connect(*cargs, **cparams)
         except Exception as exc:
-            if is_transient_database_error(exc):
+            if is_transient_database_error(exc) or (
+                isinstance(exc, dialect.loaded_dbapi.Error)
+                and _is_outage_sqlstate(getattr(exc, "sqlstate", None))
+            ):
                 raise DatabaseConnectError(f"{type(exc).__name__}: {exc}") from exc
             raise
 
