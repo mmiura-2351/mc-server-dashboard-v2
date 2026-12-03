@@ -207,7 +207,7 @@ async def doors(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
     )
 
 
-async def _refusal(call: Awaitable[None]) -> str:
+async def _refusal(call: Awaitable[object]) -> str:
     """The 422 reason ``call`` is refused with."""
 
     with pytest.raises(InvalidFilePathError) as caught:
@@ -483,6 +483,23 @@ async def test_a_control_character_stays_an_invalid_path(doors: _Doors) -> None:
     # doors keep that answer.
     assert await _refusal(doors.write("a\x01b")) == "invalid_path"
     assert await _refusal(doors.mkdir("a\x7fb")) == "invalid_path"
+
+
+@pytest.mark.parametrize("path", ["a\ud800b", "d\udc7f/f"])
+async def test_a_path_with_no_utf8_encoding_is_an_invalid_path(
+    doors: _Doors, path: str
+) -> None:
+    # A lone surrogate that is no surrogate escape has no bytes, so no backend
+    # holds such a name: fs raised a raw UnicodeEncodeError, and botocore cannot
+    # send the key (issue #3989). The paths that only name an entry are refused
+    # too, not only the doors that create one.
+    assert await _refusal(doors.rename(path, "moved")) == "invalid_path"
+    assert await _refusal(doors.read(path)) == "invalid_path"
+    assert await _refusal(doors.delete(path)) == "invalid_path"
+    # A surrogate escape is the one byte it stands for: a name a snapshot can
+    # hold, so it is looked up.
+    with pytest.raises(ServerFileNotFoundError):
+        await doors.read("a\udcffb")
 
 
 # --- the running write ----------------------------------------------------------
