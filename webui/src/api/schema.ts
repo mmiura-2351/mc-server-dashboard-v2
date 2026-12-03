@@ -763,11 +763,15 @@ export interface paths {
          *     rewrites ``server.properties`` to what the row says for what the edit
          *     carries, wherever the file says otherwise, changed or not: a ``game_port``
          *     or a ``config`` the tracked port, and a ``config`` the overrides when it
-         *     changes them or equals the stored config. So re-sending the request that
-         *     answered 503 ``seed_failed`` writes what it did not. A ``config`` that
-         *     changes only other keys, such as the memory limit, leaves the file's
-         *     overrides alone. An override the failed request removed stays in the file,
-         *     where the files API can remove it.
+         *     changes them or equals the stored config. A ``config`` that changes only
+         *     other keys, such as the memory limit, leaves the file's overrides alone.
+         *     So re-sending the request that answered 503 ``seed_failed`` writes what it
+         *     did not, unless a ``config`` edit in between changed only such other keys:
+         *     the re-sent ``config`` then neither changes the overrides nor equals the
+         *     stored config, so it writes no overrides into ``server.properties``, though
+         *     it still commits and undoes that edit. Send the stored config then. An
+         *     override the failed request removed stays in the file, where the files API
+         *     can remove it.
          */
         patch: operations["update_server_api_communities__community_id__servers__server_id__patch"];
         trace?: never;
