@@ -440,8 +440,8 @@ def install_problem_openapi(app: FastAPI) -> None:
     generate = app.openapi
 
     def openapi() -> dict[str, Any]:
-        # FastAPI returns its cached document on later calls, which this pass
-        # leaves unchanged.
+        # Later calls get FastAPI's cached document back, already passed over;
+        # the pass changes nothing on it the second time.
         schema = generate()
         schemas = schema["components"]["schemas"]
         schemas.pop("HTTPValidationError", None)
