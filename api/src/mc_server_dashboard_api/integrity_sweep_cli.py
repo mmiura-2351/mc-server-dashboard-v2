@@ -74,6 +74,7 @@ import asyncio
 import logging
 import sys
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.exc import DBAPIError
@@ -117,7 +118,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
     StoreNotOwnedError,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 from mc_server_dashboard_api.storage.adapters.ownership import (
     FsStoreOwnership,
     ObjectStoreOwnership,
@@ -427,13 +428,21 @@ def _delete_dangling(
         )
         return 3
     print(f"servers scanned: {found.servers_scanned}")
-    _print_rows("dangling backup rows (the store reports no archive)", found.dangling)
+    communities = found.communities
+    _print_rows(
+        "dangling backup rows (the store reports no archive)",
+        found.dangling,
+        communities,
+    )
     _print_rows(
         "skipped (the store could not say whether the archive exists; re-run "
         "once it is healthy)",
         found.skipped_store_error,
+        communities,
     )
-    _print_rows("skipped (server busy; re-run to check them)", found.skipped_busy)
+    _print_rows(
+        "skipped (server busy; re-run to check them)", found.skipped_busy, communities
+    )
     if apply:
         print(
             f"deleted: {len(found.dangling)} (each audited as backup:delete_dangling)"
@@ -446,12 +455,19 @@ def _delete_dangling(
     return 1 if found.skipped_store_error else 0
 
 
-def _print_rows(heading: str, rows: tuple[Backup, ...]) -> None:
+def _print_rows(
+    heading: str,
+    rows: tuple[Backup, ...],
+    communities: Mapping[ServerId, CommunityId],
+) -> None:
+    # The community and the storage_ref locate a row's archive without a
+    # database query (issue #4162).
     print(f"{heading}: {len(rows)}")
     for row in rows:
         print(
             f"  backup {row.id.value} of server {row.server_id.value}, created "
-            f"{row.created_at.isoformat()}, source {row.source.value}"
+            f"{row.created_at.isoformat()}, source {row.source.value}, community "
+            f"{communities[row.server_id].value}, storage_ref {row.storage_ref}"
         )
 
 

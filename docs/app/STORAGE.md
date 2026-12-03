@@ -2742,9 +2742,13 @@ security
 hydrate/snapshot as well as lifecycle/file commands — to a per-server lane off
 the receive loop: one server's commands run serially (start/stop never
 interleave; only a console line or a join runs beside a snapshot,
-CONTROL_PLANE.md Section 4.2), but distinct servers' lanes run concurrently
-under a bounded concurrency cap, so a slow transfer or graceful stop never
-delays another server's command.
+CONTROL_PLANE.md Section 4.2), but distinct servers' lanes run concurrently.
+Lifecycle, transfer and file commands also share a small Worker-wide
+concurrency cap, so they can wait for a slot behind other servers' work: while
+slow transfers or graceful stops hold every slot, even a file listing on an
+idle server waits. Only the commands that CONTROL_PLANE.md Section 4.2
+exempts, such as a console line (`ServerCommand`) or a join (`TunnelDial`),
+take no slot.
 
 **Lifecycle wiring (FR-DATA-4).** `StartServer` hydrates before the launch (the
 API issues a hydrate trigger, then `StartServer`). A stop takes the final
