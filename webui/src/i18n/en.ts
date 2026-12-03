@@ -112,6 +112,10 @@ export const en = {
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.toastRepeated": "Raised {count} times",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "+{count} more",
+  "common.toastDropped": "Older errors not shown: {count}",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
@@ -616,6 +620,11 @@ export const en = {
   // toasts common.serverAssigned (#4003).
   "serverDetail.danger.deleteAwaitsRelease":
     "Stop the server and wait for it to be released before deleting it.",
+  // Delete held with no Worker assigned, as the server is not at rest: a
+  // running intent no Worker has taken yet (#3876). The API would answer 409
+  // server_not_stopped. Worded as a condition, like atRestHint: in a stale
+  // state the Stop button is not offered.
+  "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
     "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
@@ -629,6 +638,10 @@ export const en = {
   // and actions-bar surfaces via the lifecycle mapping, so it names no single
   // action (issue #2360).
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
+  // 409 server_busy on a save or delete (#3876): another operation held the
+  // server past the wait, and this one was refused without being applied.
+  "serverDetail.error.serverBusy":
+    "Another operation on this server is still running, so nothing was changed. Try again in a moment.",
   "serverDetail.error.invalidServerName":
     "That server name is not allowed. Enter a name that is not blank and has no control characters.",
   "serverDetail.error.serverNameExists":
@@ -1841,6 +1854,20 @@ export const en = {
   // "Freed 412 MiB by deleting 3 unused JARs.".
   "admin.versions.gcDone": "Freed {bytes} by deleting {count} unused JARs.",
   "admin.versions.gcError": "Could not free up disk space.",
+  // A GC whose response has failed > 0 (issue #3887): the JARs it could not
+  // delete stay orphans, so the next pass tries them again (jar_gc.py). It says
+  // nothing of the rest: a pass that stops after five failures in a row leaves
+  // orphans it never reached, counted in neither total.
+  "admin.versions.gcDoneWithFailures":
+    "Freed {bytes} by deleting {count} unused JARs. {failed} could not be deleted; the next run tries them again.",
+  // 409 store_not_owned (issue #3887). One reason covers four refusals: the
+  // API never claimed the store, or its owner marker cannot be read back, names
+  // no installation, or names another one. The API's detail shown under this
+  // says which. The steps are STORAGE.md Section 4.3's way to settle a refusal,
+  // with their preconditions (this database should own the store, and no other
+  // uses it) and what the claim then lets the GCs delete.
+  "admin.versions.gcStoreNotOwned":
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If this dashboard's database should own the storage and no other dashboard uses it, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",

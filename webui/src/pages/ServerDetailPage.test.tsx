@@ -3691,6 +3691,31 @@ describe("ServerDetailPage delete (typed confirm)", () => {
     );
   });
 
+  // A start the reconciler has yet to place: no Worker is assigned, but the
+  // running intent keeps the server from being at rest, and the API refuses a
+  // delete (409 server_not_stopped, #3876). Delete is shown disabled, with the
+  // reason.
+  it("holds Delete with the reason under a running intent with no Worker", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "running",
+        assigned_worker_id: null,
+      },
+    });
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    const remove = screen.getByRole("button", {
+      name: t("serverDetail.danger.deleteButton"),
+    });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAccessibleDescription(
+      t("serverDetail.danger.deleteNotAtRest"),
+    );
+  });
+
   // The cache can still show the server released when the API finds it
   // assigned (#3852); the refusal toasts the one neutral release message
   // every surface shows (#4003).

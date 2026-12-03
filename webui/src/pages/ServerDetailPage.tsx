@@ -1767,10 +1767,6 @@ function Settings({
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugValid(slug);
   const canDelete = can("server:delete", { serverId: server.id });
-  // A stop holds its Worker until the final snapshot and the release, and the
-  // API refuses a delete until then (409 server_assigned, #3852): hold Delete,
-  // with the reason, while the live cache shows a Worker assigned.
-  const deleteHeld = server.assigned_worker_id !== null;
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
   // names that refusal (#4057).
@@ -1788,6 +1784,12 @@ function Settings({
   const saveHeld = writeRefusal === "server_assigned";
   const saveHeldId = useId();
   const exportHeldId = useId();
+  // The API deletes a server only at rest with no Worker assigned, so Delete is
+  // held wherever it refuses, with the reason. A stop holds its Worker until
+  // the final snapshot and the release (409 server_assigned, #3852). Held with
+  // no Worker, the server is not at rest, as under a running intent no Worker
+  // has taken yet (409 server_not_stopped, #3876).
+  const deleteHeld = writeRefusal !== null;
   const canExport = can("file:read", { serverId: server.id });
 
   const onError = (error: unknown) => {
@@ -2108,9 +2110,11 @@ function Settings({
               {deleteHeld && (
                 <div className="field-hint" id={deleteHeldId}>
                   {t(
-                    refusal === null
-                      ? "serverDetail.danger.deleteAwaitsRelease"
-                      : serverAssignedKey(refusal),
+                    server.assigned_worker_id === null
+                      ? "serverDetail.danger.deleteNotAtRest"
+                      : refusal === null
+                        ? "serverDetail.danger.deleteAwaitsRelease"
+                        : serverAssignedKey(refusal),
                   )}
                 </div>
               )}

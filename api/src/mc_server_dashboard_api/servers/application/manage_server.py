@@ -484,10 +484,11 @@ class CreateServer:
         There is no ``ensure_held()`` between attempts either, for the same
         reason: every write the clear vouches for is done. Any other failure of
         the write or its commit, or the last attempt's, is
-        :class:`WorkingSetSeedFailedError`, the row still unstartable.
+        :class:`WorkingSetSeedFailedError`, the row still unstartable. A retry
+        that succeeds logs one INFO with the attempts it took (issue #4216).
         """
 
-        for delay in (*_END_CREATION_RETRY_DELAYS, None):
+        for attempt, delay in enumerate((*_END_CREATION_RETRY_DELAYS, None), 1):
             try:
                 async with self.uow:
                     await self.uow.servers.clear_creation_incomplete(server.id)
@@ -504,6 +505,12 @@ class CreateServer:
                 await self.sleep(delay)
             else:
                 server.creation_incomplete = False
+                if attempt > 1:
+                    _logger.info(
+                        "ended the server's creation after %d attempts",
+                        attempt,
+                        extra={"server_id": str(server.id.value)},
+                    )
                 return
 
     async def _seed_initial_working_set(
@@ -688,19 +695,22 @@ class UpdateServer:
     unique-violation race) does not leave the file and row out of step.
 
     The inverse divergence, a committed row and a failed file write, is repaired
-    by a retry (issue #2825). An edit that finds the server quiescent brings the
-    file to what the row says for what the edit carries, whether or not it
-    changed the row: the retry finds the row already as it asks, so only the
-    file can say what is still owed. A ``game_port`` or a ``config`` brings the
-    tracked port. A ``config`` brings the overrides when it changes them or is
-    the config the row already holds, as a retry's is; one that changes only
-    other keys, such as the memory limit, leaves the file's overrides alone, so
-    a value the console wrote there (``/whitelist`` writes ``white-list``) is
-    not taken back. An edit of a server a Worker still holds, which only a
-    safe-keys-only edit can be, leaves the file to a later one. An override the
-    failed edit removed is the exception: the row no longer names it, so its
-    line stays in the file until it is removed there, which the files API
-    allows for a key the platform does not manage.
+    by a retry (issue #2825), with the two exceptions below. An edit that finds
+    the server quiescent brings the file to what the row says for what the edit
+    carries, whether or not it changed the row: the retry finds the row already
+    as it asks, so only the file can say what is still owed. A ``game_port`` or
+    a ``config`` brings the tracked port. A ``config`` brings the overrides when
+    it changes them or is the config the row already holds, as a retry's is;
+    one that changes only other keys, such as the memory limit, leaves the
+    file's overrides alone, so a value the console wrote there (``/whitelist``
+    writes ``white-list``) is not taken back. Hence the first exception: once
+    such an edit has come after the failed one, the retry's ``config`` is no
+    longer the row's and writes no overrides; sending the row's own does.
+    An edit of a server a Worker still holds, which only a safe-keys-only edit
+    can be, leaves the file to a later one. An override the failed edit removed
+    is the other exception: the row no longer names it, so its line stays in
+    the file until it is removed there, which the files API allows for a key
+    the platform does not manage.
 
     A **config-overrides** edit on a server whose ``server.properties`` is absent
     seeds the whole platform half before applying the overrides (issue #2810), so
@@ -942,9 +952,15 @@ class UpdateServer:
         The comparison is with the file, not with what the row held before this
         edit (issue #2825). The row commits first (#1705), so a write that fails
         leaves the row changed and the file not, and a retry finds the row
-        already as it asks. The retry then writes what the failed edit did not.
-        So does any other edit that carries the same values, whatever split the
-        row and the file apart. A removal is the one thing it cannot write
+        already as it asks. The retry then writes what the failed edit did not,
+        and for the tracked port so does any other edit that carries a
+        ``game_port`` or a ``config``, whatever split the row and the file
+        apart. The overrides are the exception: they reach here only when
+        ``__call__`` finds them owed, and a ``config`` edit that changed only
+        other keys, such as the memory limit, leaves them unwritten. A retry
+        sent after such an edit leaves them unwritten too, as its ``config``
+        neither changes them nor equals the row's; a ``config`` equal to the
+        row's writes them. A removal is the one thing no retry can write
         again: the row no longer names the dropped key, so a retry leaves its
         line in the file.
 

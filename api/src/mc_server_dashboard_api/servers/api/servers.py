@@ -91,7 +91,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
-from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    aclose_stream,
+    started,
+)
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
@@ -171,6 +175,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerBusyError,
     ServerCreationIncompleteError,
+    ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNameAlreadyExistsError,
@@ -791,8 +796,9 @@ async def import_server(
         # server cannot start, and the remedy is to delete it and import again
         # (same posture as create's seeding failure, #243/#252, #4065). Surface a
         # mapped 503. Every raise of this error on import follows the create
-        # commit, so the row stands and is audited as the success path does
-        # (issue #3483).
+        # commit, so the row was created and is audited as the success path does
+        # (issue #3483). It stands, unless a delete that took a lost lifecycle
+        # lock removed it before the plugin rows (issue #3065).
         await _record(
             recorder,
             ops.SERVER_IMPORT,
@@ -992,6 +998,12 @@ async def export_server(
     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
     declares none either. It is the same endpoint behind the same gate; only the
     zip stream and the audit record are skipped.
+
+    **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+    before the response headers are written, so a storage outage is a 503
+    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+    the body is flowing closes the connection with the body unfinished (issue
+    #3321).
     """
 
     probing = request.method == "HEAD"
@@ -1029,16 +1041,34 @@ async def export_server(
         # sink and the snapshot lease all live inside its body -- so leaving it
         # unconsumed is the probe doing none of the export's work.
         return head_response(media_type=_EXPORT_MEDIA_TYPE, headers=headers)
+    try:
+        # Begun here, as the directory download's zip is (issue #3317): the zip
+        # pins its snapshot and lists the working set on its first iteration,
+        # which used to run after the 200 was sent. A store that fails there now
+        # still chooses a status. A failure deeper in the walk has none left to
+        # choose and aborts the body (issue #3321).
+        stream = await started(export.stream)
+    except ServerFileNotFoundError as exc:
+        raise _not_found() from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     # Only the GET reaches here, and deliberately so: a HEAD returned above
     # unrecorded (issue #2383). A metadata probe is not an export -- neither a
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
-    await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    try:
+        await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    except BaseException:
+        # No response will consume the stream now, and a begun stream holds the
+        # snapshot's reader lease. Close it here rather than leave it to be
+        # collected (issue #4263).
+        await aclose_stream(stream)
+        raise
     # The closing response closes the zip stream on every way out, so a client
     # that goes away mid-export does not leave the snapshot's reader lease and
     # the open member's client to the garbage collector (issue #3318).
     return ClosingStreamingResponse(
-        export.stream,
+        stream,
         media_type=_EXPORT_MEDIA_TYPE,
         headers=headers,
     )
@@ -1195,11 +1225,15 @@ async def update_server(
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
     or a ``config`` the tracked port, and a ``config`` the overrides when it
-    changes them or equals the stored config. So re-sending the request that
-    answered 503 ``seed_failed`` writes what it did not. A ``config`` that
-    changes only other keys, such as the memory limit, leaves the file's
-    overrides alone. An override the failed request removed stays in the file,
-    where the files API can remove it.
+    changes them or equals the stored config. A ``config`` that changes only
+    other keys, such as the memory limit, leaves the file's overrides alone.
+    So re-sending the request that answered 503 ``seed_failed`` writes what it
+    did not, unless a ``config`` edit in between changed only such other keys:
+    the re-sent ``config`` then neither changes the overrides nor equals the
+    stored config, so it writes no overrides into ``server.properties``, though
+    it still commits and undoes that edit. Send the stored config then. An
+    override the failed request removed stays in the file, where the files API
+    can remove it.
     """
 
     authorized = authz.auth_user
@@ -1286,8 +1320,12 @@ async def update_server(
         # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
         # after the commit (#1705), so the row already carries the change while
         # the file does not; re-issuing the update rewrites the file, as the file
-        # still disagrees with the row (issue #2825). The committed change stands,
-        # so it is audited as the success path does (issue #3483).
+        # still disagrees with the row (issue #2825). The overrides are the
+        # exception once a config edit in between changed only other keys, such
+        # as the memory limit: the re-issued config then neither changes them nor
+        # equals the row's, so it does not write them; sending the stored config
+        # does. The committed change stands, so it is audited as the success path
+        # does (issue #3483).
         await _record(recorder, ops.SERVER_UPDATE, authorized, community_id, server_id)
         raise _service_unavailable("seed_failed") from exc
     await _record(
@@ -1608,8 +1646,10 @@ class AdminServerResponse(BaseModel):
     a delete applies: a delete needs the server at rest (``desired_state``
     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
     still holding it, and under a stopped intent a stop applies only while one
-    does. Nothing of the server's content (configuration, join address, crash
-    detail, backups) is here.
+    does. ``final_snapshot_refusal`` is the member read's: it says a refused
+    final snapshot holds the server, so a stop that finds its Worker gone is
+    worded as one that releases nothing (#4344). Nothing of the server's content
+    (configuration, join address, crash detail, backups) is here.
     """
 
     id: str
@@ -1617,6 +1657,7 @@ class AdminServerResponse(BaseModel):
     desired_state: str
     observed_state: str
     worker_assigned: bool
+    final_snapshot_refusal: str | None
 
     @classmethod
     def from_entity(cls, server: Server) -> "AdminServerResponse":
@@ -1626,6 +1667,11 @@ class AdminServerResponse(BaseModel):
             desired_state=server.desired_state.value,
             observed_state=server.observed_state.value,
             worker_assigned=server.assigned_worker_id is not None,
+            final_snapshot_refusal=(
+                None
+                if server.final_snapshot_refusal is None
+                else server.final_snapshot_refusal.value
+            ),
         )
 
 

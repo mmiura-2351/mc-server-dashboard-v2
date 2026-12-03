@@ -12,7 +12,11 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from mc_server_dashboard_api.config import Settings, load_settings
+from mc_server_dashboard_api.config import (
+    Settings,
+    describe_settings_error,
+    load_settings,
+)
 
 
 def _write_toml(tmp_path: Path, body: str) -> Path:
@@ -1054,6 +1058,22 @@ def test_unknown_key_in_toml_fails_fast(
     cfg = _write_toml(tmp_path, "[server]\nbogus_key = 1\n")
     with pytest.raises(ValueError):
         load_settings(config_file=cfg)
+
+
+def test_an_unknown_key_is_described_on_one_escaped_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A quoted TOML key can hold a line break or a terminal escape; an operator
+    # command echoes the key, so it must not start a line or colour the terminal
+    # (issue #3994).
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
+    cfg = _write_toml(tmp_path, '[server]\n"a\\nINFO b\\u001b[31m" = 1\n')
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=cfg)
+
+    assert describe_settings_error(caught.value) == (
+        "server.a\\nINFO b\\x1b[31m: Extra inputs are not permitted (1 error)"
+    )
 
 
 @pytest.mark.parametrize("algorithm", ["RS256", "ES256", "PS256", "EdDSA"])

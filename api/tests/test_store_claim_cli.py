@@ -25,7 +25,10 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
+import asyncpg
 import pytest
+import sqlalchemy.exc
+from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
 
 from mc_server_dashboard_api import store_claim_cli
 from mc_server_dashboard_api.config import load_settings
@@ -36,6 +39,7 @@ from tests.core.fakes import (
     RecordingEngines,
     black_hole_database,
     first_failure,
+    server_error,
     silent_database,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -141,20 +145,71 @@ def test_the_command_refuses_a_store_that_has_a_marker(
     assert str(owner) in err
 
 
-async def _database_down(_session_factory: object) -> uuid.UUID:
-    raise OSError("connection refused")
+def _unmigrated() -> sqlalchemy.exc.ProgrammingError:
+    # What the dialect raises for the installation read on a database that was
+    # never migrated: its message carries the statement and a URL over 4 lines.
+    error = asyncpg.UndefinedTableError('relation "installation" does not exist')
+    orig = AsyncAdapt_asyncpg_dbapi.ProgrammingError(error.args[0], error)  # type: ignore[no-untyped-call]
+    wrapped = sqlalchemy.exc.DBAPIError.instance(
+        "SELECT installation.id \nFROM installation",
+        (),
+        orig,
+        AsyncAdapt_asyncpg_dbapi.Error,
+    )
+    assert type(wrapped) is sqlalchemy.exc.ProgrammingError
+    return wrapped
 
 
+@pytest.mark.parametrize(
+    ("error", "line"),
+    [
+        pytest.param(
+            OSError("connection refused"),
+            "OSError: connection refused",
+            id="refused",
+        ),
+        # A server that refuses the connect: the DBAPIError's own message runs
+        # over 2 lines, so the line is the driver's reason (issue #3994).
+        pytest.param(
+            server_error(
+                asyncpg.InvalidCatalogNameError('database "mcsd" does not exist')
+            ),
+            'DBAPIError: database "mcsd" does not exist',
+            id="unknown-database",
+        ),
+        pytest.param(
+            server_error(
+                asyncpg.InvalidPasswordError(
+                    'password authentication failed for user "mcsd"'
+                )
+            ),
+            'DBAPIError: password authentication failed for user "mcsd"',
+            id="wrong-password",
+        ),
+        pytest.param(
+            _unmigrated(),
+            'ProgrammingError: relation "installation" does not exist',
+            id="unmigrated-database",
+        ),
+    ],
+)
 def test_a_database_fault_exits_2_without_a_traceback(
-    store: _Store, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    store: _Store,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    line: str,
 ) -> None:
+    async def _database_down(_session_factory: object) -> uuid.UUID:
+        raise error
+
     monkeypatch.setattr(store_claim_cli, "read_installation_id", _database_down)
 
     assert store_claim_cli.main([]) == 2
 
     assert store.read() is None
     err = capsys.readouterr().err
-    assert err == "store claim failed: OSError: connection refused\n"
+    assert err == f"store claim failed: {line}\n"
 
 
 def test_the_command_leaves_a_crashed_claims_temp_file(

@@ -33,6 +33,8 @@ import argparse
 import asyncio
 import sys
 
+from sqlalchemy.exc import DBAPIError
+
 from mc_server_dashboard_api.app import _build_storage, _resolve_config_file
 from mc_server_dashboard_api.config import (
     Settings,
@@ -97,7 +99,10 @@ def main(argv: list[str]) -> int:
         # the store is claimed: a fault after the write (the read-back) leaves the
         # marker written, and a re-run then answers. One line, not a traceback,
         # and a status of its own, so a script tells it from a refusal.
-        sys.stderr.write(f"store claim failed: {type(exc).__name__}: {exc}\n")
+        # ``exc.orig`` is the driver's one-line reason; a DBAPIError's own message
+        # adds the statement and a URL over several lines.
+        detail = exc.orig if isinstance(exc, DBAPIError) else exc
+        sys.stderr.write(f"store claim failed: {type(exc).__name__}: {detail}\n")
         return 2
     if refusal is not None:
         # The reason says whether the store is this database's already or

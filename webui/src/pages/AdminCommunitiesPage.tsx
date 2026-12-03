@@ -21,7 +21,13 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { lifecycleErrorMessage } from "./lifecycleErrors.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
-import { actionApplies, normalizeState, statePill } from "./serverState.ts";
+import {
+  actionApplies,
+  type FinalSnapshotRefusal,
+  finalSnapshotRefusal,
+  normalizeState,
+  statePill,
+} from "./serverState.ts";
 import { useOffsetParam } from "./urlState.ts";
 import { transitionalState } from "./useLifecycleMutation.ts";
 
@@ -420,9 +426,13 @@ function CommunityServersDialog({
 }
 
 // The members' stop messages, except the one that sends the reader to the
-// server's page, which a non-member admin cannot open (#4282).
-function adminStopErrorMessage(error: unknown): TranslationKey {
-  const key = lifecycleErrorMessage(error, "stop");
+// server's page, which a non-member admin cannot open (#4282). The refusal
+// words a held server's stop apart, as on the member pages (#4344).
+function adminStopErrorMessage(
+  error: unknown,
+  refusal: FinalSnapshotRefusal | null,
+): TranslationKey {
+  const key = lifecycleErrorMessage(error, "stop", refusal);
   return key === "dashboard.lifecycle.finalSnapshotRefused"
     ? "admin.communities.stopFinalSnapshotRefused"
     : key;
@@ -453,7 +463,16 @@ function AdminServerRow({
           { community_id: communityId, server_id: server.id },
         ),
       ),
-    onError: (error) => showToast(t(adminStopErrorMessage(error)), "error"),
+    onError: (error) =>
+      showToast(
+        t(
+          adminStopErrorMessage(
+            error,
+            finalSnapshotRefusal(server.final_snapshot_refusal),
+          ),
+        ),
+        "error",
+      ),
     onSettled: () =>
       queryClient.invalidateQueries({
         queryKey: adminCommunityServersKey(communityId),
