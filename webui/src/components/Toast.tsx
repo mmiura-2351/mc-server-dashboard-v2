@@ -37,6 +37,14 @@ interface Toast {
   raisedAt: number;
 }
 
+// The toasts showing, and how many errors the cap has dropped since the stack
+// last held none: the "+N more" marker (WEBUI_SPEC.md Section 7.4). One state,
+// so a raise updates both at once.
+interface Stack {
+  toasts: Toast[];
+  dropped: number;
+}
+
 interface ToastContextValue {
   showToast: (
     message: string,
@@ -97,7 +105,10 @@ function makeRoom(toasts: Toast[], variant: ToastVariant): Toast[] {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [{ toasts, dropped }, setStack] = useState<Stack>({
+    toasts: [],
+    dropped: 0,
+  });
   const raisesRef = useRef(0);
   const zoneRef = useRef<HTMLDivElement>(null);
   // The pointer or keyboard focus anywhere in the zone pauses every countdown,
@@ -125,9 +136,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const handOffFocus = useCallback((node: HTMLElement) => {
     const active = document.activeElement;
     const keyboard = active !== null && isFocusVisible(active);
-    const neighbour = (
-      node.nextElementSibling ?? node.previousElementSibling
-    )?.querySelector("button");
+    // Toasts only: the "+N more" marker beside them has no button, and React
+    // may already have placed it next to the toast that goes.
+    const stack = [...(node.parentElement?.children ?? [])].filter((child) =>
+      child.classList.contains("toast"),
+    );
+    const at = stack.indexOf(node);
+    const neighbour = (stack[at + 1] ?? stack[at - 1])?.querySelector("button");
     if (keyboard && neighbour) {
       neighbour.focus();
       return;
@@ -160,8 +175,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }
   }, [toasts]);
 
+  // The marker stays until the last error showing is dismissed.
   const dismiss = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+    setStack((prev) => {
+      const toasts = prev.toasts.filter((toast) => toast.id !== id);
+      const anyError = toasts.some((toast) => toast.variant === "error");
+      return { toasts, dropped: anyError ? prev.dropped : 0 };
+    });
   }, []);
 
   const showToast = useCallback(
@@ -176,10 +196,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       // A new toast takes its raise's number as its id: unique, where two
       // raises in one millisecond share a timestamp (#4365).
       const id = raisedAt;
-      setToasts((prev) => {
+      setStack((prev) => {
         const same =
           variant === "error"
-            ? prev.find(
+            ? prev.toasts.find(
                 (toast) =>
                   toast.variant === "error" &&
                   toast.message === message &&
@@ -190,16 +210,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         if (same !== undefined) {
           // Updated in place, not moved, so a focused dismiss button keeps
           // focus.
-          return prev.map((toast) =>
-            toast === same
-              ? { ...toast, count: toast.count + 1, raisedAt }
-              : toast,
-          );
+          return {
+            ...prev,
+            toasts: prev.toasts.map((toast) =>
+              toast === same
+                ? { ...toast, count: toast.count + 1, raisedAt }
+                : toast,
+            ),
+          };
         }
-        return [
-          ...makeRoom(prev, variant),
-          { id, message, detail, variant, scope, count: 1, raisedAt },
-        ];
+        const kept = makeRoom(prev.toasts, variant);
+        const droppedError =
+          variant === "error" && kept.length < prev.toasts.length;
+        return {
+          toasts: [
+            ...kept,
+            { id, message, detail, variant, scope, count: 1, raisedAt },
+          ],
+          dropped: prev.dropped + (droppedError ? 1 : 0),
+        };
       });
     },
     [],
@@ -235,6 +264,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           }
         }}
       >
+        {/* At the top, where the dropped errors were. It takes no focus. */}
+        {dropped > 0 && (
+          <div role="status" className="toast-more">
+            <span aria-hidden="true">
+              {t("common.toastMore", { count: dropped })}
+            </span>
+            <span className="visually-hidden">
+              {t("common.toastDropped", { count: dropped })}
+            </span>
+          </div>
+        )}
         {toasts.map((toast) => (
           <ToastItem
             key={toast.id}

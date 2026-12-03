@@ -75,19 +75,20 @@ class NameTooLongError(StorageError):
 
 
 class PathOccupiedError(StorageError):
-    """A non-directory occupies a path component a mutation needs (issue #2433).
+    """An existing entry occupies a path component a mutation needs (issue #2433).
 
     ``make_dir`` / ``write_file`` / a rename destination has to create or descend
     through a directory, but a regular file already sits at that name (``EEXIST`` on
-    the target, ``ENOTDIR`` on an ancestor). The raw errno used to escape as a 500;
-    it is a conflict — something is in the way — so the seam maps it to
-    :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching the
-    never-clobber 409 a rename onto an existing destination already returns.
+    the target, ``ENOTDIR`` on an ancestor). A file rename whose destination is a
+    directory is the same case (``EISDIR``, issue #4351). The raw errno used to
+    escape as a 500; it is a conflict — something is in the way — so the seam maps
+    it to :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching
+    the never-clobber 409 a rename onto an existing destination already returns.
 
-    An fs / remote-fs realization: object storage has no real directories — a
-    directory is only the shared key-prefix of its files (STORAGE.md Section 7.3) —
-    so a file and a "directory" never collide there and the object adapter never
-    raises this.
+    Object storage has no real directories — a directory is only the shared
+    key-prefix of its files (STORAGE.md Section 7.3) — so the object adapter raises
+    this only for a file rename onto a name that is such a prefix, which would
+    otherwise leave a file key beside it.
     """
 
 

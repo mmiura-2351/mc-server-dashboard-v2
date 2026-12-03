@@ -44,6 +44,9 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     FileListing as FleetFileListing,
 )
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    TransferFailureReason as FleetTransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.value_objects import HostResources
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
 from mc_server_dashboard_api.servers.adapters.control_plane import (
@@ -59,6 +62,9 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     FileAccessReason as OutcomeFileAccessReason,
+)
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    TransferFailureReason as OutcomeTransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -147,6 +153,28 @@ async def test_hydrate_outcome_carries_whether_its_swap_began(
     )
 
     assert (outcome.status, outcome.swap_began) == (CommandStatus.TRANSFER_FAILED, said)
+
+
+async def test_hydrate_outcome_carries_its_named_transfer_failure() -> None:
+    # Issue #3976: the start answers a member-name refusal with its reason.
+    fleet = _CapturingFleetControlPlane(
+        result=CommandResult(
+            code=CommandResultCode.TRANSFER_FAILED,
+            message="x",
+            transfer_failure_reason=FleetTransferFailureReason.MEMBER_NAME_REFUSED,
+        )
+    )
+
+    outcome = await _adapter(fleet).hydrate(
+        worker_id=WorkerId(uuid.uuid4()),
+        community_id=CommunityId(uuid.uuid4()),
+        server_id=ServerId(uuid.uuid4()),
+    )
+
+    assert (
+        outcome.transfer_failure_reason
+        is OutcomeTransferFailureReason.MEMBER_NAME_REFUSED
+    )
 
 
 async def test_hydrate_carries_the_hydrate_timeout_override() -> None:
