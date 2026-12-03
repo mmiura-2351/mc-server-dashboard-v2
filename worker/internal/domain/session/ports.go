@@ -205,6 +205,10 @@ type CommandResult struct {
 	// hydrate failed before it, and the working dir is as it was. nil means
 	// "not said", which the API reads as true.
 	SwapBegan *bool
+	// TransferFailureReason refines a CommandErrorTransferFailed failure into the
+	// condition the Worker named (issue #3976). The zero value
+	// (TransferFailureReasonUnspecified) names none.
+	TransferFailureReason TransferFailureReason
 }
 
 // FileListing is a directory listing returned by a ListFiles command. Truncated
@@ -375,6 +379,20 @@ func (r FileAccessReason) String() string {
 		return fmt.Sprintf("FileAccessReason(%d)", int(r))
 	}
 }
+
+// TransferFailureReason refines a CommandErrorTransferFailed failure (issue
+// #3976). The adapter maps each value to the generated enum.
+type TransferFailureReason int
+
+const (
+	// TransferFailureReasonUnspecified is the zero value: a transfer failure the
+	// Worker does not name.
+	TransferFailureReasonUnspecified TransferFailureReason = iota
+	// TransferFailureReasonMemberNameRefused marks a hydrate that refused the
+	// stored working set because it holds a member the snapshot walk would refuse
+	// to pack (scratchformat.ErrMemberNameRefused).
+	TransferFailureReasonMemberNameRefused
+)
 
 // StatusEvent is an observed server-state transition the session emits as a
 // StatusChange event (CONTROL_PLANE.md Section 6). State is the wire state name

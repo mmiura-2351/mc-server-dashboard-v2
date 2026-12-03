@@ -1236,8 +1236,14 @@ func (m *Manager) handleHydrate(ctx context.Context, cmd session.Command) sessio
 		// Only an error the transfer marked as from before its swap says the working
 		// dir is as it was (issue #4041). Any other may come from the swap, so the
 		// API is told the swap began, the safe direction.
-		return failHydrate(cmd.CommandID, !errors.Is(err, scratchformat.ErrBeforeSwap),
+		res := failHydrate(cmd.CommandID, !errors.Is(err, scratchformat.ErrBeforeSwap),
 			fmt.Sprintf("instancemanager: hydrate: %v", err))
+		// A stored working set the snapshot walk would refuse to pack is named, so
+		// the API answers the start with it (issue #3976).
+		if errors.Is(err, scratchformat.ErrMemberNameRefused) {
+			res.TransferFailureReason = session.TransferFailureReasonMemberNameRefused
+		}
+		return res
 	}
 	// Record the generation the working set is now at (issue #763): the API served
 	// the authoritative store at this generation, so the local scratch matches it.
@@ -4310,6 +4316,17 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 	return m.writeFile(ctx, cmd.CommandID, cmd.ServerID, cmd.Path, cmd.Content)
 }
 
+// maxEditDepth and maxEditPath bound the path an edit writes, at the snapshot
+// walk's bounds (datatransfer's maxPackDepth and maxMemberPath, issue #3976): an
+// edit that created a directory deeper than 128 levels, or a path longer than
+// PATH_MAX-1 bytes, would leave a working set the next snapshot refuses. The root
+// is level 0 and only directories count, so a file may sit in a directory at
+// maxEditDepth.
+const (
+	maxEditDepth = 128
+	maxEditPath  = unix.PathMax - 1
+)
+
 // writeFile is the write an EditFile makes, and each of a launch's edits
 // (launchReserved, issue #3271). It answers the EditFile's result: a success, or
 // the coded failure, the refusals of a path or of what is at it carrying their
@@ -4325,6 +4342,13 @@ func (m *Manager) writeFile(ctx context.Context, commandID, serverID, path strin
 	if err != nil {
 		return fail(commandID, session.CommandErrorFileAccessDenied,
 			fmt.Sprintf("instancemanager: edit file: %v", err))
+	}
+	// Judged on the clean path below the root, before any directory is created.
+	rel := filepath.ToSlash(strings.TrimPrefix(target, root+string(os.PathSeparator)))
+	if depth := strings.Count(rel, "/"); depth > maxEditDepth || len(rel) > maxEditPath {
+		return fail(commandID, session.CommandErrorFileAccessDenied,
+			fmt.Sprintf("instancemanager: edit file: a path deeper than %d directories or longer than %d bytes cannot be snapshotted",
+				maxEditDepth, maxEditPath))
 	}
 
 	// Resolve (and, for missing intermediate dirs, create) the parent as a dirfd

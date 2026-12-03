@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	controlplanev1 "github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/controlplane/mcsd/controlplane/v1"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
@@ -37,6 +38,24 @@ func TestCommandErrorCarriesWhetherTheHydratesSwapBegan(t *testing.T) {
 				t.Fatalf("swap_began = %s on the wire, want %s", fmtBool(got), fmtBool(tc.said))
 			}
 		})
+	}
+}
+
+// A failed hydrate's named reason reaches the wire (issue #3976): the API answers the
+// start with it.
+func TestCommandErrorCarriesTheTransferFailureReason(t *testing.T) {
+	tr, stream := newCapturingTransport()
+
+	if err := tr.SendCommandResult(context.Background(), session.CommandResult{
+		CommandID: "h1", ErrorCode: session.CommandErrorTransferFailed,
+		TransferFailureReason: session.TransferFailureReasonMemberNameRefused,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := sentCommandResult(t, stream).GetError().GetTransferFailureReason()
+	if got != controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED {
+		t.Fatalf("transfer_failure_reason = %v on the wire, want MEMBER_NAME_REFUSED", got)
 	}
 }
 
