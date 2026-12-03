@@ -284,6 +284,9 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
   "dashboard.lifecycle.creationIncomplete":
     "このサーバーは作成が完了していないため、起動できません。サーバーを削除してから、作成またはインポートをやり直してください。",
+  // 409 member_name_refused on start (#3976); see en.ts.
+  "dashboard.lifecycle.memberNameRefused":
+    "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、4,095 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on

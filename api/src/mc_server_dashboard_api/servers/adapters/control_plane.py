@@ -47,6 +47,9 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     FileEntryKind as FleetFileEntryKind,
 )
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    TransferFailureReason as FleetTransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.placement import PlacementCandidate, place
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
@@ -71,6 +74,9 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     FileListing as OutcomeFileListing,
+)
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    TransferFailureReason as OutcomeTransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -109,6 +115,16 @@ _REASON_BY_FLEET_REASON: dict[FleetFileAccessReason, OutcomeFileAccessReason] = 
     FleetFileAccessReason.NOT_A_DIRECTORY: OutcomeFileAccessReason.NOT_A_DIRECTORY,
     FleetFileAccessReason.SYMLINK_REFUSED: OutcomeFileAccessReason.SYMLINK_REFUSED,
     FleetFileAccessReason.PAYLOAD_TOO_LARGE: OutcomeFileAccessReason.PAYLOAD_TOO_LARGE,
+}
+
+# The same for a transfer-failure reason (issue #3976).
+_TRANSFER_REASON_BY_FLEET_REASON: dict[
+    FleetTransferFailureReason, OutcomeTransferFailureReason
+] = {
+    FleetTransferFailureReason.UNSPECIFIED: OutcomeTransferFailureReason.UNSPECIFIED,
+    FleetTransferFailureReason.MEMBER_NAME_REFUSED: (
+        OutcomeTransferFailureReason.MEMBER_NAME_REFUSED
+    ),
 }
 
 _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {
@@ -156,6 +172,9 @@ def _to_outcome(result: CommandResult) -> CommandOutcome:
         file_access_reason=_REASON_BY_FLEET_REASON[result.file_access_reason],
         held_generation=result.held_generation,
         swap_began=result.swap_began,
+        transfer_failure_reason=_TRANSFER_REASON_BY_FLEET_REASON[
+            result.transfer_failure_reason
+        ],
         answered_at=result.answered_at,
     )
 

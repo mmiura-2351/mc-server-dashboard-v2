@@ -15,9 +15,10 @@
  * `command_expired`, a command the busy Worker did not get to in time (issue
  * #3305) — `final_snapshot_refused`, a held server's final snapshot that
  * its Worker refused again (issue #4056) — `server_assigned`, the export
- * mint of a server a stop still holds (issue #4146) — and
+ * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
- * (issue #4068).
+ * (issue #4068) — and `member_name_refused`, a start whose stored files hold a
+ * folder or path the host could not save (issue #3976).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -160,6 +161,13 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // ended. No retry clears it, so the message names the remedy, deleting the
 // server and creating or importing it again (issue #4068).
 //
+// `member_name_refused` is a start whose hydrate refused the stored files: they
+// hold a folder nested deeper than 128 levels or a path longer than 4,095
+// bytes, which the host's snapshot could never save (issue #3976). Only a start
+// reaches it, and it is compensated back to stopped. No retry clears it, so the
+// message names the remedy: delete or move that folder while the server is
+// stopped.
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -179,6 +187,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   final_snapshot_refused: "dashboard.lifecycle.finalSnapshotRefused",
   server_assigned: "common.serverAssigned",
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
+  member_name_refused: "dashboard.lifecycle.memberNameRefused",
 };
 
 // Reasons whose honest message depends on the verb, consulted before
