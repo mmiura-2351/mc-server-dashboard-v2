@@ -707,7 +707,9 @@ no archive bytes and does not run the integrity sweep.
   reclaimed; issue #4165 tracks those. Copying the archives of the rows the dry
   run lists out of the store is the only way to keep them. Before the
   `--apply`, do one of these:
-  - copy them out of `communities/<community-id>/servers/<server-id>/backups/`;
+  - copy them out of
+    `communities/<community-id>/servers/<server-id>/backups/<storage_ref>.tar.gz`;
+    the dry run names all three for each row;
   - set `storage_sweep.rowless_archive_grace_seconds` above the age of the
     oldest of them, restart the API, and only then run the `--apply`. A
     running API keeps the grace it started with. This only delays the
@@ -726,7 +728,10 @@ no archive bytes and does not run the integrity sweep.
 - **A marker that cannot be read stops `--apply`.** When the store fails on the
   marker read, before the pass or before a deletion, the command stops with
   exit 1 and one line naming the error, and deletes nothing more. Re-run it
-  once the store is healthy.
+  once the store is healthy. Not every such error is an outage: an fs root
+  that is a file (`NotADirectoryError`), or a directory in place of the marker
+  file `mcsd-owner.json` (`IsADirectoryError`), fails the same way on every
+  run. Check the store path the error names before you re-run.
 
 The other exit statuses are the command's usual ones: 3 when the database failed
 or a lifecycle lock was lost. Rows already deleted stay deleted, so a re-run is
@@ -759,9 +764,9 @@ lists those rows, newest first:
 ```text
 servers scanned: <n>
 dangling backup rows (the store reports no archive): 21
-  backup <backup-id> of server <server-id>, created 2026-10-15T14:09:<ss>+00:00, source scheduled
+  backup <backup-id> of server <server-id>, created 2026-10-15T14:09:<ss>+00:00, source scheduled, community <community-id>, storage_ref <storage-ref>
   ...
-  backup <backup-id> of server <server-id>, created 2026-10-15T12:19:36+00:00, source scheduled
+  backup <backup-id> of server <server-id>, created 2026-10-15T12:19:36+00:00, source scheduled, community <community-id>, storage_ref <storage-ref>
 skipped (the store could not say whether the archive exists; re-run once it is healthy): 0
 skipped (server busy; re-run to check them): 0
 dry run: nothing was deleted. Re-run with --apply to delete the dangling rows listed above.
