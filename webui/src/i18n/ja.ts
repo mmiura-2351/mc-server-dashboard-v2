@@ -305,6 +305,11 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストとの通信に失敗しました。しばらく待ってから再試行してください。",
   "dashboard.lifecycle.jarUnavailable":
     "サーバーファイルを準備できませんでした。しばらく待ってから再試行してください。",
+  // 503 storage_unavailable / seed_failed on start (issue #3317); see en.ts.
+  "dashboard.lifecycle.storageUnavailable":
+    "起動できませんでした: サーバーのファイルを保管しているストレージを現在利用できないため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "dashboard.lifecycle.seedFailed":
+    "起動できませんでした: プレイヤーグループの変更をサーバーの ops.json または whitelist.json に書き込めなかったため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 503 worker_unavailable on stop / restart (issue #2440); the intent was
   // already committed and the outcome is unknown, not undone.
   "dashboard.lifecycle.stopUnconfirmed":
