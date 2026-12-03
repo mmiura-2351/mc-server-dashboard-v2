@@ -953,7 +953,7 @@ class UpdateServer:
         other keys, such as the memory limit, leaves them unwritten. A retry
         sent after such an edit leaves them unwritten too, as its ``config``
         neither changes them nor equals the row's; a ``config`` equal to the
-        row's writes them. A removal is the one thing a retry cannot write
+        row's writes them. A removal is the one thing no retry can write
         again: the row no longer names the dropped key, so a retry leaves its
         line in the file.
 
