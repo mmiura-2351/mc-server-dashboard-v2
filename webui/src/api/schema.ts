@@ -1297,6 +1297,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         get: operations["export_server_api_communities__community_id__servers__server_id__export_get"];
         put?: never;
@@ -1333,6 +1339,12 @@ export interface paths {
          *     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
          *     declares none either. It is the same endpoint behind the same gate; only the
          *     zip stream and the audit record are skipped.
+         *
+         *     **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+         *     before the response headers are written, so a storage outage is a 503
+         *     ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+         *     the body is flowing closes the connection with the body unfinished (issue
+         *     #3321).
          */
         head: operations["export_server_api_communities__community_id__servers__server_id__export_head"];
         patch?: never;

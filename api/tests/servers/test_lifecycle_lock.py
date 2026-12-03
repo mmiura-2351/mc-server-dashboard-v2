@@ -1501,9 +1501,10 @@ async def test_group_sync_that_lost_the_lock_writes_nothing() -> None:
     group = _seed_group(uow)
     lock.checks_before_loss = 0
 
-    with pytest.raises(LifecycleLockLostError):
-        await AttachGroup(uow=uow, file_store=store, lifecycle_lock=lock)(
-            community_id=_COMMUNITY, group_id=group.id, server_id=server.id
-        )
+    # The attach has committed by then, and its file sync is best-effort, so the
+    # loss is logged rather than raised; the next start writes the file (#3317).
+    await AttachGroup(uow=uow, file_store=store, lifecycle_lock=lock)(
+        community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+    )
 
     assert (server.id, "write-file") not in lock.events
