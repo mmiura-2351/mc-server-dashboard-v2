@@ -3238,12 +3238,16 @@ export interface components {
          *     a delete applies: a delete needs the server at rest (``desired_state``
          *     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
          *     still holding it, and under a stopped intent a stop applies only while one
-         *     does. Nothing of the server's content (configuration, join address, crash
-         *     detail, backups) is here.
+         *     does. ``final_snapshot_refusal`` is the member read's: it says a refused
+         *     final snapshot holds the server, so a stop that finds its Worker gone is
+         *     worded as one that releases nothing (#4344). Nothing of the server's content
+         *     (configuration, join address, crash detail, backups) is here.
          */
         AdminServerResponse: {
             /** Desired State */
             desired_state: string;
+            /** Final Snapshot Refusal */
+            final_snapshot_refusal: string | null;
             /** Id */
             id: string;
             /** Name */

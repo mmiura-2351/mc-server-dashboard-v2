@@ -460,6 +460,68 @@ describe("admin communities server cleanup (#3275)", () => {
     );
   });
 
+  // A retry of the held server's snapshot whose Worker session ends answers a
+  // bare not_connected 503, with no detail: only the listed refusal shows the
+  // server held, and a stop again releases nothing (#4344).
+  it("words a held server's stop whose Worker went offline as held", async () => {
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/stop") && method(input, init) === "POST")
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                type: "urn:mcsd:error:worker_unavailable",
+                title: "worker_unavailable",
+                status: 503,
+                reason: "worker_unavailable",
+                worker_state: "not_connected",
+              }),
+              {
+                status: 503,
+                headers: { "content-type": "application/problem+json" },
+              },
+            ),
+          );
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(
+            jsonResponse([
+              {
+                ...C1_SERVERS[1],
+                worker_assigned: true,
+                final_snapshot_refusal: "busy",
+              },
+            ]),
+          );
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    fireEvent.click(
+      within(rowOf(dialog, "creative")).getByRole("button", {
+        name: t("dashboard.stop"),
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("dashboard.lifecycle.stopHeldWorkerOffline"),
+    );
+  });
+
   it("deletes a stopped server after the typed confirm and refreshes the counts", async () => {
     let deleted: string | undefined;
     let adminListCalls = 0;

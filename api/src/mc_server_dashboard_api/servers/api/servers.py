@@ -1638,8 +1638,10 @@ class AdminServerResponse(BaseModel):
     a delete applies: a delete needs the server at rest (``desired_state``
     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
     still holding it, and under a stopped intent a stop applies only while one
-    does. Nothing of the server's content (configuration, join address, crash
-    detail, backups) is here.
+    does. ``final_snapshot_refusal`` is the member read's: it says a refused
+    final snapshot holds the server, so a stop that finds its Worker gone is
+    worded as one that releases nothing (#4344). Nothing of the server's content
+    (configuration, join address, crash detail, backups) is here.
     """
 
     id: str
@@ -1647,6 +1649,7 @@ class AdminServerResponse(BaseModel):
     desired_state: str
     observed_state: str
     worker_assigned: bool
+    final_snapshot_refusal: str | None
 
     @classmethod
     def from_entity(cls, server: Server) -> "AdminServerResponse":
@@ -1656,6 +1659,11 @@ class AdminServerResponse(BaseModel):
             desired_state=server.desired_state.value,
             observed_state=server.observed_state.value,
             worker_assigned=server.assigned_worker_id is not None,
+            final_snapshot_refusal=(
+                None
+                if server.final_snapshot_refusal is None
+                else server.final_snapshot_refusal.value
+            ),
         )
 
 
