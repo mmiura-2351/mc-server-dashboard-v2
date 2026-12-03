@@ -1841,6 +1841,20 @@ export const en = {
   // "Freed 412 MiB by deleting 3 unused JARs.".
   "admin.versions.gcDone": "Freed {bytes} by deleting {count} unused JARs.",
   "admin.versions.gcError": "Could not free up disk space.",
+  // A GC whose response has failed > 0 (issue #3887): the JARs it could not
+  // delete stay orphans, so the next pass tries them again (jar_gc.py). It says
+  // nothing of the rest: a pass that stops after five failures in a row leaves
+  // orphans it never reached, counted in neither total.
+  "admin.versions.gcDoneWithFailures":
+    "Freed {bytes} by deleting {count} unused JARs. {failed} could not be deleted; the next run tries them again.",
+  // 409 store_not_owned (issue #3887). One reason covers four refusals: the
+  // API never claimed the store, or its owner marker cannot be read back, names
+  // no installation, or names another one. The API's detail shown under this
+  // says which. The steps are STORAGE.md Section 4.3's way to settle a refusal,
+  // with their preconditions (this database should own the store, and no other
+  // uses it) and what the claim then lets the GCs delete.
+  "admin.versions.gcStoreNotOwned":
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If this dashboard's database should own the storage and no other dashboard uses it, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",

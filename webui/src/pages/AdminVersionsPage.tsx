@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
@@ -198,15 +198,34 @@ function JarPool() {
       void queryClient.invalidateQueries({
         queryKey: ["versions", "jar-pool", "stats"],
       });
-      showToast(
-        t("admin.versions.gcDone", {
-          bytes: humanizeBytes(data?.freed_bytes ?? 0),
-          count: data?.deleted ?? 0,
-        }),
-        "success",
-      );
+      const freed = {
+        bytes: humanizeBytes(data?.freed_bytes ?? 0),
+        count: data?.deleted ?? 0,
+      };
+      // A pass that skipped JARs it could not delete is a partial success,
+      // which takes the error tone as elsewhere (issue #3887).
+      const failed = data?.failed ?? 0;
+      if (failed > 0) {
+        showToast(
+          t("admin.versions.gcDoneWithFailures", { ...freed, failed }),
+          "error",
+        );
+      } else {
+        showToast(t("admin.versions.gcDone", freed), "success");
+      }
     },
-    onError: () => {
+    onError: (error) => {
+      // A store this database does not own: nothing was deleted, and the
+      // API's detail says which of the owner marker's refusals it was.
+      if (error instanceof ApiError && error.reason === "store_not_owned") {
+        showToast(
+          t("admin.versions.gcStoreNotOwned"),
+          "error",
+          undefined,
+          error.detail,
+        );
+        return;
+      }
       showToast(t("admin.versions.gcError"), "error");
     },
   });
