@@ -920,9 +920,9 @@ export interface paths {
          *     uploads again.
          *
          *     **Only a few archive uploads at a time (issue #3843).** This route, the files
-         *     upload's extract and the server import validate on one small pool, and admit
-         *     at most four archive uploads at a time between them: two validating and two
-         *     waiting. One past that is 503 ``upload_busy``, refused before its archive is
+         *     upload's extract and the server import validate on one small pool of two
+         *     threads, and admit at most four archive uploads at a time between them. One
+         *     past that is 503 ``upload_busy``, refused before its archive is
          *     read, with nothing stored; sending it again shortly is the remedy. Once its
          *     body is read, an upload whose client disconnects still runs to its end and is
          *     stored.
@@ -1840,9 +1840,17 @@ export interface paths {
          *     refuses the whole extract with nothing written. Duplicate members are
          *     admitted, and the last one wins.
          *
+         *     **The archive is read before the server is locked (issue #3917).** With
+         *     ``extract=true`` the archive is read, and each member judged by its own path,
+         *     before the server's lifecycle lock is taken, so no lifecycle operation on the
+         *     server waits while it is read. A refusal from that read comes ahead of a 409
+         *     ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks
+         *     against the stored files (``platform_managed_key``, and a member landing on a
+         *     directory or below a file) still come after them.
+         *
          *     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
-         *     route and the backup upload validate on one small pool, and admit at most four
-         *     archive uploads at a time between them: two validating and two waiting. One
+         *     route and the backup upload validate on one small pool of two threads, and
+         *     admit at most four archive uploads at a time between them. One
          *     past that is 503 ``upload_busy``, refused before its body is read, with
          *     nothing written; sending it again shortly is the remedy. An upload without
          *     ``extract`` is never refused this way.

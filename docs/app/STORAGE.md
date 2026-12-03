@@ -581,7 +581,7 @@ update, and the restore's plugin reconcile, issue #3936) and the resource-pack
 upload's validation run on that pool too, but are not admitted, so an admitted
 upload can wait behind them. The
 three archive upload routes admit at most four archive uploads at a time between
-them: two validating and two waiting. One past that is `503 upload_busy`, refused before
+them, twice as many as the pool has threads. One past that is `503 upload_busy`, refused before
 its archive is read. A validating thread still holds the GIL, so the
 event loop runs late while it decompresses: with one such thread, a 1 ms loop
 tick was measured late by up to 29 ms at the 99th percentile and 100 ms at
