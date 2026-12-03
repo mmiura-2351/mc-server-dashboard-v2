@@ -1480,19 +1480,17 @@ class UploadFile:
 
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
-        # Hold the per-server lifecycle lock across the at-rest check and the
-        # (multi-file) republish so a concurrent start cannot race the upload
-        # writing into the authoritative copy (issue #827).
-        async with self.lifecycle_lock.hold(server_id) as lock:
-            async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
-            if not server.is_quiescent():
-                raise server.not_quiescent_error(ServerFilesUnsettledError)
-
-            _guard_content_dir(server.server_type, _join(dir_path, filename))
-
-            if extract:
+            server_type = (await _load(self.uow, community_id, server_id)).server_type
+        with ArchiveSpill() if extract else nullcontext(None) as spill:
+            if spill is not None:
+                # Both reads of the archive run before the lock (issue #3917). Each
+                # can queue on the pool behind other servers' validations, and a
+                # lock held meanwhile turns every lifecycle operation on this
+                # server away with 409 server_busy. Their verdicts depend on the
+                # body, the member paths and the server's type, which never
+                # changes, so nothing that runs under the lock in between can
+                # change them. The checks that read the store run under the lock.
+                #
                 # Validate the whole archive (traversal / symlink / size / entry-count)
                 # in a dry-run pass BEFORE writing anything: a mid-archive rejection
                 # then leaves no partially-written versioned files (issue #269). A
@@ -1509,6 +1507,7 @@ class UploadFile:
                     max_bytes=self.max_bytes,
                     max_entries=self.max_entries,
                 )
+
                 # Guard every extracted entry by its JOINED target before writing,
                 # so a single offending member rejects the whole archive cleanly:
                 # the content directory (issue #1337), a directory at the root
@@ -1516,24 +1515,33 @@ class UploadFile:
                 # #3433) and the name rule (issue #3973). The scan runs on the
                 # pool too, with the read that spills the entries: it is per
                 # member, and on the event loop it would block every other request.
-                server_type = server.server_type
-                with ArchiveSpill() as spill:
-
-                    def judged_entries() -> None:
-                        spill.fill(
-                            filename,
-                            content,
-                            max_bytes=self.max_bytes,
-                            max_entries=self.max_entries,
+                def judged_entries(spill: ArchiveSpill) -> None:
+                    spill.fill(
+                        filename,
+                        content,
+                        max_bytes=self.max_bytes,
+                        max_entries=self.max_entries,
+                    )
+                    for member in spill.members:
+                        _judge_extract_target(
+                            self.file_store,
+                            server_type,
+                            _join(dir_path, member.path),
                         )
-                        for member in spill.members:
-                            _judge_extract_target(
-                                self.file_store,
-                                server_type,
-                                _join(dir_path, member.path),
-                            )
 
-                    await run_archive_validation(judged_entries)
+                await run_archive_validation(judged_entries, spill)
+            # Hold the per-server lifecycle lock across the at-rest check and the
+            # (multi-file) republish so a concurrent start cannot race the upload
+            # writing into the authoritative copy (issue #827).
+            async with self.lifecycle_lock.hold(server_id) as lock:
+                async with self.uow:
+                    server = await _load(self.uow, community_id, server_id)
+                if not server.is_quiescent():
+                    raise server.not_quiescent_error(ServerFilesUnsettledError)
+
+                _guard_content_dir(server.server_type, _join(dir_path, filename))
+
+                if spill is not None:
                     # A member landing on the root server.properties is a write of
                     # that file, so it faces the same platform-key guard (issue
                     # #2809) — in this same pre-write scan, against ONE baseline read
@@ -1580,33 +1588,33 @@ class UploadFile:
                             rel_path=_join(dir_path, member.path),
                             content=spill.open(member),
                         )
-                return
-            _refuse_dir_at_root_properties(
-                str(PurePosixPath(_join(dir_path, filename)).parent)
-            )
-            _refuse_reserved_root_name(_join(dir_path, filename))
-            _refuse_unnamable(_join(dir_path, filename), is_dir=False)
-            if _is_root_server_properties(_join(dir_path, filename)):
-                # The guard refuses more than MAX_EDIT_BYTES, so no more than that
-                # and one byte is read.
-                await _guard_at_rest_properties(
-                    self.file_store,
+                    return
+                _refuse_dir_at_root_properties(
+                    str(PurePosixPath(_join(dir_path, filename)).parent)
+                )
+                _refuse_reserved_root_name(_join(dir_path, filename))
+                _refuse_unnamable(_join(dir_path, filename), is_dir=False)
+                if _is_root_server_properties(_join(dir_path, filename)):
+                    # The guard refuses more than MAX_EDIT_BYTES, so no more than that
+                    # and one byte is read.
+                    await _guard_at_rest_properties(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=_join(dir_path, filename),
+                        incoming=await asyncio.to_thread(
+                            _read_head, content, MAX_EDIT_BYTES + 1
+                        ),
+                    )
+                # The write relies on the lifecycle lock (issue #3927).
+                await lock.ensure_held()
+                content.seek(0)
+                await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
                     rel_path=_join(dir_path, filename),
-                    incoming=await asyncio.to_thread(
-                        _read_head, content, MAX_EDIT_BYTES + 1
-                    ),
+                    content=content,
                 )
-            # The write relies on the lifecycle lock (issue #3927).
-            await lock.ensure_held()
-            content.seek(0)
-            await self.file_store.write_file(
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=_join(dir_path, filename),
-                content=content,
-            )
 
 
 def _read_head(content: BinaryIO, size: int) -> bytes:

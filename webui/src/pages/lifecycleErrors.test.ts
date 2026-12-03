@@ -476,6 +476,30 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
+  // A start whose EULA read or accept_eula write found the store down (issue
+  // #3317): nothing was started, and the host is not to blame.
+  it("maps a 503 storage_unavailable on start to the storage message", () => {
+    const error = new ApiError(503, { reason: "storage_unavailable" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.storageUnavailable");
+    expect(en[key]).toMatch(/^Could not start: the storage .* is unavailable/);
+    expect(ja[key]).toMatch(
+      /^起動できませんでした: .*ストレージを現在利用できない/,
+    );
+  });
+
+  // A start that could not write a player-group change it owed into the
+  // server's files (issue #3317): nothing was started.
+  it("maps a 503 seed_failed on start to the player-group message", () => {
+    const error = new ApiError(503, { reason: "seed_failed" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.seedFailed");
+    expect(en[key]).toMatch(
+      /^Could not start: a change to the server's player groups/,
+    );
+    expect(ja[key]).toMatch(/^起動できませんでした: プレイヤーグループの変更/);
+  });
+
   it.each(["start", "stop", "restart"] as const)(
     "maps a 503 database_unavailable on %s to the database message (#4010)",
     (action) => {
