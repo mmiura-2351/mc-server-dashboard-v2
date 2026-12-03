@@ -168,11 +168,22 @@
         "type": "object"
       },
       "AdminServerResponse": {
-        "description": "What a platform admin sees of a server: enough to stop and delete it.\n\n``name`` identifies the server to the admin and is the delete's typed\nconfirmation. The two states and ``worker_assigned`` decide whether a stop or\na delete applies: a delete needs the server at rest (``desired_state``\n``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker\nstill holding it, and under a stopped intent a stop applies only while one\ndoes. Nothing of the server's content (configuration, join address, crash\ndetail, backups) is here.",
+        "description": "What a platform admin sees of a server: enough to stop and delete it.\n\n``name`` identifies the server to the admin and is the delete's typed\nconfirmation. The two states and ``worker_assigned`` decide whether a stop or\na delete applies: a delete needs the server at rest (``desired_state``\n``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker\nstill holding it, and under a stopped intent a stop applies only while one\ndoes. ``final_snapshot_refusal`` is the member read's: it says a refused\nfinal snapshot holds the server, so a stop that finds its Worker gone is\nworded as one that releases nothing (#4344). Nothing of the server's content\n(configuration, join address, crash detail, backups) is here.",
         "properties": {
           "desired_state": {
             "title": "Desired State",
             "type": "string"
+          },
+          "final_snapshot_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Snapshot Refusal"
           },
           "id": {
             "title": "Id",
@@ -196,7 +207,8 @@
           "name",
           "desired_state",
           "observed_state",
-          "worker_assigned"
+          "worker_assigned",
+          "final_snapshot_refusal"
         ],
         "title": "AdminServerResponse",
         "type": "object"
