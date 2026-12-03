@@ -53,6 +53,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     SessionEndedError,
     SnapshotCommand,
     StartServerCommand,
+    TransferFailureReason,
     TunnelDialCommand,
     WorkerNotConnectedError,
 )
@@ -438,6 +439,20 @@ def test_to_result_reads_whether_a_failed_hydrates_swap_began(
     result = _to_result(pb.CommandResult(success=False, error=error))
 
     assert (result.code, result.swap_began) == (CommandResultCode.TRANSFER_FAILED, read)
+
+
+def test_to_result_reads_a_failed_transfers_named_reason() -> None:
+    """A hydrate's member-name refusal reaches the domain result (issue #3976)."""
+
+    error = pb.CommandError(
+        code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED,
+        message="x",
+        transfer_failure_reason=pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED,
+    )
+
+    result = _to_result(pb.CommandResult(success=False, error=error))
+
+    assert result.transfer_failure_reason is TransferFailureReason.MEMBER_NAME_REFUSED
 
 
 async def test_start_carries_forge_launch_mode_on_the_wire(harness: _Harness) -> None:

@@ -1806,6 +1806,13 @@ for any new code is in place before the worker starts emitting it.
 > See [`../app/STORAGE.md`](../app/STORAGE.md) Section 8 ("Upgrading") and
 > Section 4.6.
 
+> **The first update with the container log bound (issue #4150) recreates
+> every service.** The bound is a `logging:` setting that `compose.yaml` adds to
+> every service, so it changes each service's configuration. Besides the
+> services the update rebuilds, its `docker compose up -d` also recreates `db`
+> and, when their profiles are enabled, `seaweedfs` and `cloudflared`.
+> See Section 4, "Container log rotation", under "Existing deployments".
+
 **Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
 detects which components changed since the last deploy (via `.last-deploy-sha`),
 rebuilds only what changed (api before worker — worker restart bounces running MC

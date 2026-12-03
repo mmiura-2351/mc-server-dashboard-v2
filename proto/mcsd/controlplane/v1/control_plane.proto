@@ -622,6 +622,26 @@ message CommandError {
   // absent, which is what an older Worker sends, reads as "unknown", which the API
   // treats as true.
   optional bool swap_began = 4;
+  // transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
+  // the Worker named (issue #3976). It is UNSPECIFIED for every other code and
+  // for a transfer failure the Worker does not name. The field is additive: an
+  // older Worker never sets it, and the API then answers as for any failed
+  // transfer.
+  TransferFailureReason transfer_failure_reason = 5;
+}
+
+// TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
+// API can answer a start with the reason instead of a generic failure.
+enum TransferFailureReason {
+  // Unspecified is the default: a transfer failure the Worker does not name, and
+  // every failure that is not a TRANSFER_FAILED.
+  TRANSFER_FAILURE_REASON_UNSPECIFIED = 0;
+  // A HydrateTrigger refused the stored working set because it holds a member
+  // the Worker's snapshot walk would refuse to pack: a directory deeper than the
+  // member-name rule's depth or a path longer than its path bound
+  // (proto/contract/member_name_limits.json). The Worker refuses it before its
+  // swap, so swap_began is false and the working dir is as it was.
+  TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED = 1;
 }
 
 // FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548). The Worker
