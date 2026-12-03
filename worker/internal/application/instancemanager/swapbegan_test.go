@@ -69,6 +69,39 @@ func TestHydrateRefusalSaysNothingOfTheSwap(t *testing.T) {
 	}
 }
 
+// A hydrate the transfer refused under the member-name rule names it (issue #3976),
+// so the API answers the start with the reason; any other transfer failure names
+// nothing.
+func TestHydrateTransferFailureNamesAMemberNameRefusal(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want session.TransferFailureReason
+	}{
+		{
+			"refused by the member-name rule",
+			fmt.Errorf("datatransfer: unpack: deep: %w (%w)", scratchformat.ErrMemberNameRefused, scratchformat.ErrBeforeSwap),
+			session.TransferFailureReasonMemberNameRefused,
+		},
+		{
+			"any other failure",
+			fmt.Errorf("datatransfer: unpack: refused (%w)", scratchformat.ErrBeforeSwap),
+			session.TransferFailureReasonUnspecified,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newManager(t, &fakeDriver{}, nil).WithTransfer(&fakeTransfer{err: tc.err})
+
+			res := m.Handle(context.Background(), hydrateCmd())
+
+			if res.ErrorCode != session.CommandErrorTransferFailed || res.TransferFailureReason != tc.want {
+				t.Fatalf("hydrate = %+v, want transfer-failed with reason %v", res, tc.want)
+			}
+		})
+	}
+}
+
 func fmtSwapBegan(b *bool) string {
 	if b == nil {
 		return "nil"

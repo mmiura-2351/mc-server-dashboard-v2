@@ -275,24 +275,25 @@ class IntegritySweep:
         except BackupNotFoundError:
             # No archive at all: nothing to restore, override or not, so it
             # gets the same verdict as bytes the store cannot produce (#2374).
+            # Each verdict line is logged once its verdict is written (#4216).
+            await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             _LOG.warning(
                 "integrity sweep: backup %s has no archive (dangling row); "
                 "marking unreadable",
                 backup.id.value,
             )
-            await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             return _BackupOutcome.DANGLING
         except BackupUnreadableError:
             # The archive exists but the store cannot produce its bytes (#2371):
             # UNREADABLE, not QUARANTINED (#2374) — "the bytes are gone" cannot
             # be force-restored the way a corrupt world can, and it points at
             # storage damage rather than at the world.
+            await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             _LOG.warning(
                 "integrity sweep: backup %s archive could not be read back "
                 "(the store cannot produce its bytes); marking unreadable",
                 backup.id.value,
             )
-            await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             return _BackupOutcome.UNREADABLE
         except BackupStorageUnavailableError:
             # An outage is no verdict about THIS archive (#2371), and re-running
@@ -316,20 +317,24 @@ class IntegritySweep:
             )
             raise
         health = BackupHealth.QUARANTINED if corrupt_count else BackupHealth.HEALTHY
+        if health is BackupHealth.QUARANTINED:
+            await self._condemn(lock, server, backup, health, actor_id)
+            outcome = _BackupOutcome.QUARANTINED
+        else:
+            await lock.ensure_held()
+            async with self.uow:
+                await self.uow.backups.update_health(backup.id, health)
+                await self.uow.commit()
+            outcome = _BackupOutcome.HEALTHY
+        # Logged once written (issue #4216): a sweep that stops at a lost lock
+        # leaves no line for a verdict it did not write.
         _LOG.info(
             "integrity sweep: backup %s -> %s (%d corrupt region files)",
             backup.id.value,
             health.value,
             corrupt_count,
         )
-        if health is BackupHealth.QUARANTINED:
-            await self._condemn(lock, server, backup, health, actor_id)
-            return _BackupOutcome.QUARANTINED
-        await lock.ensure_held()
-        async with self.uow:
-            await self.uow.backups.update_health(backup.id, health)
-            await self.uow.commit()
-        return _BackupOutcome.HEALTHY
+        return outcome
 
     async def _condemn(
         self,

@@ -59,6 +59,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     SnapshotCommand,
     StartServerCommand,
     StopServerCommand,
+    TransferFailureReason,
     TunnelDialCommand,
     WorkerNotConnectedError,
 )
@@ -156,6 +157,14 @@ _FILE_ACCESS_REASON_FROM_PROTO: dict[int, FileAccessReason] = {
     pb.FILE_ACCESS_REASON_NOT_A_DIRECTORY: FileAccessReason.NOT_A_DIRECTORY,
     pb.FILE_ACCESS_REASON_SYMLINK_REFUSED: FileAccessReason.SYMLINK_REFUSED,
     pb.FILE_ACCESS_REASON_PAYLOAD_TOO_LARGE: FileAccessReason.PAYLOAD_TOO_LARGE,
+}
+
+# Map the wire transfer-failure reason onto the domain reason (issue #3976). An
+# unrecognized value falls back to UNSPECIFIED, a failure the Worker did not name.
+_TRANSFER_FAILURE_REASON_FROM_PROTO: dict[int, TransferFailureReason] = {
+    pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: (
+        TransferFailureReason.MEMBER_NAME_REFUSED
+    ),
 }
 
 # Map the wire entry kind onto the domain kind (issue #3359). An unrecognized
@@ -785,6 +794,9 @@ def _to_result(message: pb.CommandResult) -> CommandResult:
         message=message.error.message,
         file_access_reason=reason,
         swap_began=swap_began,
+        transfer_failure_reason=_TRANSFER_FAILURE_REASON_FROM_PROTO.get(
+            message.error.transfer_failure_reason, TransferFailureReason.UNSPECIFIED
+        ),
     )
 
 

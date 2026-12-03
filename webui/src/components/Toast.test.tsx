@@ -574,6 +574,32 @@ describe("Toast", () => {
     expect(screen.getByText("Failed 4")).toBeInTheDocument();
   });
 
+  // An error the cap drops leaves a marker, so it does not go unseen (#3915).
+  it("marks the errors the cap drops until the last error is dismissed", () => {
+    renderToasts();
+    for (const n of [1, 2, 3, 4, 5]) show(`Failed ${n}`, "error");
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      t("common.toastDropped", { count: 2 }),
+    );
+    // The visible "+2 more" is for sighted users; screen readers get the text.
+    expect(
+      screen.getByText(t("common.toastMore", { count: 2 })),
+    ).toHaveAttribute("aria-hidden", "true");
+
+    fireEvent.click(dismissButton("Failed 3"));
+    fireEvent.click(dismissButton("Failed 4"));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      t("common.toastDropped", { count: 2 }),
+    );
+
+    fireEvent.click(dismissButton("Failed 5"));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    show("Failed 6", "error");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("drops a toast only for a newer toast of its own kind", () => {
     renderToasts();
     for (const n of [1, 2, 3]) show(`Failed ${n}`, "error");
@@ -584,7 +610,8 @@ describe("Toast", () => {
     expect(screen.queryByText("Saved 1")).not.toBeInTheDocument();
 
     show("Failed 4", "error");
-    expect(screen.getAllByRole("status")).toHaveLength(2);
+    expect(screen.getByText("Saved 2")).toBeInTheDocument();
+    expect(screen.getByText("Saved 3")).toBeInTheDocument();
     expect(screen.queryByText("Failed 1")).not.toBeInTheDocument();
   });
 
