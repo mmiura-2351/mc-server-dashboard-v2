@@ -179,13 +179,13 @@ class DatabaseTimeoutError(Exception):
 # generic ``DBAPIError`` or its ``InterfaceError`` ("connection is closed") too,
 # with the connection invalidated. No ``DBAPIError`` subclass is an outage by
 # type (#4010): an ``InterfaceError`` on a live connection is a concurrency bug
-# or a bad connect argument. No asyncpg class is listed: on every call this API
-# makes, the SQLAlchemy 2.1 dialect raises an asyncpg error as its own ``Error``,
-# with asyncpg's as its ``__cause__`` (only a server-side cursor's fetch is left
-# raw, and none is used here). A statement that outlasts the engine's bound is
-# :class:`DatabaseTimeoutError` (#4042). A cancel the server reports, 57014, is
-# never that bound: it is someone's cancel or the operator's own
-# ``statement_timeout``, and not an outage.
+# or a bad connect argument. No asyncpg class is listed: the SQLAlchemy 2.1
+# dialect raises an asyncpg error from a connect, a statement, a commit or a
+# rollback as its own ``Error``, with asyncpg's as its ``__cause__`` (a
+# server-side cursor's fetches are left raw, and none is used here). A statement
+# that outlasts the engine's bound is :class:`DatabaseTimeoutError` (#4042). A
+# cancel the server reports, 57014, is never that bound: it is someone's cancel or
+# the operator's own ``statement_timeout``, and not an outage.
 _TRANSIENT_ERRORS: tuple[type[Exception], ...] = (
     DatabaseConnectError,
     DatabaseTimeoutError,
