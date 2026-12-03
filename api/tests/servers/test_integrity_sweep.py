@@ -543,14 +543,15 @@ async def test_backup_deleted_before_its_lock_is_taken_gets_no_verdict() -> None
     assert summary.backups_healthy == 0
 
 
-@pytest.mark.parametrize("ref", ["good", "bad", "missing"])
+@pytest.mark.parametrize("ref", ["good", "bad", "missing", "torn"])
 async def test_a_sweep_that_lost_the_lock_writes_no_verdict(
     ref: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The lock is what keeps a backup still being deleted out of the check
     # (issue #3220); one lost during the probe leaves no verdict safe to write
-    # (issue #3927), healthy or condemning. Nor does the log claim one: the
-    # verdict line comes only once the verdict is written (issue #4216).
+    # (issue #3927): healthy, quarantined, or unreadable for a missing or torn
+    # archive. Nor does the log claim one: each verdict line comes only once
+    # its verdict is written (issue #4216).
     sid = ServerId.new()
     backup = _backup(sid, ref, health=BackupHealth.UNKNOWN)
     lock = FakeLifecycleLock()
@@ -559,6 +560,7 @@ async def test_a_sweep_that_lost_the_lock_writes_no_verdict(
         servers=[_server(sid)], backups=[backup], lifecycle_lock=lock
     )
     store.corrupt_refs.add("bad")
+    store.unreadable_refs.add("torn")
     if ref == "missing":
         store.archives.discard(ref)
 
@@ -567,4 +569,8 @@ async def test_a_sweep_that_lost_the_lock_writes_no_verdict(
 
     assert uow.backups.by_id[backup.id].health is BackupHealth.UNKNOWN
     assert audit.events == []
-    assert not [r for r in caplog.records if " -> " in r.getMessage()]
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if " -> " in r.getMessage() or "marking unreadable" in r.getMessage()
+    ] == []
