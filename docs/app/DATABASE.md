@@ -797,8 +797,8 @@ file from the then-current union before it decides whether to hydrate:
   stays owed for the start after.
 
 The write at the time of the change follows its commit and is best-effort, for
-one server (attach, detach) as for several: a store failure there is logged and
-the change still succeeds, since failing it would not take it back. The row
+one server (attach, detach) as for several: a failure there is logged and the
+change still succeeds, since failing it would not take it back. The row
 stands, so the server's next start writes the file (#3317).
 
 **The rule: a group change takes effect at the server's next start or restart
