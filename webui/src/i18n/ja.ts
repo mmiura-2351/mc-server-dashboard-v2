@@ -120,6 +120,10 @@ export const ja: Record<TranslationKey, string> = {
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
   "common.toastRepeated": "{count} 回発生",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "他 {count} 件",
+  "common.toastDropped": "古いエラー {count} 件は表示されていません",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
