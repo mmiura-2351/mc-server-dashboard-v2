@@ -138,6 +138,11 @@ _MAX_CONSECUTIVE_HANDLER_FAILURES = 5
 _HOLD_RETRY_INITIAL_SECONDS = 0.5
 _HOLD_RETRY_MAX_SECONDS = 10.0
 
+# The least time between two WARNINGs of one hold (issue #4216). Past the one at
+# its start, a hold whose retries keep failing says so again once this has
+# passed, so the logs show a Worker's reports stuck for minutes.
+_HOLD_WARNING_INTERVAL = dt.timedelta(minutes=1)
+
 # How long a message's first attempt may run before its hold starts (issue
 # #4042). A database that stopped answering fails a statement only at the
 # driver's bound, ``database.statement_timeout_seconds``, while a busy log stream
@@ -315,17 +320,20 @@ class _Hold:
     def __init__(self, queue: asyncio.Queue[_Received | None]) -> None:
         self._queue = queue
         self.active = False
+        self.started_at: dt.datetime | None = None
         self.logs = 0
         self.metrics = 0
 
-    def start(self) -> None:
+    def start(self, now: dt.datetime) -> None:
         """Start dropping, and purge the log lines and metrics already queued.
 
-        The queue is emptied and refilled with what is kept, in order, with no
-        await in between, so nothing else can reach it meanwhile.
+        ``now`` is when the hold starts, which its age counts from. The queue is
+        emptied and refilled with what is kept, in order, with no await in
+        between, so nothing else can reach it meanwhile.
         """
 
         self.active = True
+        self.started_at = now
         kept = []
         while not self._queue.empty():
             item = self._queue.get_nowait()
@@ -917,6 +925,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
         attempt may have committed, so its retry publishes the frame of a write
         it finds already made (issue #4062). Every attempt carries the message's
         ``received_at``, so a retry never stamps it later (issue #4118).
+        While its retries keep failing, the hold logs a WARNING again each time
+        ``_HOLD_WARNING_INTERVAL`` has passed since its last one, with its age,
+        its attempts and the last error's class (issue #4216).
         However the hold ends, one WARNING counts the log lines and metrics
         dropped meanwhile, those purged from the queue as it started included,
         if any (issue #4028). The hold also starts while a first attempt is
@@ -958,6 +969,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 return
             finally:
                 deadline.cancel()
+            # The hold has started, and the failure just handled logged a WARNING.
+            assert hold.started_at is not None
+            warned_at = self._clock.now()
             delay = _HOLD_RETRY_INITIAL_SECONDS
             while True:
                 with contextlib.suppress(TimeoutError):
@@ -1009,6 +1023,21 @@ class WorkerSessionServicer(WorkerServiceServicer):
                             extra={"worker_id": worker_id.value, "attempts": attempts},
                         )
                         raise
+                    now = self._clock.now()
+                    if now - warned_at >= _HOLD_WARNING_INTERVAL:
+                        warned_at = now
+                        _LOG.warning(
+                            "still holding a worker message while the database "
+                            "is unavailable",
+                            extra={
+                                "worker_id": worker_id.value,
+                                "held_seconds": round(
+                                    (now - hold.started_at).total_seconds()
+                                ),
+                                "attempts": attempts,
+                                "last_error": type(exc).__name__,
+                            },
+                        )
                     continue
                 _LOG.info(
                     "handled a held worker message",
@@ -1033,9 +1062,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 )
             hold.logs = hold.metrics = 0
 
-    @staticmethod
     def _start_hold(
-        worker_id: WorkerId, hold: _Hold, failure: Exception | None
+        self, worker_id: WorkerId, hold: _Hold, failure: Exception | None
     ) -> None:
         """Start ``hold``: one WARNING, with the first attempt's failure if one
         started it, then the purge."""
@@ -1045,7 +1073,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             extra={"worker_id": worker_id.value},
             exc_info=failure,
         )
-        hold.start()
+        hold.start(self._clock.now())
 
     async def _rebuild_assignments(
         self, worker_id: WorkerId, session: SessionToken
