@@ -809,7 +809,9 @@ class ImportServer:
         ``bedrock_port_taken`` (which imply nothing was created yet). A lifecycle
         lock lost before the plugin commit (issue #3927) is the same post-commit
         failure, rather than ``lifecycle_lock_lost``, whose retry would only meet
-        the name this import already took.
+        the name this import already took. So is a row the re-fetch no longer
+        finds (issue #3065): only a delete that took a lost lock removes it, and
+        the import's server is then gone.
         """
 
         if not plugin_dicts:
@@ -842,6 +844,7 @@ class ImportServer:
             PortAlreadyTakenError,
             PortRangeExhaustedError,
             LifecycleLockLostError,
+            ServerNotFoundError,
         ) as exc:
             _logger.warning(
                 "import plugin metadata failed (%s); server row committed but "

@@ -52,6 +52,12 @@ cannot be downloaded or restored, and retention ranks it by its health like a ro
 with an archive while its size is recorded (only a NULL size ranks behind, issue
 #4105), so a scheduled one can keep a slot a real backup needed. ``delete_backup``
 on Storage is idempotent, so the archive delete is safe to retry.
+
+The dangling-row repair (:class:`DeleteDanglingBackups`, issue #4158) does not
+follow this order. It deletes the row of a backup whose archive the store
+reports missing and sends the store no archive delete, so a NotFound that was
+false does delete a row while its archive lingers. The row-less archive reclaim
+deletes that archive once it is older than the grace (issue #4106).
 """
 
 from __future__ import annotations
@@ -62,7 +68,7 @@ import hashlib
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, BinaryIO
@@ -1356,13 +1362,16 @@ class DanglingBackups:
     an applied pass deleted. ``skipped_store_error`` holds the rows whose size
     HEAD failed any other way, which got no verdict, and ``skipped_busy`` the
     rows whose server's lifecycle lock stayed held past its wait budget. A
-    re-run checks both kinds of skipped row again.
+    re-run checks both kinds of skipped row again. ``communities`` maps each
+    server scanned to its community, the other half, with a row's
+    ``storage_ref``, of where its archive is (issue #4162).
     """
 
     servers_scanned: int
     dangling: tuple[Backup, ...]
     skipped_store_error: tuple[Backup, ...]
     skipped_busy: tuple[Backup, ...]
+    communities: Mapping[ServerId, CommunityId]
 
 
 @dataclass(frozen=True)
@@ -1472,6 +1481,7 @@ class DeleteDanglingBackups:
             dangling=tuple(dangling),
             skipped_store_error=tuple(skipped_store_error),
             skipped_busy=tuple(skipped_busy),
+            communities={server.id: server.community_id for server in servers},
         )
 
     async def _delete(
@@ -1493,10 +1503,11 @@ class DeleteDanglingBackups:
             await self.uow.backups.delete(backup.id)
             await self.uow.commit()
         _LOG.info(
-            "dangling backups: deleted backup %s of server %s, whose archive the "
-            "store reports missing",
+            "dangling backups: deleted backup %s of server %s (storage_ref %s), "
+            "whose archive the store reports missing",
             backup.id.value,
             server.id.value,
+            backup.storage_ref,
         )
         await self.audit.record(
             AuditEvent(

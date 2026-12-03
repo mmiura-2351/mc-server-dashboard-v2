@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.application.files import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileAlreadyExistsError,
     InvalidFilePathError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -572,6 +573,46 @@ async def test_a_directory_renamed_below_itself_is_refused(
     before = await _working_set(doors)
 
     assert await _refusal(doors.rename("world", to_path)) == "invalid_path"
+    assert await _working_set(doors) == before
+
+
+# --- an extract member the store would refuse (issue #4317) -----------------------
+
+
+@pytest.mark.parametrize("member", [".", "", "world"])
+async def test_an_extract_member_onto_a_directory_writes_nothing(
+    doors: _Doors, member: str
+) -> None:
+    # The store refuses a file write onto the root or a directory only when it
+    # reaches that member, which left the members before it written.
+    await doors.write("world/level.dat", b"l")
+    before = await _working_set(doors)
+    content = _tar_gz({"first.txt": b"1", member: b"x"})
+
+    assert await _refusal(doors.upload(".", "a.tar.gz", content, extract=True)) == (
+        "invalid_path"
+    )
+    assert await _working_set(doors) == before
+
+
+@pytest.mark.parametrize(
+    ("members", "error"),
+    [
+        (["d/x", "d"], InvalidFilePathError),
+        (["d", "d/x"], FileAlreadyExistsError),
+    ],
+    ids=["file-onto-a-member-directory", "file-below-a-member-file"],
+)
+async def test_an_extract_whose_members_collide_writes_nothing(
+    doors: _Doors, members: list[str], error: type[Exception]
+) -> None:
+    # The later member collides with what an earlier one writes: refused as the
+    # same name already in the store is, before the earlier one is written.
+    before = await _working_set(doors)
+    content = _tar_gz(dict.fromkeys(members, b"x"))
+
+    with pytest.raises(error):
+        await doors.upload(".", "a.tar.gz", content, extract=True)
     assert await _working_set(doors) == before
 
 
