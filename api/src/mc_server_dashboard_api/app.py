@@ -212,6 +212,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
     RunPluginCacheGc,
 )
@@ -968,6 +969,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # late-snapshot sink's StopServer keeps a private one by design: its
         # release neither bumps nor reads it.
         app.state.stop_intents = StopIntentCounter()
+        # Process-wide record of which Worker holds nothing for each server
+        # (issues #3387, #4312): the snapshot scheduler writes it and skips such
+        # a server, every StartServer forgets a server's mark as it enqueues a
+        # start, and every StopServer's release with the Worker gone reads it.
+        app.state.nothing_held = NothingHeld()
         # Process-wide per-server lock over a start intent's commit and a failed
         # start's revert of it (issue #3741): every StartServer takes it, so a
         # revert's check and write cannot straddle a newer start's commit.
@@ -1172,6 +1178,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 clock=ServersSystemClock(),
                 default_interval_seconds=settings.snapshot.default_interval_seconds,
                 min_interval_seconds=settings.snapshot.min_interval_seconds,
+                nothing_held=app.state.nothing_held,
             )
             snapshot_task = asyncio.create_task(
                 run_snapshot_loop(
@@ -1232,6 +1239,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         bedrock_tunnel_sync=bedrock_tunnel_syncer,
                         stop_intents=app.state.stop_intents,
                         start_intent_lock=app.state.start_intent_lock,
+                        nothing_held=app.state.nothing_held,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1245,6 +1253,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         unannounced_refusals=app.state.unannounced_refusals,
                         stop_convergence=app.state.stop_convergence,
                         stop_intents=app.state.stop_intents,
+                        nothing_held=app.state.nothing_held,
                     ),
                     restart_server=RestartServer(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1368,6 +1377,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     bedrock_tunnel_sync=bedrock_tunnel_syncer,
                     stop_intents=app.state.stop_intents,
                     start_intent_lock=app.state.start_intent_lock,
+                    nothing_held=app.state.nothing_held,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
@@ -1381,6 +1391,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     unannounced_refusals=app.state.unannounced_refusals,
                     stop_convergence=app.state.stop_convergence,
                     stop_intents=app.state.stop_intents,
+                    nothing_held=app.state.nothing_held,
                 ),
                 control_plane=reconciler_control_plane,
                 store_generation=StorageGenerationReader(

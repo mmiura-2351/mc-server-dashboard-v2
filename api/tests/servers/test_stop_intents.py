@@ -79,6 +79,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StopServer,
     StopServersAssignedToWorker,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     RunSnapshotCadenceTick,
 )
@@ -2605,6 +2606,7 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app = FastAPI()
     app.state.stop_intents = StopIntentCounter()
     app.state.start_intent_lock = StartIntentLock()
+    app.state.nothing_held = NothingHeld()
     app.state.engine = create_async_engine("postgresql+asyncpg://u:p@h/db")
     app.state.storage = object()
     app.state.real_time_events = InProcessRealTimeEvents()

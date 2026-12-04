@@ -135,6 +135,7 @@ from mc_server_dashboard_api.servers.application.groups import (
     regenerate_pending_group_files,
     render_pending_group_files,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.start_intent_lock import (
     StartIntentLock,
 )
@@ -610,6 +611,11 @@ class StartServer:
     # production, shared by every StartServer; the private default only serves the
     # call sites (unit tests) that never race two starts of one server.
     start_intent_lock: StartIntentLock = field(default_factory=StartIntentLock)
+    # Which Worker holds nothing for each server (issue #4312, ``nothing_held.py``):
+    # a start forgets its server's mark as it is enqueued. Process-wide in
+    # production, shared with the snapshot scheduler and every StopServer; the
+    # private default only serves the call sites (unit tests) that read no mark.
+    nothing_held: NothingHeld = field(default_factory=NothingHeld)
 
     async def __call__(
         self,
@@ -1635,6 +1641,9 @@ class StartServer:
         cpu_millis = cpu_allocation_from_config(server.config) or 0
         # Noted as it is enqueued, for a stop convergence to see (issue #3766).
         self.stop_intents.start_sent(server_id)
+        # The Worker may hold a working set again once it runs this start, even
+        # one whose launch fails without a report (issue #4312).
+        self.nothing_held.forget(server_id)
         outcome = await self.control_plane.start(
             worker_id=worker_id,
             server_id=server_id,
@@ -2233,6 +2242,12 @@ class StopServer:
     # StartServer; the private default only serves the call sites that never race
     # a start, the late-snapshot sink among them (its release withdraws nothing).
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
+    # Which Worker holds nothing for each server (issue #4312, ``nothing_held.py``):
+    # a stale-stop release with the Worker gone records no failure while it names
+    # the row's Worker and last report. Process-wide in production, shared with
+    # the snapshot scheduler and every StartServer; the private default records
+    # the failure as before, as does the late-snapshot sink's, which never reads it.
+    nothing_held: NothingHeld = field(default_factory=NothingHeld)
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -3213,7 +3228,9 @@ class StopServer:
         caller chose this convergence and still at Step A skips the snapshot (the
         worker is gone; same exposure as today, logged loud). Every release made with
         the Worker gone, this one and the unknown and stopping ones, records the
-        missing snapshot on the row as ``not_connected`` (issue #3977). A snapshot
+        missing snapshot on the row as ``not_connected`` (issue #3977), unless this
+        process knows that Worker holds nothing for the server as of the row's last
+        report (issue #4312, ``nothing_held.py``). A snapshot
         TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off. A
         snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
@@ -3356,11 +3373,15 @@ class StopServer:
                     upload_may_be_live=True,
                     worker_state=UnavailableWorkerState.NO_ANSWER,
                 )
-        elif not server.awaiting_hydrate:
+        elif not server.awaiting_hydrate and not self.nothing_held.holds_nothing(
+            server_id, worker_id=worker_id, observed_at=server.observed_at
+        ):
             # The Worker is gone, so the release below is made without the stop's
             # final snapshot (issue #3977). One that met a session end comes here
             # as ``unknown``, since the disconnect marked the row. A row awaiting
-            # its hydrate is owed no snapshot (``_final_snapshot``).
+            # its hydrate is owed no snapshot (``_final_snapshot``). Nor is one
+            # whose Worker holds nothing for it since the report the row carries:
+            # the store already has everything that Worker had (issue #4312).
             snapshot = _FinalSnapshot(
                 failure=FinalSnapshotFailure(
                     reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
