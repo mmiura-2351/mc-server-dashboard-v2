@@ -232,6 +232,10 @@ _DISCARD_TIMEOUT_SECONDS = 5.0
 # later cancellation has stopped the wait.
 _DISCARDS: set[asyncio.Task[None]] = set()
 
+# The health of a backup a check found it cannot stand in for its generation: its
+# archive could not be read back, or its world is corrupt (issue #4083).
+_UNSOUND_HEALTH = frozenset({BackupHealth.UNREADABLE, BackupHealth.QUARANTINED})
+
 
 async def _load(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
@@ -259,8 +263,9 @@ class CreateBackup:
 
     A scheduled create records the store generation it read before its archive,
     and of a server at rest it writes nothing when the newest scheduled backup
-    already holds that generation: it raises :class:`BackupUnchangedError`
-    instead (issue #4083). Every other source writes its archive as before.
+    not found unreadable or quarantined since already holds that generation: it
+    raises :class:`BackupUnchangedError` instead (issue #4083). Every other
+    source writes its archive as before.
     """
 
     uow: UnitOfWork
@@ -374,11 +379,23 @@ class CreateBackup:
             return backup
 
     async def _unchanged(self, server_id: ServerId, generation: int) -> bool:
-        """Whether the newest scheduled backup was taken at ``generation``."""
+        """Whether the newest sound scheduled backup was taken at ``generation``.
+
+        A row found unreadable or quarantined since it was written holds no
+        restorable copy of that generation, so it does not count.
+        """
 
         async with self.uow:
             rows = await self.uow.backups.list_for_server(server_id)
-        previous = next((b for b in rows if b.source is BackupSource.SCHEDULED), None)
+        previous = next(
+            (
+                b
+                for b in rows
+                if b.source is BackupSource.SCHEDULED
+                and b.health not in _UNSOUND_HEALTH
+            ),
+            None,
+        )
         return previous is not None and previous.generation == generation
 
 

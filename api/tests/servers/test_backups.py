@@ -309,6 +309,31 @@ async def test_only_a_scheduled_create_refuses_an_unchanged_store(
     )
 
 
+@pytest.mark.parametrize("health", [BackupHealth.UNREADABLE, BackupHealth.QUARANTINED])
+async def test_an_unchanged_store_is_archived_again_past_an_unsound_backup(
+    health: BackupHealth,
+) -> None:
+    # Issue #4083: a newest scheduled backup found unreadable or corrupt since is
+    # no stand-in for a new one, so an unchanged store is archived again.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    uow = FakeUnitOfWork(servers=repo)
+    archive = FakeBackupArchiveStore()
+    create = _make_create(uow, FakeControlPlane(), archive)
+    first = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+    await uow.backups.update_health(first.id, health)
+
+    second = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+
+    assert len(archive.created) == 2
+    assert second.generation == first.generation
+
+
 async def test_create_with_nothing_published_raises_not_found() -> None:
     server = _at_rest()
     repo = FakeServerRepository()

@@ -817,14 +817,16 @@ generation moves only when a publish (a snapshot or a restore) or an at-rest
 write (a file edit, an upload, a plugin change) changes the store. A due
 `backup` occurrence on a server at rest whose store is still at the generation
 of the server's newest scheduled backup, whichever schedule took it, writes no
-archive, since it would hold the same bytes. It is recorded as a `skipped` run
-with the detail `unchanged`, and the schedule advances; no retention prune
-follows. Only scheduled backups count: a manual backup always writes an archive,
-and does not stand in for a scheduled one. A running server is never skipped
-this way, because its world changes before a snapshot moves the generation.
-Rows from before this rule carry no generation, so the first scheduled run after
-the upgrade writes one archive. Deleting the newest scheduled backup makes the
-next run write one again.
+archive, since it would hold the same bytes. A scheduled backup a check has since
+found `unreadable` or `quarantined` does not count, so the newest one that is
+neither is compared, and with none the occurrence writes an archive. A skip is
+recorded as a `skipped` run with the detail `unchanged`, and the schedule
+advances; no retention prune follows. Only scheduled backups count: a manual
+backup always writes an archive, and does not stand in for a scheduled one. A
+running server is never skipped this way, because its world changes before a
+snapshot moves the generation. Rows from before this rule carry no generation,
+so the first scheduled run after the upgrade writes one archive. Deleting the
+newest scheduled backup makes the next run write one again.
 
 **A backup on a server a stop still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and an archive taken before then would lack
