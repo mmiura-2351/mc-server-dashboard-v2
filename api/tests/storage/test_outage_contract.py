@@ -21,7 +21,8 @@ A method a fault cannot reach is listed in ``_UNREACHABLE`` with the reason.
 
 On fs an ``eio`` fault fails the whole job, so it never reaches a call inside the job
 that could take it for an answer. ``path_exists`` ends in one, the ``lstat`` of its
-path, and has a test of its own (#4227).
+path, and has a test of its own (#4227). The resolve of a path's components is
+another, and has one too (#4361).
 
 On object the ``eio`` cases meet the fault at the call's first job, the spool's
 creation. The last test moves it through every later job of those calls (#4226).
@@ -315,6 +316,44 @@ async def test_fs_path_exists_does_not_take_a_fault_of_its_lstat_for_absent(
             await rig.storage.path_exists(*rig.scope, _FILE)
     finally:
         await rig.close()
+
+
+_THROUGH_OUT: dict[str, _Call] = {
+    "read_file": lambda r: r.storage.read_file(*r.scope, RelPath("out/secret")),
+    "list_dir": lambda r: r.storage.list_dir(*r.scope, RelPath("out")),
+    "write_file": lambda r: r.storage.write_file(*r.scope, RelPath("out/new"), b"x"),
+}
+
+
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+@pytest.mark.parametrize("method", sorted(_THROUGH_OUT))
+async def test_fs_resolve_does_not_take_a_fault_of_a_component_for_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A fault on a link's ``lstat`` is raised, never read as "no link" (#4361)."""
+
+    rig = _Rig("fs", tmp_path / "store")
+    await rig.arrange()
+    assert isinstance(rig.storage, FsStorage)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_bytes(b"secret")
+    (rig.storage._current_dir(*rig.scope) / "out").symlink_to(outside)
+    lstat = os.lstat
+
+    def _link_eio(path: Any, **kwargs: Any) -> os.stat_result:
+        if os.path.basename(path) == "out":
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", _link_eio)
+    try:
+        with pytest.raises(StorageUnavailableError):
+            await _THROUGH_OUT[method](rig)
+    finally:
+        await rig.close()
+    assert {p.name: p.read_bytes() for p in outside.iterdir()} == {"secret": b"secret"}
 
 
 def _published(rig: _Rig) -> dict[str, bytes]:
