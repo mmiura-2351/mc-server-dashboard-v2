@@ -225,6 +225,7 @@ adapter on the other side of the wire may fulfil it (e.g. the API's
 | `AssignedServerStopper` | Mark every server a drained Worker holds `desired=stopped`; the reconciler then drives the stops (FR-WRK-5) | servers-backed adapter over the servers stop use case |
 | `ServerStateSink` | Write control-plane observations (status reports, Worker disconnect/re-register) back into server state (FR-SRV-4, FR-WRK-4) | servers-backed adapter |
 | `LateSnapshotResultSink` | Release a stop's held assignment when a timed-out final snapshot's result arrives late, or keep it held when that result is a `BUSY` / `UNAVAILABLE` refusal (FR-DATA-4) | servers-backed adapter |
+| `LateStopResultSink` | Record an `EXPIRED` answer that arrives after a server's latest stop dispatch timed out as that stop's refusal, so the reconciler replays it on the short grace (FR-SRV-2) | servers-backed adapter over the stop-refusal journal |
 | `ServerRouteResolver` | Resolve a relay join's slug to the server's routing facts (RELAY.md Sections 4 and 6) | servers-backed adapter |
 | `SessionSink` | Persist relay-reported game sessions (RELAY.md Sections 6 and 8) | servers-backed adapter (`game_session` table) |
 | `VersionCatalog` / JAR source | List MC versions/types, resolve & fetch the JAR (FR-VER-1, FR-VER-2) | external-manifest client with retry + cache fallback |
