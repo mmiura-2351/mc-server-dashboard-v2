@@ -88,7 +88,9 @@ class Backup:
     ``BackupKey`` value). ``size_bytes`` is the recorded archive size when cheap
     to obtain, else ``None``. ``created_by`` is the acting member (nullable so the
     row survives the user's deletion and so a scheduled backup, which has no
-    actor, records ``None``).
+    actor, records ``None``). ``generation`` is the store generation a scheduled
+    backup read before it wrote its archive, so the archive holds at least that
+    generation (issue #4083); ``None`` for every other source and for older rows.
 
     There is **no** ``community_id`` column (DATABASE.md Section 8 lists none): a
     backup is owned by its ``server`` (FK cascade), and community scoping is
@@ -104,6 +106,7 @@ class Backup:
     health: BackupHealth
     created_by: uuid.UUID | None
     created_at: dt.datetime
+    generation: int | None = None
 
 
 @dataclass(frozen=True)

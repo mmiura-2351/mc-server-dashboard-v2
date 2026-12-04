@@ -16,7 +16,10 @@ Outcome taxonomy (owner-confirmed):
   ``restart`` on a server that is not settled-running, a ``start`` on a server
   that is not at rest, a ``backup`` with ``only_when_running`` on a server that
   is at rest (issue #2236), or any action while the server is transitional. Recorded
-  as an honest history row, *not* notified (nothing was attempted).
+  as an honest history row, *not* notified (nothing was attempted). So is a
+  ``backup`` of a server at rest whose store is still at the generation of its
+  newest scheduled backup, with the detail ``unchanged`` (issue #4083):
+  :class:`CreateBackup` decides it under the lifecycle lock and writes nothing.
 * **failure** — the dispatch reached the Worker / use case and was refused or the
   Worker was unavailable. Recorded and audited every occurrence; notified only on
   the failing *edge* (issue #2269): a schedule stuck failing every interval emits
@@ -134,6 +137,8 @@ the skip it ends in writes a row of its own (issue #4175). The audit event and
 the notification go out once, after the record that returns.
 Accepted: a replayed ``backup`` is one more archive, not a harmless duplicate. It
 takes storage, and under a keep-last retention it can push an older backup out.
+A replay of a server at rest whose store has not changed since the archive the
+first run wrote is the exception: it is skipped ``unchanged`` (issue #4083).
 A replayed lifecycle/command occurrence is bounded by the same
 :data:`LATE_RUN_GRACE` staleness gate (a restart later than the grace advances
 without executing). A backup's FAILURE run can also stand beside a complete
@@ -199,6 +204,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupStorageUnavailableError,
     BackupTooLargeError,
+    BackupUnchangedError,
     BackupUnsettledError,
     CommandDispatchError,
     InvalidLifecycleTransitionError,
@@ -283,13 +289,15 @@ def effective_warning_grace(tick_seconds: float) -> dt.timedelta:
 
 
 # Use-case exceptions that mean the action's precondition was unmet at dispatch
-# time (a state change raced the runner's pre-check): classified as a skip, not a
-# failure, so no spurious notification fires.
+# time (a state change raced the runner's pre-check, or a backup found nothing
+# changed, issue #4083): classified as a skip, not a failure, so no spurious
+# notification fires.
 _SKIP_ERRORS = (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     ServerNotRunningError,
     BackupUnsettledError,
+    BackupUnchangedError,
 )
 
 
@@ -335,6 +343,8 @@ def _skip_detail(exc: ServerError) -> str:
         return "server not running"
     if isinstance(exc, BackupUnsettledError):
         return "server transitional"
+    if isinstance(exc, BackupUnchangedError):
+        return "unchanged"
     return "precondition changed"
 
 
