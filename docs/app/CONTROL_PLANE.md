@@ -681,6 +681,17 @@ such as a `TunnelDial`'s dial, is cut short. A discarded command never runs afte
 reconnect, so a stale `OpenBedrockTunnel` or `CloseBedrockTunnel` cannot undo
 one the new session sent (issue #3658).
 
+The Worker cancels the old session's context before it dials the new one, but
+it does not wait for that session's executing commands. The Bedrock tunnel
+commands stay ordered across the reconnect all the same (issue #3729). An
+`OpenBedrockTunnel` or `CloseBedrockTunnel` checks its context and calls the
+tunneler in one section under the instance manager's lock, and the re-report
+after the new registration (Section 4.1) takes that lock before the Worker
+reads the new session's first command. So an old session's Open or Close that
+passed its context check reaches the tunneler before any command of the new
+session runs, and one that takes the lock after the re-report finds its
+context cancelled and does nothing.
+
 **Teardown.** When a `Session` ends, the API fails the Worker's in-flight
 commands, marks the Worker offline, and marks its servers' observed state
 `unknown`. A command failed this way may have reached the Worker and run, so
@@ -753,7 +764,7 @@ directories named this way.
 | `ListFiles` | List a directory in a running server's live working set (read-only). | `file_listing` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `TunnelDial` | Dial back the relay's tunnel listener for one player session and splice it to the running server's loopback game port. Carries `endpoint`, single-use `token`, and optional `tls_ca_pem` (everything in-band — no Worker-side config). | none | RELAY.md Section 5 |
 | `OpenBedrockTunnel` | Open a Bedrock relay tunnel for a server that reached running state. Carries `relay_endpoint`, `bedrock_port`, a `token` valid for the tunnel's whole lifetime (relay-validated against the API, not matched locally), and optional `tls_ca_pem`. Dispatched once per running transition, not per player. The Worker dials the relay's Bedrock QUIC tunnel listener, handshakes, and forwards RakNet datagrams to the container's Geyser port, reconnecting with backoff while the tunnel drops; a repeated Open with the same credential is idempotent. | none | BEDROCK_TUNNEL.md |
-| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer or a restart's stop leg) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
+| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer, a restart's stop leg, or the failed-stop orphan converger's retry stop) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
 | `ReclaimDeletedServer` | Report that the server has been deleted. Sent once the delete has committed, to every connected Worker, fire-and-forget: the server is unassigned by then, and any Worker may still hold its scratch. A Worker that has no scratch dir for the id, and whose driver records no container a failed start of it left behind, does nothing for it. Otherwise it runs the reclaim it runs for an id in `unknown_held_server_ids` (Section 4.1): it ends a container a failed start left behind, then removes the `.hydrate-<id>-*` leftovers and the scratch dir. The reclaim runs in the background, one at a time per Worker: a report that arrives while it runs is taken by its next pass. It is best-effort, so the result says only that the id was queued for it, and a Worker that is shutting down answers `INTERNAL` instead. An id the reclaim skips (running, reserved, a failed-stop orphan, a leftover it cannot end) keeps its scratch dir, so the next registration lists it again; a recorded container with no dir is left to the Worker's next boot sweep. Server ids are never reused, so the report cannot reach a later server. | none | Section 4.1 |
 
 Notes:
@@ -1197,9 +1208,10 @@ Notes:
     held assignment (Section 5.1), and a scheduled command, stop or restart, or
     a scheduled start whose intent still stands, records its run as `unknown`
     rather than `failure` (DATABASE.md Section 8).
-  - A **result that arrives late** is credited to nothing. Every dispatch has its
-    own `command_id`, and a result whose dispatch the API no longer waits for is
-    dropped (Section 3). Only a final snapshot's late result is acted on.
+  - A **result that arrives late** never resolves a later dispatch. Every
+    dispatch has its own `command_id`, and a result whose dispatch the API no
+    longer waits for is dropped (Section 3). Two late results are acted on: a
+    final snapshot's, and an `EXPIRED` answer to a server's latest stop (below).
 
   The expiry also assumes the command reaches the Worker promptly. It runs
   from the Worker's receipt, not from when the API sent the command, and the
@@ -1218,12 +1230,17 @@ Notes:
   refused start is. One whose `HydrateTrigger` is answered `EXPIRED` keeps its
   Worker, since the answer does not rule out an instance there (above). An
   expired stop leaves the stop intent standing, and the reconciler replays it
-  after the short refused-stop grace when the `EXPIRED` answer arrived in time.
-  That answer comes once the server's lane frees, usually as the command ahead
-  of the stop reports, so a report that the server is still `running` does not
-  cost the stop its short grace (CONFIGURATION.md Section 5.6). An `EXPIRED`
-  answer that arrives after the stop's dispatch timed out is dropped like any
-  late result, so that stop waits the reconciler's full grace. The commonest
+  after the short refused-stop grace. An `EXPIRED` answer in time comes once the
+  server's lane frees, usually as the command ahead of the stop reports, so a
+  report that the server is still `running` does not cost the stop its short
+  grace (CONFIGURATION.md Section 5.6). An `EXPIRED` answer that arrives after the
+  stop's dispatch timed out counts too, but only for the server's latest stop
+  dispatch, and only while the server is observed `running` (issue #3736).
+  Once another stop or a final snapshot of the server is dispatched, the older
+  stop's late answer is dropped: it no longer says that nothing is in flight.
+  After a late answer, a server observed in any other state keeps the
+  reconciler's full grace. Any
+  other late `EXPIRED` answer is dropped like any late result. The commonest
   case is a start sent during a long restart. Its dispatch times out first, and
   the Worker answers `EXPIRED` only once the restart has finished. The late
   answer is dropped, so the start is not run against the restarted server. The
@@ -1620,7 +1637,7 @@ classes a Worker can hit:
 | `IMAGE_MISSING` | A `StartServer` could not find or pull the server's container image (the container driver classifies it from the Docker daemon's error message). |
 | `COMMAND_DROPPED` | A `ServerCommand` was written to RCON and the game server closed the connection (EOF or reset) before a single response byte arrived. Vanilla does that, without running the command, to a packet that did not arrive in one read, which is what a command near the length limit meets on a path that splits it (Section 3.1). A server that ran the command and then crashed before answering looks the same on the wire, so **whether the command ran is uncertain**: the user checks the console output and the server's state before retrying. A reply cut short — some response bytes arrived, then the connection ended — is not this code but `INTERNAL`, since the server was answering. It is kept apart from `INTERNAL` — RCON could not be opened or authenticated, the round trip timed out, or the reply was cut short — so the user can tell a dropped command from a server that cannot be reached. The API answers it `409 command_dropped`. |
 | `SERVER_PROPERTIES_UNREADABLE` | The server's `server.properties` cannot be read as it is: it is not a regular file (a symbolic link, a FIFO, socket, device or directory — something the server's own code can put at the name) or it is larger than the Worker's 4 MiB read cap ([`SECURITY.md`](SECURITY.md) Section 6). Every command that needs the file answers it: a `StartServer` and a `RestartServer`'s relaunch (the driver publishes its ports; no container is created), a `ServerCommand` (RCON's password is in it, so nothing is dialled), a running `SnapshotTrigger` (it cannot quiesce the world over RCON, so it is refused rather than packed live) and a `TunnelDial` (the dial resolves its game port). The message names the refusal and the file's path on the Worker but never its content; the API keeps it log-only and answers `409 server_properties_unreadable`. A graceful `StopServer` is **not** refused: its pre-stop save-off/save-all flush cannot open RCON, so the Worker logs one `WARN` saying the final save-all was skipped and the driver falls back to its stop signal: SIGTERM, then SIGKILL once the world has gone the 30 s idle window unwritten or the stop's 360 s cap has passed ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3). **No save is guaranteed then**: the server's own shutdown save normally completes inside that wait, but a server killed after the idle window or at the cap is left with a partial save (issue #3436). The stop answers success and the skipped flush is not reported to the API. |
-| `EXPIRED` | The command's `expires_after` ran out before it started (Section 5, "Expiry"), so the Worker **did not apply it**. It was still waiting behind an earlier command for the same server or for a slot of the concurrency cap, and the API had already stopped waiting for it. The session layer answers it before the command reaches the instancemanager, so it is the same for every kind the API stamps an expiry on. Unlike `BUSY`, nothing is wrong with the server's state; the command only waited too long. Most `EXPIRED` answers arrive after the dispatch timed out and are dropped. One that arrives in time is a refusal: a user start compensates, unless it was the hydrate that expired, which keeps the Worker (Section 5), and an expired stop keeps its intent. An expired start or hydrate sent by the reconciler does not count toward its backoff. The API answers it `409 command_expired`, so a client can say the command was not run and can be retried; the file routes keep their catch-all `409 command_failed`. |
+| `EXPIRED` | The command's `expires_after` ran out before it started (Section 5, "Expiry"), so the Worker **did not apply it**. It was still waiting behind an earlier command for the same server or for a slot of the concurrency cap, and the API had already stopped waiting for it. The session layer answers it before the command reaches the instancemanager, so it is the same for every kind the API stamps an expiry on. Unlike `BUSY`, nothing is wrong with the server's state; the command only waited too long. Most `EXPIRED` answers arrive after the dispatch timed out and are dropped, except one to a server's latest stop, which counts as that stop's refusal (Section 5). One that arrives in time is a refusal: a user start compensates, unless it was the hydrate that expired, which keeps the Worker (Section 5), and an expired stop keeps its intent. An expired start or hydrate sent by the reconciler does not count toward its backoff. The API answers it `409 command_expired`, so a client can say the command was not run and can be retried; the file routes keep their catch-all `409 command_failed`. |
 | `UNAVAILABLE` | The Worker could not apply the command because its execution backend did not cooperate, and **no other command holds the id**. A `StartServer`, or a `RestartServer`'s relaunch, answers it when the Docker daemon did not answer a container create or start within its bound, did not list the server's containers within the quiescence window, or when the driver could not remove a container a failed start of the server left behind, or found one of the server's containers still running. A `HydrateTrigger` and a stopped-id `SnapshotTrigger` answer it when the driver cannot rule out such a container running against the working set. The hydrate and a stop's final snapshot (`final`, Section 5) first try to end the ones it recorded; a periodic or on-demand snapshot ends nothing. The command did not complete successfully: a start the bound cut short may still have run its container, which the driver then removes or records as a leftover for the server's next start, but no instance is tracked. It is distinct from `DRIVER_UNAVAILABLE`, which says the driver is not offered at all, and from `BUSY`: `BUSY` clears once the command holding the id settles, while this needs the daemon or the leftover to recover, which nothing promises. So the reconciler counts an `UNAVAILABLE` start, hydrate or final snapshot toward its backoff, and does not re-send it every tick. A user start compensates, unless it was the hydrate that was refused: that container may still be running, so the server keeps that Worker (Section 5). A stop's final snapshot refused this way keeps the Worker too, and the stop answers as that note in Section 5 says, not `503`. The API answers it `503 worker_unavailable`, the reason a Worker that did not answer at all gets: a transient condition the client retries. Unlike that case, a lifecycle route adds no `worker_state` member to it ([`AUTH_API.md`](AUTH_API.md) Section 2), since the Worker is connected and answered. |
 | `INTERNAL` | An unclassified failure applying the command. |
 

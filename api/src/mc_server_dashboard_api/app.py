@@ -145,6 +145,9 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
 from mc_server_dashboard_api.servers.adapters.late_snapshot_result_sink import (
     ServersLateSnapshotResultSink,
 )
+from mc_server_dashboard_api.servers.adapters.late_stop_result_sink import (
+    ServersLateStopResultSink,
+)
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
 from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNotifier
 from mc_server_dashboard_api.servers.adapters.plugin_cache_gc_loop import (
@@ -940,7 +943,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Shared control-plane command-routing state: the servicer registers
         # sessions and resolves results on it; the GrpcControlPlane adapter
         # dispatches through it. The lifecycle use cases reach it via the adapter.
-        control_plane_state = ControlPlaneState()
+        # An EXPIRED answer to a server's latest stop that arrives after the
+        # dispatch timed out goes into the shared refusal journal, so the
+        # reconciler replays that stop on the short grace (issue #3736).
+        control_plane_state = ControlPlaneState(
+            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals)
+        )
         # Process-wide per-server exclusion over the stop convergence flows (issue
         # #3491): every StopServer — HTTP, schedule runner, reconciler, and the
         # late-snapshot sink — shares it, so one flow's release cannot land while
