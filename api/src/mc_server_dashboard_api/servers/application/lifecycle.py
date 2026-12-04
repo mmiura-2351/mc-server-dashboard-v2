@@ -3019,12 +3019,7 @@ class StopServer:
                     await self.uow.servers.set_final_snapshot_refusal(
                         server.id, worker_id, refusal, retry=retry
                     )
-                    try:
-                        await self.uow.commit()
-                    except BaseException:
-                        # A cancellation at the await may leave it landed too.
-                        self.unannounced_refusals.record(server.id)
-                        raise
+                    await self._commit_refusal(server.id)
             except Exception:
                 _LOG.warning(
                     "could not record the final-snapshot refusal of server %s: it "
@@ -3037,8 +3032,25 @@ class StopServer:
                 )
                 server.final_snapshot_refusal = recorded
                 return
-            self.unannounced_refusals.forget(server.id)
         server.final_snapshot_refusal = refusal
+
+    async def _commit_refusal(self, server_id: ServerId) -> None:
+        """Commit the open unit of work, which wrote the refusal (issue #4152).
+
+        A COMMIT that fails, or whose caller is cancelled at its await, may have
+        landed with its answer unread, so it is recorded as unannounced. One that
+        returns has published the frame, so the record is forgotten at once,
+        before the block exits: an exit that raises after it must not leave the
+        record behind to repeat the frame (issue #4216).
+        """
+
+        try:
+            await self.uow.commit()
+        except BaseException:
+            # A cancellation at the await may leave it landed too.
+            self.unannounced_refusals.record(server_id)
+            raise
+        self.unannounced_refusals.forget(server_id)
 
     async def redispatch_stop(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -3652,8 +3664,8 @@ class StopServer:
         announce, and the row it held was released since. On a row it still
         holds, it announces the refusal even when it finds it recorded, by its
         earlier attempt or before (issue #4104). So does a first attempt that
-        follows an in-time write of the refusal whose COMMIT failed (issue
-        #4152), which may have landed unannounced.
+        follows a write of the refusal, in time or late, whose COMMIT failed
+        (issues #4152, #4216), which may have landed unannounced.
         """
 
         refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(outcome.status)
@@ -3716,14 +3728,15 @@ class StopServer:
                     else ""
                 )
                 if refusal is not None:
-                    # An in-time write of the refusal whose COMMIT failed may
-                    # have landed unannounced (issue #4152).
+                    # A write of the refusal, in time or late, whose COMMIT
+                    # failed may have landed unannounced (issue #4152).
                     await self.uow.servers.set_final_snapshot_refusal(
                         server_id,
                         worker_id,
                         refusal,
                         retry=retry or self.unannounced_refusals.pending(server_id),
                     )
+                    await self._commit_refusal(server_id)
                     cleared = False
                 else:
                     cleared = (
@@ -3746,9 +3759,8 @@ class StopServer:
                                 failure=_final_snapshot_failure(worker_id, outcome),
                             ),
                         )
-                await self.uow.commit()
+                    await self.uow.commit()
         if refusal is not None:
-            self.unannounced_refusals.forget(server_id)
             # Answered, so nothing of the snapshot is in flight.
             self.unrecorded_stops.record(server_id, at=answered_at)
             _LOG.warning(
