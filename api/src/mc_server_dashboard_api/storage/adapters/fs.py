@@ -60,7 +60,7 @@ from collections.abc import (
 )
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, Protocol, TypeVar
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -3603,17 +3603,24 @@ def _fence_from_thread[T](
     return future.result()
 
 
+def _raise_walk_fault(exc: OSError) -> NoReturn:
+    """``os.walk``'s ``onerror``: raise a listing fault instead of skipping it."""
+
+    raise exc
+
+
 def _fsync_tree(root: Path) -> None:
     """fsync every regular file and directory under ``root`` (post-order).
 
     Mirrors the worker's ``fsyncTree``: child data is made durable before parent
     directory entries, so a power loss after this returns cannot leave torn files
     under a directory whose entry survived. Symlinks are skipped (their target is
-    not owned by the tree).
+    not owned by the tree). A directory the walk cannot list raises, as a failed
+    fsync does, rather than being skipped with its entries unsynced (issue #4362).
     """
 
     for dirpath, _dirnames, filenames in os.walk(
-        root, topdown=False, followlinks=False
+        root, topdown=False, onerror=_raise_walk_fault, followlinks=False
     ):
         for name in filenames:
             filepath = os.path.join(dirpath, name)

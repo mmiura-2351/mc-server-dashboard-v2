@@ -879,8 +879,10 @@ The publish step's atomicity is realized differently per adapter family, but the
   flip (Section 7.3).
 
 For the fs / remote-fs backends, the staged tree's file data is fsynced
-(`_fsync_tree`) before the pointer flip, and the `snapshots/` directory is
-fsynced after the staging-to-snapshots move so the rename entry is durable.
+(`_fsync_tree`) before the pointer flip, and a staged directory the fsync cannot
+list fails the publish, as a failed fsync does (#4362). The `snapshots/`
+directory is fsynced after the staging-to-snapshots move so the rename entry is
+durable.
 After the symlink rename the parent directory (`server_root`) is fsynced so the
 flip itself survives power loss (symmetric with the Section 4.4 single-file
 fsync note); a flip that is lost despite being complete is otherwise bounded by
