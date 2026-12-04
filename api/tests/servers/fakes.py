@@ -2216,6 +2216,40 @@ class CommitAnswerLostUnitOfWork(FakeUnitOfWork):
             raise lost
 
 
+class RefusalExitFailsUnitOfWork(FakeUnitOfWork):
+    """A :class:`FakeUnitOfWork` whose first block that writes a final-snapshot
+    refusal and commits raises :class:`DatabaseOutageError` as it exits: the real
+    adapter's rollback or close failing after its COMMIT returned and published
+    the frames (issue #4216). Once only."""
+
+    servers: RefusalWriteFailsRepository
+
+    def __init__(self, servers: RefusalWriteFailsRepository) -> None:
+        super().__init__(servers=servers)
+        self._spent = False
+        self._writes_at_entry = 0
+        self._committed = False
+
+    async def __aenter__(self) -> "RefusalExitFailsUnitOfWork":
+        self._writes_at_entry = self.servers.refusal_writes
+        self._committed = False
+        return self
+
+    async def commit(self) -> None:
+        await super().commit()
+        self._committed = True
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if (
+            not self._spent
+            and exc is None
+            and self._committed
+            and self.servers.refusal_writes > self._writes_at_entry
+        ):
+            self._spent = True
+            raise DatabaseOutageError("connection closed after the commit")
+
+
 @dataclass
 class BumpHookStopIntents(StopIntentCounter):
     """A :class:`StopIntentCounter` that runs ``on_bump`` after the next bump."""
