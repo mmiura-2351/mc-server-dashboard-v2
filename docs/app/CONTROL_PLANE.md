@@ -1226,8 +1226,9 @@ Notes:
   stop's dispatch timed out counts too, but only for the server's latest stop
   dispatch, and only while the server is observed `running` (issue #3736).
   Once another stop or a final snapshot of the server is dispatched, the older
-  stop's late answer is dropped: it no longer says that nothing is in flight. A
-  server observed in any other state keeps the reconciler's full grace. Any
+  stop's late answer is dropped: it no longer says that nothing is in flight.
+  After a late answer, a server observed in any other state keeps the
+  reconciler's full grace. Any
   other late `EXPIRED` answer is dropped like any late result. The commonest
   case is a start sent during a long restart. Its dispatch times out first, and
   the Worker answers `EXPIRED` only once the restart has finished. The late
