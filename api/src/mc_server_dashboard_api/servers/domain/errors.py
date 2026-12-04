@@ -591,6 +591,16 @@ class BackupUnsettledError(ServerError):
     """
 
 
+class BackupUnchangedError(ServerError):
+    """A scheduled backup found nothing changed since the previous one (#4083).
+
+    The server is at rest and the store is at the generation of its newest
+    scheduled backup, so a new archive would hold the same bytes. Only a scheduled
+    create raises it, before it writes anything; the schedule runner records the
+    occurrence as skipped ``unchanged``. No HTTP route raises it.
+    """
+
+
 class BackupCorruptError(ServerError):
     """A create-backup hit a structurally corrupt working set (issue #739).
 

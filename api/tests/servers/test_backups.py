@@ -62,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupNotFoundError,
     BackupStorageUnavailableError,
+    BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
     FileTooLargeError,
@@ -273,6 +274,64 @@ async def test_create_at_rest_refuses_a_server_a_worker_still_holds(
     assert archive.created == []
     assert await uow.backups.list_for_server(server.id) == []
     assert control_plane.dispatched == []
+
+
+@pytest.mark.parametrize("source", [BackupSource.MANUAL, BackupSource.EVENT])
+async def test_only_a_scheduled_create_refuses_an_unchanged_store(
+    source: BackupSource,
+) -> None:
+    # Issue #4083: at the generation of the previous scheduled backup, a
+    # scheduled create is refused as unchanged, and a manual or event create
+    # still writes its archive.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    uow = FakeUnitOfWork(servers=repo)
+    archive = FakeBackupArchiveStore()
+    create = _make_create(uow, FakeControlPlane(), archive)
+    await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+
+    with pytest.raises(BackupUnchangedError):
+        await create(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            source=BackupSource.SCHEDULED,
+        )
+    for _ in range(2):
+        await create(community_id=_COMMUNITY, server_id=server.id, source=source)
+
+    assert len(archive.created) == 3
+    rows = await uow.backups.list_for_server(server.id)
+    assert sorted(row.source.value for row in rows) == sorted(
+        [BackupSource.SCHEDULED.value, source.value, source.value]
+    )
+
+
+@pytest.mark.parametrize("health", [BackupHealth.UNREADABLE, BackupHealth.QUARANTINED])
+async def test_an_unchanged_store_is_archived_again_past_an_unsound_backup(
+    health: BackupHealth,
+) -> None:
+    # Issue #4083: a newest scheduled backup found unreadable or corrupt since is
+    # no stand-in for a new one, so an unchanged store is archived again.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    uow = FakeUnitOfWork(servers=repo)
+    archive = FakeBackupArchiveStore()
+    create = _make_create(uow, FakeControlPlane(), archive)
+    first = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+    await uow.backups.update_health(first.id, health)
+
+    second = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+
+    assert len(archive.created) == 2
+    assert second.generation == first.generation
 
 
 async def test_create_with_nothing_published_raises_not_found() -> None:

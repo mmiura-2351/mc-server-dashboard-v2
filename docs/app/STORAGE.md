@@ -879,8 +879,12 @@ The publish step's atomicity is realized differently per adapter family, but the
   flip (Section 7.3).
 
 For the fs / remote-fs backends, the staged tree's file data is fsynced
-(`_fsync_tree`) before the pointer flip, and the `snapshots/` directory is
-fsynced after the staging-to-snapshots move so the rename entry is durable.
+(`_fsync_tree`) before the pointer flip, and a staged directory the fsync cannot
+list fails the publish, as a failed fsync does (#4362). The exception is a
+staged directory that vanished: only a concurrent prune removes a leased
+staging, and the checks under the server lock refuse that publish by name (the
+commit's re-check, the restore's fence). The `snapshots/` directory is fsynced
+after the staging-to-snapshots move so the rename entry is durable.
 After the symlink rename the parent directory (`server_root`) is fsynced so the
 flip itself survives power loss (symmetric with the Section 4.4 single-file
 fsync note); a flip that is lost despite being complete is otherwise bounded by
@@ -1934,7 +1938,11 @@ Consequences worth stating:
   literal join, so the rule costs no syscall beyond the one every resolve pays
   anyway (no `lstat` is needed). It leaves a resolve-then-open window (only
   operator SSH can race it at rest); closing that wants an `O_NOFOLLOW` open and
-  is not provided.
+  is not provided. A fault while canonicalizing a component (an `EIO` on a
+  link's `lstat`, say) is raised under the errno posture of Section 3, never
+  read as "no link", which would let the open follow the link (issue #4361).
+  Only a missing component is kept literal; a loop, an over-long name or a name
+  below a file is canonicalized again, non-strictly, as the bullet above says.
 - On a backend without symlinks (object storage, Section 7.3) step 2 is vacuous.
 
 ### 6.2 The member-name rule

@@ -454,6 +454,68 @@ async def test_backup_with_option_off_still_backs_up_a_stopped_server() -> None:
     assert len(await env.uow.backups.list_for_server(server.id)) == 1
 
 
+# --- a scheduled backup of an unchanged server (issue #4083) ---------------
+#
+# The store generation moves only when a publish or an at-rest write changes the
+# store. A stopped server at the generation of its previous scheduled backup
+# would be archived to the same bytes again, every run, until the disk fills.
+
+
+def _interval_backup_of_a_stopped_server(env: _Env) -> Schedule:
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        only_when_running=False,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    return schedule
+
+
+async def _run_occurrences(env: _Env, schedule: Schedule, count: int) -> None:
+    for _ in range(count):
+        due = env.uow.schedules.by_id[schedule.id].next_run_at
+        assert due is not None
+        await _tick_at(env, due)
+
+
+async def test_an_unchanged_stopped_server_is_archived_once_then_skipped() -> None:
+    store = FakeBackupArchiveStore()
+    env = _env(backup_store=store)
+    schedule = _interval_backup_of_a_stopped_server(env)
+
+    await _run_occurrences(env, schedule, 4)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+    ]
+    assert _archive_attempts(store) == 1
+    assert len(await env.uow.backups.list_for_server(schedule.server_id)) == 1
+
+
+async def test_a_publish_between_two_runs_archives_again() -> None:
+    store = FakeBackupArchiveStore()
+    env = _env(backup_store=store)
+    schedule = _interval_backup_of_a_stopped_server(env)
+
+    await _run_occurrences(env, schedule, 2)
+    store.generation += 1
+    await _run_occurrences(env, schedule, 2)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+    ]
+    assert _archive_attempts(store) == 2
+
+
 # --- a backup of a server a Worker still holds (issue #3998) ---------------
 #
 # A stop holds its Worker until the final snapshot settles. An archive taken then
@@ -1537,7 +1599,9 @@ async def test_a_restart_runs_an_occurrence_whose_record_failed_once_more() -> N
         await _tick_at(env, _NOW + tick * _TICK)
 
     # The restart loses the owed record, so the occurrence, still due, runs once
-    # more: and only once, however long the record keeps failing.
+    # more: and only once, however long the record keeps failing. The store has
+    # not changed since the archive the first run wrote, so the second run writes
+    # none (issue #4083).
     _restart(env)
     restarted_at = _NOW + 3 * _TICK
     for tick in range(3):
@@ -1545,9 +1609,9 @@ async def test_a_restart_runs_an_occurrence_whose_record_failed_once_more() -> N
     outage.down = False
     await _tick_at(env, restarted_at + 3 * _TICK)
 
-    assert _archive_attempts(store) == 2
+    assert _archive_attempts(store) == 1
     assert _run_rows(env, schedule) == [
-        (ScheduleRunOutcome.SUCCESS, None, restarted_at, restarted_at)
+        (ScheduleRunOutcome.SKIPPED, "unchanged", restarted_at, restarted_at)
     ]
 
 
@@ -1618,6 +1682,7 @@ async def test_an_owed_record_once_recorded_is_owed_no_more() -> None:
     await _tick_at(env, _NOW + 2 * _TICK)
     assert _run_rows(env, schedule) == [(ScheduleRunOutcome.SUCCESS, None, _NOW, _NOW)]
 
+    store.generation += 1  # the store changed, so the next run archives it
     next_at = _NOW.replace(hour=13)
     await _tick_at(env, next_at)
     assert _archive_attempts(store) == 2
@@ -1793,6 +1858,7 @@ async def test_backups_due_while_a_record_is_owed_coalesce_into_one_catch_up() -
     assert _archive_attempts(store) == 1
 
     outage.down = False
+    store.generation += 1  # the store changed, so the catch-up archives it
     recorded_at = _NOW.replace(hour=14, minute=10, second=20)
     await _tick_at(env, recorded_at)
 
