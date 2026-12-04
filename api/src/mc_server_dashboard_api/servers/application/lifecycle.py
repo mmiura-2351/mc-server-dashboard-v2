@@ -2892,6 +2892,9 @@ class StopServer:
                 community_id=server.community_id,
                 server_id=server_id,
                 final=True,
+                # The hold this snapshot settles, for a held retry of its late
+                # result (issue #4081).
+                hold=None if current is None else current.updated_at,
             )
             refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(snapshot.status)
             if refusal is not None:
@@ -3504,6 +3507,7 @@ class StopServer:
         worker_id: WorkerId,
         outcome: CommandOutcome,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         """``_clear_assignment_after_late_snapshot``, unless anything is in flight.
 
@@ -3533,6 +3537,7 @@ class StopServer:
                 worker_id=worker_id,
                 outcome=outcome,
                 retry=retry,
+                hold=hold,
             )
 
     async def _clear_assignment_after_late_snapshot(
@@ -3542,6 +3547,7 @@ class StopServer:
         worker_id: WorkerId,
         outcome: CommandOutcome,
         retry: bool,
+        hold: dt.datetime | None,
     ) -> None:
         """Release a held assignment on a late final-snapshot result (issue #891).
 
@@ -3600,6 +3606,18 @@ class StopServer:
         server was found already released, since another flow may have made the
         release.
 
+        ``hold`` is the hold the snapshot was dispatched to settle: the row's
+        ``updated_at`` as ``_final_snapshot`` read it (issue #4081). Between a
+        failed attempt and its retry, the result's record no longer counts as
+        outstanding, so a start can place the server on the same Worker again and
+        a stop or a drain hold it there. A retry that finds the row still held by
+        ``worker_id`` under another stamp leaves it, release and refusal alike:
+        that hold waits on its own snapshot. A first attempt is not checked:
+        until the result arrives, its record counts as outstanding, which keeps
+        every release from the row, and no start places a row still assigned.
+        An edit committed between the attempts also moves the stamp, and leaves
+        a row this result still holds to the stale-stop arm.
+
         A late refusal that keeps the Worker (``BUSY`` or ``UNAVAILABLE``, issue
         #3697) releases nothing: the row is held exactly as on a refusal answered
         in time, records the refusal, and the refusal is recorded for the
@@ -3648,6 +3666,25 @@ class StopServer:
                 ):
                     # The row moved since the snapshot was dispatched (a racing start
                     # re-placed it, or it is no longer a held triple): nothing to do.
+                    return
+                if (
+                    retry
+                    and server.assigned_worker_id == worker_id
+                    and server.updated_at != hold
+                ):
+                    # The row changed since the snapshot was dispatched, canonically
+                    # placed on this Worker again and stopped since the earlier
+                    # attempt (issue #4081): a newer hold, which waits on its own
+                    # snapshot. This result does not answer it.
+                    _LOG.info(
+                        "held retry of a late final-snapshot result for server %s "
+                        "from worker %s left unapplied: the server changed since "
+                        "the snapshot was dispatched (placed on the worker again "
+                        "and stopped, or edited), so its own convergence decides "
+                        "the release (issue #4081)",
+                        server_id.value,
+                        worker_id.value,
+                    )
                     return
                 # Only a retry gets here with the row unassigned. It did not make
                 # the release it logs: its earlier attempt or another flow did.

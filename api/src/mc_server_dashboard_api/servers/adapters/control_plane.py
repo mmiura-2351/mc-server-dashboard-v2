@@ -468,13 +468,14 @@ class FleetControlPlaneAdapter(ControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         url = self._snapshot_url(community_id, server_id)
         outcome = await self._dispatch(
             worker_id,
             server_id,
             SnapshotCommand(
-                transfer_url=url, transfer_token=self._token(), final=final
+                transfer_url=url, transfer_token=self._token(), final=final, hold=hold
             ),
             timeout_override=self._snapshot_timeout_seconds,
         )

@@ -2512,6 +2512,7 @@ class FakeControlPlane(ControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         return await self._record("snapshot", worker_id, server_id)
 

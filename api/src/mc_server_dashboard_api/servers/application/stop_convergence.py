@@ -5,7 +5,8 @@ its Worker assignment — the original stop, ``redispatch_stop``,
 ``clear_stale_assignment``, and the late-snapshot-result release — runs under this
 exclusion. The release's compare-and-set
 (``clear_assignment_after_final_snapshot``) checks only the desired state and the
-Worker, not WHICH snapshot the hold is waiting on. So without the exclusion, one
+Worker, not WHICH snapshot the hold is waiting on (a held retry of a late result
+also checks the hold's stamp, issue #4081). So without the exclusion, one
 flow consuming its own failed snapshot could release the assignment while another
 flow's upload over the retained scratch is still running. A start could then
 re-place the server on a different Worker and hydrate the old generation. The

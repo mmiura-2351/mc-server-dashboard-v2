@@ -120,6 +120,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         parsed = _parse_id(server_id, kind="server_id")
         parsed_worker = _parse_id(worker_id, kind="worker_id")
@@ -142,4 +143,5 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
                 answered_at=received_at,
             ),
             retry=retry,
+            hold=hold,
         )
