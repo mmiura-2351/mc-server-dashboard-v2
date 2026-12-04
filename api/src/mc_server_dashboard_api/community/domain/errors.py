@@ -184,6 +184,20 @@ class PermissionCeilingExceededError(CommunityError):
         super().__init__(", ".join(exceeded))
 
 
+class GatePermissionMissingError(CommunityError):
+    """The actor no longer holds the permission that gates a conferral (#3245).
+
+    The route admits a role or grant conferral on ``role:manage`` or
+    ``grant:manage``; the conferral checks it again under the ceiling's locks,
+    so a revocation that committed in between refuses the conferral.
+    ``permission`` is the gate's code.
+    """
+
+    def __init__(self, permission: str) -> None:
+        self.permission = permission
+        super().__init__(permission)
+
+
 class LastOwnerRemovalError(CommunityError):
     """Removing this member would leave the community with no Owner-role holder.
 

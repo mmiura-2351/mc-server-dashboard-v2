@@ -25,6 +25,7 @@ from mc_server_dashboard_api.community.application.manage_membership import (
 from mc_server_dashboard_api.community.domain.entities import Membership, Role
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     LastOwnerRemovalError,
     MemberRolesChangedError,
     MembershipAlreadyExistsError,
@@ -499,6 +500,24 @@ def test_set_roles_in_a_concurrently_deleted_community_gets_the_gate_404() -> No
     )
     resp = _client(app).put(url, json=body)
     assert resp.status_code == 404
+    assert resp.json() == gate.json()
+
+
+def test_set_roles_whose_gate_was_revoked_meanwhile_gets_the_gate_403() -> None:
+    # role:manage was revoked after the gate admitted the caller (#3245): the
+    # answer is the one the gate now gives.
+    url = _roles_url()
+    body = _roles_body()
+    gate = _client(_app(member=True, allow=False, roles_uc=_FakeUseCase())).put(
+        url, json=body
+    )
+    app = _app(
+        member=True,
+        allow=True,
+        roles_uc=_FakeUseCase(error=GatePermissionMissingError("role:manage")),
+    )
+    resp = _client(app).put(url, json=body)
+    assert resp.status_code == 403
     assert resp.json() == gate.json()
 
 

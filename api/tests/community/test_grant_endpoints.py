@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from mc_server_dashboard_api.community.domain.entities import ResourceGrant
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     GrantResourceNotFoundError,
     GrantTargetNotMemberError,
     InvalidGrantResourceTypeError,
@@ -261,6 +262,24 @@ def test_create_grant_in_a_concurrently_deleted_community_gets_the_gate_404() ->
     )
     resp = _client(app).post(url, json=body)
     assert resp.status_code == 404
+    assert resp.json() == gate.json()
+
+
+def test_create_grant_whose_gate_was_revoked_meanwhile_gets_the_gate_403() -> None:
+    # grant:manage was revoked after the gate admitted the caller (#3245): the
+    # answer is the one the gate now gives.
+    url = f"/api/communities/{uuid.uuid4()}/grants"
+    body = _create_body(UserId(uuid.uuid4()))
+    gate = _client(_app(member=True, allow=False, create_uc=_FakeUseCase())).post(
+        url, json=body
+    )
+    app = _app(
+        member=True,
+        allow=True,
+        create_uc=_FakeUseCase(error=GatePermissionMissingError("grant:manage")),
+    )
+    resp = _client(app).post(url, json=body)
+    assert resp.status_code == 403
     assert resp.json() == gate.json()
 
 
