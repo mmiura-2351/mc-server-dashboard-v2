@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import logging
 import os
 import time
@@ -496,6 +497,8 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     worker = uuid.UUID(_WORKER_ID)
     server = await _wedged_stop(world, worker, "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
         control_plane=FakeControlPlane(),
@@ -514,6 +517,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
         message=None,
         received_at=world.clock.now(),
         retry=True,
+        hold=held.updated_at,
     )
 
     assert [event.payload for event in await _received(watching)] == [_RELEASED]
@@ -578,7 +582,11 @@ def _late_sink(world: _World) -> ServersLateSnapshotResultSink:  # noqa: F811
 
 
 async def _late_refusal(
-    sink: ServersLateSnapshotResultSink, server_id: str, *, retry: bool
+    sink: ServersLateSnapshotResultSink,
+    server_id: str,
+    *,
+    retry: bool,
+    hold: dt.datetime | None = None,
 ) -> None:
     await sink.clear_held_assignment_on_late_snapshot(
         server_id=server_id,
@@ -587,6 +595,7 @@ async def _late_refusal(
         message="a leftover container may still run",
         received_at=_T0,
         retry=retry,
+        hold=hold,
     )
 
 
@@ -600,6 +609,8 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
     # shows the hold without a reload.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     watching = world.watch(server)
     async with _first_commit_answer_lost() as (proxy, engine):
         state = ControlPlaneState(
@@ -626,6 +637,7 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
                 "snapshot-1",
                 WorkerId(_WORKER_ID),
                 snapshot_server_id=str(server.id.value),
+                hold=held.updated_at,
             )
             state.discard_pending("snapshot-1")
             await call.write(
@@ -677,9 +689,13 @@ async def test_a_retry_that_records_the_refusal_publishes_one_frame(
     # The refusal a retry repeats did not land: the retry records it, and
     # stages its one frame, not a second for being a retry.
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     watching = world.watch(server)
 
-    await _late_refusal(_late_sink(world), str(server.id.value), retry=True)
+    await _late_refusal(
+        _late_sink(world), str(server.id.value), retry=True, hold=held.updated_at
+    )
 
     assert [event.payload for event in await _received(watching)] == [_BUSY_REFUSAL]
     row = await _load(world.engine, server.id)

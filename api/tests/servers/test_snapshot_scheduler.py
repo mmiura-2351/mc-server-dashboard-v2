@@ -509,6 +509,7 @@ class _ExplodingControlPlane(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.attempts.append(server_id)
         if server_id == self._exploding:
@@ -518,6 +519,7 @@ class _ExplodingControlPlane(FakeControlPlane):
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
 
 
@@ -610,6 +612,7 @@ class _BlockingControlPlane(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.entered.set()
         await self._blocked.wait()  # never set; only a cancellation ends this
@@ -618,6 +621,7 @@ class _BlockingControlPlane(FakeControlPlane):
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
 
 

@@ -795,6 +795,7 @@ class _RecordingLateSnapshotSink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         self.calls.append((server_id, worker_id, code, message))
         self.received.append(received_at)
@@ -1268,6 +1269,7 @@ class _DownLateSnapshotSink(_RecordingLateSnapshotSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await super().clear_held_assignment_on_late_snapshot(
             server_id=server_id,
@@ -1319,6 +1321,7 @@ class _SupersededDuringWriteSink(_RecordingLateSnapshotSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await super().clear_held_assignment_on_late_snapshot(
             server_id=server_id,

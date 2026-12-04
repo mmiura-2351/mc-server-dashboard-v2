@@ -41,6 +41,7 @@ class LateSnapshotResultSink(abc.ABC):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         """Release ``server_id``'s held assignment on a late snapshot result (#891).
 
@@ -80,4 +81,11 @@ class LateSnapshotResultSink(abc.ABC):
         attempt may have committed the release with its answer lost, so a retry
         that finds the row already released under the stopped intent announces
         and logs the release, as that attempt would have (issue #4062).
+
+        ``hold`` is the hold the snapshot was dispatched to settle: the row's
+        ``updated_at`` as the stop read it before the dispatch, ``None`` when the
+        row was gone (issue #4081). Between a failed attempt and its retry, a
+        start can place the server on the same Worker again and a stop hold it
+        there. So a retry that finds the row held by ``worker_id`` under another
+        stamp leaves it: that hold waits on its own snapshot.
         """
