@@ -11,25 +11,54 @@ import (
 )
 
 // fakeBedrockTunneler records every Open/Close call, standing in for the
-// bedrocktunnel adapter.
+// bedrocktunnel adapter. With managerMu set, it also records, per call, whether
+// that lock was held when the call came in (issue #3729).
 type fakeBedrockTunneler struct {
-	mu      sync.Mutex
-	opened  []BedrockTunnelSpec
-	openErr error
-	closed  []string
+	mu        sync.Mutex
+	opened    []BedrockTunnelSpec
+	openErr   error
+	closed    []string
+	managerMu *sync.Mutex
+	openHeld  []bool
+	closeHeld []bool
 }
 
 func (f *fakeBedrockTunneler) Open(spec BedrockTunnelSpec) error {
+	held := f.managerMuHeld()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, spec)
+	f.openHeld = append(f.openHeld, held)
 	return f.openErr
 }
 
 func (f *fakeBedrockTunneler) Close(serverID string) {
+	held := f.managerMuHeld()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closed = append(f.closed, serverID)
+	f.closeHeld = append(f.closeHeld, held)
+}
+
+// managerMuHeld reports whether managerMu is held, as a failed TryLock. It
+// releases the lock when it took it.
+func (f *fakeBedrockTunneler) managerMuHeld() bool {
+	if f.managerMu == nil {
+		return false
+	}
+	if f.managerMu.TryLock() {
+		f.managerMu.Unlock()
+		return false
+	}
+	return true
+}
+
+// heldCalls copies the per-call record of whether managerMu was held, for the
+// Open calls and for the Close calls.
+func (f *fakeBedrockTunneler) heldCalls() (opens, closes []bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]bool(nil), f.openHeld...), append([]bool(nil), f.closeHeld...)
 }
 
 func (f *fakeBedrockTunneler) lastOpen() (BedrockTunnelSpec, int) {
@@ -85,6 +114,25 @@ func TestOpenBedrockTunnelDelegatesToTunneler(t *testing.T) {
 	if spec.ServerID != s1 || spec.RelayEndpoint != "relay.example:25675" ||
 		spec.BedrockPort != 19132 || spec.Token != "tok-abc" || spec.CAPEM != "ca-pem" {
 		t.Fatalf("Open spec = %+v, missing command fields", spec)
+	}
+}
+
+// An OpenBedrockTunnel calls the tunneler inside the mu section of its running
+// check (issue #3729). A crash closes the tunnel under mu, so it lands either
+// before the check, which then refuses, or after the Open, whose tunnel it then
+// closes. An Open made once mu is released could reopen the tunnel a crash had
+// just closed.
+func TestOpenBedrockTunnelOpensInsideItsRunningCheck(t *testing.T) {
+	bt := &fakeBedrockTunneler{}
+	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
+	bt.managerMu = &m.mu
+	startRunning(t, m)
+
+	if res := m.Handle(context.Background(), openBedrockCmd()); !res.Success {
+		t.Fatalf("OpenBedrockTunnel = %+v, want success", res)
+	}
+	if opens, _ := bt.heldCalls(); len(opens) != 1 || !opens[0] {
+		t.Fatalf("mu held per Open call = %v, want [true]", opens)
 	}
 }
 
@@ -258,11 +306,13 @@ func TestStaleCloseBedrockTunnelDoesNotCloseReopenedTunnel(t *testing.T) {
 // lost if the session drops first. The close shares the section, under mu,
 // that releases the id, and comes before the crash is queued:
 // beforeCrashReport runs in that section, after the release and before the
-// queueing, so the close must already be recorded when the hook runs.
+// queueing, so the close must already be recorded when the hook runs, and
+// recorded under mu.
 func TestCrashClosesBedrockTunnel(t *testing.T) {
 	d := &fakeDriver{}
 	bt := &fakeBedrockTunneler{}
 	m := newManager(t, d, nil).WithBedrockTunneler(bt)
+	bt.managerMu = &m.mu
 	var atReport []string
 	m.beforeCrashReport = func(string) { atReport = bt.closeCalls() }
 	startRunning(t, m)
@@ -275,6 +325,9 @@ func TestCrashClosesBedrockTunnel(t *testing.T) {
 
 	if len(atReport) != 1 || atReport[0] != s1 {
 		t.Fatalf("Close calls when the crash was queued = %v, want [s1]", atReport)
+	}
+	if _, closes := bt.heldCalls(); len(closes) != 1 || !closes[0] {
+		t.Fatalf("mu held per Close call = %v, want [true]", closes)
 	}
 }
 

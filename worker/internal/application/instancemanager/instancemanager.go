@@ -174,9 +174,10 @@ type TunnelSpec struct {
 // while it drops; Close tears it down gracefully (CONNECTION_CLOSE plus every
 // per-flow socket). Both run off the caller: Open returns once the tunnel is
 // registered, not once the handshake completes, and Close only signals
-// teardown, so neither blocks the calling command. A crash calls Close with the
-// Manager's mu held (forwardStatus, issue #3729), so Close must not call back
-// into the Manager.
+// teardown, so neither blocks the calling command. An OpenBedrockTunnel calls
+// Open, and a crash calls Close, with the Manager's mu held
+// (handleOpenBedrockTunnel, forwardStatus; issue #3729), so neither may block
+// or call back into the Manager.
 type BedrockTunneler interface {
 	Open(spec BedrockTunnelSpec) error
 	Close(serverID string)
@@ -4055,6 +4056,11 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 func (m *Manager) notRunningRefusal(serverID string) (session.CommandErrorCode, string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.notRunningRefusalLocked(serverID)
+}
+
+// notRunningRefusalLocked is notRunningRefusal for a caller that holds mu.
+func (m *Manager) notRunningRefusalLocked(serverID string) (session.CommandErrorCode, string, bool) {
 	if _, running := m.instances[serverID]; running {
 		return 0, "", false
 	}
@@ -4171,8 +4177,14 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 // A done ctx means the session that sent the command has dropped, so the Open
 // is stale and opens nothing: run late, it could reopen a tunnel a newer
 // session has closed (issue #3658).
+//
+// The running check and the Open share one mu section (issue #3729). A crash
+// closes the tunnel under mu (forwardStatus), so it lands either before the
+// check, which then refuses, or after the Open, whose tunnel it then closes.
 func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
-	if code, msg, refused := m.notRunningRefusal(cmd.ServerID); refused {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if code, msg, refused := m.notRunningRefusalLocked(cmd.ServerID); refused {
 		return fail(cmd.CommandID, code, msg)
 	}
 	if m.bedrock == nil {
@@ -5125,12 +5137,10 @@ func (m *Manager) pump(serverID string, inst execution.Instance, done chan struc
 // CloseBedrockTunnel for the crash is lost if the session drops first, and
 // nothing re-sends it. Only the release closes it: a crash that comes after a
 // stop or restart took inst over leaves the tunnel to that stop, and to the
-// relaunch that may have reopened it since. The close stays under mu, so an
-// OpenBedrockTunnel whose running check, under mu, comes after the release sees
-// the release, or opens for a replacement only after the close. An Open that
-// passed its running check before the crash can still reopen the tunnel after
-// this close, since the handler calls the tunneler once mu is released (tracked
-// in issue #3729).
+// relaunch that may have reopened it since. The close stays under mu, and an
+// OpenBedrockTunnel runs its running check and its Open in one mu section, so
+// an Open that comes before the release is closed by it, and one that comes
+// after sees the release, or opens for a replacement only after the close.
 func (m *Manager) forwardStatus(serverID string, inst execution.Instance, ev execution.StatusEvent) {
 	crashed := ev.State == execution.StateCrashed
 	if crashed {
