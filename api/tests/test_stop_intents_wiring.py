@@ -19,6 +19,12 @@ reconciler share the app's one ``stop_dispatch_refusals``, ``unrecorded_stops``
 and ``unannounced_refusals`` (issue #4179). One left on a private default
 records what the one that reads the record never sees.
 
+And for the record of which Worker holds nothing for a server (issue #4312): a
+``StartServer`` on a private one leaves the app's mark in place after its start,
+and a release with the Worker gone then records no failed final snapshot for a
+Worker that may hold one. A ``StopServer`` or scheduler on a private one only
+brings back the false notice the record exists to drop.
+
 The scan matches bare-name calls only (``StartServer(...)``). A qualified call
 (``lifecycle.StartServer(...)``), an ``import ... as`` alias, a subclass or a
 ``functools.partial`` escapes it, and nothing checks the lifespan sites at
@@ -113,6 +119,32 @@ def test_every_start_gets_the_app_start_intent_lock() -> None:
         "(or request.app.state.start_intent_lock), so a failed start's revert "
         "cannot undo another start's intent:\n" + "\n".join(offenders)
     )
+
+
+# The holders of the app's one ``nothing_held`` record (issue #4312). The
+# late-snapshot sink's StopServer never reaches the release that reads it.
+_NOTHING_HELD_HOLDERS = {"StartServer", "StopServer", "RunSnapshotCadenceTick"}
+
+
+def test_every_holder_of_the_nothing_held_record_gets_the_apps() -> None:
+    found = [
+        (path, name, call)
+        for path in sorted(_SRC.rglob("*.py"))
+        if path.relative_to(_SRC) not in _PRIVATE_BY_DESIGN
+        for name, call in _constructions(path, _NOTHING_HELD_HOLDERS)
+    ]
+    offenders = [
+        f"{path.relative_to(_SRC)}:{call.lineno}: {name}(...)"
+        for path, name, call in found
+        if not _passes_app_state(call, "nothing_held")
+    ]
+    assert not offenders, (
+        "Pass the app's one record, nothing_held=app.state.nothing_held (or "
+        "request.app.state.nothing_held), so a start forgets the mark a release "
+        "reads:\n" + "\n".join(offenders)
+    )
+    # Not vacuous: every holder is found.
+    assert {name for _, name, _ in found} == _NOTHING_HELD_HOLDERS
 
 
 def test_every_holder_of_a_stops_records_gets_the_apps() -> None:

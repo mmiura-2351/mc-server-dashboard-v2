@@ -508,8 +508,10 @@ the API could not send, or one the Worker failed, still releases the server,
 unless the Worker refused it as below. That release records the failure and the
 Worker on the server, and so does the release of a server whose Worker stayed
 away (`final_snapshot_failure`, [`DATABASE.md`](DATABASE.md) Section 7; issue
-#3977). The server's page then shows a notice until a snapshot of the server
-publishes or the server next runs.
+#3977), unless the API knows that Worker holds nothing the store lacks, as after
+a crashed server's periodic snapshot published (issue #4312). The server's page
+then shows a notice until a snapshot of the server publishes or the server next
+runs.
 
 A stop also keeps the server assigned when the Worker refuses its final snapshot
 `BUSY` or `UNAVAILABLE`, answered in time or late (issue #3697,

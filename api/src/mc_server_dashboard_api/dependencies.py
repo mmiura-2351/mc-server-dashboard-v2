@@ -2161,6 +2161,7 @@ def get_start_server(
         bedrock_tunnel_sync=get_bedrock_tunnel_sync(request),
         stop_intents=request.app.state.stop_intents,
         start_intent_lock=request.app.state.start_intent_lock,
+        nothing_held=request.app.state.nothing_held,
     )
 
 
@@ -2186,6 +2187,7 @@ def get_stop_server(
         unannounced_refusals=request.app.state.unannounced_refusals,
         stop_convergence=request.app.state.stop_convergence,
         stop_intents=request.app.state.stop_intents,
+        nothing_held=request.app.state.nothing_held,
     )
 
 
