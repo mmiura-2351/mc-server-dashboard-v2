@@ -252,6 +252,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
         # Reads of current, and writes to the archives only.
         frozenset(
             {
+                "current_generation",
                 "create_from_current",
                 "list_archive_refs",
                 "list_archives",

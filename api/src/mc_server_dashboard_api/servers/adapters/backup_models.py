@@ -73,3 +73,6 @@ class BackupModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    # The store generation a scheduled backup read before it wrote its archive
+    # (issue #4083); NULL for every other source and for older rows.
+    generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
