@@ -942,6 +942,7 @@ this row only points at them.
 | `health` | text | `healthy` / `quarantined` / `unreadable` / `unknown` (CHECK enum). Health of the archive and its contents. A backup created through the integrity-gated create path is `healthy` by construction, as its row is recorded only once the gated archive is written; an `uploaded` archive (which bypasses that gate) is `unknown` until the operator-run integrity sweep (`integrity_sweep_cli`, STORAGE.md) classifies it; a row a check found structurally corrupt is `quarantined` (still restorable with the `?force=true` override); a row whose archive could not be read back at all, or is missing, is `unreadable` (not restorable). The sweep re-checks every row, so a later sound read returns `quarantined` / `unreadable` to `healthy`. NOT NULL, defaults `unknown` |
 | `created_by` | uuid nullable | the user who triggered the backup; **soft reference** (no FK) so the row survives the actor's deletion (Section 9) |
 | `created_at` | timestamptz | |
+| `generation` | bigint nullable | the store generation a `scheduled` backup read before it wrote its archive, so the archive holds at least that generation (issue #4083). A scheduled backup of a server at rest is skipped while the store is still at the generation of the server's newest `scheduled` row whose `health` is neither `unreadable` nor `quarantined` ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.14). NULL for every other source and for rows from before the column; a NULL never matches |
 
 Constraints: index on `(server_id, created_at)` for listing a server's backups
 newest-first. Deleting a backup row must also delete the archive in `Storage`;
@@ -973,8 +974,8 @@ newest+oldest from these rows.
 > **Scheduled backups (FR-BAK-3)** need a schedule (cron-like) and execution
 > history. The schedule is a first-class `backup`-action row of the `schedule`
 > table (this Section) — the only cadence mechanism; `backup_interval_hours` is
-> not a `server.config` key (Section 7) — and each run produces a `backup` row
-> with `source = scheduled` — which
+> not a `server.config` key (Section 7) — and each run that writes an archive
+> produces a `backup` row with `source = scheduled` — which
 > *is* the archive history (a listing of scheduled rows with their
 > `created_at`), alongside the runner's `schedule_run` outcome rows.
 
@@ -1111,7 +1112,10 @@ polls `next_run_at` over enabled schedules. Scheduled backups (FR-BAK-3) are
 `action = backup` schedules; this table is the only backup-cadence mechanism
 (`backup_interval_hours` is not a config key, Section 7). A backup schedule
 with `only_when_running` (the default) records a `skipped` run instead of an
-archive when its server is stopped at fire time. A failed scheduled
+archive when its server is stopped at fire time. Of a server at rest, a backup
+schedule records a `skipped` run with the detail `unchanged` when the store is
+still at the `generation` of the server's newest scheduled backup (issue
+#4083). A failed scheduled
 backup does not retry every tick — it gets the runner's bounded retry (one,
 ~30 minutes) plus a notification, then waits for the next occurrence.
 

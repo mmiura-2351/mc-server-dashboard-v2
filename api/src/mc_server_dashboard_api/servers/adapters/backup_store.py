@@ -94,6 +94,15 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
     def __init__(self, *, storage: Storage) -> None:
         self._storage = storage
 
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        community, server = _scope(community_id, server_id)
+        try:
+            return await self._storage.settled_generation(community, server)
+        except StorageUnavailableError as exc:
+            raise BackupStorageUnavailableError(str(server_id.value)) from exc
+
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
     ) -> None:

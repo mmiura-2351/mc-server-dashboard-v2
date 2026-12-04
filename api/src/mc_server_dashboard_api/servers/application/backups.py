@@ -141,6 +141,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupRestoreIncompleteError,
     BackupRestorePartiallyPublishedError,
+    BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
     FileTooLargeError,
@@ -231,6 +232,10 @@ _DISCARD_TIMEOUT_SECONDS = 5.0
 # later cancellation has stopped the wait.
 _DISCARDS: set[asyncio.Task[None]] = set()
 
+# The health of a backup a check found it cannot stand in for its generation: its
+# archive could not be read back, or its world is corrupt (issue #4083).
+_UNSOUND_HEALTH = frozenset({BackupHealth.UNREADABLE, BackupHealth.QUARANTINED})
+
 
 async def _load(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
@@ -255,6 +260,12 @@ class CreateBackup:
 
     ``backup:create`` (manual) and the scheduled path both run through here; the
     ``source`` and ``created_by`` differ per caller.
+
+    A scheduled create records the store generation it read before its archive,
+    and of a server at rest it writes nothing when the newest scheduled backup
+    not found unreadable or quarantined since already holds that generation: it
+    raises :class:`BackupUnchangedError` instead (issue #4083). Every other
+    source writes its archive as before.
     """
 
     uow: UnitOfWork
@@ -285,7 +296,8 @@ class CreateBackup:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
 
-            if _is_running(server):
+            running = _is_running(server)
+            if running:
                 await self.snapshot_server(
                     community_id=server.community_id, server_id=server.id
                 )
@@ -294,6 +306,18 @@ class CreateBackup:
                 # At rest but still held for the final snapshot: ``current`` lacks
                 # that snapshot, so archiving it now would miss it (issue #3998).
                 raise server.not_quiescent_error(BackupUnsettledError)
+
+            generation: int | None = None
+            if source is BackupSource.SCHEDULED:
+                # Read before the archive, so the archive holds at least this
+                # generation and a later skip never misses a change (issue #4083).
+                generation = await self.backup_store.current_generation(
+                    community_id=community_id, server_id=server_id
+                )
+                # Only at rest: a running world changes without the generation
+                # moving until a snapshot publishes it.
+                if not running and await self._unchanged(server_id, generation):
+                    raise BackupUnchangedError(str(server_id.value))
 
             # Write the archive BEFORE recording its row (issue #4086), so no row
             # is recorded ahead of its archive. A failure after the write and
@@ -329,6 +353,7 @@ class CreateBackup:
                     health=BackupHealth.HEALTHY,
                     created_by=created_by,
                     created_at=created_at,
+                    generation=generation,
                 )
                 # The archive write can take minutes; check again before the row.
                 await lock.ensure_held()
@@ -352,6 +377,26 @@ class CreateBackup:
                     )
                 raise
             return backup
+
+    async def _unchanged(self, server_id: ServerId, generation: int) -> bool:
+        """Whether the newest sound scheduled backup was taken at ``generation``.
+
+        A row found unreadable or quarantined since it was written holds no
+        restorable copy of that generation, so it does not count.
+        """
+
+        async with self.uow:
+            rows = await self.uow.backups.list_for_server(server_id)
+        previous = next(
+            (
+                b
+                for b in rows
+                if b.source is BackupSource.SCHEDULED
+                and b.health not in _UNSOUND_HEALTH
+            ),
+            None,
+        )
+        return previous is not None and previous.generation == generation
 
 
 async def _discard_archive(

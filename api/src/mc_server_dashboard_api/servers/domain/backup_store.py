@@ -64,6 +64,18 @@ class BackupArchiveStore(abc.ABC):
     """Port: the backup layer's seam to the authoritative-copy archive store."""
 
     @abc.abstractmethod
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        """Return the generation of the authoritative ``current/`` (issue #4083).
+
+        The counter every publish and every at-rest write to the store advances,
+        read once no publish of the server is in progress. A scheduled backup reads
+        it to tell whether anything changed since the previous one. Raises
+        :class:`BackupStorageUnavailableError` when the store cannot be read.
+        """
+
+    @abc.abstractmethod
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
     ) -> None:

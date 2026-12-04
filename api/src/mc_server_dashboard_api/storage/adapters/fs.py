@@ -1327,14 +1327,15 @@ class FsStorage(Storage):
         symlink?" — the whole per-component rule, out of the realpath every resolve
         already paid for and a string compare (issue #2432). The comparison
         classifies every shape: a plain path matches; a symlink at any position does
-        not; a loop, an over-long component and a missing path all match (a
-        non-strict realpath leaves them literal) and so fall through to the caller's
-        open, which answers them exactly as it did before.
+        not; a loop, an over-long component and a missing path all match
+        (:func:`_realpath` leaves them literal) and so fall through to the caller's
+        open, which answers them exactly as it did before. A fault while resolving a
+        component is raised, never read as "no link" (issue #4361).
         """
 
-        base_real = os.path.realpath(base)
+        base_real = _realpath(base)
         literal = os.path.join(base_real, *rel_path.parts)
-        resolved = os.path.realpath(base.joinpath(*rel_path.parts))
+        resolved = _realpath(base.joinpath(*rel_path.parts))
         if resolved != base_real and not resolved.startswith(base_real + os.sep):
             raise PathTraversalError(
                 f"rel_path {rel_path.value!r} escapes the server root"
@@ -3498,7 +3499,30 @@ def _crosses_a_symlink_parent(literal: str) -> bool:
     """
 
     parent = os.path.dirname(literal)
-    return os.path.realpath(parent) != parent
+    return _realpath(parent) != parent
+
+
+def _realpath(path: str | Path) -> str:
+    """The realpath every resolve of the Section 6 rule takes (issue #4361).
+
+    A non-strict ``os.path.realpath`` swallows every ``OSError`` of a component's
+    ``lstat`` and keeps that component literal, so a device fault on a link's
+    ``lstat`` read as "no link": containment and the symlink refusal both passed,
+    and the caller's open then followed the link out of the root. Here only a
+    missing component is kept literal, and any other fault is raised.
+
+    A path no open can follow past some component -- below a file, a loop, an
+    over-long name (:data:`_NOT_A_LISTABLE_DIR`) -- falls back to the non-strict
+    resolve, which keeps that component literal, so the caller's open answers it
+    exactly as before.
+    """
+
+    try:
+        return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
+    except OSError as exc:
+        if exc.errno in _NOT_A_LISTABLE_DIR:
+            return os.path.realpath(path)
+        raise
 
 
 def _rmtree(path: Path) -> None:
