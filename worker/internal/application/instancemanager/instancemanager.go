@@ -288,6 +288,16 @@ type Manager struct {
 	readWorkingDir func(dir string) ([]os.DirEntry, error)
 	readGeneration func(key *GenerationKey, workingDir, serverID string, log *slog.Logger) uint64
 
+	// syncfs and fsyncFd are the system calls the running-id snapshot makes its
+	// working set durable with (syncOps), and markerTempSuffix names each generation-
+	// marker temp this manager writes. New sets them to unix.Syncfs, unix.Fsync and
+	// randomMarkerTempSuffix. They are fields, not package vars, so they belong to the
+	// manager under test (issue #4017): the snapshot's committed tail may outlive its
+	// command, so a test that wrote shared state could race a tail still reading it.
+	syncfs           func(fd int) error
+	fsyncFd          func(fd int) error
+	markerTempSuffix func() string
+
 	// snapshotContextHook, when non-nil, replaces snapshotContext so a test can end a
 	// snapshot command's deadline at a chosen moment instead of by the clock.
 	// snapshotBodyExited runs once a snapshot's body has exited, and
@@ -633,6 +643,9 @@ func New(drivers map[string]execution.ExecutionDriver, scratchDir string, region
 		scanRegion:         scanRegionState,
 		readWorkingDir:     os.ReadDir,
 		readGeneration:     recordedGeneration,
+		syncfs:             unix.Syncfs,
+		fsyncFd:            unix.Fsync,
+		markerTempSuffix:   randomMarkerTempSuffix,
 		genKey:             &GenerationKey{},
 		runningSnapshots:   map[string]bool{},
 		instances:          map[string]execution.Instance{},
@@ -1306,7 +1319,7 @@ func (m *Manager) recordGeneration(ctx context.Context, workingDir, serverID str
 		return false
 	}
 	defer unlock()
-	if err := writeGeneration(m.genKey, workingDir, serverID, gen); err != nil {
+	if err := writeGeneration(m.genKey, workingDir, serverID, gen, m.markerTempSuffix); err != nil {
 		m.logger.Warn("could not record working-set generation",
 			"server_id", serverID, "generation", gen, "error", err)
 		return false
@@ -1372,7 +1385,7 @@ func (m *Manager) recordGenerationIfUnchanged(ctx context.Context, ref *workingD
 		warnSkipped()
 		return false
 	}
-	if err := writeGenerationGuarded(m.genKey, workingDir, serverID, gen, guard); err != nil {
+	if err := writeGenerationGuarded(m.genKey, workingDir, serverID, gen, m.markerTempSuffix, guard); err != nil {
 		if errors.Is(err, errWorkingDirReplaced) {
 			warnSkipped()
 			return false
@@ -2027,7 +2040,7 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		removeSpool()
 		treeDurable := true
 		syncStart := time.Now()
-		if err := syncWorkingSet(ctx, workingDir); err != nil {
+		if err := (syncOps{syncfs: m.syncfs, fsync: m.fsyncFd}).syncWorkingSet(ctx, workingDir); err != nil {
 			treeDurable = false
 			m.logger.Warn("snapshot could not make the working set durable; it is published, but the generation marker is not advanced",
 				"server_id", cmd.ServerID, "error", err, trips.attr())

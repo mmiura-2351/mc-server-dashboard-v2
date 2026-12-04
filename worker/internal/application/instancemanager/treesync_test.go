@@ -10,34 +10,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// stubSyncfs answers every syncfs call of the test with fn.
-func stubSyncfs(t *testing.T, fn func(fd int) error) {
+// recordFsyncs sets *fsync to one that records the path of every descriptor the tree
+// walk fsyncs, and fsyncs nothing.
+func recordFsyncs(t *testing.T, fsync *func(fd int) error) *[]string {
 	t.Helper()
-	orig := syncfs
-	syncfs = fn
-	t.Cleanup(func() { syncfs = orig })
+	return stubFsyncs(t, fsync, func(string) error { return nil })
 }
 
-// recordFsyncs records the path of every descriptor the tree walk fsyncs, and
-// fsyncs nothing.
-func recordFsyncs(t *testing.T) *[]string {
-	t.Helper()
-	return stubFsyncs(t, func(string) error { return nil })
-}
-
-// stubFsyncs records the path of every descriptor the tree walk fsyncs and answers
-// each fsync with answer(path), fsyncing nothing.
-func stubFsyncs(t *testing.T, answer func(path string) error) *[]string {
+// stubFsyncs sets *fsync to one that records the path of every descriptor the tree
+// walk fsyncs and answers each fsync with answer(path), fsyncing nothing.
+func stubFsyncs(t *testing.T, fsync *func(fd int) error, answer func(path string) error) *[]string {
 	t.Helper()
 	var synced []string
-	orig := fsyncFd
-	fsyncFd = func(fd int) error {
+	*fsync = func(fd int) error {
 		path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
 		if err != nil {
 			t.Errorf("readlink fd %d: %v", fd, err)
@@ -45,20 +37,73 @@ func stubFsyncs(t *testing.T, answer func(path string) error) *[]string {
 		synced = append(synced, path)
 		return answer(path)
 	}
-	t.Cleanup(func() { fsyncFd = orig })
 	return &synced
 }
 
-// recordStamps appends "stamp" to seq each time a generation-marker write starts
-// (its temp name is drawn).
-func recordStamps(t *testing.T, seq *[]string) {
-	t.Helper()
-	orig := generationTempSuffix
-	generationTempSuffix = func() string {
+// recordStamps appends "stamp" to seq each time one of m's generation-marker writes
+// starts (its temp name is drawn).
+func recordStamps(m *Manager, seq *[]string) {
+	orig := m.markerTempSuffix
+	m.markerTempSuffix = func() string {
 		*seq = append(*seq, "stamp")
 		return orig()
 	}
-	t.Cleanup(func() { generationTempSuffix = orig })
+}
+
+// Each Manager answers its snapshots' sync and names its marker temps through seams
+// of its own (issue #4017). As package variables they were state every Manager
+// shared: a test that set one answered every Manager's snapshot, and the snapshot's
+// committed tail may outlive its command, so a test's restore could race a tail still
+// reading it. Here two Managers, each with its own seams, run a running-id snapshot
+// at the same time: each seam must see its own Manager's one sync and one temp draw,
+// and -race must report nothing.
+func TestManagersKeepTheirOwnSyncSeams(t *testing.T) {
+	type seamed struct {
+		m      *Manager
+		dir    string
+		synced []string // the path behind each descriptor its syncfs was given
+		drawn  int      // the marker temps it named
+	}
+	var ms [2]*seamed
+	for i := range ms {
+		s := &seamed{m: newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})}
+		s.m.syncfs = func(fd int) error {
+			path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+			if err != nil {
+				t.Errorf("readlink fd %d: %v", fd, err)
+			}
+			s.synced = append(s.synced, path)
+			return nil
+		}
+		s.m.markerTempSuffix = func() string {
+			s.drawn++
+			return randomMarkerTempSuffix()
+		}
+		ms[i] = s
+	}
+	for _, s := range ms {
+		s.dir = seedScratch(t, s.m, s1)
+		if res := s.m.Handle(context.Background(), startCmd()); !res.Success {
+			t.Fatalf("start = %+v, want success", res)
+		}
+	}
+
+	var wg sync.WaitGroup
+	for _, s := range ms {
+		wg.Go(func() {
+			if res := s.m.Handle(context.Background(), snapshotCmd()); !res.Success || res.HeldGeneration == nil {
+				t.Errorf("SnapshotTrigger = %+v, want success with the stamp declared", res)
+			}
+		})
+	}
+	wg.Wait()
+
+	for i, s := range ms {
+		if len(s.synced) != 1 || s.synced[0] != s.dir || s.drawn != 1 {
+			t.Errorf("manager %d: its syncfs saw %v and its temp seam %d draws, want [%s] and 1: "+
+				"a seam answered another manager's snapshot", i, s.synced, s.drawn, s.dir)
+		}
+	}
 }
 
 // A snapshot that stamps the generation marker makes the tree durable first (issue
@@ -96,6 +141,14 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 			tr.stallCleanup = func() { seq = append(seq, "spool removed") }
 			m := newManager(t, &fakeDriver{}, ctrl).WithTransfer(tr)
 			dir := seedScratch(t, m, s1)
+			var markerAtSync []uint64
+			m.syncfs = func(int) error {
+				seq = append(seq, "sync")
+				markerAtSync = append(markerAtSync, readGeneration(dir))
+				return tc.syncErr
+			}
+			stubFsyncs(t, &m.fsyncFd, func(string) error { return tc.fsyncErr })
+			recordStamps(m, &seq)
 			if tc.running {
 				if res := m.Handle(context.Background(), startCmd()); !res.Success {
 					t.Fatalf("start = %+v, want success", res)
@@ -104,14 +157,6 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 			if err := stampGeneration(dir, 5); err != nil {
 				t.Fatal(err)
 			}
-			var markerAtSync []uint64
-			stubSyncfs(t, func(int) error {
-				seq = append(seq, "sync")
-				markerAtSync = append(markerAtSync, readGeneration(dir))
-				return tc.syncErr
-			})
-			stubFsyncs(t, func(string) error { return tc.fsyncErr })
-			recordStamps(t, &seq)
 
 			res := m.Handle(context.Background(), snapshotCmd())
 
@@ -153,13 +198,18 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 func TestRunningSnapshotSyncsOnTheRequestContextNotTheDeadline(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})
 	dir := seedScratch(t, m, s1)
+	var endDeadline context.CancelFunc
+	m.syncfs = func(int) error {
+		endDeadline()
+		return unix.ENOSYS
+	}
+	recordFsyncs(t, &m.fsyncFd)
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
 	if err := stampGeneration(dir, 5); err != nil {
 		t.Fatal(err)
 	}
-	var endDeadline context.CancelFunc
 	m.snapshotContextHook = func(ctx context.Context, _ bool) (context.Context, context.CancelFunc) {
 		var cmdCtx context.Context
 		cmdCtx, endDeadline = context.WithCancel(ctx)
@@ -167,11 +217,6 @@ func TestRunningSnapshotSyncsOnTheRequestContextNotTheDeadline(t *testing.T) {
 	}
 	exited := make(chan struct{})
 	m.snapshotBodyExited = func(string) { close(exited) }
-	stubSyncfs(t, func(int) error {
-		endDeadline()
-		return unix.ENOSYS
-	})
-	recordFsyncs(t)
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success: the upload had published", res)
@@ -190,11 +235,11 @@ func TestRunningSnapshotLogsHowLongTheSyncTook(t *testing.T) {
 	h := &capturingSlogHandler{}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})
 	seedScratch(t, m, s1)
+	m.syncfs = func(int) error { return nil }
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
 	m.WithLogger(slog.New(h))
-	stubSyncfs(t, func(int) error { return nil })
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success", res)
@@ -261,10 +306,10 @@ func TestSyncWorkingSetFsyncsTheTreeWhereSyncfsIsUnavailable(t *testing.T) {
 		t.Run(errno.Error(), func(t *testing.T) {
 			dir := t.TempDir()
 			want, outside := seedSyncTree(t, dir)
-			stubSyncfs(t, func(int) error { return errno })
-			synced := recordFsyncs(t)
+			ops := syncOps{syncfs: func(int) error { return errno }}
+			synced := recordFsyncs(t, &ops.fsync)
 
-			if err := syncWorkingSet(context.Background(), dir); err != nil {
+			if err := ops.syncWorkingSet(context.Background(), dir); err != nil {
 				t.Fatalf("syncWorkingSet = %v, want nil", err)
 			}
 
@@ -300,10 +345,10 @@ func TestSyncWorkingSetWalksOnlyWhereSyncfsIsUnavailable(t *testing.T) {
 			dir := t.TempDir()
 			seedSyncTree(t, dir)
 			calls := 0
-			stubSyncfs(t, func(int) error { calls++; return tc.answer })
-			synced := recordFsyncs(t)
+			ops := syncOps{syncfs: func(int) error { calls++; return tc.answer }}
+			synced := recordFsyncs(t, &ops.fsync)
 
-			err := syncWorkingSet(context.Background(), dir)
+			err := ops.syncWorkingSet(context.Background(), dir)
 
 			if !errors.Is(err, tc.answer) || (tc.answer == nil && err != nil) {
 				t.Fatalf("syncWorkingSet = %v, want %v", err, tc.answer)
@@ -339,10 +384,10 @@ func TestSyncWorkingSetWalksATreeAsDeepAsThePackTakesAndNoDeeper(t *testing.T) {
 			if err := os.MkdirAll(deep, 0o750); err != nil {
 				t.Fatal(err)
 			}
-			stubSyncfs(t, func(int) error { return unix.ENOSYS })
-			synced := recordFsyncs(t)
+			ops := syncOps{syncfs: func(int) error { return unix.ENOSYS }}
+			synced := recordFsyncs(t, &ops.fsync)
 
-			err := syncWorkingSet(context.Background(), dir)
+			err := ops.syncWorkingSet(context.Background(), dir)
 
 			if tc.refuse && err == nil {
 				t.Fatal("syncWorkingSet = nil, want a refusal of the over-deep tree")
@@ -362,16 +407,16 @@ func TestSyncWorkingSetReportsAFailedFsync(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			dir := t.TempDir()
 			seedSyncTree(t, dir)
-			stubSyncfs(t, func(int) error { return unix.ENOSYS })
+			ops := syncOps{syncfs: func(int) error { return unix.ENOSYS }}
 			failing := filepath.Join(dir, target)
-			stubFsyncs(t, func(path string) error {
+			stubFsyncs(t, &ops.fsync, func(path string) error {
 				if path == failing {
 					return unix.EIO
 				}
 				return nil
 			})
 
-			if err := syncWorkingSet(context.Background(), dir); !errors.Is(err, unix.EIO) {
+			if err := ops.syncWorkingSet(context.Background(), dir); !errors.Is(err, unix.EIO) {
 				t.Fatalf("syncWorkingSet = %v, want the fsync's %v", err, unix.EIO)
 			}
 		})
@@ -396,11 +441,11 @@ func TestSyncWorkingSetSkipsAnEntryReplacedAfterTheListing(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			stubSyncfs(t, func(int) error { return unix.ENOSYS })
+			ops := syncOps{syncfs: func(int) error { return unix.ENOSYS }}
 			// The first file synced replaces the other, which the walk has listed as a
 			// regular file and not yet opened.
 			replaced := false
-			synced := stubFsyncs(t, func(path string) error {
+			synced := stubFsyncs(t, &ops.fsync, func(path string) error {
 				if replaced {
 					return nil
 				}
@@ -416,7 +461,7 @@ func TestSyncWorkingSetSkipsAnEntryReplacedAfterTheListing(t *testing.T) {
 			})
 			done := make(chan error, 1)
 
-			go func() { done <- syncWorkingSet(context.Background(), dir) }()
+			go func() { done <- ops.syncWorkingSet(context.Background(), dir) }()
 
 			select {
 			case err := <-done:
@@ -442,11 +487,11 @@ func TestSyncWorkingSetWalkStopsWithItsContext(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stubSyncfs(t, func(int) error { return unix.ENOSYS })
+	ops := syncOps{syncfs: func(int) error { return unix.ENOSYS }}
 	ctx, cancel := context.WithCancel(context.Background())
-	synced := stubFsyncs(t, func(string) error { cancel(); return nil })
+	synced := stubFsyncs(t, &ops.fsync, func(string) error { cancel(); return nil })
 
-	if err := syncWorkingSet(ctx, dir); !errors.Is(err, context.Canceled) {
+	if err := ops.syncWorkingSet(ctx, dir); !errors.Is(err, context.Canceled) {
 		t.Fatalf("syncWorkingSet = %v, want %v", err, context.Canceled)
 	}
 	if len(*synced) != 1 {
