@@ -1369,7 +1369,10 @@ numbers): the UI for the general scheduler.
   timestamps. Capped at 50 rows per schedule server-side. An `unknown` run is an
   action whose result the host did not confirm (issues #3660, #3781): it gets
   its own amber badge, and in place of the detail the row says the action may
-  have run or may still take effect, so it is not read as a failure.
+  have run or may still take effect, so it is not read as a failure. A backup
+  skipped because its stopped server has not changed since the newest scheduled
+  backup shows the detail `unchanged` (CONFIGURATION.md Section 5.14, #4083),
+  shown as sent like the other skip reasons.
 - Permission gating (7.3): the tab body needs `schedule:read`; writes are
   two-layer — `schedule:manage` **and** the action's own permission gates the
   create button's action options and each row's edit/toggle/delete

@@ -812,6 +812,20 @@ the poll cadence; the schedules themselves are per-server rows.
 | `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too: their send grace is derived as max(60 s, `tick_seconds`), so warnings are reliable whenever the tick is at most 60. With a coarser tick a warning fires up to one tick late (always strictly before the action), and a warning offset smaller than the tick may be skipped entirely — logged, never silent. |
 | `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` sets none, so Docker kills the API 10 s after the stop ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9, Decide #4185). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
+**A backup of a server that has not changed** (issue #4083). The store
+generation moves only when a publish (a snapshot or a restore) or an at-rest
+write (a file edit, an upload, a plugin change) changes the store. A due
+`backup` occurrence on a server at rest whose store is still at the generation
+of the server's newest scheduled backup, whichever schedule took it, writes no
+archive, since it would hold the same bytes. It is recorded as a `skipped` run
+with the detail `unchanged`, and the schedule advances; no retention prune
+follows. Only scheduled backups count: a manual backup always writes an archive,
+and does not stand in for a scheduled one. A running server is never skipped
+this way, because its world changes before a snapshot moves the generation.
+Rows from before this rule carry no generation, so the first scheduled run after
+the upgrade writes one archive. Deleting the newest scheduled backup makes the
+next run write one again.
+
 **A backup on a server a stop still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and an archive taken before then would lack
 that snapshot (REQUIREMENTS.md Section 6.9). A due `backup` occurrence on such a
