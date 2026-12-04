@@ -2843,16 +2843,20 @@ const settleDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix
 // shape is the server's to choose.
 const settleScanMaxDepth = 128
 
-// settleOpenDirAt opens the directory name below dirFd, and settleStatAt lstats the
-// entry name below dirFd; both resolve that one name only. They are variables so a
-// test can swap an entry at an exact point of the scan without racing real
-// filesystem timings; production never reassigns them.
+// settleOpenDirAt opens the directory name below dirFd, settleStatAt lstats the
+// entry name below dirFd, and settleReadDir lists the open directory d; the first
+// two resolve that one name only. They are variables so a test can swap an entry
+// at an exact point of the scan without racing real filesystem timings;
+// production never reassigns them.
 var (
 	settleOpenDirAt = func(dirFd int, name string) (int, error) {
 		return unix.Openat(dirFd, name, settleDirFlags, 0)
 	}
 	settleStatAt = func(dirFd int, name string, st *unix.Stat_t) error {
 		return unix.Fstatat(dirFd, name, st, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	settleReadDir = func(d *os.File) ([]os.DirEntry, error) {
+		return d.ReadDir(-1)
 	}
 )
 
@@ -2863,7 +2867,7 @@ var (
 func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 	dir := os.NewFile(uintptr(dirFd), path)
 	defer func() { _ = dir.Close() }()
-	entries, err := dir.ReadDir(-1)
+	entries, err := settleReadDir(dir)
 	if errors.Is(err, unix.ENOENT) {
 		// Removed since its open.
 		return errSettleUncertain
