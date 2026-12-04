@@ -216,6 +216,25 @@ func TestCloseBedrockTunnelDelegatesToTunneler(t *testing.T) {
 	}
 }
 
+// A CloseBedrockTunnel calls the tunneler inside the mu section of its context
+// check, as an Open does (issue #3729). A new session's ResyncStatus takes mu
+// before that session receives any command, so an old session's Close that
+// passed its check reaches the tunneler before the new session's Open can run.
+// A Close made outside mu could land after that Open and leave a running
+// server's tunnel closed.
+func TestCloseBedrockTunnelClosesInsideItsContextCheck(t *testing.T) {
+	bt := &fakeBedrockTunneler{}
+	m := newManager(t, &fakeDriver{}, nil).WithBedrockTunneler(bt)
+	bt.managerMu = &m.mu
+
+	if res := m.Handle(context.Background(), closeBedrockCmd()); !res.Success {
+		t.Fatalf("CloseBedrockTunnel = %+v, want success", res)
+	}
+	if _, closes := bt.heldCalls(); len(closes) != 1 || !closes[0] {
+		t.Fatalf("mu held per Close call = %v, want [true]", closes)
+	}
+}
+
 // CloseBedrockTunnel succeeds even for a server this Worker has no tracked
 // instance for (it arrives after the instance is already evicted, or for a
 // server this Worker never opened a tunnel for) -- Close is idempotent

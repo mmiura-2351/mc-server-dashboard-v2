@@ -175,9 +175,9 @@ type TunnelSpec struct {
 // per-flow socket). Both run off the caller: Open returns once the tunnel is
 // registered, not once the handshake completes, and Close only signals
 // teardown, so neither blocks the calling command. An OpenBedrockTunnel calls
-// Open, and a crash calls Close, with the Manager's mu held
-// (handleOpenBedrockTunnel, forwardStatus; issue #3729), so neither may block
-// or call back into the Manager.
+// Open, and a CloseBedrockTunnel or a crash calls Close, with the Manager's mu
+// held (handleOpenBedrockTunnel, handleCloseBedrockTunnel, forwardStatus; issue
+// #3729), so neither may block or call back into the Manager.
 type BedrockTunneler interface {
 	Open(spec BedrockTunnelSpec) error
 	Close(serverID string)
@@ -4178,9 +4178,13 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 // is stale and opens nothing: run late, it could reopen a tunnel a newer
 // session has closed (issue #3658).
 //
-// The running check and the Open share one mu section (issue #3729). A crash
-// closes the tunnel under mu (forwardStatus), so it lands either before the
-// check, which then refuses, or after the Open, whose tunnel it then closes.
+// The running check, the ctx check and the Open share one mu section (issue
+// #3729). A crash closes the tunnel under mu (forwardStatus), so it lands
+// either before the check, which then refuses, or after the Open, whose tunnel
+// it then closes. A new session's ResyncStatus takes mu before that session
+// receives any command, so an Open that passed its ctx check reaches the
+// tunneler before the new session's Close can run, and one that takes mu
+// later finds its ctx done.
 func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -4228,7 +4232,15 @@ func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Comma
 // nothing: run late, it could take down a tunnel a newer session has opened
 // (issue #3658). The stop path's own teardown calls the tunneler directly and
 // is unaffected.
+//
+// The ctx check and the Close share one mu section, as Open's do (issue
+// #3729). A new session's ResyncStatus takes mu before that session receives
+// any command, so a Close that passed its ctx check reaches the tunneler
+// before the new session's Open can run, and one that takes mu later finds
+// its ctx done.
 func (m *Manager) handleCloseBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: bedrock tunnel close: %v; not closed", err))
