@@ -33,6 +33,7 @@ from mc_server_dashboard_api.community.application.manage_role import (
 from mc_server_dashboard_api.community.domain.entities import Role
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     InvalidPermissionError,
     InvalidRoleNameError,
     PermissionCeilingExceededError,
@@ -146,6 +147,8 @@ async def create_role(
         raise problem(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_name") from exc
     except UnknownPermissionError as exc:
         raise _invalid_permission() from exc
+    except GatePermissionMissingError as exc:
+        raise _gate_forbidden(exc) from exc
     except PermissionCeilingExceededError as exc:
         raise _permission_ceiling(exc) from exc
     except CommunityNotFoundError as exc:
@@ -198,6 +201,8 @@ async def update_role(
         raise problem(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_name") from exc
     except UnknownPermissionError as exc:
         raise _invalid_permission() from exc
+    except GatePermissionMissingError as exc:
+        raise _gate_forbidden(exc) from exc
     except PermissionCeilingExceededError as exc:
         raise _permission_ceiling(exc) from exc
     await recorder.record(
@@ -262,6 +267,16 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
         status.HTTP_403_FORBIDDEN,
         "permission_ceiling",
         extensions={"permissions": exc.exceeded},
+    )
+
+
+def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
+    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # refusal, as it now answers.
+    return problem(
+        status.HTTP_403_FORBIDDEN,
+        "forbidden",
+        extensions={"permission": exc.permission},
     )
 
 

@@ -24,6 +24,7 @@ from mc_server_dashboard_api.community.domain.clock import Clock
 from mc_server_dashboard_api.community.domain.entities import Community, Role
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     PermissionCeilingExceededError,
     PresetRoleNotEditableError,
     RoleAlreadyExistsError,
@@ -290,6 +291,32 @@ def test_create_role_in_a_concurrently_deleted_community_gets_the_gate_404() -> 
     )
     resp = _client(app).post(url, json=body)
     assert resp.status_code == 404
+    assert resp.json() == gate.json()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        pytest.param("POST", "roles", id="create"),
+        pytest.param("PATCH", f"roles/{uuid.uuid4()}", id="update"),
+    ],
+)
+def test_conferral_whose_gate_was_revoked_meanwhile_gets_the_gate_403(
+    method: str, path: str
+) -> None:
+    # role:manage was revoked after the gate admitted the caller (#3245): the
+    # answer is the one the gate now gives.
+    url = f"/api/communities/{uuid.uuid4()}/{path}"
+    body = {"name": "Editor", "permissions": ["server:read"]}
+    gate = _client(
+        _app(
+            member=True, allow=False, create_uc=_FakeUseCase(), update_uc=_FakeUseCase()
+        )
+    ).request(method, url, json=body)
+    refusing = _FakeUseCase(error=GatePermissionMissingError("role:manage"))
+    app = _app(member=True, allow=True, create_uc=refusing, update_uc=refusing)
+    resp = _client(app).request(method, url, json=body)
+    assert resp.status_code == 403
     assert resp.json() == gate.json()
 
 

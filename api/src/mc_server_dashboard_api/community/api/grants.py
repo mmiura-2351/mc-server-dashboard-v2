@@ -32,6 +32,7 @@ from mc_server_dashboard_api.community.application.manage_grant import (
 from mc_server_dashboard_api.community.domain.entities import ResourceGrant
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     GrantResourceNotFoundError,
     GrantTargetNotMemberError,
     InvalidGrantResourceTypeError,
@@ -146,6 +147,8 @@ async def create_grant(
         raise _invalid_permission() from exc
     except ResourceGrantAlreadyExistsError as exc:
         raise problem(status.HTTP_409_CONFLICT, "grant_exists") from exc
+    except GatePermissionMissingError as exc:
+        raise _gate_forbidden(exc) from exc
     except PermissionCeilingExceededError as exc:
         raise _permission_ceiling(exc) from exc
     await recorder.record(
@@ -223,6 +226,16 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
         status.HTTP_403_FORBIDDEN,
         "permission_ceiling",
         extensions={"permissions": exc.exceeded},
+    )
+
+
+def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
+    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # refusal, as it now answers.
+    return problem(
+        status.HTTP_403_FORBIDDEN,
+        "forbidden",
+        extensions={"permission": exc.permission},
     )
 
 

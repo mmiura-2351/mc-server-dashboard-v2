@@ -564,6 +564,7 @@ class ControlPlane(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         """Trigger a working-set snapshot and await it (FR-DATA-4, FR-DATA-7).
 
@@ -574,6 +575,10 @@ class ControlPlane(abc.ABC):
         left running for a stopped server (issue #4053). Periodic and on-demand
         snapshots leave ``final=False``: they end nothing, and a stale late result of
         theirs can never clear a subsequent final-snapshot hold.
+
+        ``hold`` names the hold a final snapshot settles: the row's ``updated_at``
+        as read before the dispatch (issue #4081). It stays in the API, with a late
+        result's record, so a held retry of that result releases only that hold.
         """
 
     @abc.abstractmethod

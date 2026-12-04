@@ -95,8 +95,8 @@ from mc_server_dashboard_api.community.domain.entities import ResourceGrant
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityHasServersError,
     CommunityNotFoundError,
+    GatePermissionMissingError,
     GrantTargetNotMemberError,
-    PermissionCeilingExceededError,
     ResourceGrantNotFoundError,
     RoleNotFoundError,
 )
@@ -870,17 +870,17 @@ async def test_crossed_edits_of_another_communitys_role_do_not_deadlock(
     assert isinstance(edited_back, RoleNotFoundError), edited_back
 
 
-async def test_ceiling_of_a_removed_member_of_a_live_community_stays_forbidden(
+async def test_conferral_by_a_removed_member_of_a_live_community_stays_forbidden(
     engine: AsyncEngine,
 ) -> None:
-    # The actor's membership is gone, but the community is not: the ceiling is
-    # empty because the actor holds nothing here, which is what the 403 says.
+    # The actor's membership is gone, but the community is not: the actor holds
+    # nothing here, not even the gate, which is what the 403 says (#3245).
     world = await _world(engine)
     await RemoveMember(uow=SqlAlchemyUnitOfWork(world.factory))(
         community_id=world.community_id, user_id=world.member
     )
 
-    with pytest.raises(PermissionCeilingExceededError):
+    with pytest.raises(GatePermissionMissingError):
         await CreateRole(uow=SqlAlchemyUnitOfWork(world.factory), clock=SystemClock())(
             community_id=world.community_id,
             actor_id=world.member,

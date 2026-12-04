@@ -3702,6 +3702,7 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         self.attempts += 1
         self.retries.append(retry)

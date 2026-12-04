@@ -299,11 +299,17 @@ class SnapshotCommand:
     assigned), so only its timeout may promote a late-result record. Periodic and
     on-demand snapshots leave it ``False``: they end nothing, and a stale late
     result of theirs must never clear a later final snapshot's hold.
+
+    ``hold`` names the hold a final snapshot settles: the server row's
+    ``updated_at`` as the stop read it before the dispatch (issue #4081). It never
+    goes on the wire. The dispatcher keeps it with a late result's record, so a
+    held retry of that result cannot release a newer hold of the server.
     """
 
     transfer_url: str
     transfer_token: str
     final: bool = False
+    hold: dt.datetime | None = None
 
 
 @dataclass(frozen=True)

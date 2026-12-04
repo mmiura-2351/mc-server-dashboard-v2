@@ -630,6 +630,56 @@ async def test_commit_snapshot_fsyncs_staged_data_before_flip(
     )
 
 
+async def test_commit_snapshot_fails_when_a_staged_directory_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A staged directory the pre-flip fsync walk cannot list (issue #4362): its
+    # entries are never fsynced, so the commit must fail as a failed fsync does,
+    # not publish a tree that may be torn after a power loss. The fault is
+    # injected only while ``_fsync_tree`` runs, so the integrity walk before it
+    # lists the directory normally.
+    import errno
+    import os
+
+    from mc_server_dashboard_api.storage.adapters import fs as fs_mod
+    from mc_server_dashboard_api.storage.domain.errors import StorageUnavailableError
+
+    storage = FsStorage(tmp_path)
+    community, server = new_scope()
+    await publish(storage, community, server, OLD)
+    base = await storage.current_generation(community, server)
+    handle = await storage.begin_snapshot(community, server)
+    await storage.write_snapshot(handle, tar_stream({"region/r.txt": b"NEW"}))
+
+    unlistable: list[str] = []
+    injected: list[str] = []
+    real_scandir = os.scandir
+    real_fsync_tree = fs_mod._fsync_tree
+
+    def scandir_failing(path: str) -> object:
+        if unlistable and path == unlistable[0]:
+            injected.append(path)
+            raise OSError(errno.EIO, "Input/output error", path)
+        return real_scandir(path)
+
+    def fsync_tree_with_fault(root: Path) -> None:
+        unlistable.append(os.path.join(root, "region"))
+        try:
+            real_fsync_tree(root)
+        finally:
+            unlistable.clear()
+
+    monkeypatch.setattr(os, "scandir", scandir_failing)
+    monkeypatch.setattr(fs_mod, "_fsync_tree", fsync_tree_with_fault)
+
+    with pytest.raises(StorageUnavailableError):
+        await storage.commit_snapshot(handle)
+
+    assert injected, "the walk never listed the staged region directory"
+    assert await storage.current_generation(community, server) == base
+    await _assert_current_resolves_complete(tmp_path, community, server, [OLD])
+
+
 # 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
 @pytest.mark.timeout(14 * 10 + 30)
 async def test_restore_backup_fsyncs_staged_data_before_flip(
