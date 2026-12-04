@@ -60,7 +60,7 @@ from collections.abc import (
 )
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, TypeVar
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -3603,10 +3603,16 @@ def _fence_from_thread[T](
     return future.result()
 
 
-def _raise_walk_fault(exc: OSError) -> NoReturn:
-    """``os.walk``'s ``onerror``: raise a listing fault instead of skipping it."""
+def _raise_walk_fault(exc: OSError) -> None:
+    """``os.walk``'s ``onerror``: raise a listing fault instead of skipping it.
 
-    raise exc
+    A directory that vanished (ENOENT) is still skipped. The staging is leased, so
+    only a concurrent prune removes it, and the step under the server lock refuses
+    that publish by name: the commit's re-check, the restore's fence.
+    """
+
+    if exc.errno != errno.ENOENT:
+        raise exc
 
 
 def _fsync_tree(root: Path) -> None:
@@ -3616,7 +3622,8 @@ def _fsync_tree(root: Path) -> None:
     directory entries, so a power loss after this returns cannot leave torn files
     under a directory whose entry survived. Symlinks are skipped (their target is
     not owned by the tree). A directory the walk cannot list raises, as a failed
-    fsync does, rather than being skipped with its entries unsynced (issue #4362).
+    fsync does, rather than being skipped with its entries unsynced (issue #4362);
+    one that vanished is a prune (``_raise_walk_fault``).
     """
 
     for dirpath, _dirnames, filenames in os.walk(
