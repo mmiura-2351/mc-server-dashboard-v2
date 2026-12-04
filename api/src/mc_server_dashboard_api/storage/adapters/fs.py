@@ -378,6 +378,12 @@ def _unlink_orphaned_spool(spool: Path) -> None:
     spool.unlink(missing_ok=True)
 
 
+def _unlink_orphaned_archive(archive: Path) -> None:
+    """Remove a backup archive whose creator was cancelled before it returned."""
+
+    archive.unlink(missing_ok=True)
+
+
 def _release_orphaned_lease(leased: tuple[Path, Callable[[], None]]) -> None:
     """Release a reader lease whose taker was cancelled before it could own it."""
 
@@ -1086,7 +1092,11 @@ class FsStorage(Storage):
         return release
 
     async def _read_leased(
-        self, snapshot: Path, fn: Callable[..., _R], *args: Any
+        self,
+        snapshot: Path,
+        fn: Callable[..., _R],
+        *args: Any,
+        reclaim: Callable[[_R], None] | None = None,
     ) -> _R:
         """Run ``fn(*args)`` — a job that reads ``snapshot`` — off the loop.
 
@@ -1095,6 +1105,8 @@ class FsStorage(Storage):
         unwinds, while the thread is still reading (issue #3577). So the job takes
         a lease of its own, which the job's done-callback releases. The job is
         awaited shielded, so that callback runs only once the thread has finished.
+        A cancelled caller hands what the job returns to ``reclaim``, as
+        :func:`_acquire_off_loop` does (issue #4186).
         """
 
         self._acquire_lease(snapshot)
@@ -1105,7 +1117,12 @@ class FsStorage(Storage):
             release()
             raise
         reading.add_done_callback(functools.partial(_release_after_read, release))
-        return await asyncio.shield(reading)
+        try:
+            return await asyncio.shield(reading)
+        except asyncio.CancelledError:
+            if reclaim is not None:
+                reading.add_done_callback(functools.partial(_reclaim_orphan, reclaim))
+            raise
 
     # --- active-staging leases (issue #183) --------------------------------
 
@@ -2237,6 +2254,9 @@ class FsStorage(Storage):
             if key is None:
                 key = BackupKey(uuid.uuid4().hex)
             archive = backups / f"{key.value}.tar.gz"
+            # A cancel does not stop the pack's thread, which goes on to rename the
+            # archive into place; the reclaim deletes it once that thread finishes
+            # (issue #4186).
             await self._read_leased(
                 current,
                 self._write_backup_archive,
@@ -2244,6 +2264,7 @@ class FsStorage(Storage):
                 archive,
                 self._max_restore_bytes,
                 self._max_backup_entries,
+                reclaim=_unlink_orphaned_archive,
             )
             return key
         finally:
@@ -2252,13 +2273,14 @@ class FsStorage(Storage):
     @staticmethod
     def _write_backup_archive(
         source: Path, archive: Path, max_bytes: int, max_entries: int
-    ) -> None:
+    ) -> Path:
         # Single-file write discipline (STORAGE.md Section 4.4): pack ``source`` into a
         # temp sibling in the same directory, fsync the tar's data blocks, atomically
         # rename it into place, then fsync the directory. A power cut mid-pack leaves
         # only a ``.backup.*.tmp`` spool — never a torn ``<key>.tar.gz`` listed as a
         # normal backup (issue #837). Mirrors ``put_backup`` (the upload path) and
-        # ``prune_to_final_snapshot`` (the final-archive path).
+        # ``prune_to_final_snapshot`` (the final-archive path). Returns ``archive``
+        # for the reclaim of a cancelled create (issue #4186).
         fd, tmp_name = tempfile.mkstemp(
             dir=str(archive.parent), prefix=".backup.", suffix=".tmp"
         )
@@ -2276,6 +2298,7 @@ class FsStorage(Storage):
             tmp.unlink(missing_ok=True)
             raise
         _fsync_dir(archive.parent)
+        return archive
 
     async def list_backups(
         self, community_id: CommunityId, server_id: ServerId
