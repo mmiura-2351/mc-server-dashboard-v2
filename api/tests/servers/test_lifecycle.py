@@ -14,7 +14,7 @@ import dataclasses
 import datetime as dt
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from typing import Any
 
 import pytest
@@ -97,6 +97,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     CommitAnswerLostUnitOfWork,
@@ -114,6 +115,7 @@ from tests.servers.fakes import (
     RefusalWriteFailsRepository,
     session_ends_as_step_a_exits,
 )
+from tests.servers.test_stop_convergence import _ReleasedThenLost, _Worker
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -2918,6 +2920,7 @@ async def test_stop_holds_assignment_until_final_snapshot_settles() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # At snapshot time the row is observed=stopped but STILL assigned, so a
             # racing start's unassigned-only CAS cannot re-place it.
@@ -2929,6 +2932,7 @@ async def test_stop_holds_assignment_until_final_snapshot_settles() -> None:
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _AssertsHeldDuringSnapshot()
@@ -2971,6 +2975,7 @@ async def test_stop_start_race_cannot_replace_until_final_snapshot_settles() -> 
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # A user start lands mid-snapshot. It must conflict (assignment still
             # held), NOT re-place on next_worker.
@@ -2988,6 +2993,7 @@ async def test_stop_start_race_cannot_replace_until_final_snapshot_settles() -> 
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _StartsDuringSnapshot()
@@ -3031,6 +3037,7 @@ async def test_stop_cancelled_mid_snapshot_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             # The client disconnects: the request task is cancelled at this await.
@@ -3080,6 +3087,7 @@ async def test_stop_final_snapshot_timeout_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             # Mirror the adapter's wrap of a CommandTimedOutError: a
@@ -3134,6 +3142,7 @@ async def test_stop_final_snapshot_disconnect_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -3427,6 +3436,108 @@ async def test_late_snapshot_on_replaced_row_does_not_clear() -> None:
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id == WorkerId(worker)
 
 
+async def test_a_held_retry_of_a_late_result_keeps_a_newer_hold_on_the_same_worker() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #4081: the first attempt of a late final-snapshot result released the
+    # row, and its answer was lost, so the servicer holds the result for a retry.
+    # Before the retry, a start places the server on the same Worker again, and a
+    # stop holds it there: its final snapshot timed out unsent. The retry answers
+    # the older hold, so it must leave this newer one to its own convergence.
+    community, server_id, worker = _ids()
+    clock = FakeClock(_NOW)
+    repo = _ReleasedThenLost()
+    repo.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+    fleet = _Worker(
+        repo, repo.by_id[ServerId(server_id)], snapshot_timeout_seconds=0.05
+    )
+    failed = pb.CommandResult(
+        success=False,
+        error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED),
+    )
+
+    async def answer(
+        command_id: str,
+        result: pb.CommandResult | None = None,
+        *,
+        retry: bool = False,
+    ) -> None:
+        await fleet.state.resolve(
+            command_id,
+            fleet.fleet_id,
+            pb.CommandResult(success=True) if result is None else result,
+            received_at=clock.now(),
+            retry=retry,
+        )
+
+    def row() -> Server:
+        return repo.by_id[ServerId(server_id)]
+
+    def stop() -> Coroutine[Any, Any, Server]:
+        return StopServer(
+            uow=FakeUnitOfWork(servers=repo),
+            control_plane=fleet.cp,
+            clock=clock,
+            stop_convergence=fleet.guard,
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    # 1. A stop's final snapshot times out, and the row is held.
+    stopping = asyncio.create_task(stop())
+    await answer(await fleet.next_command())  # the stop
+    abandoned = await fleet.next_command()  # its final snapshot, never answered
+    await asyncio.wait_for(stopping, timeout=1)
+    assert row().assigned_worker_id == WorkerId(worker)
+
+    # 2. Its late result releases the row, and the answer is lost.
+    clock.set(_NOW + dt.timedelta(minutes=1))
+    with pytest.raises(ConnectionResetError):
+        await answer(abandoned, failed)
+    assert row().assigned_worker_id is None
+
+    # 3. A start places the server on the same Worker.
+    clock.set(_NOW + dt.timedelta(minutes=2))
+    starting = asyncio.create_task(
+        StartServer(
+            uow=FakeUnitOfWork(servers=repo),
+            control_plane=fleet.cp,
+            clock=clock,
+            jar_provisioner=FakeJarProvisioner(),
+            store_generation=FakeStoreGenerationReader(),
+            file_store=FakeFileStore(seed_eula=True),
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+    )
+    await answer(await fleet.next_command())  # the hydrate
+    await answer(await fleet.next_command())  # the start
+    await asyncio.wait_for(starting, timeout=1)
+
+    # 4. A stop holds it there. Its final snapshot times out while still queued,
+    # so the session drops it unsent, as stale.
+    clock.set(_NOW + dt.timedelta(minutes=3))
+    stopping = asyncio.create_task(stop())
+    await answer(await fleet.next_command())  # the stop
+    await asyncio.wait_for(stopping, timeout=1)
+    assert fleet.state.discard_if_stale(fleet.queue.get_nowait().correlation_id)
+    assert row().desired_state is DesiredState.STOPPED
+    assert row().observed_state is ObservedState.STOPPED
+    assert row().assigned_worker_id == WorkerId(worker)
+    assert row().final_snapshot_failure is None
+    assert not fleet.guard.in_flight(ServerId(server_id))
+
+    # 5. The held retry of the late result.
+    await answer(abandoned, failed, retry=True)
+
+    assert row().assigned_worker_id == WorkerId(worker)
+    assert row().final_snapshot_failure is None
+
+
 async def test_stop_unassigns_even_when_final_snapshot_fails() -> None:
     # Issue #847 / #845: on a FAILED final snapshot the assignment is still cleared
     # so the next same-worker start reuses the retained scratch (#845). Cross-worker
@@ -3451,6 +3562,7 @@ async def test_stop_unassigns_even_when_final_snapshot_fails() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3687,6 +3799,7 @@ async def test_stale_assignment_clear_forgets_the_refusal_before_its_snapshot() 
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             seen_at_snapshot.append(refusals.refused_at(server_id))
             return await super().snapshot(
@@ -3694,6 +3807,7 @@ async def test_stale_assignment_clear_forgets_the_refusal_before_its_snapshot() 
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _SnapshotReadsJournal()
@@ -3776,6 +3890,7 @@ async def test_stop_succeeds_even_when_final_snapshot_fails() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="boom")
@@ -3819,6 +3934,7 @@ async def test_stop_final_snapshot_failure_logs_error(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3870,6 +3986,7 @@ async def test_stop_final_snapshot_failure_logs_publication_as_unconfirmed(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3922,6 +4039,7 @@ class _SnapshotServerNotFound(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         return CommandOutcome(
@@ -4531,6 +4649,7 @@ async def test_stop_server_not_found_snapshot_timeout_holds_assignment() -> None
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -6438,6 +6557,7 @@ class _LaneWorker(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         async with self._lane:
             return await super().snapshot(
@@ -6445,6 +6565,7 @@ class _LaneWorker(FakeControlPlane):
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
 
@@ -7070,6 +7191,7 @@ async def test_redispatch_stop_takes_final_snapshot_on_success() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.snapshot_scope = (worker_id, community_id, server_id)
             return await super().snapshot(
@@ -7077,6 +7199,7 @@ async def test_redispatch_stop_takes_final_snapshot_on_success() -> None:
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _RecordsScope()
@@ -7117,6 +7240,7 @@ async def test_redispatch_stop_holds_assignment_until_final_snapshot_settles() -
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             row = uow.servers.by_id[server_id]
             self.assignment_at_snapshot = row.assigned_worker_id
@@ -7125,6 +7249,7 @@ async def test_redispatch_stop_holds_assignment_until_final_snapshot_settles() -
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _AssertsHeldDuringSnapshot()
@@ -7166,6 +7291,7 @@ async def test_redispatch_stop_final_snapshot_failure_logs_error_and_converges(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -7446,6 +7572,7 @@ async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -7952,6 +8079,7 @@ class _SessionGoneAtSnapshot(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         if self._ending != "back":
@@ -8013,6 +8141,7 @@ async def test_a_snapshot_the_api_could_not_send_still_releases() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             raise WorkerUnavailableError("data-plane transfer requested but ... unset")
@@ -8333,6 +8462,7 @@ class _ScriptedSnapshots(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         if self._clock is not None and self._answered_at is not None:
