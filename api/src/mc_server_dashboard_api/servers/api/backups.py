@@ -851,7 +851,16 @@ async def delete_backup(
     await _record(recorder, ops.BACKUP_DELETE, authorized, community_id, backup_id)
 
 
-@router.get(_DOWNLOAD_PATH)
+@router.get(
+    _DOWNLOAD_PATH,
+    # Not a problem+json body, so the 206 is declared here (issue #2883).
+    responses={
+        status.HTTP_206_PARTIAL_CONTENT: {
+            "description": "The requested byte range of the archive",
+            "content": {_BACKUP_MEDIA_TYPE: {}},
+        }
+    },
+)
 @router.head(_DOWNLOAD_PATH)
 async def download_backup(
     request: Request,
@@ -1146,9 +1155,9 @@ async def upload_backup(
     uploads again.
 
     **Only a few archive uploads at a time (issue #3843).** This route, the files
-    upload's extract and the server import validate on one small pool, and admit
-    at most four archive uploads at a time between them: two validating and two
-    waiting. One past that is 503 ``upload_busy``, refused before its archive is
+    upload's extract and the server import validate on one small pool of two
+    threads, and admit at most four archive uploads at a time between them. One
+    past that is 503 ``upload_busy``, refused before its archive is
     read, with nothing stored; sending it again shortly is the remedy. Once its
     body is read, an upload whose client disconnects still runs to its end and is
     stored.

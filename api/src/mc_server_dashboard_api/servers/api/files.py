@@ -63,9 +63,9 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   answers it, a running write included; reads, deletes and a rename away stay
   open, so an entry planted before the guard can still be cleared.
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
-  component the mutation needs as a directory (make_dir / write / rename, issue
-  #2433); the same never-clobber conflict a rename onto an existing destination
-  returns.
+  component the mutation needs as a directory (make_dir / write / upload / rename,
+  issues #2433, #4317); the same never-clobber conflict a rename onto an existing
+  destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
@@ -818,9 +818,25 @@ async def upload_file(
     joined to ``path``, in the same pre-write scan, so one refused member
     refuses the whole extract with nothing written.
 
+    **A member the store cannot hold (issue #4317).** With ``extract=true``, a
+    member landing on the working-set root or a directory is 422
+    ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
+    whether the store holds that directory or file already or an earlier member
+    creates it. Every member is judged before the first write, so one such member
+    refuses the whole extract with nothing written. Duplicate members are
+    admitted, and the last one wins.
+
+    **The archive is read before the server is locked (issue #3917).** With
+    ``extract=true`` the archive is read, and each member judged by its own path,
+    before the server's lifecycle lock is taken, so no lifecycle operation on the
+    server waits while it is read. A refusal from that read comes ahead of a 409
+    ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks
+    against the stored files (``platform_managed_key``, and a member landing on a
+    directory or below a file) still come after them.
+
     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
-    route and the backup upload validate on one small pool, and admit at most four
-    archive uploads at a time between them: two validating and two waiting. One
+    route and the backup upload validate on one small pool of two threads, and
+    admit at most four archive uploads at a time between them. One
     past that is 503 ``upload_busy``, refused before its body is read, with
     nothing written; sending it again shortly is the remedy. An upload without
     ``extract`` is never refused this way.
@@ -872,6 +888,10 @@ async def upload_file(
         raise _too_large() from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
+    except FileAlreadyExistsError as exc:
+        # A non-directory occupies a component the upload needs as a directory
+        # (issues #2433, #4317): the same never-clobber 409 a write returns.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
             recorder, ops.FILE_UPLOAD, authorized, community_id, server_id

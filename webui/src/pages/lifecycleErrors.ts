@@ -15,9 +15,10 @@
  * `command_expired`, a command the busy Worker did not get to in time (issue
  * #3305) — `final_snapshot_refused`, a held server's final snapshot that
  * its Worker refused again (issue #4056) — `server_assigned`, the export
- * mint of a server a stop still holds (issue #4146) — and
+ * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
- * (issue #4068).
+ * (issue #4068) — and `member_name_refused`, a start whose stored files hold a
+ * folder or path the host could not save (issue #3976).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -28,7 +29,8 @@
  * verb-specific message (issue #2441).
  *
  * 503 responses with a recognized `reason` (`no_eligible_worker`,
- * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092).
+ * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092),
+ * and so do a start's `storage_unavailable` and `seed_failed` (issue #3317).
  * `worker_unavailable` — the API's rendering of a dispatch to a Worker that is
  * not connected or did not answer in time, and of a Worker that answered that
  * its container backend did not cooperate (issue #3673) — is verb-specific on
@@ -160,6 +162,13 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // ended. No retry clears it, so the message names the remedy, deleting the
 // server and creating or importing it again (issue #4068).
 //
+// `member_name_refused` is a start whose hydrate refused the stored files: they
+// hold a folder nested deeper than 128 levels or a path longer than 4,095
+// bytes, which the host's snapshot could never save (issue #3976). Only a start
+// reaches it, and it is compensated back to stopped. No retry clears it, so the
+// message names the remedy: delete or move that folder while the server is
+// stopped.
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -179,6 +188,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   final_snapshot_refused: "dashboard.lifecycle.finalSnapshotRefused",
   server_assigned: "common.serverAssigned",
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
+  member_name_refused: "dashboard.lifecycle.memberNameRefused",
 };
 
 // Reasons whose honest message depends on the verb, consulted before
@@ -311,6 +321,17 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   jar_unavailable: "dashboard.lifecycle.jarUnavailable",
   // The API's database is down (issue #4010).
   database_unavailable: "common.databaseUnavailable",
+  // The next two are start-only: of the routes this mapping serves, only start
+  // touches the server's files. Both are raised before the desired-state flip,
+  // so nothing started and a retry repeats the step (issue #3317).
+  //
+  // The start's EULA read or `accept_eula` write found the store holding the
+  // server's files down.
+  storage_unavailable: "dashboard.lifecycle.storageUnavailable",
+  // The start could not write a player-group change the server was owed into
+  // its ops.json or whitelist.json (issue #3223). Not the create wizard's
+  // `seed_failed` message: here the server is intact, so no delete is owed.
+  seed_failed: "dashboard.lifecycle.seedFailed",
 };
 
 // The 503 counterpart of VERB_SPECIFIC_409_MESSAGE, consulted the same way and
@@ -365,8 +386,9 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // connected — so that string is conditional ("if it stays down", "as long as
 // the host stays connected") rather than a promise to bring it back.
 //
-// `no_eligible_worker` and `jar_unavailable` are absent: both are raised by
-// StartServer before any intent is committed, so nothing is ever pending.
+// `no_eligible_worker`, `jar_unavailable`, `storage_unavailable` and
+// `seed_failed` are absent: all are raised by StartServer before any intent is
+// committed, so nothing is ever pending.
 const VERB_SPECIFIC_503_MESSAGE: Record<
   string,
   Partial<Record<LifecycleAction, TranslationKey>>

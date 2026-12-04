@@ -33,7 +33,16 @@ class ReadinessResponse(BaseModel):
     components: dict[str, bool]
 
 
-@router.get("/readyz")
+@router.get(
+    "/readyz",
+    # Not a problem+json body, so the 503 is declared here (issue #2883).
+    responses={
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ReadinessResponse,
+            "description": "A critical component is not ready",
+        }
+    },
+)
 async def readyz(
     response: Response,
     database: Annotated[DatabasePing, Depends(get_database_ping)],

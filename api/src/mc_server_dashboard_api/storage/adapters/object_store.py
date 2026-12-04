@@ -95,6 +95,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
     PublisherFencedError,
@@ -2477,6 +2478,13 @@ class ObjectStorage(Storage):
                 dst_key = snapshot_prefix + to_sub
                 if await client.head_object(src_key) is None:
                     raise NotFoundError(f"file not found: {from_path.value!r}")
+                # A directory already at the destination is in the way (issue
+                # #4351): the copy would put a file key beside its prefix, where
+                # fs refuses the rename with EISDIR. The same 409 as fs.
+                if await client.list_objects(dst_key + "/"):
+                    raise PathOccupiedError(
+                        f"rel_path {to_path.value!r} is blocked by an existing entry"
+                    )
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
@@ -2991,7 +2999,10 @@ async def _snapshot_file_members(
                     f"tar member name is not canonical: {member.name!r}"
                 )
             if member.isfile():
-                yield member.name, _member_parts(archive.tar.extractfile(read), jobs)
+                yield (
+                    member.name,
+                    _member_parts(archive.tar.extractfile(read), read.size, jobs),
+                )
         async for _zeros in archive.past_end_marker(jobs):
             pass
     finally:
@@ -3082,13 +3093,21 @@ class _HandleJobs:
                 await _close_off_loop(handle)
 
 
-async def _member_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[bytes]:
-    """Stream a snapshot's tar member in part-sized chunks (bounded memory).
+async def _member_parts(
+    member_file: Any, size: int, jobs: _HandleJobs
+) -> AsyncIterator[bytes]:
+    """Stream a snapshot's tar member of ``size`` bytes in part-sized chunks
+    (bounded memory).
 
-    ``jobs`` are its archive's, so the archive's close follows a cancelled read.
+    Each read asks for at most what is left of the member (issue #3989): the
+    member reader allocates the size it is asked for before it reads, so a part
+    asked of a 1-byte member cost 8 MiB. ``jobs`` are its archive's, so the
+    archive's close follows a cancelled read.
     """
 
-    while chunk := await jobs.run(member_file.read, _PART):
+    left = size
+    while chunk := await jobs.run(member_file.read, min(_PART, left)):
+        left -= len(chunk)
         yield chunk
 
 
@@ -3159,7 +3178,7 @@ async def _archive_file_member_streams(
             parts = None
             if member.isfile():
                 member_file = archive.tar.extractfile(read)
-                parts = budget.count(_fileobj_parts(member_file, jobs))
+                parts = budget.count(_fileobj_parts(member_file, read.size, jobs))
             if dropped is not None and is_reserved_root_member(member.name):
                 dropped.append(member.name)
                 if parts is not None:
@@ -3193,17 +3212,24 @@ async def _drain_restorable_members(spool: Path, max_bytes: int) -> None:
                 pass
 
 
-async def _fileobj_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[bytes]:
-    """Stream a tar member file object in part-sized chunks (bounded memory).
+async def _fileobj_parts(
+    member_file: Any, size: int, jobs: _HandleJobs
+) -> AsyncIterator[bytes]:
+    """Stream a tar member file object of ``size`` bytes in part-sized chunks
+    (bounded memory).
 
-    ``jobs`` are its archive's, so the archive's close follows a cancelled read.
+    Each read asks for at most what is left of the member, as
+    :func:`_member_parts` does (issue #3989). ``jobs`` are its archive's, so the
+    archive's close follows a cancelled read.
     """
 
+    left = size
     while True:
         with archive_read_errors_as_verdicts():
-            chunk = await jobs.run(member_file.read, _PART)
+            chunk = await jobs.run(member_file.read, min(_PART, left))
         if not chunk:
             return
+        left -= len(chunk)
         yield chunk
 
 

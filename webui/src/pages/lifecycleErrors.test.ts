@@ -72,6 +72,15 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
+  // A start whose hydrate refused the stored files (issue #3976): not a race,
+  // so not the state-changed toast, and no retry clears it.
+  it("maps a 409 member_name_refused on start to its remedy message", () => {
+    const error = new ApiError(409, { reason: "member_name_refused" });
+    expect(lifecycleErrorMessage(error, "start")).toBe(
+      "dashboard.lifecycle.memberNameRefused",
+    );
+  });
+
   // Contention, not a race: the request was refused without being applied and
   // clears on its own (issue #2400).
   it.each(["worker_busy", "server_busy"])(
@@ -465,6 +474,30 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe(
       "dashboard.lifecycle.jarUnavailable",
     );
+  });
+
+  // A start whose EULA read or accept_eula write found the store down (issue
+  // #3317): nothing was started, and the host is not to blame.
+  it("maps a 503 storage_unavailable on start to the storage message", () => {
+    const error = new ApiError(503, { reason: "storage_unavailable" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.storageUnavailable");
+    expect(en[key]).toMatch(/^Could not start: the storage .* is unavailable/);
+    expect(ja[key]).toMatch(
+      /^起動できませんでした: .*ストレージを現在利用できない/,
+    );
+  });
+
+  // A start that could not write a player-group change it owed into the
+  // server's files (issue #3317): nothing was started.
+  it("maps a 503 seed_failed on start to the player-group message", () => {
+    const error = new ApiError(503, { reason: "seed_failed" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.seedFailed");
+    expect(en[key]).toMatch(
+      /^Could not start: a change to the server's player groups/,
+    );
+    expect(ja[key]).toMatch(/^起動できませんでした: プレイヤーグループの変更/);
   });
 
   it.each(["start", "stop", "restart"] as const)(

@@ -35,8 +35,9 @@ import contextvars
 import errno
 import functools
 import os
+import resource
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -358,3 +359,42 @@ async def test_a_spool_fault_at_any_job_is_storage_unavailable(
     assert len(jobs) > 1
     for nth in range(len(jobs)):
         await _call(nth)
+
+
+@contextlib.contextmanager
+def _descriptors_left(spare: int) -> Iterator[None]:
+    """Lower this process's soft descriptor limit until ``spare`` are left free."""
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    used = {int(fd) for fd in os.listdir("/proc/self/fd")}
+    limit = free = 0
+    while free < spare:
+        if limit not in used:
+            free += 1
+        limit += 1
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+async def test_fs_walks_out_of_descriptors_are_storage_unavailable(
+    tmp_path: Path,
+) -> None:
+    """``delete_dir`` and the rename measure hold a descriptor a level, so a deep
+    tree meets the descriptor limit: EMFILE is the retryable storage type, not a
+    raw ``OSError`` (issue #3989). Descriptors come free as other work ends."""
+
+    storage = FsStorage(tmp_path)
+    community, server = new_scope()
+    handle = await storage.begin_snapshot(community, server)
+    await storage.write_snapshot(handle, tar_stream({"src/" + "d/" * 64 + "f": b"x"}))
+    await storage.commit_snapshot(handle)
+    src = RelPath("src")
+
+    with _descriptors_left(16):
+        with pytest.raises(StorageUnavailableError):
+            await storage.subtree_extent(community, server, src, max_depth=128)
+        with pytest.raises(StorageUnavailableError):
+            await storage.delete_dir(community, server, src)

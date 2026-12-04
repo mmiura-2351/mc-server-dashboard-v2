@@ -89,6 +89,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     PortAlreadyTakenError,
     ServerAssignedError,
+    ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -114,8 +116,8 @@ from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
+from tests.servers.fakes import ExitHookUnitOfWork, FakeFileStore, FakeVersionValidator
 from tests.servers.fakes import FakeClock as ServersFakeClock
-from tests.servers.fakes import FakeFileStore, FakeVersionValidator
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_export_import import _UNREADABLE_IMPORTS
@@ -157,10 +159,14 @@ class _FakeExport:
         *,
         chunks: list[bytes] | None = None,
         error: Exception | None = None,
+        stream_error: Exception | None = None,
         server_name: str = "survival",
     ) -> None:
         self._chunks = chunks or [b"zip-bytes"]
         self._error = error
+        # Raised on the stream's first iteration, where the adapter's zip pins
+        # the working set and lists its root.
+        self._stream_error = stream_error
         self._server_name = server_name
         # The real zip is built inside the returned generator (the adapter's
         # export_dir is lazy), so "the stream was opened" is that body running.
@@ -174,6 +180,8 @@ class _FakeExport:
 
         async def _gen() -> AsyncIterator[bytes]:
             self.stream_started = True
+            if self._stream_error is not None:
+                raise self._stream_error
             for chunk in self._chunks:
                 yield chunk
 
@@ -891,6 +899,38 @@ def test_export_head_without_credentials_is_401() -> None:
     assert resp.status_code == 401
 
 
+# --- the zip stream is begun before the headers (issue #3317) ---------------
+
+
+@pytest.mark.parametrize(
+    ("stream_error", "expected"),
+    [
+        (ServerFileNotFoundError("x"), (404, "not_found")),
+        (ServerFileStorageUnavailableError("x"), (503, "storage_unavailable")),
+    ],
+)
+def test_export_whose_store_fails_on_open_answers_a_status(
+    stream_error: Exception, expected: tuple[int, str]
+) -> None:
+    """The zip pins the working set and lists it on its first iteration. That
+    used to run after the 200 was sent, so a store that failed there was an
+    aborted 200 rather than a status the client could act on."""
+
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        export=_FakeExport(stream_error=stream_error),
+        recorder=recorder,
+    )
+
+    resp = _client(app).get(_export_url(uuid.uuid4(), uuid.uuid4()), headers=_bearer())
+
+    assert (resp.status_code, resp.json()["reason"]) == expected
+    # Nothing left the system, so no export is recorded.
+    assert recorder.events == []
+
+
 # --- import ----------------------------------------------------------------
 
 
@@ -1425,6 +1465,40 @@ def test_import_seed_failure_is_503_and_audits_the_committed_row() -> None:
         )
     ]
     assert recorder.events[0].actor_id == _user.id.value
+
+
+def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
+    # Issue #3065: once the import's lifecycle lock is lost, a delete can take it
+    # and remove the server before its plugin rows are re-created. The re-read
+    # then finds no row, which is one more failure after the row's commit: the
+    # 503 the others answer, not an unmapped 500.
+    uow = ExitHookUnitOfWork()
+    deleted: list[ServerId] = []
+
+    def delete() -> None:
+        deleted.extend(uow.servers.by_id)
+        uow.servers.by_id.clear()
+
+    # The delete lands as the block that commits the row ends.
+    uow.arm(delete)
+    app = _app(member=True, allow=True, import_=_real_import(uow, FakeFileStore()))
+    plugin = {"rel_path": "mods/a.jar", "filename": "a.jar", "display_name": "A"}
+
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={
+            "file": (
+                "server.zip",
+                _export_zip(server_type="fabric", plugins=[plugin]),
+                "application/zip",
+            )
+        },
+        data={"name": "imported"},
+    )
+
+    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
+    [server_id] = deleted
+    assert resp.json()["server_id"] == str(server_id.value)
 
 
 # --- the archive's path rejections reach the wire (issue #2869) -------------

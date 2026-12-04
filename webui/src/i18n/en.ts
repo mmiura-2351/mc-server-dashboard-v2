@@ -112,6 +112,10 @@ export const en = {
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.toastRepeated": "Raised {count} times",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "+{count} more",
+  "common.toastDropped": "Older errors not shown: {count}",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
@@ -309,6 +313,11 @@ export const en = {
   // finish, and no retry clears that.
   "dashboard.lifecycle.creationIncomplete":
     "This server's creation did not finish, so it cannot be started. Delete it and create or import it again.",
+  // 409 member_name_refused on start (#3976): the stored files hold a folder or
+  // path the host could not save again, so it refused to load them. No retry
+  // clears it.
+  "dashboard.lifecycle.memberNameRefused":
+    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 4,095 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -326,6 +335,13 @@ export const en = {
     "Could not reach the server host. Please wait a moment and try again.",
   "dashboard.lifecycle.jarUnavailable":
     "Could not prepare the server files. Please wait a moment and try again.",
+  // 503 storage_unavailable / seed_failed on start (issue #3317): the store
+  // failed before the start committed anything, so nothing was started. Not
+  // the host's fault; a retry repeats the step.
+  "dashboard.lifecycle.storageUnavailable":
+    "Could not start: the storage that holds the server's files is unavailable right now, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  "dashboard.lifecycle.seedFailed":
+    "Could not start: a change to the server's player groups could not be written to its ops.json or whitelist.json, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 503 worker_unavailable on stop / restart (issue #2440): the dispatch timed
   // out or its session dropped AFTER the intent was committed, so nothing was
   // undone and the outcome is simply unknown — a graceful stop outliving the
@@ -520,7 +536,7 @@ export const en = {
   // notice down, so it says what does.
   "serverDetail.snapshotFailed.title": "The final save failed",
   "serverDetail.snapshotFailed.body":
-    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. This notice clears once the server runs again or a snapshot of it succeeds.",
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. A start on host {worker} loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. This notice clears once the server runs again or a snapshot of it succeeds.",
   "serverDetail.snapshotFailed.reason.transferFailed":
     "the host could not take the save or send it to storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
@@ -541,7 +557,7 @@ export const en = {
   "serverDetail.release.dialogTitle":
     "Release this server without its final save?",
   "serverDetail.release.dialogBody":
-    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
+    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A start on the same host loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
   "serverDetail.release.confirm": "Release without saving",
   // 409 invalid_transition: no refusal holds the server any more.
   "serverDetail.release.error.notHeld":
@@ -611,6 +627,11 @@ export const en = {
   // toasts common.serverAssigned (#4003).
   "serverDetail.danger.deleteAwaitsRelease":
     "Stop the server and wait for it to be released before deleting it.",
+  // Delete held with no Worker assigned, as the server is not at rest: a
+  // running intent no Worker has taken yet (#3876). The API would answer 409
+  // server_not_stopped. Worded as a condition, like atRestHint: in a stale
+  // state the Stop button is not offered.
+  "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
     "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
@@ -624,6 +645,10 @@ export const en = {
   // and actions-bar surfaces via the lifecycle mapping, so it names no single
   // action (issue #2360).
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
+  // 409 server_busy on a save or delete (#3876): another operation held the
+  // server past the wait, and this one was refused without being applied.
+  "serverDetail.error.serverBusy":
+    "Another operation on this server is still running, so nothing was changed. Try again in a moment.",
   "serverDetail.error.invalidServerName":
     "That server name is not allowed. Enter a name that is not blank and has no control characters.",
   "serverDetail.error.serverNameExists":
@@ -1836,6 +1861,20 @@ export const en = {
   // "Freed 412 MiB by deleting 3 unused JARs.".
   "admin.versions.gcDone": "Freed {bytes} by deleting {count} unused JARs.",
   "admin.versions.gcError": "Could not free up disk space.",
+  // A GC whose response has failed > 0 (issue #3887): the JARs it could not
+  // delete stay orphans, so the next pass tries them again (jar_gc.py). It says
+  // nothing of the rest: a pass that stops after five failures in a row leaves
+  // orphans it never reached, counted in neither total.
+  "admin.versions.gcDoneWithFailures":
+    "Freed {bytes} by deleting {count} unused JARs. {failed} could not be deleted; the next run tries them again.",
+  // 409 store_not_owned (issue #3887). One reason covers four refusals: the
+  // API never claimed the store, or its owner marker cannot be read back, names
+  // no installation, or names another one. The API's detail shown under this
+  // says which. The steps are STORAGE.md Section 4.3's way to settle a refusal,
+  // with their preconditions (this database should own the store, and no other
+  // uses it) and what the claim then lets the GCs delete.
+  "admin.versions.gcStoreNotOwned":
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If this dashboard's database should own the storage and no other dashboard uses it, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",
