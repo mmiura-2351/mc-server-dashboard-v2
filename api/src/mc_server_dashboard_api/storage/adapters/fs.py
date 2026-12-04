@@ -3627,17 +3627,31 @@ def _fence_from_thread[T](
     return future.result()
 
 
+def _raise_walk_fault(exc: OSError) -> None:
+    """``os.walk``'s ``onerror``: raise a listing fault instead of skipping it.
+
+    A directory that vanished (ENOENT) is still skipped. The staging is leased, so
+    only a concurrent prune removes it, and the step under the server lock refuses
+    that publish by name: the commit's re-check, the restore's fence.
+    """
+
+    if exc.errno != errno.ENOENT:
+        raise exc
+
+
 def _fsync_tree(root: Path) -> None:
     """fsync every regular file and directory under ``root`` (post-order).
 
     Mirrors the worker's ``fsyncTree``: child data is made durable before parent
     directory entries, so a power loss after this returns cannot leave torn files
     under a directory whose entry survived. Symlinks are skipped (their target is
-    not owned by the tree).
+    not owned by the tree). A directory the walk cannot list raises, as a failed
+    fsync does, rather than being skipped with its entries unsynced (issue #4362);
+    one that vanished is a prune (``_raise_walk_fault``).
     """
 
     for dirpath, _dirnames, filenames in os.walk(
-        root, topdown=False, followlinks=False
+        root, topdown=False, onerror=_raise_walk_fault, followlinks=False
     ):
         for name in filenames:
             filepath = os.path.join(dirpath, name)
