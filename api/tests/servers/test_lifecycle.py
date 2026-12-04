@@ -41,8 +41,12 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
+)
+from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
+    RunSnapshotCadenceTick,
 )
 from mc_server_dashboard_api.servers.application.stop_convergence import (
     StopConvergenceGuard,
@@ -7548,6 +7552,120 @@ async def test_clear_stale_assignment_stopped_stopped_disconnected_skips_snapsho
     ].final_snapshot_failure == FinalSnapshotFailure(
         reason="not_connected", worker_id=WorkerId(worker)
     )
+
+
+async def _crash_captured(
+    community: uuid.UUID, server_id: uuid.UUID, worker: uuid.UUID
+) -> tuple[FakeUnitOfWork, FakeControlPlane, NothingHeld]:
+    """A server crashed under a running intent, and its crash-time capture published.
+
+    The Worker took the at-rest branch, which drops the scratch after the publish
+    (issue #2480), so it holds nothing for the server. The stop is refused as a
+    Worker that is gone refuses it.
+    """
+
+    uow = FakeUnitOfWork()
+    crashed = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.CRASHED,
+        worker_id=worker,
+    )
+    crashed.observed_at = _NOW
+    uow.servers.seed(crashed)
+    cp = FakeControlPlane(unavailable_kinds={"stop"})
+    nothing_held = NothingHeld()
+    clock = FakeClock(_NOW)
+    scheduler = RunSnapshotCadenceTick(
+        uow=uow,
+        control_plane=cp,
+        clock=clock,
+        default_interval_seconds=3600,
+        min_interval_seconds=300,
+        nothing_held=nothing_held,
+    )
+    await scheduler.tick()
+    clock.set(_NOW + dt.timedelta(hours=2))
+    await scheduler.tick()
+    assert cp.dispatched == [("snapshot", WorkerId(worker), ServerId(server_id))]
+    return uow, cp, nothing_held
+
+
+async def _stop_after_the_worker_drops(
+    uow: FakeUnitOfWork,
+    cp: FakeControlPlane,
+    nothing_held: NothingHeld,
+    *,
+    community: uuid.UUID,
+    server_id: uuid.UUID,
+    worker: uuid.UUID,
+) -> Server:
+    """The Worker drops, then an operator stops the server until it is released.
+
+    The first stop finds no Worker to send the stop to; the second runs the
+    release at once (issue #3491).
+    """
+
+    dropped_at = _NOW + dt.timedelta(hours=3)
+    cp.end_session(WorkerId(worker), at=dropped_at)
+    # The teardown leaves a crashed row under a running intent as it is.
+    await uow.servers.mark_worker_servers_unknown(WorkerId(worker), dropped_at)
+    stop = StopServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(dropped_at),
+        nothing_held=nothing_held,
+    )
+    c, s = CommunityId(community), ServerId(server_id)
+    with pytest.raises(WorkerUnavailableError):
+        await stop(community_id=c, server_id=s)
+    return await stop(community_id=c, server_id=s)
+
+
+async def test_a_worker_gone_stale_stop_after_a_published_crash_capture_records_no_failure() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #4312: the Worker holds nothing the store lacks, so the release made
+    # without it owes no "final save failed" record.
+    community, server_id, worker = _ids()
+    uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
+
+    released = await _stop_after_the_worker_drops(
+        uow, cp, nothing_held, community=community, server_id=server_id, worker=worker
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.observed_state, stored.assigned_worker_id) == (
+        DesiredState.STOPPED,
+        ObservedState.CRASHED,
+        None,
+    )
+    assert stored.final_snapshot_failure is None
+    assert released.final_snapshot_failure is None
+
+
+async def test_a_start_since_the_crash_capture_keeps_the_worker_gone_record() -> None:
+    # Issue #4312: a start sent since the capture may have put a working set back
+    # on the Worker before it could report it, so the release records the failure.
+    community, server_id, worker = _ids()
+    uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
+    start = dataclasses.replace(_start_server(uow, cp), nothing_held=nothing_held)
+    await start.redispatch_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    assert cp.dispatched[-1] == ("start", WorkerId(worker), ServerId(server_id))
+    # The row reads as it did at the capture: no report, and the hydrate landed.
+    row = uow.servers.by_id[ServerId(server_id)]
+    assert (row.observed_at, row.awaiting_hydrate) == (_NOW, False)
+
+    released = await _stop_after_the_worker_drops(
+        uow, cp, nothing_held, community=community, server_id=server_id, worker=worker
+    )
+
+    recorded = FinalSnapshotFailure(reason="not_connected", worker_id=WorkerId(worker))
+    assert uow.servers.by_id[ServerId(server_id)].final_snapshot_failure == recorded
+    assert released.final_snapshot_failure == recorded
 
 
 async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:

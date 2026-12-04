@@ -58,6 +58,7 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 from mc_server_dashboard_api.servers.application.lifecycle import (
     is_working_set_absent_refusal,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
     ControlPlane,
@@ -121,11 +122,13 @@ class RunSnapshotCadenceTick:
     That capture is therefore a one-off (issue #3387). Once it publishes for a row
     observed crashed, or the Worker answers working_set_absent, the server is
     skipped until its row carries a newer Worker report than the one it had then
-    (``observed_at`` moved). Only a start puts a
+    (``observed_at`` moved), or a start of it is enqueued. Only a start puts a
     working set back on the scratch, and every start the Worker runs is reported,
     so an unchanged ``observed_at`` means there is still nothing to capture. A
     hydrate whose start is then refused is the one exception, and it is harmless:
-    that scratch is a copy of the store.
+    that scratch is a copy of the store. The mark is the process-wide
+    ``nothing_held`` record, which a stop's release with the Worker gone also
+    reads (issue #4312, ``nothing_held.py``).
 
     An assigned Worker's scratch is a copy of the store, or newer, only once that
     Worker has hydrated the server or holds a set at least as fresh. A start keeps
@@ -144,12 +147,15 @@ class RunSnapshotCadenceTick:
     clock: Clock
     default_interval_seconds: int
     min_interval_seconds: int
+    # Which Worker holds nothing for each server, as of which report (issues
+    # #3387, #4312): no trigger is dispatched while the row still carries that
+    # same Worker and last report. Process-wide in production, shared with every
+    # StartServer, which forgets a server's mark as it enqueues a start, and every
+    # StopServer, whose release with the Worker gone reads it. Kept when the
+    # server leaves the desired-running set, since that release comes after.
+    nothing_held: NothingHeld = field(default_factory=NothingHeld)
     # Per-server next-due instant; absence means "not yet scheduled".
     _next_due: dict[ServerId, dt.datetime] = field(default_factory=dict)
-    # Per-server ``observed_at`` of the row when the Worker answered
-    # working_set_absent (issue #3387): no trigger is dispatched while the row
-    # still carries that same last report.
-    _nothing_held: dict[ServerId, dt.datetime | None] = field(default_factory=dict)
 
     async def tick(self) -> None:
         now = self.clock.now()
@@ -160,8 +166,6 @@ class RunSnapshotCadenceTick:
         # does not grow without bound; one that comes back is re-scheduled afresh.
         for stale in self._next_due.keys() - live_ids:
             del self._next_due[stale]
-        for stale in self._nothing_held.keys() - live_ids:
-            del self._nothing_held[stale]
         for server in servers:
             try:
                 await self._consider(server, now)
@@ -192,14 +196,16 @@ class RunSnapshotCadenceTick:
             return
         if now < due_at:
             return
-        if server.id in self._nothing_held:
-            if self._nothing_held[server.id] == server.observed_at:
-                # The Worker still holds nothing for this id: no report has
-                # arrived since it said so, and only a start (which the Worker
-                # reports) puts a working set back on its scratch.
-                return
-            del self._nothing_held[server.id]
         assert server.assigned_worker_id is not None  # desired-running-assigned
+        if self.nothing_held.holds_nothing(
+            server.id,
+            worker_id=server.assigned_worker_id,
+            observed_at=server.observed_at,
+        ):
+            # The Worker still holds nothing for this id: no report has
+            # arrived since it said so, and only a start (which the Worker
+            # reports) puts a working set back on its scratch.
+            return
         if server.awaiting_hydrate:
             # The Worker's scratch may be older than the store (issue #3890), so
             # capturing it would replace the newer working set. Skip without
@@ -279,7 +285,11 @@ class RunSnapshotCadenceTick:
             # Only the pinned working_set_absent phrase may be read this way; the
             # SERVER_NOT_FOUND code alone must not (issue #1790), so any other
             # SERVER_NOT_FOUND still takes the retry branch below.
-            self._nothing_held[server.id] = server.observed_at
+            self.nothing_held.record(
+                server.id,
+                worker_id=server.assigned_worker_id,
+                observed_at=server.observed_at,
+            )
             _LOG.info(
                 "periodic snapshot for server %s found no working set to capture: "
                 "the Worker holds nothing for this id; not retrying until it runs "
@@ -302,7 +312,11 @@ class RunSnapshotCadenceTick:
             # refused working_set_absent (issue #3387). A start the reconciler
             # raced in before this capture is reported, which moves observed_at
             # and lifts the mark.
-            self._nothing_held[server.id] = server.observed_at
+            self.nothing_held.record(
+                server.id,
+                worker_id=server.assigned_worker_id,
+                observed_at=server.observed_at,
+            )
 
 
 @dataclass(frozen=True)
