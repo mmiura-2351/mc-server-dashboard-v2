@@ -145,7 +145,8 @@ without executing). A backup's FAILURE run can also stand beside a complete
 backup: :class:`CreateBackup` keeps the archive of a row whose COMMIT was sent
 but not confirmed, and still raises (issue #4086). Running the occurrence once
 bounds that to one backup per run, though the FAILURE arms the one-shot retry,
-which can add another.
+which can add another, unless the server is at rest, the row stands and the
+store has not changed: the retry is then skipped ``unchanged``.
 
 A schedule edited or deleted mid-run (issue #3314): the runner claims a due
 schedule just before dispatching it, re-reading its row under ``SELECT ... FOR
