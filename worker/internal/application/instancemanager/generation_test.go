@@ -81,7 +81,7 @@ func replaceWorkingDirLikeHydrate(t *testing.T, dir string, gen uint64) {
 	if err := os.WriteFile(filepath.Join(tmp, "level.dat"), []byte("hydrated"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeGeneration(testGenerationKey, tmp, id, gen); err != nil {
+	if err := writeGeneration(testGenerationKey, tmp, id, gen, randomMarkerTempSuffix); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(dir, filepath.Join(parent, ".displaced-"+id)); err != nil {
@@ -139,7 +139,7 @@ func TestRunningSnapshotSkipsGenerationStampWhenWorkingDirReplaced(t *testing.T)
 func TestWriteGenerationGuardedRefusesAndRemovesItsTemp(t *testing.T) {
 	dir := t.TempDir()
 
-	err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 9, func() bool { return false })
+	err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 9, randomMarkerTempSuffix, func() bool { return false })
 
 	if !errors.Is(err, errWorkingDirReplaced) {
 		t.Fatalf("writeGenerationGuarded = %v, want errWorkingDirReplaced", err)
@@ -183,7 +183,7 @@ func TestWriteGenerationGuardedReportsAStampTheReplacementOvertook(t *testing.T)
 		return false
 	}
 
-	err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 12, guard)
+	err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 12, randomMarkerTempSuffix, guard)
 
 	if !errors.Is(err, errWorkingDirReplaced) {
 		t.Fatalf("writeGenerationGuarded = %v, want errWorkingDirReplaced", err)
@@ -204,7 +204,7 @@ func TestWriteGenerationGuardedReportsAStampTheReplacementOvertook(t *testing.T)
 func TestWriteGenerationGuardedWritesWhenTheGuardHolds(t *testing.T) {
 	dir := t.TempDir()
 
-	if err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 9, func() bool { return true }); err != nil {
+	if err := writeGenerationGuarded(testGenerationKey, dir, filepath.Base(dir), 9, randomMarkerTempSuffix, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 
@@ -649,7 +649,7 @@ func TestStrandedGenerationTempMatchesTheMarkerTempPredicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = unix.Close(dirFd) }()
-	_, tmp, err := createGenerationTemp(dirFd)
+	_, tmp, err := createGenerationTemp(dirFd, randomMarkerTempSuffix)
 	if err != nil {
 		t.Fatal(err)
 	}

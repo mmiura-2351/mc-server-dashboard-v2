@@ -37,29 +37,30 @@ import (
 // profile that does not know syncfs answers EPERM, which syncfs has no use for
 // itself. Any other syncfs error is returned as it is: a walk then would report a
 // failed sync as a durable tree.
-func syncWorkingSet(ctx context.Context, workingDir string) error {
+func (o syncOps) syncWorkingSet(ctx context.Context, workingDir string) error {
 	dirFd, err := nofollow.OpenDir(workingDir)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: workingDir, Err: err}
 	}
-	if err := syncfs(dirFd); !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EPERM) {
+	if err := o.syncfs(dirFd); !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EPERM) {
 		_ = unix.Close(dirFd)
 		if err != nil {
 			return &os.PathError{Op: "syncfs", Path: workingDir, Err: err}
 		}
 		return nil
 	}
-	return fsyncWorkingSetTree(ctx, dirFd, workingDir, 0)
+	return o.fsyncWorkingSetTree(ctx, dirFd, workingDir, 0)
 }
 
-// syncfs is the one syncfs call syncWorkingSet makes, and fsyncFd the fsync the
-// fallback walk makes of each entry. They are variables so a test can answer syncfs
-// as an older kernel or a seccomp profile does, and see what the walk syncs;
-// production never reassigns them.
-var (
-	syncfs  = unix.Syncfs
-	fsyncFd = unix.Fsync
-)
+// syncOps holds the tree sync's two system calls: syncfs is the one syncfs call
+// syncWorkingSet makes, and fsync the fsync the fallback walk makes of each entry. The
+// Manager builds it from its own syncfs and fsyncFd fields (issue #4017), so a test
+// can answer syncfs as an older kernel or a seccomp profile does, and see what the
+// walk syncs, without writing state another manager reads.
+type syncOps struct {
+	syncfs func(fd int) error
+	fsync  func(fd int) error
+}
 
 // maxSyncDepth bounds how deep the fallback walk descends. The walk holds one
 // descriptor per level, and the tree's shape is the server's to choose, so a tree
@@ -85,7 +86,7 @@ const (
 // left alone, and an entry that vanishes or changes type mid-walk is skipped, as the
 // pack skips it. Any fsync that fails fails the walk. The walk checks ctx before
 // each entry and stops once it is done.
-func fsyncWorkingSetTree(ctx context.Context, dirFd int, rel string, depth int) error {
+func (o syncOps) fsyncWorkingSetTree(ctx context.Context, dirFd int, rel string, depth int) error {
 	dir := os.NewFile(uintptr(dirFd), rel)
 	defer func() { _ = dir.Close() }()
 	entries, err := dir.ReadDir(-1)
@@ -109,16 +110,16 @@ func fsyncWorkingSetTree(ctx context.Context, dirFd int, rel string, depth int) 
 			if err != nil {
 				return &os.PathError{Op: "open", Path: entryRel, Err: err}
 			}
-			if err := fsyncWorkingSetTree(ctx, fd, entryRel, depth+1); err != nil {
+			if err := o.fsyncWorkingSetTree(ctx, fd, entryRel, depth+1); err != nil {
 				return err
 			}
 		case 0:
-			if err := fsyncRegular(dirFd, e.Name(), entryRel); err != nil {
+			if err := o.fsyncRegular(dirFd, e.Name(), entryRel); err != nil {
 				return err
 			}
 		}
 	}
-	if err := fsyncFd(dirFd); err != nil {
+	if err := o.fsync(dirFd); err != nil {
 		return &os.PathError{Op: "fsync", Path: rel, Err: err}
 	}
 	return nil
@@ -126,7 +127,7 @@ func fsyncWorkingSetTree(ctx context.Context, dirFd int, rel string, depth int) 
 
 // fsyncRegular fsyncs the regular file name of the directory behind dirFd. An entry
 // that is gone, or is no longer a regular file, is skipped.
-func fsyncRegular(dirFd int, name, rel string) error {
+func (o syncOps) fsyncRegular(dirFd int, name, rel string) error {
 	fd, err := nofollow.OpenAt(dirFd, name, syncOpenFileFlags, 0)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
 		return nil
@@ -142,7 +143,7 @@ func fsyncRegular(dirFd int, name, rel string) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return nil
 	}
-	if err := fsyncFd(fd); err != nil {
+	if err := o.fsync(fd); err != nil {
 		return &os.PathError{Op: "fsync", Path: rel, Err: err}
 	}
 	return nil

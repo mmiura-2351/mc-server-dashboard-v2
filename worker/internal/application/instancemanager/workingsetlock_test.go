@@ -22,11 +22,11 @@ import (
 
 // heldWhenTempDrawn replaces a temp-name seam with one that also records whether
 // serverID's working-set lock is held at that point: after the writer began, and
-// before it creates the temp it will rename.
+// before it creates the temp it will rename. A caller whose seam is a package var
+// restores it; one of m's fields needs no restore.
 func heldWhenTempDrawn(t *testing.T, m *Manager, serverID string, seam *func() string) *[]bool {
 	t.Helper()
 	orig := *seam
-	t.Cleanup(func() { *seam = orig })
 	lock := m.workingSetLock(serverID)
 	var held []bool
 	*seam = func() string {
@@ -63,6 +63,8 @@ func assertHeldThenReleased(t *testing.T, m *Manager, serverID string, held []bo
 func TestEditFileHoldsTheWorkingSetLockWhileItPublishes(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil)
 	target := writeWorkingFile(t, m, s1, "server.properties", []byte("motd=old"))
+	orig := editTempSuffix
+	t.Cleanup(func() { editTempSuffix = orig })
 	held := heldWhenTempDrawn(t, m, s1, &editTempSuffix)
 
 	res := handleWithin(t, m, session.Command{
@@ -115,7 +117,7 @@ func TestEditFileReleasesTheWorkingSetLockWhenItFails(t *testing.T) {
 
 func TestHydrateStampHoldsTheWorkingSetLock(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(&fakeTransfer{gen: 11})
-	held := heldWhenTempDrawn(t, m, s1, &generationTempSuffix)
+	held := heldWhenTempDrawn(t, m, s1, &m.markerTempSuffix)
 
 	if res := m.Handle(context.Background(), hydrateCmd()); !res.Success {
 		t.Fatalf("HydrateTrigger = %+v, want success", res)
@@ -130,7 +132,7 @@ func TestRunningSnapshotStampHoldsTheWorkingSetLock(t *testing.T) {
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
-	held := heldWhenTempDrawn(t, m, s1, &generationTempSuffix)
+	held := heldWhenTempDrawn(t, m, s1, &m.markerTempSuffix)
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success", res)

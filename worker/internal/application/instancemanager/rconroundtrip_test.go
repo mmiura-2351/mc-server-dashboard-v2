@@ -280,7 +280,7 @@ func TestQuiesceLogsItsRCONRoundTrips(t *testing.T) {
 				clk, _ := onSettleClock(m, tc.settleAfter)
 				startRunning(t, m)
 				dialing(m, clk, tc.conns)
-				stubSyncfs(t, func(int) error { return tc.syncErr })
+				m.syncfs = func(int) error { return tc.syncErr }
 
 				m.Handle(context.Background(), snapshotCmd())
 
