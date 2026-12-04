@@ -874,12 +874,15 @@ backup it cancels leaves no row unless its row's COMMIT was already sent:
 - Before the COMMIT is sent, the backup deletes the archive it wrote, in a
   delete shielded from any later cancellation and bounded at 5 s. A delete that
   fails or runs out is logged, and leaves an archive with no row for the
-  row-less archive reclaim (Section 5.15).
+  row-less archive reclaim (Section 5.15). So does a backup that had already
+  failed for another reason and was deleting its archive when the cancel came:
+  that delete is not shielded, so the cancel stops it.
 - During the archive write, there is nothing to delete yet. The object store
-  aborts its upload. On the fs backend the write's thread runs on and still
-  writes the archive, which the reclaim deletes after its grace; the process
-  waits for that thread before it exits, and a kill first leaves a
-  `.backup.*.tmp` spool, which the storage sweep removes.
+  aborts its upload. On the fs backend the write's thread runs on to its end,
+  and its archive is then deleted; the process waits for that thread before it
+  exits. A kill before that leaves a `.backup.*.tmp` spool, which the storage
+  sweep removes, or, once the thread has renamed the archive into place, an
+  archive with no row for the row-less archive reclaim.
 - Once the COMMIT is sent, the archive is kept, since the COMMIT may have
   applied.
 

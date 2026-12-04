@@ -28,14 +28,13 @@ failure after the archive write and before the row's COMMIT is sent, a
 cancellation included, deletes the archive again (best effort). After a
 cancellation the delete is shielded from a later one and bounded, so an API
 shutdown that cancels the backup waits for it at most 5 s (issue #4109); after
-any other failure it is awaited with no bound. A cancellation during the
-archive write has nothing to delete yet. Once the COMMIT is sent, its outcome is
-unknown, since a COMMIT can apply and still raise: the archive is kept and a
-WARNING logged. A crash, a delete that fails, an fs archive write cancelled
-midway (its thread runs on and still writes the archive), or an unconfirmed
-COMMIT that did not apply leaves an archive with no row: no listing shows it,
-and the row-less archive reclaim deletes it after its grace (issue #4106,
-``rowless_archive_gc``).
+any other failure it is awaited unshielded and with no bound. A cancellation
+during the archive write has nothing to delete yet. Once the COMMIT is sent, its
+outcome is unknown, since a COMMIT can apply and still raise: the archive is
+kept and a WARNING logged. A crash, a delete that fails or that a cancellation
+stopped, or an unconfirmed COMMIT that did not apply leaves an archive with no
+row: no listing shows it, and the row-less archive reclaim deletes it after its
+grace (issue #4106, ``rowless_archive_gc``).
 
 Restore requires the server **at rest** (FR-BAK-4): a hot replacement of a live
 working set is unsafe, so a running server is 409. Restore republishes the
