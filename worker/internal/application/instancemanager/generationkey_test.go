@@ -187,7 +187,7 @@ func TestARefusedMarkerWriteDoesNotReArmTheWarning(t *testing.T) {
 	plantMarker(t, dir, []byte("999"))
 
 	recordedGeneration(key, dir, s1, log)
-	if err := writeGenerationGuarded(key, dir, s1, 5, func() bool { return false }); !errors.Is(err, errWorkingDirReplaced) {
+	if err := writeGenerationGuarded(key, dir, s1, 5, randomMarkerTempSuffix, func() bool { return false }); !errors.Is(err, errWorkingDirReplaced) {
 		t.Fatalf("guarded write = %v, want errWorkingDirReplaced", err)
 	}
 	recordedGeneration(key, dir, s1, log)
@@ -676,7 +676,7 @@ func TestTheGenerationKeyIsCreatedOnceAndReadBack(t *testing.T) {
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	first := LoadGenerationKey(scratch, nil)
 	dir := filepath.Join(scratch, s1)
-	if err := writeGeneration(first, dir, s1, 5); err != nil {
+	if err := writeGeneration(first, dir, s1, 5, randomMarkerTempSuffix); err != nil {
 		t.Fatal(err)
 	}
 	if gen, err := readGenerationMarker(LoadGenerationKey(scratch, nil), dir, s1); gen != 5 || err != nil {

@@ -278,9 +278,9 @@ func TestQuiesceLogsItsRCONRoundTrips(t *testing.T) {
 					WithLogger(slog.New(slog.NewJSONHandler(log, nil)))
 				m.fsckRetryDelay = tc.retryDelay
 				clk, _ := onSettleClock(m, tc.settleAfter)
+				m.syncfs = func(int) error { return tc.syncErr }
 				startRunning(t, m)
 				dialing(m, clk, tc.conns)
-				stubSyncfs(t, func(int) error { return tc.syncErr })
 
 				m.Handle(context.Background(), snapshotCmd())
 
