@@ -461,7 +461,10 @@ connected drops before that final snapshot is taken or that stop is sent, or
 before the final snapshot after the stop it was sent is taken, the server stays
 assigned and the call answers `503 worker_unavailable` (`not_connected`). The
 reconciler's own action keeps it the same way, counts a failed attempt and waits
-the full grace from the drop (issues #3963, #3981). A Worker already gone when the
+the full grace from the drop (issues #3963, #3981). A Worker that a reconnect
+brought back before the API read it disconnected has no drop to wait from, so
+its final snapshot is retried once `reconciler.refused_stop_grace_seconds` has
+passed (issue #4007). A Worker already gone when the
 stop reads the server is released at once. A server
 with no Worker assigned, or one still running on a Worker that is disconnected
 (the reconnect owns it), has nothing to converge, and its `stop` answers

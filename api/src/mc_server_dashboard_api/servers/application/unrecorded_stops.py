@@ -75,7 +75,8 @@ class UnrecordedStops:
     """The instant each server's last unwritten finished stop is recorded at.
 
     That is the instant :meth:`record` was given: when the API read the Worker's
-    answer the record follows, or, after no answer, when the failed write began.
+    answer the record follows, or, after no answer, when the failed write began,
+    or when the API took up the loss of a final snapshot a reconnect retired.
     """
 
     _recorded_at: dict[ServerId, dt.datetime] = field(default_factory=dict)
