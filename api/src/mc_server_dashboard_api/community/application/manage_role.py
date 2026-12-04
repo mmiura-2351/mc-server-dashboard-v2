@@ -1,8 +1,10 @@
 """Role use cases: list / read / create / update / delete custom roles (6.4).
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4), so they
-assume an authorized member and only do the data work.
+caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A role's
+creation and a permission edit confer permissions, so they check ``role:manage``
+again under the ceiling's locks (#3245); the other use cases assume an authorized
+member and only do the data work.
 
 - :class:`ListRoles` / :class:`ReadRole` return the community's roles (role:read).
 - :class:`CreateRole` creates a custom role; every permission is validated against
@@ -28,6 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.community.application.permission_ceiling import (
+    check_gate,
     check_permission_ceiling,
     enforce_permission_ceiling,
     hold_community,
@@ -50,6 +53,9 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     RoleName,
     UserId,
 )
+
+# The routes' gate, checked again in a conferring write's transaction (#3245).
+_ROLE_MANAGE = Permission("role:manage")
 
 
 def _validate_permissions(permissions: set[Permission]) -> set[Permission]:
@@ -122,6 +128,7 @@ class CreateRole:
                 self.uow,
                 actor_id=actor_id,
                 community_id=community_id,
+                gate=_ROLE_MANAGE,
                 conferred=validated,
             )
             await self.uow.roles.add(role)
@@ -187,6 +194,7 @@ class UpdateRole:
             validated = None
             if permissions is not None:
                 validated = _validate_permissions(permissions)
+                check_gate(ceiling, _ROLE_MANAGE)
                 check_permission_ceiling(ceiling, validated - role.permissions)
             # Write only the supplied columns (#3215), so an edit cannot restore
             # a column it read before a concurrent edit of it committed.

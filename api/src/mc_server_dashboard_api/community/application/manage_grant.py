@@ -1,8 +1,10 @@
 """Resource-grant use cases: list / create / revoke per-resource grants (6.4).
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4), so they
-assume an authorized member and only do the data work.
+caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A grant's
+creation confers permissions, so it checks ``grant:manage`` again under the
+ceiling's locks (#3245); the other use cases assume an authorized member and only
+do the data work.
 
 - :class:`ListGrants` returns the community's grants, optionally filtered to one
   member (grant:read).
@@ -56,6 +58,9 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     ResourceGrantId,
     UserId,
 )
+
+# The route's gate, checked again in a grant creation's transaction (#3245).
+_GRANT_MANAGE = Permission("grant:manage")
 
 
 @dataclass(frozen=True)
@@ -142,6 +147,7 @@ class CreateGrant:
                 self.uow,
                 actor_id=actor_id,
                 community_id=community_id,
+                gate=_GRANT_MANAGE,
                 conferred=validated,
                 resource_type=resource_type,
                 resource_id=resource_id,

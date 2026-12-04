@@ -1,8 +1,10 @@
 """Membership use cases: add / remove / list members and role assignment (6.3).
 
 These run *after* the route's two-layer authorization dependency has admitted the
-caller (non-member -> 404, member-without-permission -> 403; Section 6.4), so they
-assume an authorized member and only do the data work.
+caller (non-member -> 404, member-without-permission -> 403; Section 6.4). A role
+change that assigns a role confers permissions, so it checks ``role:manage`` again
+under the ceiling's locks (#3245); otherwise they assume an authorized member and
+only do the data work.
 
 - :class:`AddMember` manually adds an *existing* user to the community (FR-MEM-1).
   The user is checked in the add's own transaction, held against account
@@ -28,6 +30,7 @@ from collections.abc import Set
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.community.application.permission_ceiling import (
+    check_gate,
     check_permission_ceiling,
     hold_community,
     lock_actor_ceiling,
@@ -53,6 +56,9 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     RoleName,
     UserId,
 )
+
+# The route's gate, checked again in a role assignment's transaction (#3245).
+_ROLE_MANAGE = Permission("role:manage")
 
 
 async def _guard_last_owner(
@@ -270,6 +276,9 @@ class SetMemberRoles:
       giving no signal about other communities' roles.
     - The permissions of the roles assigned are held to the actor's ceiling
       (issue #1595); those of the roles the member keeps or loses are not.
+    - A change that assigns a role is refused unless the actor still holds
+      ``role:manage`` under the ceiling's locks (#3245). One that only
+      unassigns confers nothing, and relies on the route's admission.
     - Unassigning the preset Owner role enforces the last-Owner invariant, so a
       caller cannot orphan the community by stripping Owner from its sole holder.
 
@@ -351,6 +360,8 @@ class SetMemberRoles:
             if current != expected_role_ids:
                 raise MemberRolesChangedError(str(user_id.value))
 
+            if change.assigned:
+                check_gate(ceiling, _ROLE_MANAGE)
             conferred: set[Permission] = set()
             for role_id in change.assigned:
                 conferred |= roles[role_id].permissions
