@@ -682,22 +682,15 @@ reconnect, so a stale `OpenBedrockTunnel` or `CloseBedrockTunnel` cannot undo
 one the new session sent (issue #3658).
 
 The Worker cancels the old session's context before it dials the new one, but
-it does not wait for that session's executing commands, so they can still
-overlap the new session's commands for the same server. That is an accepted
-residual (issue #3729). An `OpenBedrockTunnel` checks its context and calls the
-tunneler in one section under the instance manager's lock, and a
-`CloseBedrockTunnel` does not take that lock. So an old session's Open or Close
-that passed its context check just before the stream ended can reach the
-tunneler after the new session's Close or Open. Either needs the new session's
-dial, its registration and its command to fit between the old command's check
-and its call, a window that is not worth a fence at tens of servers. A tunnel
-an old Open reopens this way presents the credential the API dropped when it
-sent the Close, so the relay refuses its dial, and the Worker retries it with
-backoff. It stays until the server's next `OpenBedrockTunnel` replaces it with
-a fresh credential, a later `CloseBedrockTunnel` closes it, or the Worker
-closes it itself on a stop or a crash (Section 5). A tunnel an old Close takes
-down stays down until the API accepts the server's next `running` report, on
-which it sends `OpenBedrockTunnel` again.
+it does not wait for that session's executing commands. The Bedrock tunnel
+commands stay ordered across the reconnect all the same (issue #3729). An
+`OpenBedrockTunnel` or `CloseBedrockTunnel` checks its context and calls the
+tunneler in one section under the instance manager's lock, and the re-report
+after the new registration (Section 4.1) takes that lock before the Worker
+reads the new session's first command. So an old session's Open or Close that
+passed its context check reaches the tunneler before any command of the new
+session runs, and one that takes the lock after the re-report finds its
+context cancelled and does nothing.
 
 **Teardown.** When a `Session` ends, the API fails the Worker's in-flight
 commands, marks the Worker offline, and marks its servers' observed state
