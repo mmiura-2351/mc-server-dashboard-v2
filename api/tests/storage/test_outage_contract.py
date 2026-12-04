@@ -317,6 +317,44 @@ async def test_fs_path_exists_does_not_take_a_fault_of_its_lstat_for_absent(
         await rig.close()
 
 
+_THROUGH_OUT: dict[str, _Call] = {
+    "read_file": lambda r: r.storage.read_file(*r.scope, RelPath("out/secret")),
+    "list_dir": lambda r: r.storage.list_dir(*r.scope, RelPath("out")),
+    "write_file": lambda r: r.storage.write_file(*r.scope, RelPath("out/new"), b"x"),
+}
+
+
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+@pytest.mark.parametrize("method", sorted(_THROUGH_OUT))
+async def test_fs_resolve_does_not_take_a_fault_of_a_component_for_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A fault on a link's ``lstat`` is raised, never read as "no link" (#4361)."""
+
+    rig = _Rig("fs", tmp_path / "store")
+    await rig.arrange()
+    assert isinstance(rig.storage, FsStorage)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_bytes(b"secret")
+    (rig.storage._current_dir(*rig.scope) / "out").symlink_to(outside)
+    lstat = os.lstat
+
+    def _link_eio(path: Any, **kwargs: Any) -> os.stat_result:
+        if os.path.basename(path) == "out":
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", _link_eio)
+    try:
+        with pytest.raises(StorageUnavailableError):
+            await _THROUGH_OUT[method](rig)
+    finally:
+        await rig.close()
+    assert {p.name: p.read_bytes() for p in outside.iterdir()} == {"secret": b"secret"}
+
+
 def _published(rig: _Rig) -> dict[str, bytes]:
     """Every stored object but the staging, which an abort or the sweep removes."""
 
