@@ -2661,7 +2661,15 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         # server in ``list_errors`` fails its listing with that error.
         self.archive_times: dict[ServerId, dict[str, dt.datetime]] = {}
         self.list_errors: dict[ServerId, Exception] = {}
+        # The store generation ``current_generation`` reads (issue #4083). A test
+        # moves it to model a publish or an at-rest write between two backups.
+        self.generation = 1
         self._counter = 0
+
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        return self.generation
 
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str

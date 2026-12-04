@@ -125,6 +125,7 @@ async def test_a_stalled_registration_is_refused_in_time_and_the_next_succeeds(
     world: _World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    production_deadline = grpc_server._REGISTRATION_DATABASE_TIMEOUT_SECONDS
     monkeypatch.setattr(
         grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", _DEADLINE_SECONDS
     )
@@ -166,6 +167,12 @@ async def test_a_stalled_registration_is_refused_in_time_and_the_next_succeeds(
         refused_outbound = h.control_plane.outbound_for(worker)
 
         proxy.answering.set()
+        # The next registration rebuilds on a fresh connection under the
+        # production deadline: under the short one, a runner stall of half a
+        # second refused it too (issue #4397).
+        monkeypatch.setattr(
+            grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", production_deadline
+        )
         accepted = stub.Session(metadata=_auth(_CREDENTIAL))
         await accepted.write(_register_message())
         ack = await asyncio.wait_for(accepted.read(), timeout=_ANSWER_GUARD_SECONDS)

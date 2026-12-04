@@ -35,6 +35,7 @@ def _to_backup(row: BackupModel) -> Backup:
         health=BackupHealth(row.health),
         created_by=row.created_by,
         created_at=row.created_at,
+        generation=row.generation,
     )
 
 
@@ -55,6 +56,7 @@ class SqlAlchemyBackupRepository(BackupRepository):
                 health=backup.health.value,
                 created_by=backup.created_by,
                 created_at=backup.created_at,
+                generation=backup.generation,
             )
         )
 
