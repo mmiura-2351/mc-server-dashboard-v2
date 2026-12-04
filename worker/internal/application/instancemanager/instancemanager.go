@@ -179,9 +179,10 @@ type TunnelSpec struct {
 // while it drops; Close tears it down gracefully (CONNECTION_CLOSE plus every
 // per-flow socket). Both run off the caller: Open returns once the tunnel is
 // registered, not once the handshake completes, and Close only signals
-// teardown, so neither blocks the calling command. A crash calls Close with the
-// Manager's mu held (forwardStatus, issue #3729), so Close must not call back
-// into the Manager.
+// teardown, so neither blocks the calling command. An OpenBedrockTunnel calls
+// Open, and a CloseBedrockTunnel or a crash calls Close, with the Manager's mu
+// held (handleOpenBedrockTunnel, handleCloseBedrockTunnel, forwardStatus; issue
+// #3729), so neither may block or call back into the Manager.
 type BedrockTunneler interface {
 	Open(spec BedrockTunnelSpec) error
 	Close(serverID string)
@@ -2808,8 +2809,9 @@ type regionState map[string]struct {
 // between the listing and the open is not followed out of the working set.
 //
 // A directory gone or of another kind by the time the scan opens it, one removed
-// between its open and its listing, or a region file gone by the time the scan
-// lstats it, ends the scan with errSettleUncertain:
+// between its open and its listing, one whose listing changed while it was read,
+// or a region file gone by the time the scan lstats it, ends the scan with
+// errSettleUncertain:
 // the scan is incomplete, and an incomplete scan must never be one of the two that
 // certify a settled save — a skipped directory may be a region directory still
 // being written. So server code that keeps swapping names under the scan keeps its
@@ -2834,8 +2836,8 @@ func scanRegionState(root string) (regionState, error) {
 }
 
 // errSettleUncertain is a scan that met an entry gone or of another kind since its
-// directory was listed: it is incomplete, and says nothing about whether the save
-// has settled.
+// directory was listed, or a directory whose listing changed while it was read: it
+// is incomplete, and says nothing about whether the save has settled.
 var errSettleUncertain = errors.New("instancemanager: an entry changed under the settle scan")
 
 // settleDirFlags opens a directory of the settle scan without following a link.
@@ -2848,16 +2850,20 @@ const settleDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix
 // shape is the server's to choose.
 const settleScanMaxDepth = 128
 
-// settleOpenDirAt opens the directory name below dirFd, and settleStatAt lstats the
-// entry name below dirFd; both resolve that one name only. They are variables so a
-// test can swap an entry at an exact point of the scan without racing real
-// filesystem timings; production never reassigns them.
+// settleOpenDirAt opens the directory name below dirFd, settleStatAt lstats the
+// entry name below dirFd, and settleReadDir lists the open directory d; the first
+// two resolve that one name only. They are variables so a test can swap an entry
+// at an exact point of the scan without racing real filesystem timings;
+// production never reassigns them.
 var (
 	settleOpenDirAt = func(dirFd int, name string) (int, error) {
 		return unix.Openat(dirFd, name, settleDirFlags, 0)
 	}
 	settleStatAt = func(dirFd int, name string, st *unix.Stat_t) error {
 		return unix.Fstatat(dirFd, name, st, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	settleReadDir = func(d *os.File) ([]os.DirEntry, error) {
+		return d.ReadDir(-1)
 	}
 )
 
@@ -2868,13 +2874,28 @@ var (
 func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 	dir := os.NewFile(uintptr(dirFd), path)
 	defer func() { _ = dir.Close() }()
-	entries, err := dir.ReadDir(-1)
+	// A listing that takes several getdents64 calls is not atomic against a rename
+	// between them: a directory and a file exchanged by renameat2(RENAME_EXCHANGE)
+	// can both list as files, and the scan would skip the directory unopened (issue
+	// #3390). So the directory is listed twice, and two listings that disagree make
+	// the scan uncertain.
+	entries, err := settleReadDir(dir)
+	var again []os.DirEntry
+	if err == nil {
+		// The rewind also drops what os.File buffered from the first listing.
+		if _, err = dir.Seek(0, io.SeekStart); err == nil {
+			again, err = settleReadDir(dir)
+		}
+	}
 	if errors.Is(err, unix.ENOENT) {
 		// Removed since its open.
 		return errSettleUncertain
 	}
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: path, Err: err}
+	}
+	if !sameListing(entries, again) {
+		return errSettleUncertain
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -2914,6 +2935,30 @@ func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 		}{time.Unix(st.Mtim.Unix()), st.Size}
 	}
 	return nil
+}
+
+// sameListing reports whether two listings of one directory hold the same
+// (name, type) pairs, in any order: os.File.ReadDir does not sort.
+func sameListing(a, b []os.DirEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	type listed struct {
+		name string
+		typ  os.FileMode
+	}
+	counts := make(map[listed]int, len(a))
+	for _, e := range a {
+		counts[listed{e.Name(), e.Type()}]++
+	}
+	for _, e := range b {
+		k := listed{e.Name(), e.Type()}
+		if counts[k] == 0 {
+			return false
+		}
+		counts[k]--
+	}
+	return true
 }
 
 // regionStateEqual reports whether two region-state scans are identical: the same
@@ -4060,6 +4105,11 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 func (m *Manager) notRunningRefusal(serverID string) (session.CommandErrorCode, string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.notRunningRefusalLocked(serverID)
+}
+
+// notRunningRefusalLocked is notRunningRefusal for a caller that holds mu.
+func (m *Manager) notRunningRefusalLocked(serverID string) (session.CommandErrorCode, string, bool) {
 	if _, running := m.instances[serverID]; running {
 		return 0, "", false
 	}
@@ -4176,8 +4226,18 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 // A done ctx means the session that sent the command has dropped, so the Open
 // is stale and opens nothing: run late, it could reopen a tunnel a newer
 // session has closed (issue #3658).
+//
+// The running check, the ctx check and the Open share one mu section (issue
+// #3729). A crash closes the tunnel under mu (forwardStatus), so it lands
+// either before the check, which then refuses, or after the Open, whose tunnel
+// it then closes. A new session's ResyncStatus takes mu before that session
+// receives any command, so an Open that passed its ctx check reaches the
+// tunneler before the new session's Close can run, and one that takes mu
+// later finds its ctx done.
 func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
-	if code, msg, refused := m.notRunningRefusal(cmd.ServerID); refused {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if code, msg, refused := m.notRunningRefusalLocked(cmd.ServerID); refused {
 		return fail(cmd.CommandID, code, msg)
 	}
 	if m.bedrock == nil {
@@ -4221,7 +4281,15 @@ func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Comma
 // nothing: run late, it could take down a tunnel a newer session has opened
 // (issue #3658). The stop path's own teardown calls the tunneler directly and
 // is unaffected.
+//
+// The ctx check and the Close share one mu section, as Open's do (issue
+// #3729). A new session's ResyncStatus takes mu before that session receives
+// any command, so a Close that passed its ctx check reaches the tunneler
+// before the new session's Open can run, and one that takes mu later finds
+// its ctx done.
 func (m *Manager) handleCloseBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: bedrock tunnel close: %v; not closed", err))
@@ -5130,12 +5198,10 @@ func (m *Manager) pump(serverID string, inst execution.Instance, done chan struc
 // CloseBedrockTunnel for the crash is lost if the session drops first, and
 // nothing re-sends it. Only the release closes it: a crash that comes after a
 // stop or restart took inst over leaves the tunnel to that stop, and to the
-// relaunch that may have reopened it since. The close stays under mu, so an
-// OpenBedrockTunnel whose running check, under mu, comes after the release sees
-// the release, or opens for a replacement only after the close. An Open that
-// passed its running check before the crash can still reopen the tunnel after
-// this close, since the handler calls the tunneler once mu is released (tracked
-// in issue #3729).
+// relaunch that may have reopened it since. The close stays under mu, and an
+// OpenBedrockTunnel runs its running check and its Open in one mu section, so
+// an Open that comes before the release is closed by it, and one that comes
+// after sees the release, or opens for a replacement only after the close.
 func (m *Manager) forwardStatus(serverID string, inst execution.Instance, ev execution.StatusEvent) {
 	crashed := ev.State == execution.StateCrashed
 	if crashed {
