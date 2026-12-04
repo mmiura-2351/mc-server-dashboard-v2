@@ -1527,6 +1527,7 @@ class _SnapshotTimesOut(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         raise WorkerUnavailableError(str(worker_id.value), upload_may_be_live=True)
@@ -1578,6 +1579,7 @@ class _RefusedSnapshots(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         status = self._statuses.pop(0) if self._statuses else CommandStatus.OK
@@ -4295,6 +4297,7 @@ class _DropsAfterItsAnswer(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         outcome = await super().snapshot(
             worker_id=worker_id, community_id=community_id, server_id=server_id

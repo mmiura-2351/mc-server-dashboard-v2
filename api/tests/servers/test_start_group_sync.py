@@ -657,12 +657,14 @@ class _WorkerAlreadyRunningIt(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         outcome = await super().snapshot(
             worker_id=worker_id,
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         await self._store.write_file(
             community_id=community_id,

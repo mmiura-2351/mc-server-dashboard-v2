@@ -76,6 +76,10 @@ _LOG = logging.getLogger(__name__)
 # stream (issue #4117).
 _Answer = tuple[pb.CommandResult, dt.datetime]
 
+# A final snapshot's record: the Worker it was dispatched to, its server, and the
+# hold it settles (``SnapshotCommand.hold``, issue #4081).
+_SnapshotRecord = tuple[WorkerId, str, dt.datetime | None]
+
 # The largest encoded control-plane message either side sends or accepts,
 # inclusive (CONTROL_PLANE.md Section 3.1). It is the file cap (MAX_EDIT_BYTES,
 # 4 MiB) plus 64 KiB for the envelope and the path, so an EditFile command or a
@@ -212,28 +216,28 @@ class ControlPlaneState:
             str,
             tuple[WorkerId, asyncio.Future[_Answer], float | None],
         ] = {}
-        # command_id -> (dispatched worker, server id) for an IN-FLIGHT snapshot
-        # command (issue #891). Held only while the future is pending so a timeout
-        # or cancellation can promote the entry to ``_late_snapshots``; a normal
-        # resolution drops it.
-        self._snapshot_servers: dict[str, tuple[WorkerId, str]] = {}
-        # command_id -> (dispatched worker, server id) for a SNAPSHOT whose pending
-        # future was discarded on a dispatch timeout or cancellation (#891/#901). A
-        # late CommandResult for it arrives unmatched (the future is gone); this
-        # record lets :meth:`resolve` recognise it as a held final-snapshot result
-        # and release the assignment via ``late_snapshot_sink`` instead of dropping
-        # it. Bounded: only timed-out/cancelled snapshots land here, and each entry
-        # is popped when its late result arrives (a fresh uuid4 command_id never
-        # collides).
-        self._late_snapshots: dict[str, tuple[WorkerId, str]] = {}
-        # command_id -> (dispatched worker, server id) for a late final-snapshot
-        # result whose release is being written (issue #4023). The record moves
-        # here from ``_late_snapshots`` as the result arrives, so it no longer
-        # counts as outstanding, and stays until the write commits: a write that
-        # fails because the database is down is retried with the same result
+        # command_id -> (dispatched worker, server id, hold) for an IN-FLIGHT
+        # snapshot command (issue #891). Held only while the future is pending so a
+        # timeout or cancellation can promote the entry to ``_late_snapshots``; a
+        # normal resolution drops it.
+        self._snapshot_servers: dict[str, _SnapshotRecord] = {}
+        # command_id -> (dispatched worker, server id, hold) for a SNAPSHOT whose
+        # pending future was discarded on a dispatch timeout or cancellation
+        # (#891/#901). A late CommandResult for it arrives unmatched (the future is
+        # gone); this record lets :meth:`resolve` recognise it as a held
+        # final-snapshot result and release the assignment via
+        # ``late_snapshot_sink`` instead of dropping it. Bounded: only
+        # timed-out/cancelled snapshots land here, and each entry is popped when its
+        # late result arrives (a fresh uuid4 command_id never collides).
+        self._late_snapshots: dict[str, _SnapshotRecord] = {}
+        # command_id -> (dispatched worker, server id, hold) for a late
+        # final-snapshot result whose release is being written (issue #4023). The
+        # record moves here from ``_late_snapshots`` as the result arrives, so it no
+        # longer counts as outstanding, and stays until the write commits: a write
+        # that fails because the database is down is retried with the same result
         # (issue #3614), and the retry must still find the record. The servicer
         # drops it with a result it gives up on (:meth:`forget_late_result`).
-        self._clearing_snapshots: dict[str, tuple[WorkerId, str]] = {}
+        self._clearing_snapshots: dict[str, _SnapshotRecord] = {}
         self._late_snapshot_sink = late_snapshot_sink
         # Monotonic high-water mark of the latest session token opened per worker
         # (issue #1694). A stale session that resumes its awaits after a newer one
@@ -306,6 +310,7 @@ class ControlPlaneState:
         worker_id: WorkerId,
         *,
         snapshot_server_id: str | None = None,
+        hold: dt.datetime | None = None,
         budget: float | None = None,
     ) -> asyncio.Future[_Answer]:
         """Create and track a future awaiting the result for ``command_id``.
@@ -318,7 +323,9 @@ class ControlPlaneState:
 
         ``snapshot_server_id`` is set only for a snapshot command and names the
         target server; it is retained on a timeout or cancellation so a late
-        result can be matched to the held assignment (#891/#901).
+        result can be matched to the held assignment (#891/#901). ``hold`` is
+        retained with it, and goes with a late result to the sink, which tells
+        the hold the snapshot settles from a newer one (issue #4081).
 
         ``budget`` is how long, from now, the caller waits for the result. It is
         kept as a deadline so :meth:`stamp_expiry` can tell the Worker how long it
@@ -332,7 +339,7 @@ class ControlPlaneState:
         deadline = None if budget is None else loop.time() + budget
         self._pending[command_id] = (worker_id, future, deadline)
         if snapshot_server_id is not None:
-            self._snapshot_servers[command_id] = (worker_id, snapshot_server_id)
+            self._snapshot_servers[command_id] = (worker_id, snapshot_server_id, hold)
         return future
 
     def discard_pending(self, command_id: str) -> None:
@@ -456,9 +463,10 @@ class ControlPlaneState:
         (issue #4023). A write that fails because the database is down leaves it
         for the servicer's held retry of this result, which applies the release as
         this attempt would have, and announces it even if this attempt's commit
-        landed unanswered (``retry``, issue #4062). Any other failure drops it,
-        with the result. So does the servicer when it drops the result itself
-        (:meth:`forget_late_result`).
+        landed unanswered (``retry``, issue #4062). The record's hold goes with
+        it, so the retry leaves a newer hold of the server on the same Worker
+        alone (issue #4081). Any other failure drops it, with the result. So does
+        the servicer when it drops the result itself (:meth:`forget_late_result`).
         """
 
         snapshot = self._late_snapshots.get(command_id)
@@ -466,7 +474,7 @@ class ControlPlaneState:
             snapshot = self._clearing_snapshots.get(command_id)
         if snapshot is None:
             return
-        dispatched_worker, server_id = snapshot
+        dispatched_worker, server_id, hold = snapshot
         if dispatched_worker != worker_id:
             _LOG.warning(
                 "dropping late snapshot result from non-owning worker",
@@ -491,6 +499,7 @@ class ControlPlaneState:
                 message=_failure_detail(result),
                 received_at=received_at,
                 retry=retry,
+                hold=hold,
             )
         except Exception as exc:
             if not is_transient_database_error(exc):
@@ -553,7 +562,7 @@ class ControlPlaneState:
         # the hold ends with the session (issue #4023).
         for records in (self._late_snapshots, self._clearing_snapshots):
             for command_id in [
-                cid for cid, (wid, _) in records.items() if wid == worker_id
+                cid for cid, (wid, _, _) in records.items() if wid == worker_id
             ]:
                 del records[command_id]
 
@@ -628,7 +637,7 @@ class ControlPlaneState:
         return any(
             sid == server_id
             for records in (self._snapshot_servers, self._late_snapshots)
-            for _, sid in records.values()
+            for _, sid, _ in records.values()
         )
 
     def outbound_for(self, worker_id: WorkerId) -> asyncio.Queue[pb.ApiMessage] | None:
@@ -896,6 +905,7 @@ class GrpcControlPlane(ControlPlane):
             command_id,
             worker_id,
             snapshot_server_id=snapshot_server_id,
+            hold=command.hold if isinstance(command, SnapshotCommand) else None,
             budget=expiry_budget,
         )
         await queue.put(msg)

@@ -114,6 +114,7 @@ class _HeldFirstSnapshot(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self._snapshots += 1
         outcome = await super().snapshot(
@@ -121,6 +122,7 @@ class _HeldFirstSnapshot(FakeControlPlane):
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         if self._snapshots > 1:
             return outcome
@@ -478,6 +480,7 @@ class _Sink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await _stop_server(
             self._repo, self._worker.cp, self._worker.guard
@@ -490,6 +493,7 @@ class _Sink(LateSnapshotResultSink):
                 answered_at=received_at,
             ),
             retry=retry,
+            hold=hold,
         )
 
 

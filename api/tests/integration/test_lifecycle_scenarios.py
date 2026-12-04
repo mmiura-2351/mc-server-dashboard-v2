@@ -229,12 +229,14 @@ class _PublishingControlPlane(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         outcome = await super().snapshot(
             worker_id=worker_id,
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         if outcome.success:
             self._store.generation += 1
@@ -665,6 +667,7 @@ async def test_stop_cancelled_mid_snapshot_holds_then_reconciler_clears(
             community_id: CommunityCommunityId,  # type: ignore[override]
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # The client disconnects: the request task is cancelled at this await.
             raise asyncio.CancelledError
@@ -2382,6 +2385,7 @@ async def test_late_snapshot_release_whose_write_failed_converges_on_the_short_g
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             raise WorkerUnavailableError(str(worker_id.value), upload_may_be_live=True)
 
@@ -2480,12 +2484,14 @@ async def test_recovery_whose_release_failed_retries_on_the_short_grace(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             outcome = await super().snapshot(
                 worker_id=worker_id,
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
             outage.down = True
             return outcome
@@ -2853,6 +2859,7 @@ class _SnapshotMeetingADrop(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         self.end_session(worker_id, at=_NOW)
