@@ -681,6 +681,17 @@ such as a `TunnelDial`'s dial, is cut short. A discarded command never runs afte
 reconnect, so a stale `OpenBedrockTunnel` or `CloseBedrockTunnel` cannot undo
 one the new session sent (issue #3658).
 
+The Worker cancels the old session's context before it dials the new one, but
+it does not wait for that session's executing commands. The Bedrock tunnel
+commands stay ordered across the reconnect all the same (issue #3729). An
+`OpenBedrockTunnel` or `CloseBedrockTunnel` checks its context and calls the
+tunneler in one section under the instance manager's lock, and the re-report
+after the new registration (Section 4.1) takes that lock before the Worker
+reads the new session's first command. So an old session's Open or Close that
+passed its context check reaches the tunneler before any command of the new
+session runs, and one that takes the lock after the re-report finds its
+context cancelled and does nothing.
+
 **Teardown.** When a `Session` ends, the API fails the Worker's in-flight
 commands, marks the Worker offline, and marks its servers' observed state
 `unknown`. A command failed this way may have reached the Worker and run, so
@@ -753,7 +764,7 @@ directories named this way.
 | `ListFiles` | List a directory in a running server's live working set (read-only). | `file_listing` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `TunnelDial` | Dial back the relay's tunnel listener for one player session and splice it to the running server's loopback game port. Carries `endpoint`, single-use `token`, and optional `tls_ca_pem` (everything in-band — no Worker-side config). | none | RELAY.md Section 5 |
 | `OpenBedrockTunnel` | Open a Bedrock relay tunnel for a server that reached running state. Carries `relay_endpoint`, `bedrock_port`, a `token` valid for the tunnel's whole lifetime (relay-validated against the API, not matched locally), and optional `tls_ca_pem`. Dispatched once per running transition, not per player. The Worker dials the relay's Bedrock QUIC tunnel listener, handshakes, and forwards RakNet datagrams to the container's Geyser port, reconnecting with backoff while the tunnel drops; a repeated Open with the same credential is idempotent. | none | BEDROCK_TUNNEL.md |
-| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer or a restart's stop leg) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
+| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer, a restart's stop leg, or the failed-stop orphan converger's retry stop) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
 | `ReclaimDeletedServer` | Report that the server has been deleted. Sent once the delete has committed, to every connected Worker, fire-and-forget: the server is unassigned by then, and any Worker may still hold its scratch. A Worker that has no scratch dir for the id, and whose driver records no container a failed start of it left behind, does nothing for it. Otherwise it runs the reclaim it runs for an id in `unknown_held_server_ids` (Section 4.1): it ends a container a failed start left behind, then removes the `.hydrate-<id>-*` leftovers and the scratch dir. The reclaim runs in the background, one at a time per Worker: a report that arrives while it runs is taken by its next pass. It is best-effort, so the result says only that the id was queued for it, and a Worker that is shutting down answers `INTERNAL` instead. An id the reclaim skips (running, reserved, a failed-stop orphan, a leftover it cannot end) keeps its scratch dir, so the next registration lists it again; a recorded container with no dir is left to the Worker's next boot sweep. Server ids are never reused, so the report cannot reach a later server. | none | Section 4.1 |
 
 Notes:
