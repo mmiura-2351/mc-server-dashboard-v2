@@ -14,6 +14,15 @@ until the conferral has committed; a conferral never commits after the authority
 it relied on was revoked. A member's role change also share-locks the roles it
 assigns, so the set it confers is the one it commits.
 
+The same holds for the conferral's gate (#3245): ``role:manage`` for a role's
+creation, a role's permission edit and a role assignment, ``grant:manage`` for a
+grant's creation. The route checks it when it admits the request, in a
+transaction of its own before the conferral's, so the conferral checks it again
+against the actor's locked roles (:func:`check_gate`): a revocation that
+committed in between refuses the conferral (``docs/app/SECURITY.md`` Section 8).
+The gate is community-level, so the actor's grant on the resource does not
+count toward it.
+
 A member's assignments need no lock of their own (#4097): they change only
 under a lock on their membership or on their role. A role change and a member
 removal lock the membership ``FOR UPDATE``, so both wait for a ceiling that holds
@@ -95,6 +104,7 @@ from collections.abc import Sequence
 from mc_server_dashboard_api.community.domain.entities import Membership
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     PermissionCeilingExceededError,
 )
 from mc_server_dashboard_api.community.domain.unit_of_work import UnitOfWork
@@ -123,16 +133,15 @@ async def lock_actor_ceiling(
     actor_id: UserId,
     community_id: CommunityId,
     held: Sequence[Membership] | None = None,
-    resource_type: str | None = None,
-    resource_id: uuid.UUID | None = None,
     role_to_update: RoleId | None = None,
     roles_to_share: Sequence[RoleId] = (),
 ) -> set[Permission]:
-    """Return the actor's ceiling, its sources locked until the transaction ends.
+    """Return what the actor's roles give, locked until the transaction ends.
 
-    The ceiling is the union of the permissions of the actor's roles in the
-    community. When ``resource_type`` and ``resource_id`` are given (grant
-    operations), the actor's own grant on that exact resource also counts.
+    This is the actor's ceiling for a role operation, and the set the gate is
+    checked against (:func:`check_gate`). A grant operation's ceiling also
+    counts the actor's own grant on the resource, which
+    :func:`enforce_permission_ceiling` locks after these (step 6).
 
     ``role_to_update`` is locked ``FOR UPDATE``, and ``roles_to_share`` share-
     locked, in the same ordered pass as the actor's roles, for a write that
@@ -167,14 +176,17 @@ async def lock_actor_ceiling(
     for role in roles:
         if role.id in role_ids:
             ceiling |= role.permissions
-
-    if resource_type is not None and resource_id is not None:
-        actor_grant = await uow.resource_grants.lock_for_user_resource(
-            actor_id, community_id, resource_type, resource_id
-        )
-        if actor_grant is not None:
-            ceiling |= actor_grant.permissions
     return ceiling
+
+
+def check_gate(role_permissions: set[Permission], gate: Permission) -> None:
+    """Raise :class:`GatePermissionMissingError` unless the roles give ``gate``.
+
+    ``role_permissions`` is what :func:`lock_actor_ceiling` returned, so the
+    roles stay locked until the conferral commits.
+    """
+    if gate not in role_permissions:
+        raise GatePermissionMissingError(gate.value)
 
 
 def check_permission_ceiling(
@@ -191,24 +203,31 @@ async def enforce_permission_ceiling(
     *,
     actor_id: UserId,
     community_id: CommunityId,
+    gate: Permission,
     conferred: set[Permission],
     resource_type: str | None = None,
     resource_id: uuid.UUID | None = None,
 ) -> None:
-    """Raise if ``conferred`` contains permissions the actor lacks.
+    """Raise unless the actor still holds ``gate`` and every permission conferred.
 
-    Locks the ceiling's sources as :func:`lock_actor_ceiling` does, the caller
-    holding the community first, so the write that follows in the same
-    transaction commits only on authority the actor still holds. Raises
-    :class:`PermissionCeilingExceededError` listing the exceeded codes.
+    Locks the actor's roles as :func:`lock_actor_ceiling` does, the caller
+    holding the community first, and checks ``gate`` against them. When
+    ``resource_type`` and ``resource_id`` are given (a grant's creation), it
+    then locks the actor's own grant on that exact resource, which counts
+    toward the ceiling. The write that follows in the same transaction thus
+    commits only on authority the actor still holds. Raises
+    :class:`GatePermissionMissingError`, then
+    :class:`PermissionCeilingExceededError` listing the exceeded codes. A
+    conferral of no permission is still checked against its gate.
     """
-    if not conferred:
-        return
     ceiling = await lock_actor_ceiling(
-        uow,
-        actor_id=actor_id,
-        community_id=community_id,
-        resource_type=resource_type,
-        resource_id=resource_id,
+        uow, actor_id=actor_id, community_id=community_id
     )
+    check_gate(ceiling, gate)
+    if resource_type is not None and resource_id is not None:
+        actor_grant = await uow.resource_grants.lock_for_user_resource(
+            actor_id, community_id, resource_type, resource_id
+        )
+        if actor_grant is not None:
+            ceiling |= actor_grant.permissions
     check_permission_ceiling(ceiling, conferred)

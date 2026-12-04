@@ -67,7 +67,13 @@ async def test_create_grant_persists_a_grant_for_a_member() -> None:
     resource_id = uuid.uuid4()
     _seed_member(uow, user, community)
     uow.add_role(
-        actor, community, {Permission("server:start"), Permission("server:stop")}
+        actor,
+        community,
+        {
+            Permission("grant:manage"),
+            Permission("server:start"),
+            Permission("server:stop"),
+        },
     )
     uow.add_resource(community, "server", resource_id)
     grant = await CreateGrant(uow=uow, clock=_FakeClock())(
@@ -178,7 +184,9 @@ async def test_create_grant_holds_only_the_recipient_account() -> None:
     actor = UserId(uuid.uuid4())
     resource_id = uuid.uuid4()
     _seed_member(uow, user, community)
-    uow.add_role(actor, community, {Permission("server:start")})
+    uow.add_role(
+        actor, community, {Permission("grant:manage"), Permission("server:start")}
+    )
     uow.add_resource(community, "server", resource_id)
 
     await CreateGrant(uow=uow, clock=_FakeClock())(

@@ -36,6 +36,7 @@ from mc_server_dashboard_api.community.application.manage_membership import (
 from mc_server_dashboard_api.community.domain.entities import Membership
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     LastOwnerRemovalError,
     MemberRolesChangedError,
     MembershipAlreadyExistsError,
@@ -263,6 +264,8 @@ async def set_member_roles(
         raise _not_found() from exc
     except MemberRolesChangedError as exc:
         raise problem(status.HTTP_409_CONFLICT, "roles_changed") from exc
+    except GatePermissionMissingError as exc:
+        raise _gate_forbidden(exc) from exc
     except PermissionCeilingExceededError as exc:
         raise _permission_ceiling(exc) from exc
     except LastOwnerRemovalError as exc:
@@ -302,6 +305,16 @@ def _permission_ceiling(exc: PermissionCeilingExceededError) -> ProblemException
         status.HTTP_403_FORBIDDEN,
         "permission_ceiling",
         extensions={"permissions": exc.exceeded},
+    )
+
+
+def _gate_forbidden(exc: GatePermissionMissingError) -> ProblemException:
+    # The gate was revoked after it admitted the caller (#3245): the gate's own
+    # refusal, as it now answers.
+    return problem(
+        status.HTTP_403_FORBIDDEN,
+        "forbidden",
+        extensions={"permission": exc.permission},
     )
 
 
