@@ -19,6 +19,10 @@ from dataclasses import replace
 
 import pytest
 
+from mc_server_dashboard_api.fleet.adapters.control_plane import (
+    ControlPlaneState,
+    GrpcControlPlane,
+)
 from mc_server_dashboard_api.fleet.adapters.grpc_server import _STATE_BY_PROTO
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mc_server_dashboard_api.fleet.domain.control_plane import (
@@ -36,6 +40,9 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.late_stop_result_sink import (
+    ServersLateStopResultSink,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
@@ -1209,6 +1216,129 @@ async def test_operator_stop_answered_expired_converges_on_the_short_grace() -> 
     await reconciler.tick()
     assert [k for k, _, _ in cp.dispatched] == ["stop", "snapshot"]
     assert uow.servers.by_id[server.id].assigned_worker_id is None
+
+
+# --- a late EXPIRED answer to the latest stop dispatch (#3736) --------------
+#
+# The stop's dispatch times out while the server's lane is busy. Once the lane frees,
+# the Worker answers EXPIRED: the stop was never applied. The answer reaches the
+# shared journal through the production sink, and counts as an in-time EXPIRED
+# does, but only on a row observed ``running``.
+
+
+class _BlockedLane:
+    """A connected Worker behind the real control-plane state and adapter, whose
+    lane holds a stop past its dispatch timeout."""
+
+    def __init__(self, refusals: StopDispatchRefusals) -> None:
+        self.fleet_id = FleetWorkerId(str(_WORKER.value))
+        registry = _registry_at_now()
+        session = registry.register(make_worker(worker_id=self.fleet_id.value, at=_NOW))
+        self.state = ControlPlaneState(
+            late_stop_sink=ServersLateStopResultSink(refusals)
+        )
+        self.queue = self.state.open_session(self.fleet_id, session)
+        self.cp = FleetControlPlaneAdapter(
+            registry=registry,
+            control_plane=GrpcControlPlane(
+                self.state, clock=FleetFakeClock(_NOW), timeout_seconds=30
+            ),
+            stop_timeout_seconds=0.05,
+        )
+
+    async def answer_expired(self, at: dt.datetime) -> None:
+        stop = self.queue.get_nowait()
+        await self.state.resolve(
+            stop.correlation_id,
+            self.fleet_id,
+            pb.CommandResult(
+                success=False,
+                error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_EXPIRED),
+            ),
+            received_at=at,
+        )
+
+
+async def _stop_times_out(
+    uow: FakeUnitOfWork,
+    server: Server,
+    refusals: StopDispatchRefusals,
+    clock: FakeClock,
+) -> _BlockedLane:
+    lane = _BlockedLane(refusals)
+    with pytest.raises(WorkerUnavailableError):
+        await StopServer(
+            uow=uow, control_plane=lane.cp, clock=clock, stop_refusals=refusals
+        )(community_id=server.community_id, server_id=server.id)
+    return lane
+
+
+def _running_for_an_hour(uow: FakeUnitOfWork) -> Server:
+    long_running = _NOW - dt.timedelta(seconds=3600)
+    server = _server(
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.RUNNING,
+        worker=_WORKER,
+        observed_at=long_running,
+        updated_at=long_running,
+    )
+    uow.servers.seed(server)
+    return server
+
+
+async def test_late_expired_for_the_latest_stop_dispatch_takes_the_short_grace() -> (
+    None
+):
+    uow = FakeUnitOfWork()
+    server = _running_for_an_hour(uow)
+    refusals = StopDispatchRefusals()
+    clock = FakeClock(_NOW)
+    lane = await _stop_times_out(uow, server, refusals, clock)
+
+    # The lane frees: the Worker answers EXPIRED, and the command ahead of the stop
+    # reports the server still running.
+    answered = _NOW + dt.timedelta(seconds=1)
+    await lane.answer_expired(answered)
+    report = answered + dt.timedelta(seconds=1)
+    assert await uow.servers.record_observed_state(
+        server.id, ObservedState.RUNNING, report
+    )
+    assert refusals.refused_at(server.id) == answered
+
+    cp = FakeControlPlane()
+    reconciler = _reconciler(uow, cp, clock, stop_refusals=refusals)
+    clock.set(report + dt.timedelta(seconds=_REFUSED_GRACE - 1))
+    await reconciler.tick()
+    assert cp.dispatched == []
+
+    clock.set(report + dt.timedelta(seconds=_REFUSED_GRACE + 1))
+    assert (clock.now() - report) < dt.timedelta(seconds=_GRACE)
+    await reconciler.tick()
+    assert [k for k, _, _ in cp.dispatched] == ["stop", "snapshot"]
+
+
+async def test_late_expired_on_a_row_not_observed_running_is_not_credited() -> None:
+    # The owner's second condition: a late EXPIRED counts only on a row still
+    # observed running. Here it is newer than every report, so the rule for a
+    # refusal that is not EXPIRED would count it.
+    uow = FakeUnitOfWork()
+    server = _running_for_an_hour(uow)
+    refusals = StopDispatchRefusals()
+    clock = FakeClock(_NOW)
+    lane = await _stop_times_out(uow, server, refusals, clock)
+    report = _NOW + dt.timedelta(seconds=1)
+    assert await uow.servers.record_observed_state(
+        server.id, ObservedState.STOPPING, report
+    )
+    await lane.answer_expired(report + dt.timedelta(seconds=1))
+    assert refusals.refused_at(server.id) is not None
+
+    # The Worker is connected, so the owed action is ``redispatch_stop``.
+    cp = FakeControlPlane()
+    clock.set(report + dt.timedelta(seconds=_REFUSED_GRACE + 1))
+    assert (clock.now() - report) < dt.timedelta(seconds=_GRACE)
+    await _reconciler(uow, cp, clock, stop_refusals=refusals).tick()
+    assert cp.dispatched == []
 
 
 # --- short grace for a finished stop whose write failed (issue #3441) -------

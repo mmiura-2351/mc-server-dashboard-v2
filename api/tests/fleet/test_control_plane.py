@@ -60,6 +60,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
     LateSnapshotResultSink,
 )
+from mc_server_dashboard_api.fleet.domain.late_stop_sink import LateStopResultSink
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import (
@@ -972,6 +973,48 @@ async def test_unmatched_non_snapshot_result_is_dropped() -> None:
     await state.resolve(
         "cmd-unknown", owner, pb.CommandResult(success=True), received_at=_T0
     )
+    assert sink.calls == []
+
+
+class _RecordingLateStopSink(LateStopResultSink):
+    """Records late EXPIRED stop answers for assertions (issue #3736)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dt.datetime]] = []
+
+    def record_late_expired_stop(
+        self, *, server_id: str, received_at: dt.datetime
+    ) -> None:
+        self.calls.append((server_id, received_at))
+
+
+@pytest.mark.parametrize("newer", ["stop", "final snapshot"])
+async def test_late_expired_for_an_older_stop_dispatch_is_dropped(newer: str) -> None:
+    # Issue #3736, the owner's first condition: only the server's latest stop
+    # dispatch is credited. Once a newer stop or final snapshot of the server is
+    # sent, the older stop's late EXPIRED says nothing about it. Crediting the
+    # answer would let the reconciler re-send a stop over one that may be running
+    # (#930).
+    sink = _RecordingLateStopSink()
+    state = ControlPlaneState(late_stop_sink=sink)
+    owner = WorkerId(_WORKER)
+
+    state.register_pending("stop-1", owner, stop_server_id=_SERVER)
+    state.discard_pending("stop-1")  # dispatch timeout
+    if newer == "stop":
+        state.register_pending("stop-2", owner, stop_server_id=_SERVER)
+    else:
+        state.register_pending("snapshot-2", owner, snapshot_server_id=_SERVER)
+    await state.resolve(
+        "stop-1",
+        owner,
+        pb.CommandResult(
+            success=False,
+            error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_EXPIRED),
+        ),
+        received_at=_T0,
+    )
+
     assert sink.calls == []
 
 

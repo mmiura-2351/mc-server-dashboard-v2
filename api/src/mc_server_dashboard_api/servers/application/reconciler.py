@@ -180,8 +180,10 @@ frees, usually as the command ahead of it reports, so a Worker report lands with
 the refusal. ``EXPIRED`` proves the stop was never applied, so a later report that
 the server is still ``running`` does not supersede it; only a newer intent commit
 does, and the short grace still runs from that report. An ``EXPIRED`` answer that
-arrives after the dispatch timed out is dropped like any late result, so that stop
-records nothing and waits the full grace. The other two terms of the boot-time
+arrives after the dispatch timed out is recorded too, flagged late, when it answers
+the server's latest stop dispatch (issue #3736). It counts only on a row observed
+``running``, under the same rule. On a row in any other state it does not count at
+all, and that stop waits the full grace. The other two terms of the boot-time
 floor are untouched, because neither belongs to this path — #822 (duplicate start)
 to ``place_and_start`` / ``redispatch_start``, #847 (stale snapshot) to
 ``clear_stale_assignment``. A stop divergence with NO recorded refusal is the case
@@ -820,6 +822,11 @@ class RunReconcilerTick:
         # final snapshot for the server since the stop that expired. A row observed
         # in any other state keeps the rule above. The grace itself is still
         # measured from the latest report (``_since``).
+        #
+        # An EXPIRED answer that arrived after the stop timed out (issue #3736)
+        # counts only on a row observed ``running``, under the rule above. On a row
+        # in any other state it never counts, whatever its instant: the owner's
+        # condition for crediting a late answer at all.
         refused_at = self.stop_refusals.refused_at(server.id)
         if refused_at is None:
             return False
@@ -828,6 +835,8 @@ class RunReconcilerTick:
             and server.observed_state is ObservedState.RUNNING
         ):
             return refused_at >= server.updated_at
+        if self.stop_refusals.late(server.id):
+            return False
         return refused_at >= self._since(server)
 
     def _stop_finished_unrecorded(
