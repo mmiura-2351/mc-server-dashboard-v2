@@ -421,6 +421,7 @@ class _Worker:
             ),
             data_plane_base_url="http://data-plane.test",
             worker_credential="test-credential",
+            hydrate_timeout_seconds=30,
             snapshot_timeout_seconds=snapshot_timeout_seconds,
         )
 
