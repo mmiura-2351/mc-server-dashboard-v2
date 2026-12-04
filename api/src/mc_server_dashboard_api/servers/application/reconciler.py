@@ -233,6 +233,15 @@ no operator asked for. The hold itself is the row shape and its recorded refusal
 which an API restart keeps, as does a retry left unanswered; only the short grace
 is lost with the record.
 
+The record also covers a final snapshot that a reconnect retired (issue #4007).
+The Worker's new session registered before the API read it disconnected, so the
+Worker reads connected with no drop instant, and the snapshot's upload died with
+the old session. The row is held as after any session end, and the record lets
+the stale-stop arm retry the snapshot on the short grace rather than the full
+one. Both floors hold as they do for a refusal: nothing of the snapshot is in
+flight, and the retry only re-drives it. A session end the API saw as a drop is
+not recorded, so that row still waits a full grace from the drop.
+
 Widening WHERE the predicate is true does not widen WHAT the short grace assumes.
 The two gates it rides on are unchanged, and they are what the long grace's floors
 actually rest on: the re-dispatch goes to the SAME connected
@@ -251,9 +260,10 @@ short grace.
 
 A restart's stop leg is the one divergence neither start grace was sized for (issue
 #3209). ``RestartServer`` commits no desired-state change, so for as long as its
-stop leg runs — the pre-stop flush plus the docker-stop escalation, ~250s worst case
-— the row reads ``desired=running`` / ``observed=stopping``, which is a
-``redispatch_start`` candidate, and the short held-start grace (sized for a start
+stop leg runs — the pre-stop flush plus the docker-stop escalation, 520 s at worst,
+550 s with the save-on restore after a failed stop — the row reads
+``desired=running`` / ``observed=stopping``, which is a ``redispatch_start``
+candidate, and the short held-start grace (sized for a start
 command) lapses well inside it. Nothing is double-started by a start sent then,
 but it cannot succeed either. On the session the restart arrived on, the Worker
 runs one server's commands serially (its per-server lane), so the start queues
@@ -743,7 +753,8 @@ class RunReconcilerTick:
         # (#930), and no final snapshot can still be uploading (#847). Both
         # stop-side floors are met, so either stop-side action takes the same short
         # grace as a refused stop. A final snapshot the Worker refused is recorded
-        # the same way (issue #3697): its retry only re-drives the snapshot.
+        # the same way (issue #3697): its retry only re-drives the snapshot. So is
+        # one a reconnect retired with the Worker back (issue #4007).
         if action in (
             "redispatch_stop",
             "clear_stale_assignment",

@@ -2828,7 +2828,12 @@ class StopServer:
         assignment for the reconciler's stale-stop arm. It takes the snapshot once
         the Worker is back, or releases the row a grace after the drop. Releasing
         here would orphan the set in the Worker's scratch while a start placed the
-        server from the older store.
+        server from the older store. A Worker the reconnect left connected, with
+        no drop instant, has nothing of the snapshot in flight, so the stop is
+        also recorded for the reconciler (``unrecorded_stops``), which retries the
+        snapshot on the short grace (issue #4007). A drop the API saw is never
+        recorded: that Worker may be back with the working set, and its row waits
+        a full grace from the drop.
 
         A snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``
         (``_FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER``) raises
@@ -3283,10 +3288,13 @@ class StopServer:
         the row assigned: when the Worker reads disconnected after Step A, and when
         Step B's snapshot fails because its session is gone, at dispatch or in
         flight, which also covers a Worker already back on a new session. The
-        reconciler counts that as a failed action, and the next tick measures the
-        row's grace from no earlier than the drop, a finished-stop record made
-        before it included, so the release without a snapshot waits a full grace
-        from it, or longer under the backoff. Both callers pass the connectivity
+        reconciler counts that as a failed action. After a drop, the next tick
+        measures the row's grace from no earlier than the drop, a finished-stop
+        record made before it included, so the release without a snapshot waits a
+        full grace from it, or longer under the backoff. A Worker already back
+        has no drop, and ``_final_snapshot`` recorded the stop for it, so the
+        snapshot is retried on the short grace once the backoff allows (issue
+        #4007). Both callers pass the connectivity
         they read with the row, since a drop before Step A's read would otherwise
         look like a Worker long gone: the reconciler the one it measured the grace
         on, an operator stop the one it read in its own unit of work. A Worker

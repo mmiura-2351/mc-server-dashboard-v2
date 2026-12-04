@@ -18,8 +18,9 @@ Two floors make up that grace on the stop side, and this record satisfies both:
 * #847, ``> snapshot_timeout_seconds``: never release an assignment while a final
   snapshot may still be uploading. The record is made only when no upload can be
   live: before this flow dispatched its final snapshot, after a final snapshot
-  that settled, on the late result of an abandoned one, or with none dispatched
-  once the Worker's session has ended.
+  that settled, on the late result of an abandoned one, with none dispatched
+  once the Worker's session has ended, or after a reconnect retired one, whose
+  upload died with the old session.
 
 So the reconciler can take the short ``refused_stop_grace_seconds`` for either
 stop-side action (``redispatch_stop`` or ``clear_stale_assignment``), as it does for
@@ -31,6 +32,13 @@ too, once it is answered (issue #3697). The row stays held, so this is not a sto
 whose write failed, but the two floors hold the same way: the Worker answered,
 and the retry the short grace allows only re-drives the snapshot, so the row is
 released only once a snapshot settles. Each refused retry records it again.
+
+So is a final snapshot that a reconnect retired (issue #4007): the Worker's new
+session registered before the API read it disconnected, so it reads connected
+with no drop instant. The row stays held, as after any session end, and the two
+floors hold as they do for a refusal. A session end the API saw as a drop is
+not recorded: that Worker may be back with the working set, and the row waits
+the full grace from the drop.
 
 Like a refusal that was not ``EXPIRED``, the record only counts while
 it is the most recent thing known about the row: a newer intent commit or Worker
@@ -83,7 +91,9 @@ class UnrecordedStops:
         ``at`` is when the API read the Worker's answer the failed write
         follows (issue #4117), or a refused final snapshot's answer (issue
         #3697). A write that follows no answer, such as the release of a
-        disconnected Worker's row, records when it began (issue #3981). Callers
+        disconnected Worker's row, records when it began (issue #3981). A final
+        snapshot a reconnect retired records the instant the API took up its
+        loss, read before the Worker's connectivity (issue #4007). Callers
         record only when nothing is in flight for the server: the Worker
         answered the stop or reported the process gone, and no final snapshot of
         it can still be uploading.
