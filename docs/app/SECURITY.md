@@ -19,7 +19,9 @@
 > Minecraft server container is trusted to do, which of the two docker networks
 > each service is attached to, and what is reachable from where, and
 > [Section 7](#7-platform-admin-reach-into-communities), which records the two
-> exceptions to community isolation a platform admin has. This document
+> exceptions to community isolation a platform admin has, and
+> [Section 8](#8-when-community-authorization-is-evaluated), which records when a
+> community permission is checked and what a revocation stops. This document
 > specifies the values and their semantics; the tunable keys and their defaults
 > are carried by [`CONFIGURATION.md`](CONFIGURATION.md) Section 7 and are
 > referenced, not duplicated, here. Token issuance/verification (FR-AUTH-2) and
@@ -36,7 +38,8 @@
 5. [Unauthenticated endpoints](#5-unauthenticated-endpoints)
 6. [Minecraft server container trust model](#6-minecraft-server-container-trust-model)
 7. [Platform-admin reach into communities](#7-platform-admin-reach-into-communities)
-8. [Related documents](#8-related-documents)
+8. [When community authorization is evaluated](#8-when-community-authorization-is-evaluated)
+9. [Related documents](#9-related-documents)
 
 ---
 
@@ -1237,7 +1240,51 @@ them, or deletes the tree, as STORAGE.md Section 2.1 describes.
 
 ---
 
-## 8. Related documents
+## 8. When community authorization is evaluated
+
+A community route checks its permission when it admits the request: the
+two-layer check (`require_permission` in `dependencies.py`) reads the caller's
+roles and grant in a transaction of its own, before the use case's. A revocation
+takes effect for requests admitted after it commits: a permission removed from a
+role, a role unassigned or deleted, a member removed, a grant revoked. A request
+admitted before it can still complete. The window is one request.
+
+**The conferring writes check their gate again** (issue #3245, the owner's
+decision of 2026-11-17). They are the writes that give someone permissions:
+
+| Route | Use case | Gate checked again |
+|---|---|---|
+| `POST /communities/{cid}/roles` | `CreateRole` | `role:manage` |
+| `PATCH /communities/{cid}/roles/{rid}` with `permissions` | `UpdateRole` | `role:manage` |
+| `PUT /communities/{cid}/members/{uid}/roles` that assigns a role | `SetMemberRoles` | `role:manage` |
+| `POST /communities/{cid}/grants` | `CreateGrant` | `grant:manage` |
+
+Each already locks the caller's roles until it commits, for the permission
+ceiling: a caller confers only permissions they hold (issues #1595, #3241; the
+lock order is in `community/application/permission_ceiling.py`). The gate is
+checked against those locked roles, so it adds no lock. A revocation of the
+gate then either commits first or waits:
+
+- Committed after the admission and before the conferral locked the roles, it
+  refuses the conferral with the gate's own answer, `403 forbidden` with the
+  `permission` member. Nothing is written and nothing is audited.
+- Arriving after the conferral locked them, it waits until the conferral has
+  committed.
+
+So a conferral never commits after its caller lost the authority it relied on:
+the gate, or the permissions it confers. Only the caller's roles count toward
+the gate: it is a community-level permission, and no resource grant can carry
+it.
+
+**Every other write keeps the check at admission.** A rename, a role deletion, a
+role change that only unassigns, a grant revocation and a member's addition or
+removal confer no permission. A stale admission of one of them cannot widen what
+anyone holds, and checking them again would add locks, and contention, across
+the community context.
+
+---
+
+## 9. Related documents
 
 | Doc | Covers |
 |---|---|

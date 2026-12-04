@@ -106,7 +106,11 @@ async def test_create_role_persists_a_validated_role() -> None:
     uow.add_role(
         actor,
         community,
-        {Permission("server:read"), Permission("server:start")},
+        {
+            Permission("role:manage"),
+            Permission("server:read"),
+            Permission("server:start"),
+        },
     )
     role = await CreateRole(uow=uow, clock=_FakeClock())(
         community_id=community,
@@ -148,7 +152,9 @@ async def test_update_role_replaces_name_and_permissions() -> None:
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
-    uow.add_role(actor, community, {Permission("server:stop")})
+    uow.add_role(
+        actor, community, {Permission("role:manage"), Permission("server:stop")}
+    )
     role_id = _seed_custom_role(uow, community)
     role = await UpdateRole(uow=uow, clock=_FakeClock())(
         community_id=community,
