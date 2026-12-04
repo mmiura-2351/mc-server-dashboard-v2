@@ -2944,6 +2944,21 @@ class StopServer:
                 )
                 return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
+                # A Worker that reads connected with no drop instant is back on a
+                # new session, which retired this snapshot (issue #4007). Its
+                # upload died with the old session, so nothing of it is in
+                # flight, and the reconciler retries it on the short grace. A
+                # real drop never passes: the teardown fails the snapshot and
+                # marks the Worker disconnected with no await between them. The
+                # instant is taken before the reads, so any later drop is no
+                # earlier than the record.
+                at = self.clock.now()
+                if (
+                    self.control_plane.is_worker_connected(worker_id=worker_id)
+                    and self.control_plane.worker_offline_since(worker_id=worker_id)
+                    is None
+                ):
+                    self.unrecorded_stops.record(server_id, at=at)
                 _LOG.warning(
                     "final snapshot could not reach the Worker for server %s: its "
                     "session ended. Holding the assignment for the "
