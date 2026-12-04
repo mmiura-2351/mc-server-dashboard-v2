@@ -21,7 +21,8 @@ A method a fault cannot reach is listed in ``_UNREACHABLE`` with the reason.
 
 On fs an ``eio`` fault fails the whole job, so it never reaches a call inside the job
 that could take it for an answer. ``path_exists`` ends in one, the ``lstat`` of its
-path, and has a test of its own (#4227).
+path, and has a test of its own (#4227). The resolve of a path's components is
+another, and has one too (#4361).
 
 On object the ``eio`` cases meet the fault at the call's first job, the spool's
 creation. The last test moves it through every later job of those calls (#4226).

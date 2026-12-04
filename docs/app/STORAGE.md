@@ -1934,7 +1934,11 @@ Consequences worth stating:
   literal join, so the rule costs no syscall beyond the one every resolve pays
   anyway (no `lstat` is needed). It leaves a resolve-then-open window (only
   operator SSH can race it at rest); closing that wants an `O_NOFOLLOW` open and
-  is not provided.
+  is not provided. A fault while canonicalizing a component (an `EIO` on a
+  link's `lstat`, say) is raised under the errno posture of Section 3, never
+  read as "no link", which would let the open follow the link (issue #4361).
+  Only a missing component is kept literal; a loop, an over-long name or a name
+  below a file is canonicalized again, non-strictly, as the bullet above says.
 - On a backend without symlinks (object storage, Section 7.3) step 2 is vacuous.
 
 ### 6.2 The member-name rule
