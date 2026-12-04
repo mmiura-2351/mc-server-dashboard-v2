@@ -141,14 +141,6 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 			tr.stallCleanup = func() { seq = append(seq, "spool removed") }
 			m := newManager(t, &fakeDriver{}, ctrl).WithTransfer(tr)
 			dir := seedScratch(t, m, s1)
-			if tc.running {
-				if res := m.Handle(context.Background(), startCmd()); !res.Success {
-					t.Fatalf("start = %+v, want success", res)
-				}
-			}
-			if err := stampGeneration(dir, 5); err != nil {
-				t.Fatal(err)
-			}
 			var markerAtSync []uint64
 			m.syncfs = func(int) error {
 				seq = append(seq, "sync")
@@ -157,6 +149,14 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 			}
 			stubFsyncs(t, &m.fsyncFd, func(string) error { return tc.fsyncErr })
 			recordStamps(m, &seq)
+			if tc.running {
+				if res := m.Handle(context.Background(), startCmd()); !res.Success {
+					t.Fatalf("start = %+v, want success", res)
+				}
+			}
+			if err := stampGeneration(dir, 5); err != nil {
+				t.Fatal(err)
+			}
 
 			res := m.Handle(context.Background(), snapshotCmd())
 
@@ -198,13 +198,18 @@ func TestSnapshotMakesTheTreeDurableBeforeTheMarker(t *testing.T) {
 func TestRunningSnapshotSyncsOnTheRequestContextNotTheDeadline(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})
 	dir := seedScratch(t, m, s1)
+	var endDeadline context.CancelFunc
+	m.syncfs = func(int) error {
+		endDeadline()
+		return unix.ENOSYS
+	}
+	recordFsyncs(t, &m.fsyncFd)
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
 	if err := stampGeneration(dir, 5); err != nil {
 		t.Fatal(err)
 	}
-	var endDeadline context.CancelFunc
 	m.snapshotContextHook = func(ctx context.Context, _ bool) (context.Context, context.CancelFunc) {
 		var cmdCtx context.Context
 		cmdCtx, endDeadline = context.WithCancel(ctx)
@@ -212,11 +217,6 @@ func TestRunningSnapshotSyncsOnTheRequestContextNotTheDeadline(t *testing.T) {
 	}
 	exited := make(chan struct{})
 	m.snapshotBodyExited = func(string) { close(exited) }
-	m.syncfs = func(int) error {
-		endDeadline()
-		return unix.ENOSYS
-	}
-	recordFsyncs(t, &m.fsyncFd)
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success: the upload had published", res)
@@ -235,11 +235,11 @@ func TestRunningSnapshotLogsHowLongTheSyncTook(t *testing.T) {
 	h := &capturingSlogHandler{}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})
 	seedScratch(t, m, s1)
+	m.syncfs = func(int) error { return nil }
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
 	m.WithLogger(slog.New(h))
-	m.syncfs = func(int) error { return nil }
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success", res)

@@ -129,10 +129,10 @@ func TestHydrateStampHoldsTheWorkingSetLock(t *testing.T) {
 func TestRunningSnapshotStampHoldsTheWorkingSetLock(t *testing.T) {
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(&fakeTransfer{gen: 12})
 	seedScratch(t, m, s1)
+	held := heldWhenTempDrawn(t, m, s1, &m.markerTempSuffix)
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
 		t.Fatalf("start = %+v, want success", res)
 	}
-	held := heldWhenTempDrawn(t, m, s1, &m.markerTempSuffix)
 
 	if res := m.Handle(context.Background(), snapshotCmd()); !res.Success {
 		t.Fatalf("SnapshotTrigger = %+v, want success", res)
