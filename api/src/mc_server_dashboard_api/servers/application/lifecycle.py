@@ -3498,6 +3498,17 @@ class StopServer:
                         server_id.value,
                         worker_id.value,
                     )
+                elif snapshot.failure is None:
+                    # Step B recorded nothing: the Worker holds nothing the store
+                    # lacks (issues #3890, #4312), so the release loses nothing.
+                    _LOG.info(
+                        "recovered a stop wedged at (stopped, crashed, assigned) for "
+                        "server %s: released worker %s (issue #2439). The worker was "
+                        "disconnected, but it holds no working set the store lacks "
+                        "(issues #3890, #4312), so nothing was lost",
+                        server_id.value,
+                        worker_id.value,
+                    )
                 else:
                     _LOG.warning(
                         "recovered a stop wedged at (stopped, crashed, assigned) for "
