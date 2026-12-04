@@ -64,7 +64,9 @@ const maxResponseSize = 1 << 20 // 1 MiB
 var ErrResponseTooLarge = errors.New("rcon: response too large")
 
 // Client is a single authenticated RCON connection. It is not safe for
-// concurrent use; callers serialize commands per server.
+// concurrent use. Commands to one server over different connections are kept
+// one at a time by the server's gate (Gates), which only a client opened
+// through Gates has.
 type Client struct {
 	conn   net.Conn
 	nextID int32
@@ -75,6 +77,9 @@ type Client struct {
 	// addr and password are what the client was dialed with, kept for Redial.
 	addr     string
 	password string
+	// gate is the server's slot from Gates, held while a command is in flight.
+	// Nil means the commands are not gated.
+	gate chan struct{}
 }
 
 // Dial opens an RCON connection to addr and authenticates with password. It
@@ -109,9 +114,15 @@ func NewClient(ctx context.Context, conn net.Conn, addr, password string) (*Clie
 
 // Redial opens a fresh connection with the address and password c was dialed
 // with. A caller that must reconnect when the working set's storage may be stuck
-// uses it instead of reading server.properties again (issue #3511).
+// uses it instead of reading server.properties again (issue #3511). The fresh
+// connection shares c's gate.
 func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
-	return Dial(ctx, c.addr, c.password)
+	fresh, err := Dial(ctx, c.addr, c.password)
+	if err != nil {
+		return nil, err
+	}
+	fresh.gate = c.gate
+	return fresh, nil
 }
 
 // Execute sends one command line and returns the server's reply body. Vanilla
@@ -130,6 +141,11 @@ func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 // proves the server has consumed the command and is back at its next read, so
 // the marker can only ever arrive alone.
 //
+// A gated client first waits for its server's gate (Gates) and holds it until
+// the marker's reply is in, so no other connection's command runs in between
+// (issue #4257). Only ctx bounds the wait: a wait that ends with ctx returns
+// ctx.Err() having written nothing, so the connection stays usable.
+//
 // The round trip is bounded by defaultExecuteTimeout, or by ctx's deadline when
 // that comes sooner, so a server that accepts the connection but never replies
 // fails the call within the ceiling. It returns
@@ -140,6 +156,14 @@ func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 func (c *Client) Execute(ctx context.Context, line string) (string, error) {
 	if c.broken {
 		return "", execution.ErrConnBroken
+	}
+	if c.gate != nil {
+		select {
+		case c.gate <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-c.gate }()
 	}
 	var body string
 	err := c.withDeadline(ctx, func() error {

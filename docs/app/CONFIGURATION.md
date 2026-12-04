@@ -1111,8 +1111,10 @@ can end the wait up to that scan's length past the 90 s; the stop then still
 goes on as below. A scan that fails, other than on an entry that changed under
 it, ends the wait at once, since no later scan can settle either: for example a
 working set nested deeper than 128 directories (issue #3977). A flush whose wait
-ends settled logs `stop flush: working set settled` at `INFO`, with the
-`save-off` and `save-all` round trips as `save_off_ms` and `save_all_ms`; one
+ends settled logs `stop flush: working set settled` at `INFO`, with how long
+the `save-off` and `save-all` commands took as `save_off_ms` and `save_all_ms`,
+each being any wait for another RCON command to the same server to finish (the
+Worker sends one at a time per server) plus the command's own round trip; one
 that does not logs `stop flush: working set did not settle; stopping anyway` at
 `WARN`, with the reason as `error`. If that flush succeeds the container is
 killed outright, since the world is already on disk. Otherwise the
