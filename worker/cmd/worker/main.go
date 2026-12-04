@@ -275,6 +275,9 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// container's name so the tunnel reaches the game port over the docker network
 	// rather than the worker's own unreachable loopback (issue #979).
 	containerGameHost := func(string) string { return "" }
+	// Every RCON connection, the driver's and the manager's, opens through one
+	// Gates, so commands to one server go out one at a time (issue #4257).
+	gates := rcon.NewGates()
 
 	drivers := map[string]execution.ExecutionDriver{}
 	for _, name := range wc.Drivers {
@@ -288,7 +291,7 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 			// topology (loopback when no network, the container name when a network is
 			// configured); the graceful-stop control func threads that host through.
 			openContainerControl := func(ctx context.Context, spec execution.InstanceSpec, rconHost string) (execution.ServerControl, error) {
-				return rcon.OpenFromWorkingDir(ctx, spec.WorkingDir, rconHost, spec.MinecraftVersion)
+				return gates.OpenFromWorkingDir(ctx, spec.ServerID, spec.WorkingDir, rconHost, spec.MinecraftVersion)
 			}
 			cd := containerdriver.New(
 				docker,
@@ -325,7 +328,7 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// (issue #218).
 	openControl := func(ctx context.Context, serverID, driver, mcVersion string) (execution.ServerControl, error) {
 		host := resolveRconHost(driver, containerRconHost, serverID)
-		return rcon.OpenFromWorkingDir(ctx, filepath.Join(wc.ScratchDir, serverID), host, mcVersion)
+		return gates.OpenFromWorkingDir(ctx, serverID, filepath.Join(wc.ScratchDir, serverID), host, mcVersion)
 	}
 	// The relay dial-back dialer (RELAY.md Section 5) splices a player session to
 	// the server's game port. ctx here is the signal-cancelled context (run()

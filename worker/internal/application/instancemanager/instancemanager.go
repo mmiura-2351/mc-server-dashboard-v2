@@ -96,8 +96,10 @@ func (r *resilientControl) Close() error { return r.inner.Close() }
 // rconRoundTrips is how long each command of a quiesce or a stop flush took on the
 // wire, keyed by command line and timed on the manager's clock (issue #4038). The
 // bracket's log lines carry it, so how close a live reply comes to rcon's 30 s
-// per-leg ceiling can be read off the Worker's log. A command that has not gone
-// out has no entry, and one that failed has the time it took to fail.
+// per-leg ceiling can be read off the Worker's log. A round trip includes any
+// wait for the server's RCON gate while another connection's command holds it
+// (issue #4257). A command refused on a poisoned connection has no entry, and
+// one that failed, its wait for the gate included, has the time it took to fail.
 type rconRoundTrips map[string]time.Duration
 
 // attr is the round trips as save_off_ms, save_all_ms and save_on_ms. Its group
