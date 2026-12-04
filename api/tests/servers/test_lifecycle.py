@@ -112,6 +112,7 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeUnitOfWork,
     PlacementSequenceControlPlane,
+    RefusalExitFailsUnitOfWork,
     RefusalWriteFailsRepository,
     session_ends_as_step_a_exits,
 )
@@ -9094,6 +9095,78 @@ async def test_a_late_refusal_announces_a_refusal_whose_commit_answer_was_lost()
 
     assert repo.refusal_retries == [True, False]
     assert not refusals.pending(ServerId(server_id))
+
+
+async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced_by_the_next_refusal() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # The late write of the refusal commits, and its answer is lost: the row
+    # holds the refusal, and no frame was published. The servicer's held retry
+    # would announce it, but a session that ends first drops that retry. The
+    # next refused attempt, here the stale-stop arm's, announces it (issue
+    # #4216).
+    community, server_id, worker = _ids()
+    s = ServerId(server_id)
+    repo = RefusalWriteFailsRepository()
+    repo.seed(_held(community, server_id, worker, refusal=None))
+    uow = CommitAnswerLostUnitOfWork(servers=repo)
+    uow.lost_answer = DatabaseOutageError("connection closed mid-operation")
+    refusals = UnannouncedRefusals()
+    stop = StopServer(
+        uow=uow,
+        control_plane=_ScriptedSnapshots([_refused(CommandStatus.BUSY)]),
+        clock=FakeClock(_NOW),
+        unannounced_refusals=refusals,
+    )
+
+    with pytest.raises(DatabaseOutageError):
+        await stop.clear_assignment_after_late_snapshot(
+            server_id=s,
+            worker_id=WorkerId(worker),
+            outcome=_refused(CommandStatus.BUSY),
+        )
+    assert refusals.pending(s)
+
+    await _refused_stale_stops(stop, community, server_id, FinalSnapshotRefusedError)
+
+    assert repo.refusal_retries == [False, True]
+    assert not refusals.pending(s)
+
+
+@pytest.mark.parametrize("answer", ["in-time", "late"])
+async def test_a_refusal_write_whose_exit_raises_after_its_commit_leaves_no_entry(
+    answer: str,
+) -> None:
+    # The write's COMMIT returned, so its frame was published, and then the
+    # block's exit raises. The entry is forgotten once the COMMIT returns, so
+    # the next refused attempt repeats no frame (issue #4216).
+    community, server_id, worker = _ids()
+    s = ServerId(server_id)
+    repo = RefusalWriteFailsRepository()
+    repo.seed(_held(community, server_id, worker, refusal=None))
+    refusals = UnannouncedRefusals()
+    refusals.record(s)
+    stop = StopServer(
+        uow=RefusalExitFailsUnitOfWork(servers=repo),
+        control_plane=_ScriptedSnapshots([_refused(CommandStatus.BUSY)]),
+        clock=FakeClock(_NOW),
+        unannounced_refusals=refusals,
+    )
+
+    if answer == "in-time":
+        await _refused_stale_stops(
+            stop, community, server_id, FinalSnapshotRefusedError
+        )
+    else:
+        with pytest.raises(DatabaseOutageError):
+            await stop.clear_assignment_after_late_snapshot(
+                server_id=s,
+                worker_id=WorkerId(worker),
+                outcome=_refused(CommandStatus.BUSY),
+            )
+
+    assert repo.refusal_retries == [True]
+    assert not refusals.pending(s)
 
 
 class _StaleReleaseFailsOnce(RefusalWriteFailsRepository):

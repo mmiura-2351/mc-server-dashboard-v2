@@ -453,17 +453,14 @@ func TestWriteGenerationReplacesAPlantWithoutWritingThroughIt(t *testing.T) {
 // written through either: the temp is created exclusively, so nothing appears at
 // the link's target, outside the working set.
 func TestWriteGenerationDoesNotCreateItsTempThroughAPlantedLink(t *testing.T) {
-	orig := generationTempSuffix
-	t.Cleanup(func() { generationTempSuffix = orig })
-	generationTempSuffix = func() string { return "predicted" }
-
 	dir, outsideDir := t.TempDir(), t.TempDir()
 	target := filepath.Join(outsideDir, "created-by-the-worker")
 	if err := os.Symlink(target, filepath.Join(dir, generationFile+"-predicted")); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := stampGeneration(dir, 7); err == nil {
+	predicted := func() string { return "predicted" }
+	if err := writeGeneration(testGenerationKey, dir, markerServerID(dir), 7, predicted); err == nil {
 		t.Fatal("writeGeneration = nil, want an error: every temp name it could use is taken")
 	}
 

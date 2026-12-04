@@ -46,7 +46,7 @@ func readGenerationOf(dir, serverID string) uint64 {
 // stampGeneration is writeGeneration for the server workingDir belongs to, under
 // testGenerationKey.
 func stampGeneration(workingDir string, gen uint64) error {
-	return writeGeneration(testGenerationKey, workingDir, markerServerID(workingDir), gen)
+	return writeGeneration(testGenerationKey, workingDir, markerServerID(workingDir), gen, randomMarkerTempSuffix)
 }
 
 // seedHydrateShapedTree creates a directory holding a real working set (world

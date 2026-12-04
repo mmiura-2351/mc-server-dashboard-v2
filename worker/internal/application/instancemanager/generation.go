@@ -51,9 +51,10 @@ import (
 // marker can never become durable before that tree. A 0 names no tree and needs no
 // such sync. A successful write also sweeps the temp siblings that earlier crashed
 // writes stranded in workingDir (sweepGenerationTemps, issue #2283), so the cleanup
-// is self-healing rather than a separate mechanism.
-func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64) error {
-	return writeGenerationGuarded(key, workingDir, serverID, gen, nil)
+// is self-healing rather than a separate mechanism. tempSuffix names the marker temp
+// (createGenerationTemp).
+func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64, tempSuffix func() string) error {
+	return writeGenerationGuarded(key, workingDir, serverID, gen, tempSuffix, nil)
 }
 
 // writeGenerationGuarded is writeGeneration with an optional last-moment guard, run
@@ -90,7 +91,7 @@ func writeGeneration(key *GenerationKey, workingDir, serverID string, gen uint64
 //
 // A refused write removes its temp, as every failed write does: it is one nothing will
 // ever publish.
-func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen uint64, guard func() bool) error {
+func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen uint64, tempSuffix func() string, guard func() bool) error {
 	// Ensure the working dir exists: a hydrate that served a 204 (no published
 	// snapshot) does not create it, but the generation (0) still needs recording so
 	// a same-Worker restart re-reports the empty-set generation rather than nothing.
@@ -103,7 +104,7 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 	}
 	defer func() { _ = unix.Close(dirFd) }()
 
-	tmpName, tmp, err := createGenerationTemp(dirFd)
+	tmpName, tmp, err := createGenerationTemp(dirFd, tempSuffix)
 	if err != nil {
 		return err
 	}
@@ -172,25 +173,27 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 	return unix.Fsync(dirFd)
 }
 
-// generationTempSuffix names one marker temp. It is a variable so a test can predict
-// the name and plant something at it; production never reassigns it.
-var generationTempSuffix = func() string { return strconv.FormatUint(rand.Uint64(), 36) }
+// randomMarkerTempSuffix names one marker temp. It is the suffix every production
+// marker write draws: the Manager's markerTempSuffix and the held-set scan's
+// rewriteTornMarker.
+func randomMarkerTempSuffix() string { return strconv.FormatUint(rand.Uint64(), 36) }
 
 // createGenerationTemp creates a marker temp in the directory behind dirFd and returns
 // its name and the open file. O_EXCL makes the create fail on ANY existing entry and
 // O_NOFOLLOW keeps it from resolving a link, so the file written is always one this
-// call created, inside that directory. A taken name is retried under another.
+// call created, inside that directory. A taken name is retried under another, drawn
+// from tempSuffix, which a test can make predictable to plant something at the name.
 //
 // The name is DERIVED from the marker name, not spelled out: hasWorkingSet (issue
 // #2279), the snapshot pack (issue #834) and sweepGenerationTemps (issue #2283) all
 // recognise a temp by that same prefix, so a literal here would let a rename of the
 // constant leave the creation site behind and strand temps no consumer matches (issue
 // #2287).
-func createGenerationTemp(dirFd int) (string, *os.File, error) {
+func createGenerationTemp(dirFd int, tempSuffix func() string) (string, *os.File, error) {
 	var name string
 	var err error
 	for range 16 {
-		name = scratchformat.GenerationMarkerFile + "-" + generationTempSuffix()
+		name = scratchformat.GenerationMarkerFile + "-" + tempSuffix()
 		var fd int
 		fd, err = nofollow.OpenAt(dirFd, name,
 			unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
