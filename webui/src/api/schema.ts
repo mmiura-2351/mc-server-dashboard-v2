@@ -780,7 +780,7 @@ export interface paths {
          *     after that check, the deferred write answers the same 409 over a committed
          *     port change, which is audited as a success (issue #3448). A storage failure
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-         *     after the commit (#1705), so the row carries the new port while the file does
+         *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
          *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit

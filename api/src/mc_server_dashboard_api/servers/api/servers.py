@@ -1273,7 +1273,7 @@ async def update_server(
     after that check, the deferred write answers the same 409 over a committed
     port change, which is audited as a success (issue #3448). A storage failure
     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-    after the commit (#1705), so the row carries the new port while the file does
+    after the commit (#1705), so the row carries the new port while the file may
     not.
 
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
@@ -1374,7 +1374,7 @@ async def update_server(
         # failure, or the lifecycle lock was lost before that rewrite (issue
         # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
         # after the commit (#1705), so the row already carries the change while
-        # the file does not; re-issuing the update rewrites the file, as the file
+        # the file may not; re-issuing the update rewrites the file wherever it
         # still disagrees with the row (issue #2825). The overrides are the
         # exception once a config edit in between changed only other keys, such
         # as the memory limit: the re-issued config then neither changes them nor
