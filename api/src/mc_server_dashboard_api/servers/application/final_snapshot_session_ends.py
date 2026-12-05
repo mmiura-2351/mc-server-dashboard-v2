@@ -17,11 +17,22 @@ it again at one. A new stop or start writes ``updated_at``, and so does an edit
 of the server that the hold allows (a slug or safe-keys-only ``UpdateServer``),
 so such an edit restarts the count too.
 
+A COMMIT of the record that fails, or whose caller is cancelled at its await,
+may have landed with its answer lost (issue #4507). The row then holds the
+record and no frame was published, and every later session end of the hold
+reads the record and writes nothing. So that write is noted here, apart from
+the count, which other answers forget, and the next session end that reaches
+the record writes it again, which publishes the frame, as
+``unannounced_refusals.py`` does for a refusal. The note is dropped once a
+COMMIT of the record returns. A release keeps it: the release clears or
+replaces the record, so the next one is written anyway, and drops it.
+
 In memory, like ``unannounced_refusals.py``: the API is a single instance
 (REQUIREMENTS.md NFR-SCALE-1). An API restart loses the count, so the record
-comes later. A record already written stays on the row.
+comes later. A record already written stays on the row. A restart loses the
+note too, and the frame is then not published: a reload shows the record.
 
-Size: one entry per server at most.
+Size: one count and one note per server at most.
 """
 
 from __future__ import annotations
@@ -39,6 +50,7 @@ class FinalSnapshotSessionEnds:
     _counts: dict[ServerId, tuple[WorkerId, dt.datetime | None, int]] = field(
         default_factory=dict
     )
+    _unannounced: set[ServerId] = field(default_factory=set)
 
     def record(
         self, server_id: ServerId, *, worker_id: WorkerId, hold: dt.datetime | None
@@ -59,3 +71,18 @@ class FinalSnapshotSessionEnds:
         """Drop the count: the final snapshot ended otherwise."""
 
         self._counts.pop(server_id, None)
+
+    def record_unannounced(self, server_id: ServerId) -> None:
+        """Note that a COMMIT of ``server_id``'s record went unanswered."""
+
+        self._unannounced.add(server_id)
+
+    def announced(self, server_id: ServerId) -> None:
+        """Drop the note: a COMMIT of the record returned."""
+
+        self._unannounced.discard(server_id)
+
+    def unannounced(self, server_id: ServerId) -> bool:
+        """Whether the next record of ``server_id`` must be written again."""
+
+        return server_id in self._unannounced
