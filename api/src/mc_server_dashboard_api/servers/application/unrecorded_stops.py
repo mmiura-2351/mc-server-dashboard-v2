@@ -18,9 +18,11 @@ Two floors make up that grace on the stop side, and this record satisfies both:
 * #847, ``> snapshot_timeout_seconds``: never release an assignment while a final
   snapshot may still be uploading. The record is made only when no upload can be
   live: before this flow dispatched its final snapshot, after a final snapshot
-  that settled, on the late result of an abandoned one, with none dispatched
-  once the Worker's session has ended, or after a reconnect retired one, whose
-  upload died with the old session.
+  that settled, on the late result of an abandoned one, or with none dispatched
+  once the Worker's session has ended. Or after a reconnect retired one: the
+  Worker sends nothing more of it, though the data plane may still commit a body
+  of it that it holds, and the retry the record allows only takes the snapshot
+  again, which waits for that upload if it fails (issue #4004).
 
 So the reconciler can take the short ``refused_stop_grace_seconds`` for either
 stop-side action (``redispatch_stop`` or ``clear_stale_assignment``), as it does for

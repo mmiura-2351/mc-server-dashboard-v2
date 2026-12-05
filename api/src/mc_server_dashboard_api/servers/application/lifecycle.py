@@ -2431,9 +2431,10 @@ class StopServer:
                     # arm would release it without the snapshot it is held for. Only
                     # the Worker's return, the disconnected-Worker grace (PM ruling
                     # 2(a) on #3697) or ``ReleaseHeldServer`` releases it. A row
-                    # with no refusal recorded is released at once, as before: the
-                    # manual move off a Worker that never returns (CONFIGURATION.md
-                    # Section 5.6).
+                    # with no refusal recorded is released at once, as before, once
+                    # no upload of it from that Worker is in flight (issue #4483):
+                    # the manual move off a Worker that never returns
+                    # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
             else:
                 # ``None`` is a start intent no Worker holds yet, while the
@@ -2603,16 +2604,18 @@ class StopServer:
         the dispatch may raise by its underlying cause (issue #847):
 
         * SESSION END (``not_connected``, ``upload_may_be_live`` False — the worker
-          session ended before or while the snapshot ran, or a fast reconnect
-          retired it, so its ``serveCtx`` cancelled the transfer worker-side and
-          nothing is uploading): the clear is SKIPPED too, and ``_final_snapshot``
-          raises (issue #3981). The Worker may still hold the working set and be
-          back seconds later. Releasing would orphan that set in its retained
-          scratch (#845) while a start placed the server from the older store. The
-          reconciler's stale-stop arm takes the snapshot once the Worker is back,
-          or releases the row a grace after the drop. A stop sent by ``__call__``
-          still answers, with the server stopped and assigned; ``redispatch_stop``
-          raises, so the reconciler counts the failed attempt.
+          session ended before or while the snapshot ran, or a fast reconnect retired
+          it, so its ``serveCtx`` cancelled the transfer worker-side and the Worker
+          sends nothing more of it, though the data plane may still commit a body of it
+          that it holds, which every later release of the row waits for (issues #4004,
+          #4483)): the clear is SKIPPED too, and ``_final_snapshot`` raises (issue
+          #3981). The Worker may still hold the working set and be back seconds later.
+          Releasing would orphan that set in its retained scratch (#845) while a start
+          placed the server from the older store. The reconciler's stale-stop arm takes
+          the snapshot once the Worker is back, or releases the row a grace after the
+          drop. A stop sent by ``__call__`` still answers, with the server stopped and
+          assigned; ``redispatch_stop`` raises, so the reconciler counts the failed
+          attempt.
         * TIMEOUT (``upload_may_be_live`` True — the worker session is healthy and
           the API deadline only abandoned the pending future; the proto has no
           command-cancel, so the worker uploads to completion and may publish late):
@@ -2648,9 +2651,11 @@ class StopServer:
 
         In both held cases the dispatch discarded its pending future, so the
         worker's late ``CommandResult`` — once the upload settles — releases the
-        hold immediately via the late-snapshot sink (#891/#901); the reconciler's
-        stale-stop arm (``clear_stale_assignment``) is the backstop, recovering the
-        row once the grace window lapses if no late result arrives — grace-bounded.
+        hold via the late-snapshot sink (#891/#901), except a failure that finds an
+        upload of the server from that Worker still in flight on the data plane,
+        which releases nothing (issue #4004); the reconciler's stale-stop arm
+        (``clear_stale_assignment``) is the backstop, recovering the row once the
+        grace window lapses if no late result releases it — grace-bounded.
         """
 
         # Stamped as the Worker's answer was read, as ``_record_running`` is (issue
@@ -2963,18 +2968,20 @@ class StopServer:
 
         A Worker whose session ended re-raises the ``WorkerUnavailableError``
         (``not_connected``) instead: at dispatch, in flight, or retired by a fast
-        reconnect that left the Worker connected on a new session (issues #3963,
-        #3981). No upload is live, but the Worker may still hold the working set and
-        be back within the disconnected-Worker grace, so every caller keeps the
-        assignment for the reconciler's stale-stop arm. It takes the snapshot once
-        the Worker is back, or releases the row a grace after the drop. Releasing
-        here would orphan the set in the Worker's scratch while a start placed the
-        server from the older store. A Worker the reconnect left connected, with
-        no drop instant, has nothing of the snapshot in flight, so the stop is
-        also recorded for the reconciler (``unrecorded_stops``), which retries the
-        snapshot on the short grace (issue #4007). A drop the API saw is never
-        recorded: that Worker may be back with the working set, and its row waits
-        a full grace from the drop.
+        reconnect that left the Worker connected on a new session (issues #3963, #3981).
+        The Worker sends nothing more of it, though the data plane may still commit a
+        body of it that it holds, and the Worker may still hold the working set and be
+        back within the disconnected-Worker grace, so every caller keeps the assignment
+        for the reconciler's stale-stop arm. It takes the snapshot once the Worker is
+        back, or releases the row a grace after the drop. Releasing here would orphan
+        the set in the Worker's scratch while a start placed the server from the older
+        store. A Worker the reconnect left connected, with no drop instant, sends
+        nothing more of the snapshot, so the stop is also recorded for the reconciler
+        (``unrecorded_stops``), which retries the snapshot on the short grace (issue
+        #4007): the retry only takes the snapshot again, and one that fails waits for
+        any upload of it the data plane still commits (``_unless_upload_in_flight``). A
+        drop the API saw is never recorded: that Worker may be back with the working
+        set, and its row waits a full grace from the drop.
 
         The hold has no bound (#3701), so a Worker that comes back but loses its
         session at every final snapshot would keep the row held with only logs to

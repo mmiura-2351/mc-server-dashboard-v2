@@ -23,8 +23,10 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   memory, or unable to run on the selected Java), reported after the row's
   ``updated_at``. The next attempt fails the same way, so the server stays
   crashed until an operator stops it and starts it again. ``updated_at`` is
-  bumped by every row write, so besides that start (whose replay, if its answer
-  was lost, must not be held back) an edit, a rename, a Geyser install or
+  bumped by every intent commit and edit of the row (``update`` and
+  ``update_lifecycle``; an observed-state report, a release or a hold's record
+  leaves it), so besides that start (whose replay, if its answer was lost, must
+  not be held back) an edit, a rename, a Geyser install or
   removal that moves the Bedrock port, the Bedrock gate-flip sweep and a
   refused restart each re-arm one restart: one more failing attempt, never a
   loop.
@@ -235,12 +237,14 @@ is lost with the record.
 
 The record also covers a final snapshot that a reconnect retired (issue #4007).
 The Worker's new session registered before the API read it disconnected, so the
-Worker reads connected with no drop instant, and the snapshot's upload died with
-the old session. The row is held as after any session end, and the record lets
-the stale-stop arm retry the snapshot on the short grace rather than the full
-one. Both floors hold as they do for a refusal: nothing of the snapshot is in
-flight, and the retry only re-drives it. A session end the API saw as a drop is
-not recorded, so that row still waits a full grace from the drop.
+Worker reads connected with no drop instant, and it sends nothing more of the
+snapshot, though the data plane may still commit a body of it that it holds. The
+row is held as after any session end, and the record lets the stale-stop arm
+retry the snapshot on the short grace rather than the full one. Both floors hold
+as they do for a refusal: the Worker is sending nothing of the snapshot, and the
+retry only re-drives it, and one that fails waits for that upload (issue #4004).
+A session end the API saw as a drop is not recorded, so that row still waits a
+full grace from the drop.
 
 Widening WHERE the predicate is true does not widen WHAT the short grace assumes.
 The two gates it rides on are unchanged, and they are what the long grace's floors
