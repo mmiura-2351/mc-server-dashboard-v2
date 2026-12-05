@@ -1130,6 +1130,10 @@ export const en = {
     "The server agent is disconnected. Please try again later.",
   "files.error.storageUnavailable":
     "File storage is unavailable right now. Please try again shortly.",
+  // A delete, rename or rollback the store stopped answering during (issue
+  // #3317): unlike a read, it may have landed, so the remedy is to check first.
+  "files.error.storageMayHaveApplied":
+    "File storage stopped answering during this change, so it may have been applied in part or in full. Check the files, then try again if needed.",
   "files.error.uploadBusy":
     "Too many archive uploads are being checked right now. Nothing was extracted. Please try again shortly.",
   // 409 server_busy: refused without being applied, so the remedy is to retry
