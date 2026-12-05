@@ -332,8 +332,8 @@ either one can hold the only copy of some files. On the filesystem backend a
 rename is one `rename(2)`, so it never leaves both names. The Files tab says
 that the change may have been applied and fetches the listing again, so the
 user sees what stands. After a rollback it also fetches the history and the
-open file again. A delete or rename that closes the open file on success
-closes it here too.
+open file again; an unsaved draft stays in the editor over it. A delete or
+rename closes the open file as it does on success (Section 6.6).
 
 `PATCH …/{sid}` answers the generic **500** when the store fails while a port
 change reads `server.properties` before its commit. Once
@@ -1133,6 +1133,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   reads stay: browsing, opening, the downloads, Copy and the history. A
   draft typed while held is kept for the save once the release frame frees
   it.
+- A context-menu delete or rename, or a Delete-key delete, closes the open
+  file only when it is among the targets or inside a target directory, and
+  asks first when the file has unsaved changes, as other navigation does. A
+  change to another file leaves the open file and its draft alone (#4490).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
