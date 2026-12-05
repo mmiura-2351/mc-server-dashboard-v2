@@ -239,6 +239,7 @@ def _env(
         uow=uow,
         make_execute=make_execute,
         send_command=SendServerCommand(uow=uow, control_plane=cp),
+        warning_uow=uow,
         calculator=CronsimNextRunCalculator(),
         audit=audit,
         notifier=notifier,
@@ -4157,6 +4158,14 @@ def _warned_lines(env: _Env) -> list[str]:
     return [line for _server_id, line in env.control_plane.commands]
 
 
+async def _cadence(env: _Env) -> None:
+    """One cadence of the schedule loop: the tick, and the warning pass that runs
+    beside it (issue #4531)."""
+
+    await env.runner.tick()
+    await env.runner.send_warnings()
+
+
 async def test_due_warning_broadcasts_say_message_without_a_run_row() -> None:
     env = _env()
     server = _running_server()
@@ -4170,7 +4179,7 @@ async def test_due_warning_broadcasts_say_message_without_a_run_row() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # now == occurrence - 5min: the 5-minute warn is due
+    await _cadence(env)  # now == occurrence - 5min: the 5-minute warn is due
 
     # Fixed ``say <message>`` broadcast; a warning is best-effort chatter, so no
     # run row, no audit, no notification, and the occurrence itself has not fired.
@@ -4198,11 +4207,11 @@ async def test_each_warning_step_broadcasts_once_at_its_offset() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-10
+    await _cadence(env)  # T-10
     env.clock.set(occurrence - dt.timedelta(minutes=5))
-    await env.runner.tick()  # T-5
+    await _cadence(env)  # T-5
     env.clock.set(occurrence - dt.timedelta(minutes=1))
-    await env.runner.tick()  # T-1
+    await _cadence(env)  # T-1
 
     assert _warned_lines(env) == ["say 10", "say 5", "say 1"]
     assert _runs(env, schedule) == []
@@ -4221,9 +4230,9 @@ async def test_warning_not_rebroadcast_on_a_later_tick() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-5: broadcast once
+    await _cadence(env)  # T-5: broadcast once
     env.clock.set(occurrence - dt.timedelta(minutes=4))
-    await env.runner.tick()  # still within grace, but already sent
+    await _cadence(env)  # still within grace, but already sent
 
     assert _warned_lines(env) == ["say soon"]
 
@@ -4268,11 +4277,11 @@ async def test_a_stored_warning_past_the_console_limit_is_skipped() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-5: over the limit, skipped
+    await _cadence(env)  # T-5: over the limit, skipped
     env.clock.set(occurrence - dt.timedelta(minutes=1))
-    await env.runner.tick()  # T-1
+    await _cadence(env)  # T-1
     env.clock.set(occurrence)
-    await env.runner.tick()  # T: the stop occurrence fires
+    await _cadence(env)  # T: the stop occurrence fires
 
     assert _warned_lines(env) == ["say 1"]
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
@@ -4294,11 +4303,11 @@ async def test_warnings_broadcast_then_the_occurrence_stops_the_server() -> None
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-5
+    await _cadence(env)  # T-5
     env.clock.set(occurrence - dt.timedelta(minutes=1))
-    await env.runner.tick()  # T-1
+    await _cadence(env)  # T-1
     env.clock.set(occurrence)
-    await env.runner.tick()  # T: the stop occurrence fires
+    await _cadence(env)  # T: the stop occurrence fires
 
     assert _warned_lines(env) == ["say 5", "say 1"]
     # The occurrence executed exactly once as a stop and recorded success.
@@ -4319,7 +4328,7 @@ async def test_warning_skipped_when_server_offline_does_not_affect_the_run() -> 
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # server offline at warn time
+    await _cadence(env)  # server offline at warn time
 
     # Nothing broadcast, and no run row / audit / notification; the occurrence
     # is untouched (its next_run_at unchanged).
@@ -4346,7 +4355,7 @@ async def test_warning_dispatch_failure_is_swallowed() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # the warn dispatch is refused by the worker
+    await _cadence(env)  # the warn dispatch is refused by the worker
 
     # A send failure is logged and skipped: no run row, no notification, and the
     # occurrence is untouched. The failed step is consumed (not retried forever).
@@ -4373,11 +4382,11 @@ async def test_schedule_enabled_inside_window_sends_only_steps_still_ahead() -> 
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-3: the 5-minute warn is stale, the 1-minute not yet due
+    await _cadence(env)  # T-3: the 5-minute warn is stale, the 1-minute not yet due
     assert _warned_lines(env) == []
 
     env.clock.set(occurrence - dt.timedelta(minutes=1))
-    await env.runner.tick()  # T-1: only the 1-minute warning
+    await _cadence(env)  # T-1: only the 1-minute warning
     assert _warned_lines(env) == ["say 1"]
 
 
@@ -4395,7 +4404,7 @@ async def test_no_warning_for_a_past_due_occurrence() -> None:
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()
+    await _cadence(env)
 
     assert _warned_lines(env) == []
 
@@ -4423,9 +4432,9 @@ async def test_warning_window_between_coarse_ticks_is_logged_not_silent(
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-120: the warn instant (T-60) has not arrived
+    await _cadence(env)  # T-120: the warn instant (T-60) has not arrived
     env.clock.set(occurrence)
-    await env.runner.tick()  # T: the occurrence fires; the window was skipped
+    await _cadence(env)  # T: the occurrence fires; the window was skipped
 
     assert _warned_lines(env) == []
     assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
@@ -4454,7 +4463,7 @@ async def test_warning_offset_above_coarse_tick_fires_late_but_before_t() -> Non
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()
+    await _cadence(env)
 
     assert _warned_lines(env) == ["say soon"]
     # Only the warning broadcast — the stop itself has not fired yet.
@@ -4481,9 +4490,9 @@ async def test_stale_step_of_late_enabled_schedule_logs_once(
     env.uow.servers.seed(server)
     env.uow.schedules.seed(schedule)
 
-    await env.runner.tick()  # T-3: the 5-minute step is already unsendable
+    await _cadence(env)  # T-3: the 5-minute step is already unsendable
     env.clock.set(occurrence - dt.timedelta(minutes=2))
-    await env.runner.tick()  # T-2: consumed — must not log again
+    await _cadence(env)  # T-2: consumed — must not log again
 
     assert _warned_lines(env) == []
     missed = _missed_logs(caplog)
@@ -4491,7 +4500,7 @@ async def test_stale_step_of_late_enabled_schedule_logs_once(
     assert "5-minute" in missed[0].getMessage()
 
     env.clock.set(occurrence - dt.timedelta(minutes=1))
-    await env.runner.tick()  # T-1: the still-ahead step fires normally
+    await _cadence(env)  # T-1: the still-ahead step fires normally
 
     assert _warned_lines(env) == ["say 1"]
     assert len(_missed_logs(caplog)) == 1
@@ -4787,7 +4796,7 @@ async def test_tick_commits_its_poll_transactions() -> None:
     """
 
     env = _env()
-    await env.runner.tick()
+    await _cadence(env)
     assert env.uow.commits == 2
 
 
@@ -4992,6 +5001,10 @@ class _YieldingRunner:
         await asyncio.sleep(0)
         await self.runner.tick()
 
+    async def send_warnings(self) -> None:
+        await asyncio.sleep(0)
+        await self.runner.send_warnings()
+
 
 def _start_loop(env: _Env) -> tuple[asyncio.Task[None], asyncio.Event]:
     stopping = asyncio.Event()
@@ -5039,3 +5052,112 @@ async def test_a_shutdown_whose_drain_runs_out_mid_backup_leaves_no_row_or_archi
     assert backup.env.uow.backups.by_id == {}
     assert backup.store.archives == set()
     assert _runs(backup.env, backup.schedule) == []
+
+
+# --- player warnings beside a long tick (issue #4531) ------------------------
+#
+# A tick awaits its actions, and a backup can take minutes. Server A's backup
+# hangs in its archive write while server B's restart warns 5 minutes ahead:
+# the warning pass runs beside the tick, so the warning neither waits for the
+# backup nor loses its send window to it.
+
+
+class _SayingControlPlane(FakeControlPlane):
+    """Notes the fake clock's time of each ``say``, and signals the first."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__()
+        self._clock = clock
+        self.said_at: list[dt.datetime] = []
+        self.said = asyncio.Event()
+
+    async def command(
+        self, *, worker_id: WorkerId, server_id: ServerId, line: str
+    ) -> CommandOutcome:
+        self.said_at.append(self._clock.now())
+        self.said.set()
+        return await super().command(
+            worker_id=worker_id, server_id=server_id, line=line
+        )
+
+
+@dataclass
+class _LongTick:
+    env: _Env
+    store: _HangingArchiveStore
+    control_plane: _SayingControlPlane
+    backup: Schedule
+    restart: Schedule
+
+
+def _long_tick_beside_a_restart(restart_at: dt.datetime) -> _LongTick:
+    clock = FakeClock(_NOW)
+    store = _HangingArchiveStore("write")
+    control_plane = _SayingControlPlane(clock)
+    env = _env(clock=clock, backup_store=store, control_plane=control_plane)
+    a = _stopped_server()
+    b = _running_server()
+    backup = _schedule(
+        a,
+        action=ScheduleAction.BACKUP,
+        only_when_running=False,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    restart = _schedule(
+        b,
+        action=ScheduleAction.RESTART,
+        next_run_at=restart_at,
+        warning_steps=(WarningStep(offset_minutes=5, message="restart in 5 min"),),
+    )
+    for server in (a, b):
+        env.uow.servers.seed(server)
+    for schedule in (backup, restart):
+        env.uow.schedules.seed(schedule)
+    return _LongTick(env, store, control_plane, backup, restart)
+
+
+async def test_a_warning_due_as_a_long_tick_begins_goes_out_during_it() -> None:
+    restart_at = _NOW + dt.timedelta(minutes=5)
+    run = _long_tick_beside_a_restart(restart_at)
+    loop, stopping = _start_loop(run.env)
+    await asyncio.wait_for(run.store.entered.wait(), 5)
+
+    # The backup still hangs: the warning does not wait for it.
+    await asyncio.wait_for(run.control_plane.said.wait(), 5)
+
+    assert _warned_lines(run.env) == ["say restart in 5 min"]
+    assert run.control_plane.said_at == [_NOW]
+    assert _runs(run.env, run.backup) == []
+    run.store.release.set()
+    async with asyncio.timeout(5):
+        await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
+
+
+async def test_a_warning_that_comes_due_during_a_long_tick_is_not_missed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    restart_at = _NOW + dt.timedelta(minutes=7)
+    run = _long_tick_beside_a_restart(restart_at)
+    loop, stopping = _start_loop(run.env)
+    await asyncio.wait_for(run.store.entered.wait(), 5)
+
+    # The warn instant arrives two minutes into the backup.
+    run.env.clock.set(_NOW + dt.timedelta(minutes=2))
+    await asyncio.wait_for(run.control_plane.said.wait(), 5)
+    assert run.control_plane.said_at == [_NOW + dt.timedelta(minutes=2)]
+
+    # The backup ends six minutes in. The tick after it, and the restart's own,
+    # neither send the warning again nor log it missed.
+    run.env.clock.set(_NOW + dt.timedelta(minutes=6))
+    run.store.release.set()
+    async with asyncio.timeout(5):
+        await drain_schedule_loop(loop, stopping, drain_seconds=_LONG_DRAIN)
+    run.env.clock.set(_NOW + dt.timedelta(minutes=6, seconds=20))
+    await _cadence(run.env)
+    run.env.clock.set(restart_at)
+    await _cadence(run.env)
+
+    assert _warned_lines(run.env) == ["say restart in 5 min"]
+    assert _runs(run.env, run.backup) == [ScheduleRunOutcome.SUCCESS]
+    assert _runs(run.env, run.restart) == [ScheduleRunOutcome.SUCCESS]
+    assert _missed_logs(caplog) == []
