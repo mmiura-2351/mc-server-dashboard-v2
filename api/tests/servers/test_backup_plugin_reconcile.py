@@ -389,6 +389,41 @@ async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
     assert mods() == {server_path: jar_bytes}
 
 
+async def test_restore_matches_a_client_only_row_to_its_disabled_jar() -> None:
+    # A disabled mod set to client keeps its clean path, while a backup taken
+    # before the side change holds the jar under its disabled name. The restore
+    # matches the row to that jar rather than adding a second row for it, and
+    # takes the jar out of the working set (issue #4577).
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("xmod", environment="client")
+    row = _plugin(
+        server_id=server.id,
+        rel_path="mods/x.jar",
+        filename="x.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=hashlib.sha256(jar_bytes).hexdigest(),
+    )
+    row.side = "client"
+    row.enabled = False
+    plugins.seed(row)
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar_bytes).hexdigest()] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    for _ in range(2):
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/x.jar.disabled"] = jar_bytes
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+
+    assert [r.id for r in await plugins.list_for_server(server.id)] == [row.id]
+    assert not any(p.startswith("mods/") for p in file_store.files)
+
+
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.
 # The user typed neither, so a name the display-name rule refuses is made to fit
 # it rather than refused (issue #3988): each character the rule refuses is
