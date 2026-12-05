@@ -2304,7 +2304,7 @@ class ObjectStorage(Storage):
             # would let the commit flip the pointer and delete the old prefix, after
             # which this edit would PUT under the GC'd prefix and flip the pointer
             # BACK to it -- total world loss. This is the same lock the commit's
-            # re-check + flip + bump takes, so an edit cannot interleave with it.
+            # re-check + bump + flip takes, so an edit cannot interleave with it.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._read_pointer(client, server_prefix)
                 if snapshot_prefix is None:
@@ -2416,7 +2416,7 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
@@ -2459,7 +2459,7 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
