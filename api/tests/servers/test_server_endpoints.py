@@ -692,8 +692,8 @@ def test_create_port_range_exhausted_is_503() -> None:
 
 
 def _wired_game_port_range() -> PortRange:
-    # The game-port range the composition root gives create, from the shipped
-    # defaults (25565..25664, relay off).
+    # The game-port range the composition root gives create and update, from the
+    # shipped defaults (25565..25664, relay off).
     request = SimpleNamespace(
         app=SimpleNamespace(
             state=SimpleNamespace(
@@ -736,6 +736,35 @@ def test_create_with_the_rcon_port_is_409() -> None:
     )
     assert resp.status_code == 409
     assert resp.json()["reason"] == "port_taken"
+
+
+def test_update_to_the_rcon_port_is_409_and_changes_nothing() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.game_port = 25566
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"server-port=25566\n"
+    app = _app(
+        member=True,
+        allow=True,
+        update=UpdateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            file_store=file_store,
+            port_range=_wired_game_port_range(),
+        ),
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"game_port": RCON_PORT},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "port_taken"
+    assert uow.servers.by_id[server.id].game_port == 25566
+    assert uow.commits == 0
+    assert file_store.writes == []
 
 
 def test_create_in_a_concurrently_deleted_community_is_404() -> None:
