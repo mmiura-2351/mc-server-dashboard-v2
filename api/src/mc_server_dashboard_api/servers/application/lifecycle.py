@@ -648,9 +648,10 @@ class StartServer:
     Ensure-on-start (FR-VER-3): before placement, the resolved server JAR is made
     present in the content-addressed pool (download + verify + store on first need)
     and its content key recorded on the server. The ensure runs *before* the
-    placement/dispatch path and outside the lifecycle transaction (it crosses the
-    network), so a download/verify failure fails the start cleanly with the server
-    untouched — no Worker placed, no desired-state flip.
+    placement/dispatch path, inside the lifecycle lock and transaction and after
+    the EULA and owed player-file writes, so a download/verify failure fails the
+    start cleanly with the server untouched — no Worker placed, no desired-state
+    flip.
     """
 
     uow: UnitOfWork
@@ -2607,7 +2608,8 @@ class StopServer:
           session ended before or while the snapshot ran, or a fast reconnect retired
           it, so its ``serveCtx`` cancelled the transfer worker-side and the Worker
           sends nothing more of it, though the data plane may still commit a body of it
-          that it holds, which every later release of the row waits for (issues #4004,
+          that it holds, which a later release of the row waits for unless the
+          snapshot it takes publishes or finds no working set (issues #4004,
           #4483)): the clear is SKIPPED too, and ``_final_snapshot`` raises (issue
           #3981). The Worker may still hold the working set and be back seconds later.
           Releasing would orphan that set in its retained scratch (#845) while a start

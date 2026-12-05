@@ -1907,7 +1907,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   since the API always refuses it there.
 - The same verb-specific treatment extends to the **503 `worker_unavailable`** —
   the API's rendering of a dispatch to a Worker that is not connected or lost
-  its session, of one that timed out, and of a Worker that answered that its
+  its session, of one that timed out, of a stop's final snapshot that a
+  connected Worker answered as failed while its upload was still being
+  committed (#4004), and of a Worker that answered that its
   container runtime did not (a start or a restart's relaunch whose container
   calls timed out, or a container a failed start left behind that it could not
   end) — where the generic "wait a moment
