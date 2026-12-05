@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -503,6 +504,14 @@ type Manager struct {
 	// nothing else: a running snapshot takes no reservation (above), so a stop or a
 	// restart still proceeds over a body that is stuck. The body clears it on exit.
 	runningSnapshots map[string]bool
+	// snapshotSaveOffs holds each running snapshot whose quiesce has armed its
+	// save-off, until the attempt releases its runningSnapshots mark (issue #3176).
+	// Close reads it once, in the critical section that sets closed, and cancels each
+	// attempt before it restores the save-on that attempt owes. That one read is
+	// final: a quiesce arms under the same mu and is refused once closed is set, so
+	// it then sends no save-off at all. The mark admits one attempt per running id,
+	// so one entry per id is enough.
+	snapshotSaveOffs map[string]*snapshotAttempt
 	// bootSwept names the servers whose containers this boot's orphan sweep removed
 	// (WithSweptServers). The first ResyncStatus reports them stopped and clears it,
 	// so the report is made once per boot (issues #3486, #3514).
@@ -652,6 +661,7 @@ func New(drivers map[string]execution.ExecutionDriver, scratchDir string, region
 		markerTempSuffix:   randomMarkerTempSuffix,
 		genKey:             &GenerationKey{},
 		runningSnapshots:   map[string]bool{},
+		snapshotSaveOffs:   map[string]*snapshotAttempt{},
 		instances:          map[string]execution.Instance{},
 		startCmds:          map[string]session.Command{},
 		orphans:            map[string]orphanEntry{},
@@ -797,6 +807,14 @@ func (m *Manager) goBackground(fn func()) bool {
 // to the driver's backend first (StopHandOff, issue #3436), so the daemon still
 // SIGKILLs a server that never finishes after the Worker is gone.
 //
+// A RUNNING SNAPSHOT'S save-off is the same debt on the same kind of lane: its
+// save-on is the body's deferred restore or the command's, both on a session lane
+// nothing joins, and its bracket spans the settle and the whole pack. Close does not
+// join that lane either. It cancels each snapshot whose save-off is armed
+// (snapshotSaveOffs), then sends the save-on itself (issue #3176), beside the join
+// and under the same closingSaveOnTimeout, which leaves this bound where it was. The
+// snapshot is lost, as it already was.
+//
 // TWO CASES REMAIN UNCOVERED, by the drain and by the timer alike, because neither
 // is a shutdown: a host power loss inside the bracket, and the MC server crashing
 // inside it. Nothing runs Close in the first, and in the second the world the
@@ -813,6 +831,7 @@ func (m *Manager) goBackground(fn func()) bool {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	snapshots := maps.Clone(m.snapshotSaveOffs)
 	m.mu.Unlock()
 	// Hand every stop still in flight to its backend FIRST (issue #3436). A driver
 	// that escalates a stop from inside this process would otherwise take the final
@@ -874,6 +893,24 @@ func (m *Manager) Close() {
 		}
 	}
 	settle(m.takePendingSaveOn())
+	// A running snapshot's save-off is the same debt on a lane Close does not join
+	// either (issue #3176). Each one is CANCELLED FIRST, synchronously, and only then
+	// is its save-on sent: the pack checks the context before every write and the
+	// upload does not start on a done context, so nothing the pack reads after the
+	// save-on can reach the store. A read stuck in a system call is not interrupted,
+	// which is why the order, not the pack's progress, is what makes the save-on
+	// safe. The restore shares the restores WaitGroup and closingSaveOnTimeout with
+	// the drain above, so the bound is unchanged.
+	for serverID, att := range snapshots {
+		att.cancel()
+		if dial := att.owedSaveOn(); dial != nil {
+			restores.Add(1)
+			go func() {
+				defer restores.Done()
+				m.restoreSnapshotSaveOnWhileClosing(serverID, att, dial)
+			}()
+		}
+	}
 	m.background.Wait()
 	settle(m.sealPendingSaveOn())
 	restores.Wait()
@@ -954,19 +991,26 @@ type snapshotAttempt struct {
 	committed bool
 	abandoned bool
 	// dial reconnects RCON with the credentials the quiesce resolved. It is set
-	// just before save-off goes out: a save-off written to the wire whose reply is
-	// lost may have been applied (the policy of issue #3485), so from then on a
-	// save-on is owed until the body's restore confirms one.
+	// when the quiesce arms its save-off (armSnapshotSaveOff), just before save-off
+	// goes out: a save-off written to the wire whose reply is lost may have been
+	// applied (the policy of issue #3485), so from then on a save-on is owed until
+	// the body's restore confirms one.
 	dial     func(context.Context) (execution.ServerControl, error)
 	restored bool
 	holds    int
 	release  func()
+	// cancel ends the command's context (snapshotContext), so Close can stop the
+	// snapshot before it restores save-on (issue #3176). written is closed once the
+	// quiesce's save-off has returned, whatever it returned, so Close's save-on cannot
+	// overtake it: the same edge as saveOnTarget.written. Both are set at creation.
+	cancel  context.CancelFunc
+	written chan struct{}
 }
 
 // newSnapshotAttempt returns an attempt held by its body and its handler; release
-// runs once both have dropped it.
-func newSnapshotAttempt(release func()) *snapshotAttempt {
-	return &snapshotAttempt{holds: 2, release: release}
+// runs once both have dropped it. cancel ends the command's context.
+func newSnapshotAttempt(release func(), cancel context.CancelFunc) *snapshotAttempt {
+	return &snapshotAttempt{holds: 2, release: release, cancel: cancel, written: make(chan struct{})}
 }
 
 // drop gives up one holder's share of the claim, releasing it with the last.
@@ -1003,11 +1047,22 @@ func (a *snapshotAttempt) abandon() (committed bool) {
 	return false
 }
 
-// saveOffSent records how to restore save-on once save-off may have been applied.
-func (a *snapshotAttempt) saveOffSent(dial func(context.Context) (execution.ServerControl, error)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.dial = dial
+// armSnapshotSaveOff records that serverID's running snapshot is about to send
+// save-off, and how to restore save-on once it may have been applied, so Close can
+// find the attempt (issue #3176). It reports false once Close has run: the caller
+// must then not disable auto-save at all, since Close has already read the map for
+// the last time and nothing would restore it.
+func (m *Manager) armSnapshotSaveOff(serverID string, att *snapshotAttempt, dial func(context.Context) (execution.ServerControl, error)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	att.mu.Lock()
+	att.dial = dial
+	att.mu.Unlock()
+	m.snapshotSaveOffs[serverID] = att
+	return true
 }
 
 // saveOnRestored records that the body's own restore confirmed a save-on.
@@ -1603,7 +1658,10 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 	}
 	release := func() {
 		m.mu.Lock()
+		// The mark admits one attempt per running id, so an armed entry here is this
+		// attempt's (issue #3176).
 		delete(m.runningSnapshots, cmd.ServerID)
+		delete(m.snapshotSaveOffs, cmd.ServerID)
 		m.mu.Unlock()
 	}
 	if !running {
@@ -1630,9 +1688,11 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 	// attempt keeps the id's claim — the reservation of a stopped id, the
 	// runningSnapshots mark of a running one — until both the body has exited and
 	// the handler's save-on recovery has finished, and an abandoned body skips its
-	// destructive tail (snapshotAttempt). Close does not wait for either. The
-	// deadline is taken once the id is claimed, so it also bounds the leftover guard
-	// below, and with it the ending of a stopped server's leftovers.
+	// destructive tail (snapshotAttempt). Close does not wait for either, but it
+	// cancels a running snapshot whose save-off is armed and restores the save-on it
+	// owes itself (issue #3176). The deadline is taken once the id is claimed, so it
+	// also bounds the leftover guard below, and with it the ending of a stopped
+	// server's leftovers.
 	newContext := m.snapshotContext
 	if hook := m.snapshotContextHook; hook != nil {
 		newContext = hook
@@ -1679,7 +1739,7 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 		if hook := m.snapshotReleased; hook != nil {
 			hook(cmd.ServerID)
 		}
-	})
+	}, cancel)
 	done := make(chan session.CommandResult, 1)
 	go func() {
 		res := m.snapshotBody(ctx, cmdCtx, cmd, running, att)
@@ -2209,6 +2269,12 @@ func (m *Manager) checkWorkingSet(ctx context.Context, serverID, workingDir stri
 // running server would be left with auto-save permanently OFF (#694 hard
 // requirement). A final failure is logged loudly: auto-save stuck off is
 // operator-actionable.
+//
+// That restore runs on the snapshot's session lane, which a Worker shutdown does
+// not join, so the bracket is also armed with Close before save-off goes out
+// (armSnapshotSaveOff, issue #3176): Close cancels the snapshot, then restores the
+// save-on itself. Once the Worker is closing, the bracket is not opened: no
+// save-off is sent and the world is reported not quiesced.
 func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir string, att *snapshotAttempt, trips rconRoundTrips) (bool, func(), error) {
 	driverName, mcVersion := m.controlTargetFor(serverID)
 	raw, err := m.openControl(ctx, serverID, driverName, mcVersion)
@@ -2238,16 +2304,24 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 		trips:    trips,
 	}
 
-	saveOff := true
+	// Arm the debt before save-off goes on the wire, so Close finds this attempt
+	// (issue #3176). Refused, the Worker is closing: Close has read the map for the
+	// last time, so nothing would restore a save-off sent now, and none is sent.
+	saveOff := m.armSnapshotSaveOff(serverID, att, dial)
 	var cause error
-	att.saveOffSent(dial)
-	if _, err := ctrl.Execute(ctx, "save-off"); err != nil {
-		m.logger.Warn("snapshot save-off failed; snapshot will not be quiesced",
-			"server_id", serverID, "error", err, trips.attr())
-		saveOff = false
-		cause = fmt.Errorf("save-off: %w", err)
+	if !saveOff {
+		cause = errors.New("worker closing")
 	} else {
-		if _, err := ctrl.Execute(ctx, "save-all"); err != nil {
+		_, err := ctrl.Execute(ctx, "save-off")
+		// Close's restore holds on this edge, so it is closed as soon as the write is
+		// back, on an error too: a round trip that failed may still have landed.
+		close(att.written)
+		if err != nil {
+			m.logger.Warn("snapshot save-off failed; snapshot will not be quiesced",
+				"server_id", serverID, "error", err, trips.attr())
+			saveOff = false
+			cause = fmt.Errorf("save-off: %w", err)
+		} else if _, err := ctrl.Execute(ctx, "save-all"); err != nil {
 			m.logger.Warn("snapshot save-all failed", "server_id", serverID, "error", err, trips.attr())
 			cause = fmt.Errorf("save-all: %w", err)
 		} else {
@@ -2558,6 +2632,39 @@ func (m *Manager) restoreSaveOnWhileClosing(serverID string, target saveOnTarget
 		"server_id", serverID)
 }
 
+// restoreSnapshotSaveOnWhileClosing re-enables auto-save on a server whose running
+// snapshot Close has just cancelled (issue #3176). It keeps restoreSaveOnWhileClosing's
+// two rules under one closingSaveOnTimeout: it holds until the quiesce's save-off
+// has returned, and declines if that has not happened within the budget, since a
+// save-on the save-off overtakes leaves auto-save off. The same budget covers the
+// wait for the server's RCON gate (issue #4257). It dials with the quiesce's own
+// credentials (dial), not openControl, because server.properties sits on the
+// storage that may be stuck (issue #3511).
+func (m *Manager) restoreSnapshotSaveOnWhileClosing(serverID string, att *snapshotAttempt, dial func(context.Context) (execution.ServerControl, error)) {
+	ctx, cancel := context.WithTimeout(context.Background(), m.closingSaveOnTimeout)
+	defer cancel()
+	select {
+	case <-att.written:
+	case <-ctx.Done():
+		m.logger.Error("worker closing: auto-save NOT restored on a cancelled snapshot; the server never confirmed its save-off, so a restore could be overtaken by it",
+			"server_id", serverID, "timeout", m.closingSaveOnTimeout)
+		return
+	}
+	ctrl, err := dial(ctx)
+	if err == nil {
+		_, err = ctrl.Execute(ctx, "save-on")
+		_ = ctrl.Close()
+	}
+	if err != nil {
+		m.logger.Error("worker closing: auto-save NOT restored on a cancelled snapshot; the server runs with auto-save disabled until the next Worker boot",
+			"server_id", serverID, "error", err)
+		return
+	}
+	att.saveOnRestored()
+	m.logger.Warn("worker closing: cancelled the running snapshot and re-enabled auto-save",
+		"server_id", serverID)
+}
+
 // dialAndSaveOn dials a FRESH RCON connection for serverID and issues save-on on
 // a context detached from ctx and bounded by restoreSaveTimeout, so a cancelled
 // request — or a Worker already shutting down — still re-enables auto-save. It is
@@ -2600,6 +2707,11 @@ func (m *Manager) dialAndSaveOn(ctx context.Context, timeout time.Duration, serv
 //	    never precede the save-off it undoes.
 //	A save-off is never written for a bracket the seal refused, and no bracket is
 //	opened after the seal.
+//
+// The invariant covers the stop's bracket. A running snapshot's bracket has its own
+// drain under the same two rules (issue #3176): snapshotSaveOffs instead of the
+// ledger, Close's restore holds on snapshotAttempt.written, and no bracket is armed
+// once closed is set, which takes the seal's place.
 //
 // written is that second clause's mechanism: the flush creates the entry before the
 // command goes on the wire and closes this channel once the Execute has returned,
