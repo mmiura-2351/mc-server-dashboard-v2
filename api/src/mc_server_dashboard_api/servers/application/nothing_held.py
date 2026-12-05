@@ -14,7 +14,7 @@ Two readers ask that question of the same record:
   #3387): it would only be refused ``working_set_absent``.
 * ``StopServer``'s stale-stop release with the Worker gone records no
   ``not_connected`` failure (issue #4312): the store already holds everything the
-  Worker had, so the "final save failed" notice would be false.
+  Worker had, so the "final save could not be confirmed" notice would be false.
 
 The record names the Worker as well as the report, because it outlives a stop
 and its release, so the row may have been placed on another Worker since. A start

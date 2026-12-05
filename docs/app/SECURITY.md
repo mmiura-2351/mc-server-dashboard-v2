@@ -855,7 +855,15 @@ seconds are the worker's own, counted from when the command starts waiting, not
 from when the API dispatched it, and the API's command budget is separate and
 configurable: an edit that was queued, or that runs under a shorter budget, can
 time out at the API first and still be published by the worker, if the walk
-ends within the worker's wait. The
+ends within the worker's wait. An edit that gives up answers as any failed
+command does, `409 command_failed`, and one whose API budget ran out first
+answers `503 worker_unavailable`; neither says that the server is starting and
+that a retry will work (issue #3383). Neither is reached on the normal path:
+the API sends an edit to the worker only while it reads the server `running`,
+a walk runs only before a container is created, as the server starts, and an
+edit sent as a start or a restart begins waits behind it in the server's
+command order ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). The gap is
+accepted. The
 walk a Forge install runs in the background before its retry and before its
 launch container is ended by a stop of that server. The lock is never taken
 from a writer or a walk that is still running. Its limits are these. It exists
@@ -1278,7 +1286,11 @@ keeps the artifacts below.
    settles. A server whose Worker is gone answers the stop `503` and is released
    by a second stop, or by the reconciler once its grace lapses
    ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6, "A Worker that never
-   reconnects"). A server whose Worker refused its final snapshot stays held
+   reconnects"). Right after an API restart, a second stop of a server whose
+   Worker has not registered with the new process yet releases nothing and
+   answers `503 worker_not_yet_reconnected`, until `reconciler.grace_seconds`
+   has passed since the process's control-plane listener started (issue
+   #3966). A server whose Worker refused its final snapshot stays held
    while the reconciler retries the snapshot, with no bound while that Worker
    stays connected, and a second stop only retries it at once. It is released
    when a retry succeeds or, with the Worker gone, once the full grace lapses.
