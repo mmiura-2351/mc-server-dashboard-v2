@@ -193,6 +193,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UnsupportedEditionError,
     UploadBusyError,
+    WorkerNotYetReconnectedError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.game_session import GameSession
@@ -1948,6 +1949,10 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     # A stop of a server held by a refused final snapshot whose Worker is not
     # connected (issue #4111): it releases nothing, and the 503 says what does.
     HeldServerWorkerNotConnectedError: (Outcome.ERROR, "worker_unavailable"),
+    # A stop that would release a server from a Worker that has not registered
+    # with this process, within a grace of the listener's start (issue #3966):
+    # it releases nothing, and the 503's Retry-After says when that grace ends.
+    WorkerNotYetReconnectedError: (Outcome.ERROR, "worker_not_yet_reconnected"),
     JarProvisioningError: (Outcome.ERROR, "jar_unavailable"),
     # StartServer could not regenerate a player file a group change left stale
     # (issue #3223). Raised before the desired-state flip, so nothing started; a
@@ -1965,6 +1970,7 @@ _SERVICE_UNAVAILABLE_REASONS = {
     "lifecycle_lock_lost",
     "no_eligible_worker",
     WORKER_UNAVAILABLE_REASON,
+    "worker_not_yet_reconnected",
     "jar_unavailable",
     "seed_failed",
     "storage_unavailable",
@@ -1999,6 +2005,12 @@ def _lifecycle_http_error(
     exc: Exception, *, name_worker_state: bool = False
 ) -> ProblemException:
     _, reason = _lifecycle_classification(exc)
+    if isinstance(exc, WorkerNotYetReconnectedError):
+        return problem(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            reason,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
     if reason in _SERVICE_UNAVAILABLE_REASONS:
         # Start, stop and restart name what the API knows about the Worker
         # (issue #3820): the reconciler skips the servers of one that is not

@@ -386,6 +386,23 @@ class FinalSnapshotRefusedError(ServerError):
         self.status = status
 
 
+class WorkerNotYetReconnectedError(ServerError):
+    """A stop would release a server from a Worker that may still re-register.
+
+    An operator stop of a stopped intent whose Worker is not connected releases
+    the server at once, without the final snapshot. Until a grace has passed
+    since this process's control-plane listener started, a Worker that has not
+    registered with it may only not have yet, and may come back with the
+    instance alive, so the stop releases nothing and raises this instead (issue
+    #3966). ``retry_after_seconds`` is the time left until that grace ends. The
+    edge maps this to 503 ``worker_not_yet_reconnected`` with ``Retry-After``.
+    """
+
+    def __init__(self, message: str = "", *, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
 class ServerFileNotFoundError(ServerError):
     """A file/version operation targeted a path or version that does not exist.
 

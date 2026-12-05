@@ -121,6 +121,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import math
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
@@ -192,6 +193,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
+    WorkerNotYetReconnectedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.groups import GroupKind, PendingGroupSync
@@ -2355,6 +2357,14 @@ class StopServer:
     # the snapshot scheduler and every StartServer; the private default records
     # the failure as before, as does the late-snapshot sink's, which never reads it.
     nothing_held: NothingHeld = field(default_factory=NothingHeld)
+    # When this process's control-plane listener started, and the reconciler's
+    # ``grace_seconds`` (issue #3966). Until a grace has passed since the start,
+    # a Worker that has not registered with this process may only not have yet,
+    # so an operator stop does not release its server without the final
+    # snapshot. ``None`` (no listener, and the sites that never take an
+    # operator's second stop) releases at once.
+    listener_started_at: dt.datetime | None = None
+    grace_seconds: int = 0
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -2433,10 +2443,35 @@ class StopServer:
                     # the Worker's return, the disconnected-Worker grace (PM ruling
                     # 2(a) on #3697) or ``ReleaseHeldServer`` releases it. A row
                     # with no refusal recorded is released at once, as before, once
-                    # no upload of it from that Worker is in flight (issue #4483):
+                    # no upload of it from that Worker is in flight (issue #4483)
+                    # and the Worker has had its chance to re-register (below):
                     # the manual move off a Worker that never returns
                     # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
+                if (
+                    owed_worker is not None
+                    and not owed_on_connected_worker
+                    and self.listener_started_at is not None
+                    and self.control_plane.worker_offline_since(worker_id=owed_worker)
+                    is None
+                ):
+                    # A Worker this process has never seen (issue #3966): within a
+                    # grace of the listener's start it may only not have registered
+                    # yet, and may come back with the instance alive. A release now
+                    # would take neither a stop nor a final snapshot, so the stop
+                    # leaves the row assigned, as the reconciler does (#3916).
+                    remaining = (
+                        self.listener_started_at
+                        + dt.timedelta(seconds=self.grace_seconds)
+                        - self.clock.now()
+                    )
+                    if remaining > dt.timedelta(0):
+                        raise WorkerNotYetReconnectedError(
+                            str(owed_worker.value),
+                            retry_after_seconds=max(
+                                1, math.ceil(remaining.total_seconds())
+                            ),
+                        )
             else:
                 # ``None`` is a start intent no Worker holds yet, while the
                 # reconciler retries its placement (issue #3815). The stop withdraws
@@ -3623,8 +3658,10 @@ class StopServer:
         on, an operator stop the one it read in its own unit of work. A Worker
         already gone when the operator's stop began is released at once, as
         documented, once no upload of it from that Worker is in flight (above),
-        unless the row records a refused final snapshot: that stop never reaches
-        here (issue #4111). The owed stop's own release, once the
+        unless the row records a refused final snapshot, or the Worker has not
+        registered with this process and a grace has not passed since its
+        listener started: that stop never reaches here (issues #4111, #3966).
+        The owed stop's own release, once the
         Worker has answered it, keeps the row the same way when its final snapshot
         fails on a session end (issue #3981).
 
