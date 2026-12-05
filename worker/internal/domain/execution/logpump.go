@@ -26,10 +26,10 @@ var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 
 // LogPump captures a server's stdout/stderr line by line into a bounded, lossy
 // per-instance buffer (FR-MON-2). Logs are best-effort: under backpressure the
-// pump drops the oldest buffered line and counts it. Once the consumer frees a
-// slot, or at Close, it queues one marker line reporting every line dropped
-// since the previous marker, and it keeps at most one such marker in the buffer
-// (issue #4536). This mirrors the status event posture (issue #96) — log volume
+// pump drops the oldest buffered line and counts it. When a later line finds a
+// free slot, or at Close, it first queues one marker line reporting every line
+// dropped since the previous marker; until Close it keeps at most one such
+// marker in the buffer (issue #4536). This mirrors the status event posture (issue #96) — log volume
 // is the forcing function, so the capture path never blocks the server process.
 // Logs are transient relay-only at M1 (REQUIREMENTS.md Section 6.13): the pump
 // streams, it does not persist.
@@ -270,7 +270,8 @@ func (p *LogPump) evictOldest() {
 // Close marks the pump closed and shuts the out channel so the consumer's range
 // ends. It must be called after every Scan goroutine has returned. Further emits
 // after Close are dropped. Lines dropped since the last marker get a final
-// marker, which takes the oldest event's slot when out is full.
+// marker, even beside one still queued, and it takes the oldest event's slot
+// when out is full.
 func (p *LogPump) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
