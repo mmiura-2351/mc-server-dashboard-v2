@@ -62,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     ControlPlane,
+    UnavailableWorkerState,
     WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -1899,6 +1900,94 @@ async def test_a_refusal_is_superseded_by_a_drop_of_its_worker() -> None:
     stored = uow.servers.by_id[server.id]
     assert stored.assigned_worker_id is None
     assert stored.final_snapshot_refusal is None
+
+
+# --- a final snapshot lost to a session end (#3981, #4007) ------------------
+
+
+class _SessionGoneAtSnapshot(FakeControlPlane):
+    """The final snapshot fails because the Worker's session is gone.
+
+    ``ending`` is how, each the shape the adapter raises:
+
+    - ``back``: a new session registered first and retired the old one's
+      commands, so the Worker reads connected again, with no drop instant.
+    - ``in-flight``: the session ended while the snapshot awaited its answer.
+    - ``at-dispatch``: the session had ended before the snapshot was sent.
+    """
+
+    def __init__(self, ending: str) -> None:
+        super().__init__()
+        self._ending = ending
+
+    async def snapshot(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        final: bool = False,
+        hold: dt.datetime | None = None,
+    ) -> CommandOutcome:
+        if self._ending != "back":
+            self.end_session(worker_id, at=_NOW)
+        raise WorkerUnavailableError(
+            str(worker_id.value),
+            session_ended_in_flight=self._ending != "at-dispatch",
+            worker_state=UnavailableWorkerState.NOT_CONNECTED,
+        )
+
+
+@pytest.mark.parametrize("ending", ["back", "in-flight", "at-dispatch"])
+async def test_a_final_snapshot_lost_to_a_session_end_waits_by_how_it_ended(
+    ending: str,
+) -> None:
+    # A Worker back on a new session before the API read it disconnected has
+    # nothing of the snapshot in flight, since the upload died with the old
+    # session. So the snapshot is retried on the short grace (issue #4007). A
+    # Worker that is away may come back with the working set, so its row still
+    # waits a full grace from the drop (issue #3963).
+    uow = FakeUnitOfWork()
+    long_running = _NOW - dt.timedelta(seconds=3600)
+    server = _server(
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.RUNNING,
+        worker=_WORKER,
+        observed_at=long_running,
+        updated_at=long_running,
+    )
+    uow.servers.seed(server)
+    unrecorded = UnrecordedStops()
+    clock = FakeClock(_NOW)
+    await StopServer(
+        uow=uow,
+        control_plane=_SessionGoneAtSnapshot(ending),
+        clock=clock,
+        unrecorded_stops=unrecorded,
+    )(community_id=server.community_id, server_id=server.id)
+    assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
+
+    back = ending == "back"
+    cp = (
+        FakeControlPlane()
+        if back
+        else FakeControlPlane(connected={_WORKER: False}, offline_since={_WORKER: _NOW})
+    )
+    reconciler = _reconciler(uow, cp, clock, unrecorded_stops=unrecorded)
+
+    if back:
+        _at(_REFUSED_GRACE - 1, clock)
+        await reconciler.tick()
+        assert cp.dispatched == []
+
+    _at(_REFUSED_GRACE + 1, clock)
+    await reconciler.tick()
+    if back:
+        assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
+        assert uow.servers.by_id[server.id].assigned_worker_id is None
+    else:
+        assert cp.dispatched == []
+        assert uow.servers.by_id[server.id].assigned_worker_id == _WORKER
 
 
 async def test_a_busy_stop_dispatch_refusal_still_backs_off() -> None:
