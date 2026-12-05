@@ -394,6 +394,12 @@ export const en = {
     "The server host is not reachable, and the server stays held: the host refused its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+  // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
+  // above, right after an API restart, while the Worker has not re-registered.
+  // It released nothing, since the host may come back with the server running;
+  // a stop once the reconcile wait since the restart has passed releases it.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the

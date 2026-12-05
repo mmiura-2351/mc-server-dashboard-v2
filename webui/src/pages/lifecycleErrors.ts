@@ -30,7 +30,8 @@
  *
  * 503 responses with a recognized `reason` (`no_eligible_worker`,
  * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092),
- * and so do a start's `storage_unavailable` and `seed_failed` (issue #3317).
+ * and so do a start's `storage_unavailable` and `seed_failed` (issue #3317) and
+ * a stop's `worker_not_yet_reconnected` (issue #3966).
  * `worker_unavailable` — the API's rendering of a dispatch to a Worker that is
  * not connected or did not answer in time, of a stop's final snapshot that a
  * connected Worker answered as failed while its upload was still being
@@ -323,6 +324,11 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   jar_unavailable: "dashboard.lifecycle.jarUnavailable",
   // The API's database is down (issue #4010).
   database_unavailable: "common.databaseUnavailable",
+  // Stop-only: a stop that would release a server from a Worker that has not
+  // re-registered since the API restarted, within a grace of that restart
+  // (issue #3966). It released nothing, since the Worker may still come back
+  // with the server running.
+  worker_not_yet_reconnected: "dashboard.lifecycle.stopWorkerNotYetReconnected",
   // The next two are start-only: of the routes this mapping serves, only start
   // touches the server's files. Both are raised before the desired-state flip,
   // so nothing started and a retry repeats the step (issue #3317).
@@ -417,7 +423,10 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 //
 // - stop    — the intent stands, as above, but nothing is re-sent while the
 //             Worker is gone. The reconciler releases the server from it once
-//             its grace lapses, or a second stop does at once, and a start then
+//             its grace lapses, or a second stop does at once (after an API
+//             restart, only once the Worker has re-registered or a grace has
+//             passed since the restart: `worker_not_yet_reconnected` until
+//             then, issue #3966), and a start then
 //             places it on another Worker. While an upload of the server from
 //             that Worker is still being committed, neither releases it, and
 //             that second stop answers 409 (issue #4483). A Worker back before

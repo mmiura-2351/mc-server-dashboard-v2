@@ -2443,7 +2443,8 @@ class StopServer:
                     # the Worker's return, the disconnected-Worker grace (PM ruling
                     # 2(a) on #3697) or ``ReleaseHeldServer`` releases it. A row
                     # with no refusal recorded is released at once, as before, once
-                    # no upload of it from that Worker is in flight (issue #4483):
+                    # no upload of it from that Worker is in flight (issue #4483)
+                    # and the Worker has had its chance to re-register (below):
                     # the manual move off a Worker that never returns
                     # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
@@ -3657,8 +3658,10 @@ class StopServer:
         on, an operator stop the one it read in its own unit of work. A Worker
         already gone when the operator's stop began is released at once, as
         documented, once no upload of it from that Worker is in flight (above),
-        unless the row records a refused final snapshot: that stop never reaches
-        here (issue #4111). The owed stop's own release, once the
+        unless the row records a refused final snapshot, or the Worker has not
+        registered with this process and a grace has not passed since its
+        listener started: that stop never reaches here (issues #4111, #3966).
+        The owed stop's own release, once the
         Worker has answered it, keeps the row the same way when its final snapshot
         fails on a session end (issue #3981).
 

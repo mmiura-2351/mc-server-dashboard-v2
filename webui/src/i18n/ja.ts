@@ -333,6 +333,9 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストに接続できず、サーバーは切り離されないままです。ホストが最終スナップショットを拒否しているため、もう一度停止しても切り離されません。ホストが戻って最終スナップショットを取ったとき、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）、または停止の権限を持つ人が保存せずに切り離したときに切り離されます。",
   "dashboard.lifecycle.restartWorkerOffline":
     "サーバーホストに接続できないため、システムはこのサーバーを再起動できません。ホストが戻ったら、もう一度再起動してください。別のホストへ移す場合は、停止を2回行ってから起動してください。ただし、元のホストが確実に停止していると分かってから行ってください。そうでないと、同じワールドが2つのホストで同時に動く恐れがあります。",
+  // 503 worker_not_yet_reconnected on stop (#3966); see en.ts.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "システムの再起動後、サーバーホストがまだ再接続していないため、停止しても切り離していません。ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればそのホストで最終スナップショットを取って停止が完了します。ホストが戻らない場合は、システムの起動から再調整の待ち時間（既定で約11分）が過ぎたあとにもう一度停止すると、最終スナップショットを取らずに切り離せます。別のホストへ移すのは、元のホストが確実に停止していると分かってからにしてください。",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "再接続中 — 表示の更新が遅れることがあります",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
