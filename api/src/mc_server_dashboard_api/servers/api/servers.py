@@ -175,6 +175,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerBusyError,
     ServerCreationIncompleteError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -1375,20 +1376,48 @@ async def delete_server(
     use_case: Annotated[DeleteServer, Depends(get_delete_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case, recorder, ops.SERVER_DELETE, authorized, community_id, server_id
+    )
     await _record(recorder, ops.SERVER_DELETE, authorized, community_id, server_id)
 
 
 async def _delete(
-    use_case: DeleteServer, community_id: uuid.UUID, server_id: uuid.UUID
+    use_case: DeleteServer,
+    recorder: AuditRecorder,
+    operation: str,
+    authorized: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
 ) -> None:
-    """Run ``DeleteServer``, translating its refusals (member and admin routes)."""
+    """Run ``DeleteServer``, translating its refusals (member and admin routes).
+
+    A delete that failed after it began to remove Storage is audited as an
+    ``error`` of ``operation`` (issue #3961).
+    """
 
     try:
-        await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-        )
+        try:
+            await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+            )
+        except ServerDeleteIncompleteError as exc:
+            # The row stays, but the server's Storage changed, so the attempt is
+            # recorded. The recorder writes in its own transaction, outside the
+            # failed one and without the lifecycle lock. The failed step's error
+            # then answers, as it does when nothing was removed.
+            await recorder.record(
+                AuditEvent(
+                    operation=operation,
+                    outcome=Outcome.ERROR,
+                    actor_id=authorized.user_id.value,
+                    community_id=community_id,
+                    target_type=ops.TARGET_SERVER,
+                    target_id=server_id,
+                )
+            )
+            raise exc.cause
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:
@@ -1754,7 +1783,14 @@ async def admin_delete_server(
     ``server:admin_delete``.
     """
 
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case,
+        recorder,
+        ops.SERVER_ADMIN_DELETE,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+    )
     await _record(
         recorder,
         ops.SERVER_ADMIN_DELETE,

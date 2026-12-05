@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerCreationIncompleteError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -2901,10 +2902,11 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     uow.servers.seed(server)
-    with pytest.raises(RuntimeError, match="simulated commit failure"):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store, deleted_server_reclaim=reclaim)(
             community_id=community, server_id=server.id
         )
+    assert str(exc_info.value.cause) == "simulated commit failure"
     assert reclaim.reported == []
 
 
@@ -3017,10 +3019,11 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
 
     store.on_prune = _start_during_pack
 
-    with pytest.raises(ServerNotStoppedError):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store)(
             community_id=community, server_id=server.id
         )
+    assert isinstance(exc_info.value.cause, ServerNotStoppedError)
     # The pack already ran (working set packed) but the row survives: the delete
     # is rejected and retryable once the server stops again.
     assert store.pruned == [server.id]
@@ -3305,10 +3308,11 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
 
     store.on_prune = _assign_during_pack
 
-    with pytest.raises(ServerAssignedError):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store)(
             community_id=community, server_id=server.id
         )
+    assert isinstance(exc_info.value.cause, ServerAssignedError)
 
     # Pack ran but the row survives.
     assert store.pruned == [server.id]
