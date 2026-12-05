@@ -1,7 +1,7 @@
 """Lifespan driver for the periodic divergence reconciler (issue #101).
 
 Runs :class:`RunReconcilerTick` on a fixed cadence as an asyncio task on the
-FastAPI event loop, mirroring the snapshot and backup loops. Kept out of the
+FastAPI event loop, mirroring the snapshot and schedule loops. Kept out of the
 application layer (pure orchestration / timing, not a use case) and free of any
 HTTP type.
 

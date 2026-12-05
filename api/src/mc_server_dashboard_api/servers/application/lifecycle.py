@@ -650,8 +650,8 @@ class StartServer:
     and its content key recorded on the server. The ensure runs *before* the
     placement/dispatch path, inside the lifecycle lock and transaction and after
     the EULA and owed player-file writes, so a download/verify failure fails the
-    start cleanly with the server untouched — no Worker placed, no desired-state
-    flip.
+    start with no Worker placed and no desired-state flip. The working set keeps
+    the EULA and player-file writes made before it.
     """
 
     uow: UnitOfWork

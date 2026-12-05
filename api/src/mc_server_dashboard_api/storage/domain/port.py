@@ -453,14 +453,18 @@ class WorkingSetStore(abc.ABC):
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        """Return the id of the Worker that published ``current`` (issue #847 bug 3).
+        """Return the publisher the generation marker records (issue #847 bug 3).
 
-        The value :meth:`commit_snapshot` recorded for the latest successful publish,
-        read back by the publish-time generation guard so it can distinguish a
-        same-Worker re-publish (lost-response self-heal) from a different-Worker
-        stale-scratch publish (A->B->A). ``None`` when nothing is published, or when
-        the last publish recorded no publisher (an older Worker) — in which case the
-        guard cannot prove a foreign publisher and stays permissive.
+        The id the latest write of the marker recorded: a :meth:`commit_snapshot`
+        records its Worker, and a restore or an at-rest edit an API sentinel. That
+        Worker published ``current`` unless its commit's flip failed after the bump
+        (issue #4495), which leaves the marker naming it while ``current`` still
+        holds the world from before. Read back by the publish-time generation
+        guard so it can distinguish a same-Worker re-publish (lost-response
+        self-heal) from a different-Worker stale-scratch publish (A->B->A).
+        ``None`` when nothing is published, or when the last publish recorded no
+        publisher (an older Worker) — in which case the guard cannot prove a
+        foreign publisher and stays permissive.
         """
 
     @abc.abstractmethod

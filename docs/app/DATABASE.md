@@ -1241,6 +1241,12 @@ caller. Routes that follow this rule:
 A failure raised before the commit records no event, since nothing changed.
 A route that audits a busy lifecycle lock still records one there: `denied` for
 a busy lock and `error` for a lost one (Section 7, #3927).
+A mutating file route that answers 503 `storage_unavailable` (a file write,
+upload, make-dir, rename, delete or rollback; #3317, #4488) records no event,
+though the store may have applied the change in part or in whole before it
+stopped answering. The repeat of a
+delete that landed answers 404 and records nothing either, so that delete
+leaves no `file:delete` row of any outcome.
 Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503

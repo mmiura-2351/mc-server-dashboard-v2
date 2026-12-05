@@ -3,9 +3,10 @@
  *
  * Wires the framework-free {@link ServerEventsClient} into the detail page as
  * ONE socket shared by all tabs: it subscribes to status + log + metrics once,
- * accumulates a bounded log buffer and a windowed metrics buffer in React state,
- * and patches the server-detail query cache on each status frame so the header
- * pill updates live without a refetch. A `gap` frame is appended to the log
+ * accumulates a bounded log buffer in an external store (see Performance below)
+ * and a windowed metrics buffer in React state, and patches the server-detail
+ * query cache on each status frame so the header pill updates live without a
+ * refetch. A `gap` frame is appended to the log
  * buffer as a marker so log views can render an inline "missed events" divider;
  * the hook appends the same marker itself when an open socket drops, because
  * lines emitted while it is down are never replayed (#1726).

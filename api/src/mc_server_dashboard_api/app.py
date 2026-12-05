@@ -1086,7 +1086,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage_sweep_task: asyncio.Task[None] | None = None
         session_prune_task: asyncio.Task[None] | None = None
         # Periodic login_attempt prune (SECURITY.md Section 3). Ungated on the
-        # control plane: unlike the snapshot/backup loops it drives only the
+        # control plane: unlike the snapshot/schedule loops it drives only the
         # database, so it must run on every API process to keep the append-only
         # table bounded against a failures-only attack — which never triggers the
         # on-success prune in the login use case (FR-AUTH-4).

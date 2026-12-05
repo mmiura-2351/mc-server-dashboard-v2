@@ -134,8 +134,10 @@ class ServerModel(Base):
     # existing rows.
     slug: Mapped[str] = mapped_column(String, nullable=False)
     # The scheduled-backup retention policy (issue #1841): ``{"keep_last": N}``
-    # or ``{"daily": D, "weekly": W, "monthly": M}``. Nullable: NULL means no
-    # retention is configured (scheduled backups accumulate unbounded).
+    # or ``{"daily": D, "weekly": W, "monthly": M}``. Nullable: a SQL NULL or a
+    # JSON null means no retention is configured (scheduled backups accumulate
+    # unbounded). The API writes the JSON null: the column binds None as JSON
+    # null (#4168).
     backup_retention: Mapped[dict[str, object] | None] = mapped_column(
         JSONB, nullable=True
     )

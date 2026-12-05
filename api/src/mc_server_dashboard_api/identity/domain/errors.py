@@ -93,11 +93,14 @@ class UserNotFoundError(IdentityError):
 
 
 class CommunityOwnedError(IdentityError):
-    """Self-deletion refused: the user still owns at least one community.
+    """Account deletion refused: the user still owns at least one community.
 
-    A community owner cannot delete their account because doing so would orphan
-    the community (its sole administrator would vanish). The user must transfer
-    ownership or have the community deleted first (FR-COMM-4).
+    Raised for the user's own deletion and for a platform administrator's
+    deletion of the account alike, whenever the user holds the Owner role in a
+    community, even beside another Owner there. The deletion would take the
+    user's memberships and role assignments with it. The user must give up the
+    Owner role in every community (handing it to another member where they are
+    its only Owner), or have those communities deleted, first.
     """
 
 
