@@ -29,10 +29,10 @@ var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 // pump drops the oldest buffered line and counts it. When a later line finds a
 // free slot, or at Close, it first queues one marker line reporting every line
 // dropped since the previous marker; until Close it keeps at most one such
-// marker in the buffer (issue #4536). This mirrors the status event posture (issue #96) — log volume
-// is the forcing function, so the capture path never blocks the server process.
-// Logs are transient relay-only at M1 (REQUIREMENTS.md Section 6.13): the pump
-// streams, it does not persist.
+// marker in the buffer (issue #4536). This mirrors the status event posture
+// (issue #96) — log volume is the forcing function, so the capture path never
+// blocks the server process. Logs are transient relay-only at M1
+// (REQUIREMENTS.md Section 6.13): the pump streams, it does not persist.
 type LogPump struct {
 	serverID string
 	out      chan LogEvent
