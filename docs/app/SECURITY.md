@@ -861,9 +861,9 @@ answers `503 worker_unavailable`; neither says that the server is starting and
 that a retry will work (issue #3383). Neither is reached on the normal path:
 the API sends an edit to the worker only while it reads the server `running`,
 a walk runs only before a container is created, as the server starts, and an
-edit sent as a start or a restart begins waits behind it in the server's
-command order ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). The gap is
-accepted. The
+edit sent as a restart begins, before its first report, waits behind the whole
+restart in the server's command order
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). The gap is accepted. The
 walk a Forge install runs in the background before its retry and before its
 launch container is ended by a stop of that server. The lock is never taken
 from a writer or a walk that is still running. Its limits are these. It exists

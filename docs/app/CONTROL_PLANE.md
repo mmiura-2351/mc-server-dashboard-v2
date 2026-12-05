@@ -158,7 +158,7 @@ a WARN that names the command kind and server id (never the payload):
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
 | `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
-| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 95,000 scratch directories on one Worker. Past that, every registration of that Worker fails the same way, since registration has no command to fail in its place (issue #3363). |
+| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 95,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
@@ -889,9 +889,9 @@ Notes:
   server, with only the `observed_at` check to cover that start, and only if
   that start's first report lands before the release. A restart's relaunch is
   not noted either: in one process, the entry the server's own start left
-  still covers it, but after an API restart nothing does, and the `stopped`
-  the Worker reports between a restart's two legs reads as a stopped server.
-  Both are accepted residuals (issue #3854). The count also tells a
+  still covers it, but after an API restart the record does not, while the
+  Worker reports `stopped` between a restart's two legs. Both are accepted
+  residuals (issue #3854). The count also tells a
   failed start's revert whether the intent is still its own (issue #3741).
   The revert undoes the intent only if the count is still the one the start
   read and the server is still `desired=running` on the start's Worker.
