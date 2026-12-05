@@ -138,17 +138,22 @@ Notes:
 - `generation` is a plain-text marker holding **three** values: line 1 is the
   current authoritative working-set generation counter (a monotonically
   increasing integer, starting at 1 after the first publish); line 2 (optional)
-  is the **publishing Worker id** — the id of the Worker that produced `current`,
-  used by the publish-time generation guard (Section 8) to tell a
-  same-Worker re-publish (lost-response self-heal) from a different-Worker stale
-  publish (A→B→A); line 3 (optional) is the **base generation** that Worker
-  declared, the generation its scratch was at when it packed (issue #4005). Only a
+  is the **publisher id** the latest marker write recorded — after a commit,
+  the id of the Worker whose commit wrote the marker, which produced `current`
+  unless that commit's flip failed after its bump (below); after a restore, the
+  API sentinel `api-restore`; after an at-rest edit, the API sentinel
+  `api-edit`; a prune keeps the id or drops it — used by the publish-time
+  generation guard (Section 8) to tell a same-Worker re-publish (lost-response
+  self-heal) from a different-Worker stale publish (A→B→A); line 3 (optional)
+  is the **base generation** the committing Worker declared, the generation its
+  scratch was at when it packed (issue #4005). Only a
   `commit_snapshot` whose publisher declared a base writes line 3; every other
   write (a restore, an at-rest edit, a prune) drops it. The servers context's
   skip-hydrate decision reads it: a Worker that holds that base, as the API
-  recorded in its current registration, and published `current` itself lost
-  only the answer to its publish, so its scratch is the tree it packed, or
-  newer ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
+  recorded in its current registration, and that the marker names lost only the
+  answer to its publish, or had its commit's flip fail after the bump (below),
+  so its scratch is the tree it packed, or newer
+  ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
   A marker without line 3 reads as no base, and a reader that predates it
   ignores it. All are written as **one atomic marker** (a single
   temp-sibling + atomic rename on `fs`, a single object `PUT` on object backends):
@@ -2592,10 +2597,10 @@ count is per process and keeps nothing once the
 uploads it counts have left, so a deleted server leaves no entry behind.
 
 This is what keeps the guard's same-Worker allowance safe. A publish whose base
-is older than `current` is let through when `current` names the same Worker, and
-that is safe while the Worker's scratch descends from the tree it published
-`current` from: it holds unless a hydrate of an older generation replaced the
-scratch since. The lags that reach the allowance:
+is older than the store's generation is let through when the store's marker
+names the same Worker as its publisher, and that is safe while the Worker's
+scratch descends from the world `current` holds: it holds unless a hydrate of an
+older generation replaced the scratch since. The lags that reach the allowance:
 
 - A lost publish response. The Worker's marker reads the generation before,
   but its scratch is the tree it published, or newer. The commit stamps the
@@ -2606,6 +2611,15 @@ scratch since. The lags that reach the allowance:
   deadline or across a Worker restart. A start that hydrates that Worker waits
   for the commit, so the hydrate serves it, and a start that skips the hydrate
   runs on the tree the upload packed, or a newer one.
+- The Worker's own commit whose bump landed and whose flip failed (issue
+  #4495, Section 2). The marker names the Worker at the new generation, with
+  the base its publish declared, while `current` still holds the world from
+  before the commit. The Worker got no success answer, so its marker still
+  reads that base, and its scratch is the tree it packed, or newer, which
+  descends from the world `current` holds. Its next publish declares that base
+  and is let through. A start on that Worker skips the hydrate on the same
+  stamp when the API recorded its held generation in its current registration
+  (Section 2).
 - Never a restore or an at-rest edit: both stamp an API publisher, so a stale
   publish after one is refused as a different publisher's, and the next start
   hydrates. Neither runs while a Worker is still assigned (issue #3998), so a

@@ -1,7 +1,7 @@
 """Lifespan driver for the general-scheduler runner (epic #649, issue #1838).
 
 Runs :meth:`RunScheduleTick.tick` on a fixed cadence as an asyncio task on the
-FastAPI event loop, mirroring the backup loop. Kept out of the application layer
+FastAPI event loop, mirroring the snapshot loop. Kept out of the application layer
 (pure orchestration / timing, not a use case) and free of any HTTP type.
 
 The loop's resolution is ``tick_seconds``: it wakes that often and lets the

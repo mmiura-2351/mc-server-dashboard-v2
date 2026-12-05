@@ -1,7 +1,7 @@
 """The ``CommunityOwnership`` Port: identity's narrow view of community ownership.
 
-Account deletion, self-service and administrator alike (FR-COMM-4), must refuse
-a user who still owns a community, but the identity domain must never import the
+Account deletion, self-service and administrator alike, must refuse a user
+who still owns a community, but the identity domain must never import the
 community context (it references a user by id value only; the dependency points
 the other way). This Port is that seam: it answers the single question "does
 this user own any community?" and is implemented at the edge against the
