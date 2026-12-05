@@ -86,9 +86,11 @@ class PathOccupiedError(StorageError):
     the never-clobber 409 a rename onto an existing destination already returns.
 
     Object storage has no real directories — a directory is only the shared
-    key-prefix of its files (STORAGE.md Section 7.3) — so the object adapter raises
-    this only for a file rename onto a name that is such a prefix, which would
-    otherwise leave a file key beside it.
+    key-prefix of its files (STORAGE.md Section 7.3) — so the object adapter checks
+    for itself: it raises this for a file key at a component the mutation needs as
+    a directory (issues #4318, #4324), and for a file rename onto a name that is
+    such a prefix (issue #4351). Either would otherwise leave the name as both a
+    file and a directory.
     """
 
 
