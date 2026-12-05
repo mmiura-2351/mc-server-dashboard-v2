@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.adapters.file_store import (
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
+from mc_server_dashboard_api.servers.application.plugins import SetPluginSide
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
@@ -321,14 +322,59 @@ async def test_restore_ingests_ghost_disabled_plugin_file() -> None:
     assert rows[0].enabled is False
 
 
-def _fabric_jar(mod_id: str) -> bytes:
+def _fabric_jar(mod_id: str, environment: str | None = None) -> bytes:
+    manifest: dict[str, object] = {"schemaVersion": 1, "id": mod_id, "version": "1.0.0"}
+    if environment is not None:
+        manifest["environment"] = environment
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            "fabric.mod.json",
-            json.dumps({"schemaVersion": 1, "id": mod_id, "version": "1.0.0"}),
-        )
+        zf.writestr("fabric.mod.json", json.dumps(manifest))
     return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "server_path"),
+    [
+        ("mods/client.jar", "mods/client.jar"),
+        # The disabled name, in the mixed case a hand-made backup may carry.
+        ("mods/Client.Jar.Disabled", "mods/Client.Jar.disabled"),
+    ],
+)
+async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
+    rel_path: str, server_path: str
+) -> None:
+    # A client-only row holds no working-set file, as SetPluginSide leaves it
+    # (issue #4570): the server must not load the jar. Its bytes stay in the
+    # cache, so a later side change to server puts the file back. A second
+    # restore of the same backup, which finds the row already there, takes the
+    # jar out again.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("clientmod", environment="client")
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    def mods() -> dict[str, bytes]:
+        return {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+
+    for _ in range(2):
+        # The fake archive store publishes nothing, so the jar is put back here.
+        file_store.files[rel_path] = jar_bytes
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+
+        [row] = await plugins.list_for_server(server.id)
+        assert row.side == "client"
+        assert mods() == {}
+
+    await SetPluginSide(
+        uow=uow, file_store=file_store, cache=cache, clock=FakeClock(_NOW)
+    )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="server")
+
+    assert mods() == {server_path: jar_bytes}
 
 
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.
