@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -33,6 +33,20 @@ const KIND_CLASS: Record<string, string> = {
   op: "op",
   whitelist: "whitelist",
 };
+
+// Map a create/rename/add-player rejection to a specific message; otherwise the
+// generic one (groups.py: 409 group_name_exists, 422 invalid_player).
+function groupErrorMessage(error: unknown): TranslationKey {
+  if (error instanceof ApiError) {
+    if (error.reason === "group_name_exists") {
+      return "communitySettings.groups.errNameTaken";
+    }
+    if (error.reason === "invalid_player") {
+      return "communitySettings.groups.errInvalidPlayer";
+    }
+  }
+  return "communitySettings.groups.error";
+}
 
 // Groups tab (WEBUI_SPEC.md 6.10): op/whitelist groups with create/rename/
 // delete; an expandable detail panel per group manages its players (uuid +
@@ -513,7 +527,7 @@ function AddPlayerForm({
       if (onForbidden(err)) {
         return;
       }
-      setError(t("communitySettings.groups.error"));
+      setError(t(groupErrorMessage(err)));
     },
   });
 
@@ -602,7 +616,7 @@ function CreateGroupDialog({
         close();
         return;
       }
-      setError(t("communitySettings.groups.error"));
+      setError(t(groupErrorMessage(err)));
     },
   });
 
@@ -694,7 +708,7 @@ function RenameGroupDialog({
         onClose();
         return;
       }
-      setError(t("communitySettings.groups.error"));
+      setError(t(groupErrorMessage(err)));
     },
   });
 

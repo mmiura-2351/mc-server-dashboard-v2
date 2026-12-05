@@ -432,6 +432,51 @@ describe("CommunityMembersTab", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      action: "remove",
+      act: async () => {
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: t("communitySettings.members.remove"),
+          }),
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: t("communitySettings.members.removeConfirm"),
+          }),
+        );
+      },
+      generic: "communitySettings.members.removeError",
+    },
+    {
+      action: "demote",
+      act: async () => {
+        await screen.findByText("Owner", { selector: ".chip" });
+        fireEvent.click(unassignButton("Owner"));
+      },
+      generic: "communitySettings.members.roleError",
+    },
+  ] as const)(
+    "surfaces a 409 last_owner on $action with the last-owner copy",
+    async ({ act, generic }) => {
+      // The default member is the community's only Owner.
+      routeGet({ members: [member()], roles: [] });
+      const lastOwner = new ApiError(409, { reason: "last_owner" });
+      mockApi.delete.mockRejectedValue(lastOwner);
+      mockApi.put.mockRejectedValue(lastOwner);
+      renderPage();
+      await awaitMembers();
+
+      await act();
+
+      expect(
+        await screen.findByText(t("communitySettings.members.errLastOwner")),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(t(generic))).not.toBeInTheDocument();
+    },
+  );
+
   it("hides add/remove/role controls without the matching permissions", async () => {
     // No member:add, member:remove, or role:manage.
     mockCan = (code: string) =>

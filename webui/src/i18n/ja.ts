@@ -1329,6 +1329,8 @@ export const ja: Record<TranslationKey, string> = {
     "メンバーを削除できませんでした。もう一度お試しください。",
   "communitySettings.members.roleError":
     "ロールを更新できませんでした。もう一度お試しください。",
+  "communitySettings.members.errLastOwner":
+    "コミュニティにはOwnerロールを持つメンバーが少なくとも1人必要です。先に別のメンバーにOwnerロールを付与してください。",
 
   // Audit tab (WEBUI_SPEC.md 6.10).
   "communitySettings.audit.heading": "監査ログ",
@@ -1580,6 +1582,8 @@ export const ja: Record<TranslationKey, string> = {
     "メンバー、サーバー、および少なくとも1つの権限を選択してください。",
   "communitySettings.grants.createError":
     "権限付与を作成できませんでした。もう一度お試しください。",
+  "communitySettings.grants.errGrantExists":
+    "このメンバーにはこのサーバーの権限付与がすでにあります。別の権限を付与するには、先にそれを取り消してください。",
 
   // General tab.
   "communitySettings.general.heading": "全般",
@@ -1628,6 +1632,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.kindLabel": "種類",
   "communitySettings.groups.createSubmit": "グループを作成",
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
+  "communitySettings.groups.errNameTaken":
+    "この名前のグループはすでに存在します。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
@@ -1653,6 +1659,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.usernamePlaceholder": "ユーザー名",
   "communitySettings.groups.playerFieldsEmpty":
     "UUIDとユーザー名を入力してください。",
+  "communitySettings.groups.errInvalidPlayer":
+    "有効なプレイヤーUUIDではありません。",
   "communitySettings.groups.playerAdded": "プレイヤーを追加しました。",
   "communitySettings.groups.serversHeading": "適用中のサーバー",
   "communitySettings.groups.serversLoading": "サーバーを読み込んでいます…",
