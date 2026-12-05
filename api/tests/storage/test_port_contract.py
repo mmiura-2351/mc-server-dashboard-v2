@@ -3912,6 +3912,48 @@ async def test_rename_missing_dir_is_not_found(harness: StorageHarness) -> None:
         )
 
 
+@pytest.mark.parametrize("occupant", ["file", "empty_dir", "dir_with_a_file"])
+async def test_rename_dir_onto_an_existing_destination_is_a_conflict(
+    harness: StorageHarness, occupant: str
+) -> None:
+    """``rename_dir`` refuses a destination that exists, whatever stands there (#3030).
+
+    fs replaced an empty directory and let a raw ENOTEMPTY escape for one holding
+    a file; the object backend merged the source into either. Both now raise
+    ``PathOccupiedError`` and leave the source and the destination as they were.
+    """
+
+    community, server = new_scope()
+    storage = harness.storage
+    files = {"src/a": b"A"}
+    if occupant == "file":
+        files["dst"] = b"D"
+    elif occupant == "dir_with_a_file":
+        files["dst/b"] = b"B"
+    await harness.publish(community, server, files)
+    if occupant == "empty_dir":
+        await storage.make_dir(community, server, RelPath("dst"))
+
+    async def view() -> tuple[object, ...]:
+        root = await storage.list_dir(community, server, RelPath("."))
+        dst = RelPath("dst")
+        return (
+            sorted((e.name, e.is_dir) for e in root),
+            [e.name for e in await storage.list_dir(community, server, RelPath("src"))],
+            await storage.read_file(community, server, RelPath("src/a")),
+            await storage.read_file(community, server, dst)
+            if occupant == "file"
+            else [e.name for e in await storage.list_dir(community, server, dst)],
+        )
+
+    before = await view()
+
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_dir(community, server, RelPath("src"), RelPath("dst"))
+
+    assert await view() == before
+
+
 async def test_sweep_never_reclaims_live_snapshot(harness: StorageHarness) -> None:
     community, server = new_scope()
     await harness.publish(community, server, {"f": b"LIVE"})
