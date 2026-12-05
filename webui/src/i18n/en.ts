@@ -579,6 +579,8 @@ export const en = {
   // Settings tab (WEBUI_SPEC.md 6.9).
   "serverDetail.settings.general": "General",
   "serverDetail.settings.name": "Server name",
+  "serverDetail.settings.nameTooLong":
+    "A server name can be at most {max} characters.",
   "serverDetail.settings.gamePort": "Game port",
   "serverDetail.settings.config": "Config overrides",
   "serverDetail.settings.configKey": "Key",
@@ -1329,6 +1331,8 @@ export const en = {
   "serverCreate.portCheckFailed": "Could not check that port.",
   "serverCreate.nameLabel": "Server name",
   "serverCreate.namePlaceholder": "survival",
+  // A name is at most 100 characters, counted as the API counts them (#3915).
+  "serverCreate.nameTooLong": "A server name can be at most {max} characters.",
   // Per-server resource allocation in the create wizard (issue #715), mirroring
   // the Settings tab: a memory limit (MiB) and a soft CPU share (millicores).
   // Both are optional — blank means the default / auto.

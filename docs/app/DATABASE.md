@@ -458,7 +458,7 @@ assigned Worker.
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE RESTRICT` — a Community that holds a server cannot be deleted (Section 10) |
-| `name` | text | unique within the Community |
+| `name` | text | unique within the Community. The API stores it trimmed and writes at most 100 characters (code points, #3915); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `mc_edition` | text | e.g. `java` |
 | `mc_version` | text | e.g. `1.21.1` (FR-SRV-1) |
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` (CHECK enum). All are resolvable by the version catalog (forge resolves to the installer JAR — the worker runs `--installServer` on first start) |
@@ -1014,9 +1014,10 @@ newest+oldest from these rows.
 
 `source = scheduled` rows are additionally subject to the server's
 `backup_retention` policy (Section 7): after each successful
-scheduled backup run — and on every policy write — the rows the policy no
-longer keeps are pruned through the same archive-first/row-last delete path as
-a manual delete, each deletion audited as `backup:delete` with no actor.
+scheduled backup run — and on every policy write, in the background once the
+write has committed (issue #4168) — the rows the policy no longer keeps are
+pruned through the same archive-first/row-last delete path as a manual
+delete, each deletion audited as `backup:delete` with no actor.
 Each deletion stands alone (issue #4061): one that fails is logged at WARNING
 and audited as `backup:delete` with outcome `error`, its row stays for the next
 run, and the prune goes on with the next row. A lost lifecycle lock still stops

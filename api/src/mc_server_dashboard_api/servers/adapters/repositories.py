@@ -19,6 +19,7 @@ from sqlalchemy import (
     any_,
     bindparam,
     delete,
+    func,
     or_,
     select,
     update,
@@ -333,8 +334,12 @@ class SqlAlchemyServerRepository(ServerRepository):
             raise
 
     async def update_backup_retention(
-        self, server_id: ServerId, retention: dict[str, Any] | None
-    ) -> None:
+        self,
+        server_id: ServerId,
+        retention: dict[str, Any] | None,
+        *,
+        only_if_unset: bool = False,
+    ) -> bool:
         # A narrow single-column write (issue #1841): the retention policy is
         # deliberately not part of update() so a concurrent name/config edit
         # built from a stale entity can never clobber it. A missing id matches
@@ -344,12 +349,20 @@ class SqlAlchemyServerRepository(ServerRepository):
             .where(ServerModel.id == server_id.value)
             .values(backup_retention=retention)
         )
+        if only_if_unset:
+            # No policy is a SQL NULL or a JSON null: the JSONB column binds
+            # None as JSON null, so the rows the API wrote hold that (#4168).
+            stmt = stmt.where(
+                func.coalesce(func.jsonb_typeof(ServerModel.backup_retention), "null")
+                == "null"
+            )
         result = await self._session.execute(stmt)
+        written = cast("CursorResult[Any]", result).rowcount == 1
         # The frame that tells live subscribers the policy (issue #4169),
         # published by whoever commits the session. Every write announces it,
         # one that rewrites the policy the row holds too: the frame is an
         # idempotent set.
-        if cast("CursorResult[Any]", result).rowcount == 1:
+        if written:
             self._staged_status_events.append(
                 (
                     str(server_id.value),
@@ -359,6 +372,7 @@ class SqlAlchemyServerRepository(ServerRepository):
                     ),
                 )
             )
+        return written
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # A narrow single-column write, as update_backup_retention is, so no

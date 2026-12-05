@@ -2671,13 +2671,15 @@ def get_set_backup_retention(
     """Assemble the :class:`SetBackupRetention` use case (backup:schedule, #1841).
 
     The unit of work publishes the policy in the server's status frame (issue
-    #4169).
+    #4169). The prune runs in the app's background set, which the lifespan
+    cancels at shutdown (issue #4168).
     """
 
     session_factory = create_session_factory(get_engine(request))
     return SetBackupRetention(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         prune=_prune_scheduled_backups(request, backup_store),
+        prunes=request.app.state.retention_prunes,
     )
 
 
