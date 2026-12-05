@@ -170,6 +170,12 @@ def _auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {_CREDENTIAL}"}
 
 
+def _hydrating() -> dict[str, str]:
+    """The headers of a hydrate from ``_WORKER``, the server's assigned Worker."""
+
+    return {**_auth(), "X-Worker-Id": _WORKER}
+
+
 def _url(community: uuid.UUID, server: uuid.UUID, suffix: str) -> str:
     return f"/api/data-plane/communities/{community}/servers/{server}/{suffix}"
 
@@ -274,12 +280,12 @@ def test_unencodable_configured_credential_is_rejected_as_401(
 def test_hydrate_round_trips_the_published_working_set(tmp_path: Path) -> None:
     import asyncio
 
-    client, storage = _setup(tmp_path)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     files = {"server.properties": b"motd=hi", "world/level.dat": b"\x00\x01"}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert _read_tar(resp.content) == files
 
@@ -322,10 +328,10 @@ def test_hydrate_is_served_only_to_the_assigned_worker(
 
 
 def test_hydrate_unpublished_server_is_204(tmp_path: Path) -> None:
-    client, _ = _setup(tmp_path)
+    client, _ = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 204
 
 
@@ -343,12 +349,12 @@ def test_hydrate_injects_resolved_jar_into_working_set(tmp_path: Path) -> None:
     jar_bytes = b"PK\x03\x04 resolved server jar"
     sha256 = asyncio.run(_store_jar(FsStorage(tmp_path), jar_bytes))
 
-    client, storage = _setup(tmp_path, resolved_jar=sha256)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER, resolved_jar=sha256)
     community, server = _scope()
     files = {"server.properties": b"motd=hi", "world/level.dat": b"\x00\x01"}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     members = _read_tar(resp.content)
     # The working set members AND the injected server.jar are present.
@@ -361,10 +367,10 @@ def test_hydrate_with_jar_but_no_snapshot_sends_jar_only_tar(tmp_path: Path) -> 
     jar_bytes = b"PK\x03\x04 jar only"
     sha256 = asyncio.run(_store_jar(FsStorage(tmp_path), jar_bytes))
 
-    client, _ = _setup(tmp_path, resolved_jar=sha256)
+    client, _ = _setup(tmp_path, assigned_worker_id=_WORKER, resolved_jar=sha256)
     community, server = _scope()
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert _read_tar(resp.content) == {"server.jar": jar_bytes}
 
@@ -377,12 +383,12 @@ def test_hydrate_resolved_jar_absent_from_pool_sends_working_set_alone(
     # A recorded key whose JAR is not actually in the pool: the endpoint falls back
     # to sending the working set alone (the prior posture), not an error.
     missing = "0" * 64
-    client, storage = _setup(tmp_path, resolved_jar=missing)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER, resolved_jar=missing)
     community, server = _scope()
     files = {"server.properties": b"motd=hi"}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert _read_tar(resp.content) == files
 
@@ -395,21 +401,21 @@ def test_hydrate_resolved_jar_absent_from_pool_sends_working_set_alone(
 # (a world rollback). Both header dicts are covered: the streaming branch (a
 # published server) and the generation-0 branch (an unpublished 204).
 def test_hydrate_published_declares_no_store(tmp_path: Path) -> None:
-    client, storage = _setup(tmp_path)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     files = {"server.properties": b"motd=hi"}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "no-store"
 
 
 def test_hydrate_unpublished_declares_no_store(tmp_path: Path) -> None:
-    client, _ = _setup(tmp_path)
+    client, _ = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 204
     assert resp.headers["cache-control"] == "no-store"
 
@@ -2240,7 +2246,7 @@ def test_hydrate_resolved_jar_supersedes_stale_embedded_jar(tmp_path: Path) -> N
     jar_bytes = b"PK\x03\x04 resolved JAR B (version 1.22)"
     sha256 = asyncio.run(_store_jar(FsStorage(tmp_path), jar_bytes))
 
-    client, storage = _setup(tmp_path, resolved_jar=sha256)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER, resolved_jar=sha256)
     community, server = _scope()
     # The working set embeds a STALE server.jar (from a prior snapshot that
     # ran version 1.21). The hydrate must NOT serve it.
@@ -2251,7 +2257,7 @@ def test_hydrate_resolved_jar_supersedes_stale_embedded_jar(tmp_path: Path) -> N
     }
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     members = _read_tar(resp.content)
     # Exactly one server.jar in the output, carrying the RESOLVED content.
@@ -2273,7 +2279,7 @@ def test_hydrate_generation_header_matches_leased_snapshot(tmp_path: Path) -> No
     """
     import asyncio
 
-    client, storage = _setup(tmp_path)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     c, s = CommunityId(community), ServerId(server)
 
@@ -2281,7 +2287,7 @@ def test_hydrate_generation_header_matches_leased_snapshot(tmp_path: Path) -> No
     gen1 = asyncio.run(storage.current_generation(c, s))
 
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert resp.headers["X-Working-Set-Generation"] == str(gen1)
 
@@ -2291,7 +2297,7 @@ def test_hydrate_generation_header_matches_leased_snapshot(tmp_path: Path) -> No
     assert gen2 > gen1
 
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert resp.headers["X-Working-Set-Generation"] == str(gen2)
     assert _read_tar(resp.content) == {"f": b"v2"}
@@ -2299,10 +2305,10 @@ def test_hydrate_generation_header_matches_leased_snapshot(tmp_path: Path) -> No
 
 def test_hydrate_generation_header_on_204_is_zero(tmp_path: Path) -> None:
     """On 204 (no published snapshot) the generation header is 0."""
-    client, _ = _setup(tmp_path)
+    client, _ = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 204
     assert resp.headers["X-Working-Set-Generation"] == "0"
 
@@ -3463,12 +3469,12 @@ def test_hydrate_send_no_false_positive(
     # Even with a short timeout, a fast send must not fire.
     monkeypatch.setattr(transfers, "_CHUNK_SEND_TIMEOUT", 5.0)
 
-    client, storage = _setup(tmp_path)
+    client, storage = _setup(tmp_path, assigned_worker_id=_WORKER)
     community, server = _scope()
     files = {"world/level.dat": b"y" * 100_000}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert _read_tar(resp.content) == files
 
@@ -3573,12 +3579,16 @@ class _RecordingSemaphore:
 def test_semaphore_acquired_and_released_after_hydrate(tmp_path: Path) -> None:
     """The hydrate endpoint acquires then releases the semaphore."""
     sem = _RecordingSemaphore(1)
-    client, storage = _setup(tmp_path, transfer_semaphore=sem)  # type: ignore[arg-type]
+    client, storage = _setup(
+        tmp_path,
+        assigned_worker_id=_WORKER,
+        transfer_semaphore=sem,  # type: ignore[arg-type]
+    )
     community, server = _scope()
     files = {"server.properties": b"motd=hi"}
     asyncio.run(_publish(storage, community, server, files))
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 200
     assert sem.acquired >= 1, "semaphore was never acquired"
     assert sem.acquired == sem.released
@@ -3587,10 +3597,10 @@ def test_semaphore_acquired_and_released_after_hydrate(tmp_path: Path) -> None:
 def test_semaphore_acquired_and_released_after_hydrate_204(tmp_path: Path) -> None:
     """The 204 (no-snapshot) path acquires then releases the semaphore."""
     sem = _RecordingSemaphore(1)
-    client, _ = _setup(tmp_path, transfer_semaphore=sem)  # type: ignore[arg-type]
+    client, _ = _setup(tmp_path, assigned_worker_id=_WORKER, transfer_semaphore=sem)  # type: ignore[arg-type]
     community, server = _scope()
     with client:
-        resp = client.get(_url(community, server, "working-set"), headers=_auth())
+        resp = client.get(_url(community, server, "working-set"), headers=_hydrating())
     assert resp.status_code == 204
     assert sem.acquired >= 1, "semaphore was never acquired"
     assert sem.acquired == sem.released

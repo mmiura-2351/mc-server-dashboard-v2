@@ -25,6 +25,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.dependencies import (
+    WorkerAssignment,
+    get_assigned_worker_lookup,
     get_resolved_jar_lookup,
     get_storage,
     get_transfer_semaphore,
@@ -37,6 +39,8 @@ from tests.storage.fake_s3 import FakeS3Store, close_tracking_factory, fake_s3_f
 from tests.storage.helpers import tar_stream
 
 _CREDENTIAL = "test-worker-credential"
+# The Worker the server is assigned to, which names itself in each hydrate.
+_WORKER = "3f0e9c4a-6b1d-4c7e-9a2f-8d5b1e0c7a64"
 _CONTENT = bytes(range(256)) * 16
 _JAR = b"PK\x03\x04 resolved server jar"
 
@@ -62,6 +66,11 @@ def _setup(
         return resolved_jar
 
     app.dependency_overrides[get_resolved_jar_lookup] = lambda: _lookup
+
+    async def _assigned(_c: uuid.UUID, _s: uuid.UUID) -> WorkerAssignment:
+        return WorkerAssignment(worker_id=_WORKER, awaiting_hydrate=False)
+
+    app.dependency_overrides[get_assigned_worker_lookup] = lambda: _assigned
     app.dependency_overrides[get_worker_credential] = lambda: _CREDENTIAL
     semaphore = asyncio.Semaphore(1)
     app.dependency_overrides[get_transfer_semaphore] = lambda: semaphore
@@ -76,7 +85,7 @@ def _hydrate_url(community: uuid.UUID, server: uuid.UUID) -> str:
 
 
 def _auth() -> dict[str, str]:
-    return {"Authorization": f"Bearer {_CREDENTIAL}"}
+    return {"Authorization": f"Bearer {_CREDENTIAL}", "X-Worker-Id": _WORKER}
 
 
 async def _publish(
