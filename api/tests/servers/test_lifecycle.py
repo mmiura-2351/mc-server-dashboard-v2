@@ -6109,6 +6109,81 @@ async def test_place_and_start_whose_hydrate_may_meet_an_instance_keeps_it(
     assert cp.decremented == []
 
 
+class _HydrateGetsNoAnswer(FakeControlPlane):
+    """The hydrate reached the Worker, and no answer came back (issue #3923)."""
+
+    def __init__(self, error: WorkerUnavailableError, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._error = error
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        self.dispatched.append(("hydrate", worker_id, server_id))
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                upload_may_be_live=True,
+                worker_state=UnavailableWorkerState.NO_ANSWER,
+            ),
+            id="timeout",
+        ),
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                session_ended_in_flight=True,
+                worker_state=UnavailableWorkerState.NOT_CONNECTED,
+            ),
+            id="session-ended",
+        ),
+    ],
+)
+@pytest.mark.parametrize("entry", ["start", "placement"])
+async def test_a_hydrate_that_gets_no_answer_keeps_the_worker(
+    entry: str, error: WorkerUnavailableError
+) -> None:
+    # Issue #3923. A hydrate that timed out, or whose session ended while it
+    # waited, may have met an instance of the server on the Worker, whose answer
+    # was lost. Nothing proves that none runs there, so the start or placement
+    # keeps the Worker, as for a hydrate refused BUSY (issue #3890), and the
+    # reconciler retries the start there.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED if entry == "start" else DesiredState.RUNNING,
+            observed=ObservedState.STOPPED,
+            worker_id=None,
+        )
+    )
+    cp = _HydrateGetsNoAnswer(error, place_to=WorkerId(worker))
+    use_case = _start_server(uow, cp)
+    run = use_case if entry == "start" else use_case.place_and_start
+
+    with pytest.raises(WorkerUnavailableError):
+        await run(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
+
+
 async def test_place_and_start_records_no_unknown_on_a_row_released_meanwhile() -> None:
     # Issue #3890. The write of observed=unknown asserts the Worker it is about:
     # once a stop released the row, that row names no Worker, and its observed
