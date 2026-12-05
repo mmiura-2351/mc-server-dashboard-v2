@@ -481,10 +481,10 @@ passed (issue #4007). A Worker already gone when the
 stop reads the server is released at once, unless the data plane is still
 committing an upload of the server from that Worker: the stop then answers
 `409 transition_conflict` and releases nothing until it has settled
-([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1, issue #4483). The same
-holds right after an API start for a Worker that has not registered with the
-new process yet, which may only not have re-registered and may come back with
-the instance alive. Until `grace_seconds` has passed since the process's
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1, issue #4483). Nor is it
+released right after an API start while the Worker has not registered with the
+new process: it may only not have re-registered yet, and may come back with the
+instance alive. Until `grace_seconds` has passed since the process's
 control-plane listener started, the stop answers `503 worker_not_yet_reconnected`
 with `Retry-After` set to the seconds left, and releases nothing (issue #3966).
 A Worker that registers within that window gets the stop and the final
