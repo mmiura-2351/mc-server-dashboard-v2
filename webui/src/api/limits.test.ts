@@ -5,6 +5,7 @@ import {
   MAX_EDIT_BYTES,
   MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
+  serverNameFits,
   utf8ByteLength,
 } from "./limits.ts";
 
@@ -44,6 +45,13 @@ describe("limits", () => {
     for (const field of ["keep_last", "daily", "weekly", "monthly"]) {
       expect(properties[field].anyOf?.[0].maximum).toBe(MAX_RETENTION_COUNT);
     }
+  });
+
+  // The API trims a name with Python's `str.strip()`, which keeps U+FEFF and
+  // strips U+0085; JavaScript's `trim()` does the opposite (#4511).
+  it("counts a server name once trimmed of what the API trims", () => {
+    expect(serverNameFits(`${"a".repeat(100)}\ufeff`)).toBe(false);
+    expect(serverNameFits(`${"a".repeat(100)}\x85`)).toBe(true);
   });
 
   it("measures text in UTF-8 bytes, not characters", () => {
