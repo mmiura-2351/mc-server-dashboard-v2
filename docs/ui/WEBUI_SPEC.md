@@ -30,7 +30,7 @@
 | Topic | Decision |
 |---|---|
 | Visual tone | Dark operations-console style (Grafana/Portainer family). |
-| UI language | English, with all strings behind an i18n dictionary so Japanese can be added later. |
+| UI language | English and Japanese, with all strings behind an i18n dictionary and a language switch in the shell (Section 7.5). |
 | Mockup form | Multiple static HTML pages + shared CSS/JS, mock data embedded in JS. No real API calls. |
 | Placement | `webui/` in this monorepo, alongside `api/` / `worker/` / `proto/`. The mockup stays under `docs/ui/mockup/` as a design reference. |
 | Stack | React + TypeScript + Vite (Section 7.6). |
@@ -2029,8 +2029,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   typed-confirm dialogs.
 
 ### 7.5 i18n & theming
-- All strings through a `t('key')` dictionary; English is provided, Japanese
-  addable. Dark theme via CSS custom properties (a light theme later is a
+- All strings through a `t('key')` dictionary; English and Japanese are
+  provided (#502), each a dictionary with the same keys.
+  Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 
 ### 7.6 Tech stack
