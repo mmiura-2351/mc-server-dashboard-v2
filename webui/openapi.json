@@ -13580,7 +13580,7 @@
     },
     "/api/data-plane/communities/{community_id}/servers/{server_id}/working-set": {
       "get": {
-        "description": "Stream the authoritative working set + resolved JAR as a tar (hydrate).\n\nCloses the M1 JAR slot (STORAGE.md Section 8, ARCHITECTURE.md Section 7.3): when\nthe server has a resolved JAR recorded (start ensured it into the pool), it is\ninjected into the hydrate tar at the conventional ``server.jar`` relpath so the\nWorker launches against it without ever fetching JARs itself (FR-VER-3). The\nJAR is serialised as one EOF-less tar member and prepended before the working\nset, which keeps its own trailing end-of-archive marker, so the concatenation\nis a single valid archive.\n\nThe 204 posture is preserved only when there is *nothing* to send \u2014 no\npublished snapshot and no resolved JAR. With a resolved JAR but no snapshot\n(e.g. a never-started-then-started fresh server), the body is a tar carrying\njust ``server.jar`` so the Worker can still launch.",
+        "description": "Stream the authoritative working set + resolved JAR as a tar (hydrate).\n\nCloses the M1 JAR slot (STORAGE.md Section 8, ARCHITECTURE.md Section 7.3): when\nthe server has a resolved JAR recorded (start ensured it into the pool), it is\ninjected into the hydrate tar at the conventional ``server.jar`` relpath so the\nWorker launches against it without ever fetching JARs itself (FR-VER-3). The\nJAR is serialised as one EOF-less tar member and prepended before the working\nset, which keeps its own trailing end-of-archive marker, so the concatenation\nis a single valid archive.\n\nThe 204 posture is preserved only when there is *nothing* to send \u2014 no\npublished snapshot and no resolved JAR. With a resolved JAR but no snapshot\n(e.g. a never-started-then-started fresh server), the body is a tar carrying\njust ``server.jar`` so the Worker can still launch.\n\nThe working set is served only to the Worker the server is assigned to\n(issue #4005), named by the required ``X-Worker-Id`` header: absent or not a\nUUID is 422, and another Worker, or a server with no assignment, is 409\n``worker_not_assigned``. A start sends its hydrate to the Worker it placed the\nserver on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.\nThe check runs before the transfer slot is taken, so a refused GET holds no\nslot and no lease.",
         "operationId": "hydrate_working_set_api_data_plane_communities__community_id__servers__server_id__working_set_get",
         "parameters": [
           {
@@ -13600,6 +13600,15 @@
             "schema": {
               "format": "uuid",
               "title": "Server Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Worker-Id",
+            "required": true,
+            "schema": {
+              "title": "X-Worker-Id",
               "type": "string"
             }
           },

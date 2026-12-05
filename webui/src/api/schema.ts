@@ -2665,6 +2665,14 @@ export interface paths {
          *     published snapshot and no resolved JAR. With a resolved JAR but no snapshot
          *     (e.g. a never-started-then-started fresh server), the body is a tar carrying
          *     just ``server.jar`` so the Worker can still launch.
+         *
+         *     The working set is served only to the Worker the server is assigned to
+         *     (issue #4005), named by the required ``X-Worker-Id`` header: absent or not a
+         *     UUID is 422, and another Worker, or a server with no assignment, is 409
+         *     ``worker_not_assigned``. A start sends its hydrate to the Worker it placed the
+         *     server on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.
+         *     The check runs before the transfer slot is taken, so a refused GET holds no
+         *     slot and no lease.
          */
         get: operations["hydrate_working_set_api_data_plane_communities__community_id__servers__server_id__working_set_get"];
         put?: never;
@@ -10751,7 +10759,8 @@ export interface operations {
     hydrate_working_set_api_data_plane_communities__community_id__servers__server_id__working_set_get: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                "X-Worker-Id": string;
                 authorization?: string | null;
             };
             path: {
