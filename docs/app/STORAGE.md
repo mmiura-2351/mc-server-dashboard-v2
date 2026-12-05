@@ -1298,11 +1298,14 @@ refusals have passed and before it changes `current/`. So a failure after the
 bump may leave the edit applied, in part or in whole, and then at the advanced
 generation, which the Worker that held the old one hydrates. A failure before
 the mutation leaves only the generation advanced: holders hydrate the same
-world again. A caller above the Port reads any failure of an edit as "may have
-been applied" (the servers `FileStore` port) and converges by repeating it.
-This matters most to a caller that writes only when the file does not already
-say what it needs, such as a start's owed player files or a game-port change:
-its repeat writes nothing, so only the failed attempt's bump tells the Worker.
+world again. A caller above the Port must not read a failed edit as "nothing
+happened" (the servers `FileStore` port). The bump matters most to a caller
+that writes only when the file does not already say what it needs, such as a
+start's owed player files or a game-port change: its repeat writes nothing, so
+only the failed attempt's bump tells the Worker. Where a repeat does not
+converge (a file delete, rename or rollback, a plugin removal) the route keeps
+its 500 (#3317), and a plugin change takes its row back even when its jar
+landed (#4231).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination and a file in the way of
 `make_dir` are probed before it rather than left to the kernel's answer at the
