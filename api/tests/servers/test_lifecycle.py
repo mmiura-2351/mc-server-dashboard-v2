@@ -15,6 +15,7 @@ import datetime as dt
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from contextlib import suppress
 from typing import Any
 
 import pytest
@@ -9430,6 +9431,169 @@ async def test_a_held_row_whose_retry_meets_a_drop_stays_held_against_a_stop() -
     assert stored.observed_state is ObservedState.UNKNOWN
     assert stored.assigned_worker_id == WorkerId(worker)
     assert stored.final_snapshot_refusal is FinalSnapshotRefusal.UNAVAILABLE
+
+
+# --- a hold whose final snapshot keeps meeting a session end (#4007) ---------
+
+
+class _HeldFailureWrites(FakeServerRepository):
+    """Counts the writes of a held stop's failure that land: the real adapter
+    stages one status frame for each (issue #4007)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held_failure_writes = 0
+
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        written = await super().record_held_final_snapshot_failure(server_id, failure)
+        self.held_failure_writes += written
+        return written
+
+
+class _HoldOverReconnects:
+    """A stop whose final snapshot meets ``answers``, each retried after a reconnect.
+
+    The operator's stop is answered OK and its final snapshot meets the first
+    answer. Each :meth:`retry` is the route the reconciler takes once the Worker
+    drops and comes back: the drop marks the held row ``unknown``, so the retry
+    re-sends the stop, the Worker answers ``SERVER_NOT_FOUND``, and its release
+    takes the final snapshot again.
+    """
+
+    def __init__(
+        self,
+        ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID],
+        answers: list[CommandOutcome | Exception],
+    ) -> None:
+        self.community, server_id, worker = ids
+        self.server_id, self.worker = ServerId(server_id), WorkerId(worker)
+        self.repo = _HeldFailureWrites()
+        self.uow = FakeUnitOfWork(servers=self.repo)
+        self.uow.servers.seed(
+            _server(
+                community_id=self.community,
+                server_id=server_id,
+                desired=DesiredState.RUNNING,
+                observed=ObservedState.RUNNING,
+                worker_id=worker,
+            )
+        )
+        self.clock = FakeClock(_NOW)
+        self.cp = _ScriptedSnapshots(
+            answers, stop=CommandOutcome(status=CommandStatus.OK)
+        )
+        self.stop = StopServer(uow=self.uow, control_plane=self.cp, clock=self.clock)
+
+    @property
+    def row(self) -> Server:
+        return self.uow.servers.by_id[self.server_id]
+
+    async def stop_it(self) -> None:
+        await self.stop(
+            community_id=CommunityId(self.community), server_id=self.server_id
+        )
+        self.cp._outcomes["stop"] = CommandOutcome(
+            status=CommandStatus.SERVER_NOT_FOUND
+        )
+
+    async def retry(self) -> Server | None:
+        """Drop the Worker, bring it back, and re-send the stop; ``None`` if held."""
+
+        self.clock.set(self.clock.now() + dt.timedelta(seconds=1))
+        self.cp.end_session(self.worker, at=self.clock.now())
+        await self.uow.servers.mark_worker_servers_unknown(
+            self.worker, self.clock.now()
+        )
+        self.cp._connected[self.worker] = True
+        del self.cp.offline_since[self.worker]
+        self.clock.set(self.clock.now() + dt.timedelta(seconds=1))
+        with suppress(WorkerUnavailableError, FinalSnapshotRefusedError):
+            return await self.stop.redispatch_stop(
+                community_id=CommunityId(self.community), server_id=self.server_id
+            )
+        return None
+
+
+async def test_a_hold_whose_final_snapshot_keeps_meeting_a_session_end_says_so() -> (
+    None
+):
+    # Issue #4007 item 2: the row stays held with no bound (#3701), so the third
+    # session end in a row records it on the row, once, for the operator.
+    ids = _ids()
+    hold = _HoldOverReconnects(ids, [_session_ended(ids[2]) for _ in range(4)])
+    await hold.stop_it()
+    await hold.retry()
+    assert hold.row.final_snapshot_failure is None
+
+    await hold.retry()
+    await hold.retry()
+
+    assert hold.row.assigned_worker_id == hold.worker
+    assert hold.row.final_snapshot_failure == FinalSnapshotFailure(
+        reason="session_ended", worker_id=hold.worker
+    )
+    assert hold.repo.held_failure_writes == 1
+    assert [kind for kind, _, _ in hold.cp.dispatched] == ["stop", "snapshot"] * 4
+
+
+@pytest.mark.parametrize("between", ["timed-out", "refused"])
+async def test_another_final_snapshot_outcome_restarts_the_session_end_count(
+    between: str,
+) -> None:
+    ids = _ids()
+    other = (
+        _timed_out(ids[2]) if between == "timed-out" else _refused(CommandStatus.BUSY)
+    )
+    ended = [_session_ended(ids[2]) for _ in range(4)]
+    hold = _HoldOverReconnects(ids, [ended[0], other, *ended[1:]])
+    await hold.stop_it()
+    for _ in range(3):
+        await hold.retry()
+    assert hold.row.final_snapshot_failure is None
+
+    await hold.retry()
+
+    assert hold.row.final_snapshot_failure == FinalSnapshotFailure(
+        reason="session_ended", worker_id=hold.worker
+    )
+
+
+@pytest.mark.parametrize("end", ["published", "working-set-absent", "released"])
+async def test_the_session_end_notice_ends_with_the_hold(end: str) -> None:
+    # Issue #4007: the notice describes a held row, so the release ends it. A
+    # snapshot that publishes clears it, and so does one that finds nothing
+    # to capture, and the operator's release of a row a refusal then held.
+    answer = {
+        "published": CommandOutcome(status=CommandStatus.OK),
+        "working-set-absent": CommandOutcome(
+            status=CommandStatus.SERVER_NOT_FOUND, message=_WORKING_SET_ABSENT_MESSAGE
+        ),
+        "released": _refused(CommandStatus.BUSY),
+    }[end]
+    ids = _ids()
+    hold = _HoldOverReconnects(
+        ids, [*(_session_ended(ids[2]) for _ in range(3)), answer]
+    )
+    await hold.stop_it()
+    await hold.retry()
+    await hold.retry()
+    assert hold.row.final_snapshot_failure is not None
+
+    released = await hold.retry()
+    if end == "released":
+        assert hold.row.assigned_worker_id == hold.worker
+        released = await ReleaseHeldServer(
+            uow=hold.uow,
+            stop_convergence=StopConvergenceGuard(),
+            unannounced_refusals=UnannouncedRefusals(),
+        )(community_id=CommunityId(hold.community), server_id=hold.server_id)
+
+    assert released is not None
+    assert hold.row.assigned_worker_id is None
+    assert hold.row.final_snapshot_failure is None
+    assert released.final_snapshot_failure is None
 
 
 # --- bedrock tunnel sync (issue #1602) --------------------------------------

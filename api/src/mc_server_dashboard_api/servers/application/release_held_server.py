@@ -16,6 +16,11 @@ may still publish is the #847 race. A refused row whose retry was then left
 unanswered keeps its refusal, and stays releasable once nothing is in flight
 (issue #4111): that retry did not settle the snapshot it is held for.
 
+A row whose final snapshot keeps meeting a session end records that instead of
+a refusal (``final_snapshot_failure`` = ``session_ended``, issue #4007), so it is
+refused too. A refused row may hold that record as well, from session ends
+before the refusal, and the release clears it with the hold.
+
 It touches only the database (PM ruling 3(a) on #3697) and sends the Worker no
 command. What it leaves behind:
 
@@ -47,6 +52,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    FINAL_SNAPSHOT_SESSION_ENDED,
     CommunityId,
     ServerId,
 )
@@ -105,11 +111,17 @@ class ReleaseHeldServer:
                 )
                 if not released:
                     raise LifecycleTransitionConflictError(str(server_id.value))
+                # The record of the hold ends with it (issue #4007).
+                held = server.final_snapshot_failure
+                if held is not None and held.reason == FINAL_SNAPSHOT_SESSION_ENDED:
+                    await self.uow.servers.clear_final_snapshot_failure(server_id, held)
+                    server.final_snapshot_failure = None
                 await self.uow.commit()
         # Its frame clears the refusal, so no later refusal is owed one for a
         # write whose COMMIT failed (issue #4152).
         self.unannounced_refusals.forget(server_id)
-        # The release wrote these, and nothing else (issue #4056).
+        # The release wrote these, and nothing else but the record of the hold
+        # above (issues #4056, #4007).
         server.assigned_worker_id = None
         server.awaiting_hydrate = False
         server.final_snapshot_refusal = None
