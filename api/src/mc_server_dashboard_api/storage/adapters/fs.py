@@ -2943,7 +2943,8 @@ class FsStorage(Storage):
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a
             # crash mid-write leaves both the old content and the retained version
             # consistent.
-            if target.is_file():
+            captured = target.is_file()
+            if captured:
                 self._capture_version(community_id, server_id, rel_path, target)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2957,6 +2958,8 @@ class FsStorage(Storage):
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
             self._atomic_write(target, data)
+        if captured:
+            self._prune_after_edit(community_id, server_id, rel_path)
 
     def _publish_initial(
         self,
@@ -3051,6 +3054,7 @@ class FsStorage(Storage):
         )
         target.unlink()
         _fsync_dir(target.parent)
+        self._prune_after_edit(community_id, server_id, rel_path)
 
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3327,13 +3331,12 @@ class FsStorage(Storage):
         rel_path: RelPath,
         source: Path,
     ) -> None:
-        """Copy the current content of ``source`` into ``versions/`` and prune."""
+        """Copy the current content of ``source`` into ``versions/``."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
         version_id = _new_version_id()
         self._atomic_copy(source, versions / version_id)
-        self._prune_versions(versions)
 
     async def retain_file_version(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3379,6 +3382,7 @@ class FsStorage(Storage):
         if self._matches_newest_version(versions, target):
             return  # unchanged since the newest retained version: skip the churn
         self._capture_version(community_id, server_id, rel_path, target)
+        self._prune_versions(versions)
 
     def _matches_newest_version(self, versions: Path, source: Path) -> bool:
         """True if ``source`` equals the newest retained version under ``versions``.
@@ -3402,6 +3406,30 @@ class FsStorage(Storage):
         excess = len(existing) - self._version_retention
         for name in existing[:excess] if excess > 0 else []:
             (versions / name).unlink(missing_ok=True)
+
+    def _prune_after_edit(
+        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+    ) -> None:
+        """Prune the file's version ring once its edit has landed (issue #4475).
+
+        Not inside the capture: an edit that fails before it lands must evict no
+        version, since the oldest may be the one a rollback restores, and the
+        repeat must still find it. Best-effort, as the post-publish reclaim is
+        (issue #3269): the edit is already live, so a fault here is logged rather
+        than raised over it, and the ring stays over its size until a later edit
+        of the file prunes it.
+        """
+
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        try:
+            self._prune_versions(versions)
+        except OSError:
+            _LOG.warning(
+                "pruning the versions in %s failed; a later edit of the file "
+                "prunes them",
+                versions,
+                exc_info=True,
+            )
 
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath

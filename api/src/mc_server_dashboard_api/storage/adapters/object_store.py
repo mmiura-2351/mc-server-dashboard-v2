@@ -2321,7 +2321,8 @@ class ObjectStorage(Storage):
                     client, snapshot_prefix, sub.rpartition("/")[0], rel_path
                 )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
-                if await client.head_object(key) is not None:
+                captured = await client.head_object(key) is not None
+                if captured:
                     await self._capture_version(
                         client, community_id, server_id, rel_path, key
                     )
@@ -2344,6 +2345,10 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                if captured:
+                    await self._prune_after_edit(
+                        client, community_id, server_id, rel_path
+                    )
 
     async def _publish_initial(
         self,
@@ -2429,6 +2434,7 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
+                await self._prune_after_edit(client, community_id, server_id, rel_path)
 
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -2595,7 +2601,6 @@ class ObjectStorage(Storage):
     ) -> None:
         versions = self._versions_prefix(community_id, server_id, rel_path)
         await client.copy_object(source_key, versions + _new_version_id())
-        await self._prune_versions(client, versions)
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2616,6 +2621,34 @@ class ObjectStorage(Storage):
         excess = len(objs) - self._version_retention
         for obj in objs[:excess] if excess > 0 else []:
             await client.delete_object(obj.key)
+
+    async def _prune_after_edit(
+        self,
+        client: S3Client,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> None:
+        """Prune the file's version ring once its edit has landed (issue #4475).
+
+        Not inside the capture: an edit that fails before it lands must evict no
+        version, since the oldest may be the one a rollback restores, and the
+        repeat must still find it. Best-effort, as the post-publish cleanup is
+        (issue #3269): the edit is already published, so an outage here is
+        logged rather than raised over it, and the ring stays over its size until a
+        later edit of the file prunes it.
+        """
+
+        versions = self._versions_prefix(community_id, server_id, rel_path)
+        try:
+            await self._prune_versions(client, versions)
+        except StorageUnavailableError:
+            _LOG.warning(
+                "pruning the versions under %s failed; a later edit of the file "
+                "prunes them",
+                versions,
+                exc_info=True,
+            )
 
     async def retain_file_version(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -2647,6 +2680,7 @@ class ObjectStorage(Storage):
                 await self._capture_version(
                     client, community_id, server_id, rel_path, key
                 )
+                await self._prune_versions(client, versions)
 
     async def _matches_newest_version(
         self, client: S3Client, versions: str, source_key: str
