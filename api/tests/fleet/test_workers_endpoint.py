@@ -36,7 +36,7 @@ from tests.client_utils import enter_client
 from tests.fleet.fakes import FakeClock, FakeWorkerDrainStore, make_worker
 from tests.identity.fakes import make_user
 from tests.servers.fakes import FakeClock as ServersFakeClock
-from tests.servers.fakes import FakeUnitOfWork
+from tests.servers.fakes import FakeControlPlane, FakeUnitOfWork
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _WORKER_UUID = str(uuid.uuid4())
@@ -62,7 +62,9 @@ def _drain_use_case(registry: InMemoryWorkerRegistry) -> SetWorkerDrain:
         registry=registry,
         stopper=ServersAssignedServerStopper(
             stop_servers=StopServersAssignedToWorker(
-                uow=FakeUnitOfWork(), clock=ServersFakeClock(_T0)
+                uow=FakeUnitOfWork(),
+                clock=ServersFakeClock(_T0),
+                control_plane=FakeControlPlane(),
             )
         ),
         drain_store=FakeWorkerDrainStore(),

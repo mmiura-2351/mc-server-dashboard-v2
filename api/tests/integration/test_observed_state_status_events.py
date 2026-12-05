@@ -889,9 +889,9 @@ async def test_drain_publishes_a_stopped_intent_for_each_server_it_flips(
     await world.server("elsewhere", worker=uuid.uuid4(), reported="running")
     watching = world.watch_all()
 
-    await StopServersAssignedToWorker(uow=world.uow(), clock=world.clock)(
-        worker_id=WorkerId(worker)
-    )
+    await StopServersAssignedToWorker(
+        uow=world.uow(), clock=world.clock, control_plane=FakeControlPlane()
+    )(worker_id=WorkerId(worker))
 
     received = [(event.server_id, event.payload) for event in await _received(watching)]
     assert sorted(received, key=str) == sorted(
