@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { membersKeys } from "../api/communityQueryKeys.ts";
 import { labelQueryFn } from "../api/labelQuery.ts";
 import { apiPath } from "../api/path.ts";
@@ -8,7 +8,7 @@ import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import {
   COMMUNITY_PERMISSION_CODES,
   type CommunityPermissionCode,
@@ -37,6 +37,15 @@ const GRANTABLE_CODES: readonly CommunityPermissionCode[] =
   COMMUNITY_PERMISSION_CODES.filter((code) =>
     (GRANTABLE_FAMILIES as readonly string[]).includes(code.split(":")[0]),
   );
+
+// A member holds at most one grant per server and a grant cannot be edited, so
+// a duplicate (grants.py: 409 grant_exists) says to revoke the old one first.
+function createErrorMessage(error: unknown): TranslationKey {
+  if (error instanceof ApiError && error.reason === "grant_exists") {
+    return "communitySettings.grants.errGrantExists";
+  }
+  return "communitySettings.grants.createError";
+}
 
 function grantsKey(communityId: string, userId: string) {
   return ["communities", communityId, "grants", userId] as const;
@@ -324,7 +333,7 @@ function CreateGrantDialog({
         close();
         return;
       }
-      setError(t("communitySettings.grants.createError"));
+      setError(t(createErrorMessage(err)));
     },
   });
 

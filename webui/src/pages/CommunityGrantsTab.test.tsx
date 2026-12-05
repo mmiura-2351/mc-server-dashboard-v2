@@ -227,6 +227,46 @@ describe("CommunityGrantsTab", () => {
     });
   });
 
+  it("surfaces a 409 grant_exists on create as an inline message", async () => {
+    routeGet({
+      members: [member({ user_id: "u1", username: "alice" })],
+      servers: [server({ id: "s1", name: "survival" })],
+      grants: [grant()],
+    });
+    mockApi.post.mockRejectedValue(
+      new ApiError(409, { reason: "grant_exists" }),
+    );
+    renderPage();
+    await openGrants();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.grants.create"),
+      }),
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.grants.memberLabel")),
+      { target: { value: "u1" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.grants.serverLabel")),
+      { target: { value: "s1" } },
+    );
+    fireEvent.click(screen.getByLabelText("server:stop"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.grants.createSubmit"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.grants.errGrantExists")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("communitySettings.grants.createError")),
+    ).not.toBeInTheDocument();
+  });
+
   it("only offers server/file/backup/plugin/schedule permission codes in the create picker", async () => {
     routeGet({
       members: [member()],
