@@ -41,10 +41,11 @@ describe("lifecycleErrorMessage", () => {
 
   // The command waited on the host past its budget and was not run (issue
   // #3305). Nothing was half-done, so the dispatch-failure message does not
-  // apply. A start or restart leaves nothing pending, so restartPending would be
-  // wrong. A stop keeps its intent and is replayed after a short grace, but a
-  // retry replays it at once, so it keeps "try again" over stopPending.
-  it.each([undefined, "start", "stop", "restart"] as const)(
+  // apply. A restart leaves nothing pending, so restartPending would be wrong.
+  // A stop keeps its intent and is replayed after a short grace, but a retry
+  // replays it at once, so it keeps "try again" over stopPending. A start stays
+  // pending (issue #3923), pinned below.
+  it.each([undefined, "stop", "restart"] as const)(
     "maps a 409 command_expired to the not-applied message (action %s)",
     (action) => {
       const error = new ApiError(409, { reason: "command_expired" });
@@ -435,9 +436,9 @@ describe("lifecycleErrorMessage", () => {
     expect(dictionaries[locale][key]).not.toMatch(/CONFIGURATION\.md/);
   });
 
-  // Start and the verb-agnostic call keep their message for an offline Worker:
-  // the offline copy is about a stop or restart intent that stands.
-  it.each([undefined, "start"] as const)(
+  // The verb-agnostic call keeps its message for an offline Worker: the
+  // offline copy is about a stop or restart intent that stands.
+  it.each([undefined] as const)(
     "keeps the worker-unavailable message for an offline Worker on %s",
     (action) => {
       const error = new ApiError(503, {
@@ -450,15 +451,41 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // Start is ambiguous: a pre-dispatch unavailable compensates back to stopped
-  // (nothing pending), a post-dispatch one does not, and both arrive as a bare
-  // worker_unavailable — so it keeps the verb-agnostic message (issue #2440).
-  it("keeps the worker-unavailable message for a failed start", () => {
-    const error = new ApiError(503, { reason: "worker_unavailable" });
-    expect(lifecycleErrorMessage(error, "start")).toBe(
-      "dashboard.lifecycle.workerUnavailable",
-    );
-  });
+  // A start answered these is kept pending on its Worker (issues #3890,
+  // #3923), so a retry would answer invalid_transition: the copy names what to
+  // do instead of asking for one, in both locales.
+  it.each([
+    [409, "command_expired", undefined, "dashboard.lifecycle.startExpired"],
+    [
+      503,
+      "worker_unavailable",
+      undefined,
+      "dashboard.lifecycle.startUnconfirmed",
+    ],
+    [
+      503,
+      "worker_unavailable",
+      "no_answer",
+      "dashboard.lifecycle.startUnconfirmed",
+    ],
+    [
+      503,
+      "worker_unavailable",
+      "not_connected",
+      "dashboard.lifecycle.startWorkerOffline",
+    ],
+  ] as const)(
+    "maps a %i %s start (worker_state %s) to copy that asks for no retry",
+    (status, reason, workerState, expected) => {
+      const error = new ApiError(status, { reason, worker_state: workerState });
+      const key = lifecycleErrorMessage(error, "start");
+      expect(key).toBe(expected);
+      expect(en[key]).not.toMatch(/try again/i);
+      expect(en[key]).toMatch(/stop the server/);
+      expect(ja[key]).not.toMatch(/お試し|再試行/);
+      expect(ja[key]).toMatch(/停止してください/);
+    },
+  );
 
   // no_eligible_worker is raised before any intent is committed, on every verb
   // that can see it, so it never becomes verb-specific (issue #2440).
