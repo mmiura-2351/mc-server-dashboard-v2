@@ -119,8 +119,8 @@ last intent commit and the last Worker report). This gives the normal in-flight
 path time to converge (a start that is mid-launch reports ``starting``, not a
 divergence) before the reconciler intervenes. The grace is per-action (issue
 #999): a ``redispatch_start`` whose assigned Worker is connected AND already holds
-a fresh-enough working set will SKIP hydrate (the same ``held >= store`` predicate
-the lifecycle uses, #763), so it is command-only and gets the short
+a fresh-enough working set will SKIP hydrate (the same ``may_skip_hydrate``
+predicate the lifecycle uses, #763, #4005), so it is command-only and gets the short
 ``held_start_grace_seconds`` — the full hydrate-based grace is pure dead waiting
 there, and the cross-worker duplicate-live-instance race the long grace guards
 cannot occur on a re-dispatch to the SAME connected Worker. Every other path
