@@ -9,6 +9,7 @@ entity here.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from sqlalchemy import (
@@ -143,10 +144,10 @@ def require_status_events_wired(
 ) -> None:
     """Refuse to commit staged status events that nobody could publish.
 
-    Called right before the commit by every owner of one. An owner that writes
-    neither observed nor desired state stages nothing and needs no bus; one that
-    does must have been given a bus — a real one with no subscribers where none
-    are wanted.
+    Called right before the commit by :func:`commit_and_publish`. An owner that
+    writes neither observed nor desired state stages nothing and needs no bus;
+    one that does must have been given a bus — a real one with no subscribers
+    where none are wanted.
     """
 
     if real_time_events is None and repository.staged_status_event_count():
@@ -157,24 +158,45 @@ def require_status_events_wired(
         )
 
 
-def publish_status_events(
-    repository: SqlAlchemyServerRepository, real_time_events: RealTimeEvents | None
+async def commit_and_publish(
+    commit: Callable[[], Awaitable[None]],
+    repository: SqlAlchemyServerRepository,
+    real_time_events: RealTimeEvents | None,
 ) -> None:
-    """Publish the status events of ``repository``'s committed state writes.
+    """Run ``commit``, then publish the status events of the writes it made durable.
 
-    Called right after the commit of the session ``repository`` writes through,
-    by every owner of such a commit: the unit of work and the control-plane
-    state sink. That is the publish-after-commit ordering the events relay's
-    snapshot argument rests on (WEBUI_SPEC.md Section 2.6) — a status event
-    still buffered when a snapshot is read was committed before the read.
+    The one way a session ``repository`` writes through is committed, by every
+    owner of such a commit: the unit of work and the control-plane state sink.
+    Publishing after the commit is the ordering the events relay's snapshot
+    argument rests on (WEBUI_SPEC.md Section 2.6): a status event still
+    buffered when a snapshot is read was committed before the read.
     ``publish`` neither blocks nor awaits a subscriber, so no transaction and
-    no caller is held up by it. :func:`require_status_events_wired` has already
-    refused the commit if events were staged with no bus.
+    no caller is held up by it.
+
+    The publish turns of the servers written are held from just before the
+    commit until their events are published (issue #3307), so two writes of
+    one server publish in commit order, whichever commit returns first. Every
+    write that stages a server's event has locked its row (an UPDATE or DELETE
+    that matched it, or ``FOR UPDATE``; a new row is seen by no other writer
+    before its commit), so a later writer of that server stages it, and asks
+    for its turn, only after this commit has landed in the database, when
+    this committer holds the turn already. Nothing is staged: a plain commit.
+
+    A commit that raises publishes nothing and leaves the events staged, for
+    the rollback to discard. :func:`require_status_events_wired` refuses the
+    commit first if events were staged with no bus.
     """
 
-    for server_id, event in repository.take_staged_status_events():
-        assert real_time_events is not None
-        real_time_events.publish(server_id=server_id, event=event)
+    require_status_events_wired(repository, real_time_events)
+    server_ids = repository.staged_server_ids()
+    if not server_ids:
+        await commit()
+        return
+    assert real_time_events is not None
+    async with real_time_events.publish_turn(server_ids):
+        await commit()
+        for server_id, event in repository.take_staged_status_events():
+            real_time_events.publish(server_id=server_id, event=event)
 
 
 class SqlAlchemyServerRepository(ServerRepository):
@@ -187,8 +209,9 @@ class SqlAlchemyServerRepository(ServerRepository):
         # ends of creations (issue #4068) this repository has executed and its
         # session has not committed yet, and the server-set events of its
         # creations and deletions (issue #3308), as (server id, event).
-        # Whoever commits the session hands them to :func:`publish_status_events`
-        # afterwards; a rollback hands them to nobody (issue #3212).
+        # Whoever commits the session publishes them through
+        # :func:`commit_and_publish`; a rollback hands them to nobody (issue
+        # #3212).
         self._staged_status_events: list[tuple[str, RealTimeEvent]] = []
 
     async def add(self, server: Server) -> None:
@@ -560,7 +583,7 @@ class SqlAlchemyServerRepository(ServerRepository):
         The one place the column is updated (issue #3212), so that every change
         of it reaches live subscribers: each written row whose state changed
         stages a status event, published by whoever commits the session
-        (:func:`publish_status_events`). ``values`` are further columns set in
+        (:func:`commit_and_publish`). ``values`` are further columns set in
         the same UPDATE; a release among them (``assigned_worker_id``) rides the
         row's frame too (issue #3818), with the refusal it clears (issue #4054),
         and so does a failed final snapshot it clears (issue #3977).
@@ -662,6 +685,11 @@ class SqlAlchemyServerRepository(ServerRepository):
         staged = self._staged_status_events
         self._staged_status_events = []
         return staged
+
+    def staged_server_ids(self) -> set[str]:
+        """The servers whose status events are staged, without taking them."""
+
+        return {server_id for server_id, _ in self._staged_status_events}
 
     def staged_status_event_count(self) -> int:
         """How many status events are staged; also a mark to roll back to."""

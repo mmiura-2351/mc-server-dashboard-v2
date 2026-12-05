@@ -48,8 +48,7 @@ from mc_server_dashboard_api.servers.adapters.bedrock_tunnel_sync import (
 )
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
-    publish_status_events,
-    require_status_events_wired,
+    commit_and_publish,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -197,11 +196,9 @@ class ServersServerStateSink(ServerStateSink):
                 emitted_at=emitted_at,
                 retry=retry,
             )
-            require_status_events_wired(repo, self._real_time_events)
-            await session.commit()
             # Relay the observed transition to subscribed clients (FR-MON-1),
             # before the Bedrock dispatch below: that one crosses the network.
-            publish_status_events(repo, self._real_time_events)
+            await commit_and_publish(session.commit, repo, self._real_time_events)
             if applied and server.bedrock_port is not None and self._syncer is not None:
                 await self._syncer.sync_with_session(
                     session=session,
@@ -235,9 +232,7 @@ class ServersServerStateSink(ServerStateSink):
         async with self._session_factory() as session:
             repo = SqlAlchemyServerRepository(session)
             await repo.mark_worker_servers_unknown(WorkerId(parsed), observed_at)
-            require_status_events_wired(repo, self._real_time_events)
-            await session.commit()
-            publish_status_events(repo, self._real_time_events)
+            await commit_and_publish(session.commit, repo, self._real_time_events)
 
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         # Unparseable (non-UUID) IDs are treated as existing so the caller never

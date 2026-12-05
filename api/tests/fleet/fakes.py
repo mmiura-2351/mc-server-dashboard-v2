@@ -13,7 +13,9 @@ PR #2548, applied to a whole context).
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+from collections.abc import Collection
 
 from mc_server_dashboard_api.core.domain.health import DatabasePing
 from mc_server_dashboard_api.fleet.domain.clock import Clock
@@ -191,6 +193,11 @@ class RecordingRealTimeEvents(RealTimeEvents):
 
     def publish(self, *, server_id: str, event: RealTimeEvent) -> None:
         self.published.append((server_id, event))
+
+    def publish_turn(
+        self, server_ids: Collection[str]
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        return contextlib.nullcontext()
 
     def subscribe(
         self, *, server_id: str, streams: frozenset[EventStream]

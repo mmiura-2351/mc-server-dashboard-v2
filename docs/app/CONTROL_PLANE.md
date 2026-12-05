@@ -1497,6 +1497,24 @@ The residual is what the blocked call itself holds. Until it returns, the
 abandoned work keeps its file descriptors, its spool's disk space, and the
 claim above. Worker shutdown (`Close`) does not wait for abandoned work.
 
+It does settle a running snapshot's save-off (issue #3176). The save-on that
+closes the bracket runs on the snapshot's session lane, which shutdown does not
+wait for, so the process would exit with auto-save still off. `Close` first
+cancels each running snapshot whose save-off may have gone out, and only then
+sends save-on itself. It reconnects with the address and password the quiesce
+resolved, and the whole step gets 5 s. The cancel comes first because it makes
+the save-on harmless: the pack checks the cancelled context before each write,
+so its spool cannot be finished, and the upload does not start. A read stuck in
+a system call is not interrupted, but nothing it reads can reach the store. The
+save-on also waits for the quiesce's save-off to return, so the save-off cannot
+overtake it. A save-off that has not returned within the 5 s gets no save-on,
+and a save-on that does not land is logged at ERROR. The snapshot in flight is
+lost, as it was before. The cancelled pack removes its spool, or the next boot
+does if the process exits while the pack is still blocked. A quiesce that
+reaches its save-off after `Close` has started sends none, and the snapshot is
+refused as not quiesced. The backstop stays the next Worker boot, which sends
+save-on to every server container it finds still running before it stops it.
+
 The API derives the deadline as `max(hydrate_timeout_seconds, snapshot_timeout_seconds)
 + margin`, with a margin of 60 s, so it is always **>=** the API budget, and a
 running snapshot's phases, which end 30 s early, still get at least
@@ -1597,6 +1615,10 @@ server whose container its boot sweep removed (Section 4.1). A server the Worker
 neither holds nor swept gets no report and stays `unknown` for the reconciler,
 even when the write at the drop failed: the registration repeats it before its
 ack (Section 4.1).
+After a reconnect, a `StatusChange` whose send failed as the previous session
+ended goes out first, before the re-report and anything newer for its server, so
+even a crash of an instance the Worker has since forgotten reaches the API, with
+its `detail` and reason (issue #3746).
 
 The ingest maps every value in this enum onto the persisted state; only
 `SERVER_STATE_UNSPECIFIED` (the proto zero value) is dropped.

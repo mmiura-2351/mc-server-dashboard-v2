@@ -47,8 +47,7 @@ from mc_server_dashboard_api.servers.adapters.plugin_repository import (
 )
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
-    publish_status_events,
-    require_status_events_wired,
+    commit_and_publish,
 )
 from mc_server_dashboard_api.servers.adapters.resource_pack_repository import (
     SqlAlchemyResourcePackRepository,
@@ -108,7 +107,12 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
 
     async def commit(self) -> None:
         assert self._session is not None
-        require_status_events_wired(self.servers, self._real_time_events)
+        await commit_and_publish(
+            self._commit_session, self.servers, self._real_time_events
+        )
+
+    async def _commit_session(self) -> None:
+        assert self._session is not None
         try:
             await self._session.commit()
         except IntegrityError as exc:
@@ -117,7 +121,6 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
             # commit) into the typed domain error; see adapters/integrity.py.
             translate_integrity_error(exc)
             raise
-        publish_status_events(self.servers, self._real_time_events)
 
     async def rollback(self) -> None:
         assert self._session is not None
