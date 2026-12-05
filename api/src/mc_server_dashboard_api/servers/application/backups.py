@@ -901,9 +901,9 @@ async def _reconcile_plugins(
        ``fs`` backends), or a blob the cache does not hold or cannot serve, the
        jar is the only copy and stays. Such a row matches its jar with or
        without the ``.disabled`` suffix (issue #4577), so a backup that holds
-       the jar under its other name does not add a second row. A row so
-       matched whose jar step 3 finds is no longer client-only takes the jar's
-       name, and its enabled state from that name.
+       the jar under its other name does not add a second row. A row whose
+       jar step 3 finds is no longer client-only takes the jar's name, and its
+       enabled state from that name, whichever name matched it (issue #4583).
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -1080,6 +1080,7 @@ async def _reconcile_plugins(
             # Content changed: update checksums and re-parse manifest.
             plugin.checksum_sha512 = new_checksum
             plugin.size_bytes = len(jar_bytes)
+            was_client = plugin.side == "client"
             try:
                 loader = modrinth_loader_for_server_type(server.server_type)
                 manifest = await run_archive_validation(
@@ -1092,9 +1093,10 @@ async def _reconcile_plugins(
                 plugin.side = manifest.side
             except Exception:  # noqa: BLE001
                 pass
-            if plugin.side != "client" and disk_path != plugin.rel_path:
-                # Matched under its other name while client-only, the row now
-                # holds a working-set file, so it names the jar as restored.
+            if was_client and plugin.side != "client":
+                # No longer client-only, the row now holds a working-set file.
+                # It names the jar as restored, and is enabled as that name
+                # says, whichever name matched it (issues #4577, #4583).
                 plugin.rel_path = disk_path
                 plugin.enabled = strip_disabled_suffix(disk_path) == disk_path
             if clock is not None:
