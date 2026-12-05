@@ -2082,8 +2082,8 @@ def _validate_backup_archive(
     member. Each member is read the way restore reads it, without the tar root
     prefix, so a ``./``-prefixed archive and its ``./`` root entry are accepted.
     The rule runs here so an archive restore would refuse is refused BEFORE it
-    lands in the store, rather than failing later as unreadable. A ``..`` between
-    backslashes is refused here as well, on top of that rule.
+    lands in the store, rather than failing later as unreadable. A ``\\`` is an
+    ordinary name character, as restore reads it (issue #4274).
 
     ``content`` is read from its start and left open: the store reads it again
     (issue #3365).
@@ -2162,14 +2162,6 @@ def _validate_backup_archive(
                 if reason is not None:
                     raise InvalidBackupArchiveError(
                         f"unsafe member: {_echoed_name(read.name)} {reason}"
-                    )
-                # Upload-only, on top of the shared rule: ``\`` is read as a
-                # separator too, so a ``..`` between backslashes (an archive made
-                # on Windows) is refused here. Restore reads ``\`` as an ordinary
-                # name character, which is why this is not part of the shared rule.
-                if ".." in member.name.replace("\\", "/").split("/"):
-                    raise InvalidBackupArchiveError(
-                        f"unsafe member: {_echoed_name(read.name)} has a '..' component"
                     )
                 # A directory member materializes AT its own name; a file member
                 # materializes its PARENT on the way (issue #2869).
