@@ -305,12 +305,11 @@ export const en = {
     "Could not restart the server: it may be stopped for now. The system will bring it back automatically.",
   // 409 worker_busy on start (issue #2445). A start refused with worker_busy is
   // left pending for the reconciler, whether the start or its hydrate was
-  // refused (the hydrate since issue #3890), but this does not promise the start
-  // will happen. It says it MAY still come up and to start again only if it
-  // stays stopped, rather than the plain "try again" that on the pending path
-  // collides with invalid_transition.
+  // refused (the hydrate since issue #3890), so a retry would answer
+  // invalid_transition. It promises a retry, not that the start will succeed,
+  // and names the stop the controls offer there to cancel it (issue #3923).
   "dashboard.lifecycle.startPending":
-    "Could not start the server right now: another operation on it is still in progress. The start may still be applied automatically — check the server's state, and start it again only if it stays stopped.",
+    "Could not start the server right now: another operation on it is still in progress. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
   // 409 invalid_transition on start (issue #2445): the server is already
   // desired-running, so a retry after being told the start is pending gets this
   // instead of the contradictory generic state-changed toast.
@@ -318,18 +317,17 @@ export const en = {
     "The server is already running or starting up, so there is nothing to start.",
   // 409 command_expired on start (issue #3923): the start or its hydrate waited
   // on the host past its budget, and the start stays pending on that host for
-  // the reconciler, so a retry would answer invalid_transition. The copy names
-  // no stop: a start whose own command expired leaves the server reading
-  // stopped under a running intent, where the controls offer no Stop.
+  // the reconciler, so a retry would answer invalid_transition. The controls
+  // offer Stop on such a server, whether it reads unknown or stopped.
   "dashboard.lifecycle.startExpired":
-    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically, so there is no need to start it again.",
+    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
   // 503 worker_unavailable on start (issue #3923): the host did not answer in
   // time, or answered that its container backend did not cooperate. Either way
   // the start stays pending on that host, as above. A hydrate this API could
   // not send for want of its data-plane settings arrives the same way and was
   // undone, so the copy says when starting again is right.
   "dashboard.lifecycle.startUnconfirmed":
-    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. Start the server again only if Start becomes available again.",
+    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. To cancel it, stop the server. If Start is available again instead, nothing was started: start the server again.",
   // The same 503 from a host the API names not_connected (issue #3923). A start
   // whose host was gone before its hydrate was sent was undone; one whose host
   // dropped while it waited stays pending until the host is back, and reads

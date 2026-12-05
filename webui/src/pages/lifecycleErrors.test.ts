@@ -451,10 +451,12 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // A start answered these is kept pending on its Worker (issues #3890,
+  // A start answered these is kept pending on its Worker (issues #2445, #3890,
   // #3923), so a retry would answer invalid_transition: the copy names what to
-  // do instead of asking for one, in both locales.
+  // do instead of asking for one, the stop the controls offer there, in both
+  // locales.
   it.each([
+    [409, "worker_busy", undefined, "dashboard.lifecycle.startPending"],
     [409, "command_expired", undefined, "dashboard.lifecycle.startExpired"],
     [
       503,
@@ -482,8 +484,10 @@ describe("lifecycleErrorMessage", () => {
       expect(key).toBe(expected);
       expect(en[key]).not.toMatch(/try again/i);
       expect(en[key]).toMatch(/stays pending/);
+      expect(en[key]).toMatch(/stop the server/);
       expect(ja[key]).not.toMatch(/お試し|再試行/);
       expect(ja[key]).toMatch(/保留/);
+      expect(ja[key]).toMatch(/サーバーを停止/);
     },
   );
 

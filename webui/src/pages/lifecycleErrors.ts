@@ -133,7 +133,8 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // pending. A start, whether its start command or its hydrate expired, keeps
 // desired=running on its Worker for the reconciler (issues #3890, #3923), so a
 // retry answers `invalid_transition`: start has its own entry in
-// VERB_SPECIFIC_409_MESSAGE, which says the system retries it. A stop keeps
+// VERB_SPECIFIC_409_MESSAGE, which says the system retries it and a stop
+// cancels it. A stop keeps
 // desired=stopped committed over a server that is still running. Its refusal is
 // recorded (stop_dispatch_refusals.py), so the reconciler's `redispatch_stop`
 // replays the stop on its own after the short refused-stop grace, even past
