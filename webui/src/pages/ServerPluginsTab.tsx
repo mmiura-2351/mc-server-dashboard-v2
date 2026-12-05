@@ -639,7 +639,12 @@ export function ServerPluginsTab({
             refresh();
           }}
           onClose={() => setResolveOpen(false)}
-          onError={onError}
+          // An apply that stopped partway keeps the deps it installed (#3317):
+          // refetch so they show.
+          onError={(error) => {
+            onError(error);
+            refresh();
+          }}
         />
       )}
     </section>

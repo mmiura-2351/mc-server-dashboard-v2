@@ -24,6 +24,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
+    reconciled,
     undo_on_failure,
     withdraw_install,
 )
@@ -543,6 +544,7 @@ class InstallFromCatalog:
                             rel_path=rel_path,
                             sha256=sha256,
                         ),
+                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name ``_catalog_filename`` bounds to 246 bytes, so the
@@ -759,10 +761,9 @@ class UpdatePlugin:
         # no file. Reconciling old -> new keeps rel_path and the on-disk file
         # consistent and never orphans the prior .disabled file.
         new_clean_path = f"{content_dir}/{safe_filename}"
+        old_clean_path = plugin.rel_path.removesuffix(".disabled")
         old_path = working_set_path(
-            clean_path=plugin.rel_path.removesuffix(".disabled"),
-            enabled=plugin.enabled,
-            side=plugin.side,
+            clean_path=old_clean_path, enabled=plugin.enabled, side=plugin.side
         )
         new_path = working_set_path(
             clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
@@ -833,6 +834,7 @@ class UpdatePlugin:
                             rel_path=new_path,
                             sha256=sha256,
                         ),
+                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``, ``.disabled`` or not: one
                         # level deep, under a name ``_catalog_filename`` bounds
@@ -844,15 +846,32 @@ class UpdatePlugin:
                             rel_path=new_path,
                             content=content,
                         )
+                # A failed delete of the old file puts the row back on its old
+                # version too (#4472), in a block of its own, as it reads back
+                # its own step: the old file gone. The new file stays beside the
+                # old one, and a repeat writes it again and deletes the old one.
                 if old_path is not None and old_path != new_path:
-                    try:
-                        await self.file_store.delete_file(
+                    async with undo_on_failure(
+                        self.uow,
+                        lambda: self.uow.plugins.update(plugin),
+                        landed=lambda: reconciled(
+                            self.file_store,
                             community_id=community_id,
                             server_id=server_id,
-                            rel_path=old_path,
-                        )
-                    except ServerFileNotFoundError:
-                        pass
+                            clean_path=old_clean_path,
+                            current_path=old_path,
+                            desired_path=None,
+                        ),
+                        server_id=server_id,
+                    ):
+                        try:
+                            await self.file_store.delete_file(
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=old_path,
+                            )
+                        except ServerFileNotFoundError:
+                            pass
                 return updated_plugin
 
 

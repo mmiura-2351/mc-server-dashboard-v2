@@ -108,6 +108,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortRangeExhaustedError,
     ServerAssignedError,
     ServerBusyError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnsupportedPluginServerTypeError,
@@ -590,12 +591,15 @@ async def install_plugin(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
-    except PluginCacheStorageUnavailableError as exc:
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
         # The jar cache is reached before the plugin row is committed, and it is
         # content-addressed, so nothing is left for a retry to trip over (issue
-        # #3233). A store outage on the working-set write that FOLLOWS the commit
-        # is not mapped here: the use case takes the row back out (issue #4001),
-        # and the outage answers the 500 it always did.
+        # #3233). An outage on the working-set write that follows the commit
+        # reaches here only once the use case has taken the row back out (issues
+        # #4001, #4231), so a retry installs anew (#3317).
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_INSTALL, authorized, community_id, plugin.id.value
@@ -745,7 +749,10 @@ async def apply_plugin_resolution(
     the catalog install path, then re-plans. At-rest gated (409
     ``server_unsettled`` while the server is running); a per-dep install failure
     is isolated and reported in ``failed``; a blocked (conflicting) dep is never
-    installed.
+    installed. A store outage stops the apply with ``503``
+    ``storage_unavailable`` (issue #3317): each dep it reached is installed whole
+    or taken back, so a repeat plans again from what stands and installs the
+    rest.
     """
 
     try:
@@ -807,6 +814,11 @@ async def apply_plugin_resolution(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder,
         ops.PLUGIN_RESOLVE,
@@ -979,11 +991,15 @@ async def update_plugin(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
-    except PluginCacheStorageUnavailableError as exc:
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
         # Resolving the new jar reaches the cache before the row is updated, so
         # the plugin is still on its old version and a retry starts over (issue
-        # #3233). An outage on the working-set write after the commit is not
-        # mapped, as on install: the row goes back to its old version (#4001).
+        # #3233). An outage on the working-set write or on the old file's delete
+        # after the commit reaches here only once the row is back on its old
+        # version (issues #4001, #4472), so a retry finishes the update (#3317).
         raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_UPDATE, authorized, community_id, plugin.id.value
@@ -1060,7 +1076,14 @@ async def remove_plugin(
     use_case: Annotated[RemovePlugin, Depends(get_remove_plugin)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    """Remove an installed plugin (plugin:manage)."""
+    """Remove an installed plugin (plugin:manage).
+
+    The jar is deleted before the plugin's record (issue #3317). A store outage
+    on that delete is read back: when the jar is gone the removal finishes and
+    the route answers ``204``; otherwise it answers ``503``
+    ``storage_unavailable`` with the plugin still listed and its jar in place, so
+    the request is safe to send again.
+    """
 
     try:
         await use_case(
@@ -1099,6 +1122,8 @@ async def remove_plugin(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_REMOVE, authorized, community_id, plugin_id
     )
@@ -1127,9 +1152,12 @@ async def enable_plugin(
     """Enable a disabled plugin (plugin:manage).
 
     The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was;
-    a path the store or the member-name rule refuses (issue #4008) is a 422 that
-    names it, such as ``name_too_long``.
+    back when that step fails (issue #4001), so the plugin list stays as it was,
+    unless a store outage struck after the step landed: then the state stands
+    and the route answers as on success (issue #4231). A store outage otherwise
+    answers ``503`` ``storage_unavailable``, and the request is safe to send
+    again (issue #3317); a path the store or the member-name rule refuses (issue
+    #4008) is a 422 that names it, such as ``name_too_long``.
     When that step needs the plugin's jar -- the working-set file is gone -- and
     the jar is missing from the content-addressed cache too, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -1193,6 +1221,13 @@ async def enable_plugin(
             recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
         )
         raise _jar_missing() from exc
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
+        # The reconcile reads the cache and changes the working set inside
+        # the step that takes the state back (issue #4001).
+        raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_ENABLE, authorized, community_id, plugin_id
     )
@@ -1222,9 +1257,12 @@ async def disable_plugin(
     """Disable an enabled plugin (plugin:manage).
 
     The new state is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was;
-    a path the store or the member-name rule refuses (issue #4008) is a 422 that
-    names it, such as ``name_too_long``.
+    back when that step fails (issue #4001), so the plugin list stays as it was,
+    unless a store outage struck after the step landed: then the state stands
+    and the route answers as on success (issue #4231). A store outage otherwise
+    answers ``503`` ``storage_unavailable``, and the request is safe to send
+    again (issue #3317); a path the store or the member-name rule refuses (issue
+    #4008) is a 422 that names it, such as ``name_too_long``.
     When that step needs the plugin's jar -- the working-set file is gone -- and
     the jar is missing from the content-addressed cache too, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -1288,6 +1326,12 @@ async def disable_plugin(
             recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
         )
         raise _jar_missing() from exc
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
+        # As on enable (issue #3317).
+        raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_DISABLE, authorized, community_id, plugin_id
     )
@@ -1322,9 +1366,12 @@ async def set_plugin_side(
     from the content-addressed cache. At-rest gated (409 ``server_unsettled``).
 
     The new side is committed before the working set is reconciled, and taken
-    back when that step fails (issue #4001), so the plugin list stays as it was;
-    a path the store or the member-name rule refuses (issue #4008) is a 422 that
-    names it, such as ``name_too_long``.
+    back when that step fails (issue #4001), so the plugin list stays as it was,
+    unless a store outage struck after the step landed: then the side stands
+    and the route answers as on success (issue #4231). A store outage otherwise
+    answers ``503`` ``storage_unavailable``, and the request is safe to send
+    again (issue #3317); a path the store or the member-name rule refuses (issue
+    #4008) is a 422 that names it, such as ``name_too_long``.
     When the jar to materialize is missing from the cache, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
     plugin list shows it, the working set holds no file for the plugin, and
@@ -1388,6 +1435,12 @@ async def set_plugin_side(
             recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
         )
         raise _jar_missing() from exc
+    except (
+        PluginCacheStorageUnavailableError,
+        ServerFileStorageUnavailableError,
+    ) as exc:
+        # As on enable (issue #3317).
+        raise _service_unavailable("storage_unavailable") from exc
     await _record_plugin(
         recorder, ops.PLUGIN_SET_SIDE, authorized, community_id, plugin_id
     )
