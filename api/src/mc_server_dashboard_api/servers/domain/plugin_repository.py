@@ -70,10 +70,10 @@ class PluginRepository(abc.ABC):
     ) -> ServerPlugin | None:
         """Return the plugin occupying ``rel_path`` scoped to ``server_id``.
 
-        Returns ``None`` when the slot is empty. A trailing ``.disabled`` suffix is
-        normalized on both the query and the stored path (issue #1316), so a clean
-        path and its disabled variant share one per-server slot: a disabled plugin
-        still blocks a same-named install.
+        Returns ``None`` when the slot is empty. A trailing ``.disabled`` suffix, in
+        any case (issue #4566), is normalized on both the query and the stored path
+        (issue #1316), so a clean path and its disabled variant share one
+        per-server slot: a disabled plugin still blocks a same-named install.
         """
 
     @abc.abstractmethod

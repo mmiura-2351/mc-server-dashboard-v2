@@ -66,10 +66,12 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
     content_dir_for_server_type,
+    current_working_set_path,
     is_valid_plugin_filename,
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
     working_set_path,
     working_set_present,
 )
@@ -761,10 +763,8 @@ class UpdatePlugin:
         # no file. Reconciling old -> new keeps rel_path and the on-disk file
         # consistent and never orphans the prior .disabled file.
         new_clean_path = f"{content_dir}/{safe_filename}"
-        old_clean_path = plugin.rel_path.removesuffix(".disabled")
-        old_path = working_set_path(
-            clean_path=old_clean_path, enabled=plugin.enabled, side=plugin.side
-        )
+        old_clean_path = strip_disabled_suffix(plugin.rel_path)
+        old_path = current_working_set_path(plugin)
         new_path = working_set_path(
             clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
         )
