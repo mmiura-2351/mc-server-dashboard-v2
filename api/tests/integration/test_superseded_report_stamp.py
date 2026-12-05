@@ -107,8 +107,12 @@ class _Sink(FakeServerStateSink):
         self.applied.append(applied)
         return applied
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
-        await self._real.mark_worker_servers_unknown(worker_id=worker_id)
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
+        await self._real.mark_worker_servers_unknown(
+            worker_id=worker_id, observed_at=observed_at
+        )
         self.marked.set()
 
 

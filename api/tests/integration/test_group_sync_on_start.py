@@ -337,11 +337,11 @@ async def _operator_removed_while_running(world: _World, by: str) -> None:
 async def test_a_start_that_finds_the_server_live_leaves_the_change_owed(
     world: _World, by: str
 ) -> None:
-    # Issue #3865. The start regenerates the owed file and clears its mark, then
-    # the Worker refuses the hydrate: it already runs the server, on a working set
-    # with the old file, which its snapshots will publish. The server is kept on
-    # that Worker, and the change is owed again in the same transaction. Once the
-    # only op group is detached or deleted, the cleared mark is all that says so.
+    # Issue #3865. The start regenerates the owed file, then the Worker refuses the
+    # hydrate: it already runs the server, on a working set with the old file,
+    # which its snapshots will publish. The server is kept on that Worker, and the
+    # change is owed again in the same transaction. Once the only op group is
+    # detached or deleted, the mark the start read is all that says so.
     await _operator_removed_while_running(world, by)
     cp = FakeControlPlane(
         place_to=_WORKER,
@@ -380,11 +380,11 @@ async def test_a_start_that_finds_the_server_live_leaves_the_change_owed(
 async def test_a_start_kept_on_a_busy_worker_leaves_the_change_owed(
     world: _World, by: str
 ) -> None:
-    # Issue #3890. The start regenerates the owed file and clears its mark, then
-    # the Worker refuses the hydrate BUSY: another command of the server holds the
-    # id there and may still launch it, on a working set with the old file. The
-    # server is kept on that Worker with nothing launched, so the change is owed
-    # again in the transaction that records observed=unknown.
+    # Issue #3890. The start regenerates the owed file, then the Worker refuses
+    # the hydrate BUSY: another command of the server holds the id there and may
+    # still launch it, on a working set with the old file. The server is kept on
+    # that Worker with nothing launched, so the change is owed again in the
+    # transaction that records observed=unknown.
     await _operator_removed_while_running(world, by)
     cp = FakeControlPlane(
         place_to=_WORKER,
