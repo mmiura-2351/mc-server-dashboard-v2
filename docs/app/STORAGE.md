@@ -153,7 +153,8 @@ Notes:
   ignores it. All are written as **one atomic marker** (a single
   temp-sibling + atomic rename on `fs`, a single object `PUT` on object backends):
   a crash between two separate writes could attribute the *prior* publisher to
-  the *new* generation and invert the guard, so the pair must be all-or-nothing.
+  the *new* generation and invert the guard, so the three values must be
+  all-or-nothing.
   In a **pointer-flip publish** the marker is a separate sequential write,
   immediately **before** the flip, under the per-server lock once the publish's
   refusals have passed: a `restore_backup` (#3564) and a `commit_snapshot`
@@ -780,8 +781,10 @@ after the next snapshot, where fs keeps it.
 **A name is a file or a directory, never both.** `write_file`, `make_dir` and
 the destination of either rename raise `PathOccupiedError` when a file stands
 where the mutation needs a directory: at the `make_dir` or `rename_dir`
-destination itself, or at any parent. Nothing is written. fs gets this from
-the kernel (`EEXIST`, `ENOTDIR`). The object backend checks for itself, with
+destination itself, or at any parent. `current/` is left as it was. fs gets
+this from the kernel (`EEXIST`, `ENOTDIR`), except a file at the `make_dir`
+target, which it probes; an fs `rename_dir` onto a file is refused only after
+its generation bump (Section 4.4). The object backend checks for itself, with
 one `HEAD` per directory component under the per-server lock, before it
 writes. Without the check, a key below a file's key would list the name as
 both (issues #4318, #4324). `rollback_file` writes through `write_file`, so it
@@ -1300,6 +1303,7 @@ consistent.
 Like a `commit_snapshot` or `restore_backup`, an authoritative file edit replaces
 the published world, so **every authoritative `current/` mutation bumps the
 working-set generation** (`write_file`, `delete_file`, `delete_dir`, `make_dir`,
+`rename_file`, `rename_dir`,
 `rollback_file`) and stamps the **`api-edit` sentinel** as the publisher
 (Section 3.1). Otherwise a same-Worker scratch with `held == store` would skip the
 post-edit hydrate on the next start and boot the PRE-edit world, and that
@@ -1311,7 +1315,7 @@ guard still lets that publish through from the server's assigned Worker (the
 holds the server for its final snapshot: every authoritative edit and restore
 is refused until the release (`409 server_assigned`, issue #3998), however long
 a refused final snapshot holds it (issue #3697). The bump
-is uniform across all five ops for a simple invariant: even `make_dir` (which only
+is uniform across all seven ops for a simple invariant: even `make_dir` (which only
 creates an empty directory — a real one on `fs`, a zero-byte `.dir` marker on
 object backends) bumps, so the staleness reasoning never special-cases
 which edit "really" changed the world.
@@ -2566,6 +2570,11 @@ above). This is acceptable — the guard is defense-in-depth behind the primary
 protection (the API holds the assignment across the final snapshot, so the genuine
 stale cross-worker publish never arises), and a spoofed id can at worst weaken
 (never strengthen) the guard for a caller already trusted to write the working set.
+The id the guard reads is also the publisher the marker records, and that
+decides a start's hydrate skip too (Section 2, issue #4005): a publish that
+claims a Worker's id and the base it holds makes its next start keep its
+scratch instead of hydrating. That gives the caller nothing either, since it
+could write the working set itself.
 The same holds for the hydrate's binding to the assigned Worker (issue #4005): it
 keeps a Worker the server is no longer assigned to, or a request sent to the wrong
 Worker, from being served, but a holder of the credential that claims the

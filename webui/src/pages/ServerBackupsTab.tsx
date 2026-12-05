@@ -27,8 +27,8 @@ import {
   postFormWithProgress,
 } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
+import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
-import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -116,10 +116,6 @@ export function ServerBackupsTab({
   // The restore dialog's one-click stop hits the lifecycle stop endpoint, gated
   // on server:stop. Without it the user must ask an operator to stop the server.
   const canStop = can("server:stop", { serverId });
-  // The keep-all warning (#4084) reads the schedule list, which needs
-  // schedule:read: without it the tab cannot tell whether a backup schedule
-  // runs, so it shows no warning.
-  const canReadSchedules = can("schedule:read", { serverId });
 
   const stopped = normalizeState(server.observed_state) === "stopped";
   // A stop holds its Worker until the final snapshot settles, and the API
@@ -171,19 +167,6 @@ export function ServerBackupsTab({
           community_id: communityId,
           server_id: serverId,
         }),
-        { signal },
-      ),
-  });
-
-  const schedulesQuery = useQuery({
-    queryKey: schedulesKey(communityId, serverId),
-    enabled: canRead && canReadSchedules,
-    queryFn: ({ signal }) =>
-      api.get(
-        apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/schedules",
-          { community_id: communityId, server_id: serverId },
-        ),
         { signal },
       ),
   });
@@ -397,14 +380,13 @@ export function ServerBackupsTab({
         )}
       </div>
 
-      {schedulesQuery.data !== undefined &&
-        backupsGrowUnbounded(schedulesQuery.data, server.backup_retention) && (
-          <UnboundedBackupsWarning>
-            {canSchedule && (
-              <span>{t("backups.retention.unboundedSetBelow")}</span>
-            )}
-          </UnboundedBackupsWarning>
-        )}
+      {backupsGrowUnbounded(server) && (
+        <UnboundedBackupsWarning>
+          {canSchedule && (
+            <span>{t("backups.retention.unboundedSetBelow")}</span>
+          )}
+        </UnboundedBackupsWarning>
+      )}
 
       {canSchedule && (
         <div className="card backups-retention">
@@ -653,11 +635,14 @@ function readRetention(policy: ServerResponse["backup_retention"]): {
   return { mode: "none", keepLast: "", daily: "", weekly: "", monthly: "" };
 }
 
-/** Parse a tier field: blank counts as 0; a non-integer or negative is invalid. */
+/**
+ * Parse a tier field: blank counts as 0; a non-integer, a negative, or a count
+ * over {@link MAX_RETENTION_COUNT} is invalid.
+ */
 function tierValue(raw: string): number | null {
   if (raw.trim() === "") return 0;
   const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : null;
+  return Number.isInteger(n) && n >= 0 && n <= MAX_RETENTION_COUNT ? n : null;
 }
 
 // The scheduled-backup retention policy (#1841 API / #1843 UI), gated on
@@ -666,7 +651,8 @@ function tierValue(raw: string): number | null {
 // `scheduled` backups. The editor is keyed on the persisted policy so a save
 // remounts it with the stored value; nothing mutates on mount. The
 // client-side check mirrors the API's keep_last >= 1 XOR (each tier >= 0, at
-// least one > 0) rule, with the server's invalid_retention_policy as a backstop.
+// least one > 0) rule, with the server's invalid_retention_policy as a backstop,
+// and the API's bound of MAX_RETENTION_COUNT on each count (#4519).
 function RetentionEditor({
   server,
   communityId,
@@ -751,8 +737,15 @@ function RetentionEditor({
     }
     if (mode === "keepLast") {
       const n = Number(keepLast);
-      if (keepLast.trim() === "" || !Number.isInteger(n) || n < 1) {
-        setError(t("backups.retention.error.keepLast"));
+      if (
+        keepLast.trim() === "" ||
+        !Number.isInteger(n) ||
+        n < 1 ||
+        n > MAX_RETENTION_COUNT
+      ) {
+        setError(
+          t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+        );
         return;
       }
       save.mutate({ keep_last: n });
@@ -762,7 +755,9 @@ function RetentionEditor({
     const w = tierValue(weekly);
     const m = tierValue(monthly);
     if (d === null || w === null || m === null || d + w + m === 0) {
-      setError(t("backups.retention.error.tiered"));
+      setError(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      );
       return;
     }
     save.mutate({ daily: d, weekly: w, monthly: m });
@@ -800,6 +795,7 @@ function RetentionEditor({
           <input
             type="number"
             min={1}
+            max={MAX_RETENTION_COUNT}
             aria-label={t("backups.retention.keepLastLabel")}
             value={keepLast}
             onChange={(e) => setKeepLast(e.target.value)}
@@ -814,6 +810,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.dailyLabel")}
               value={daily}
               onChange={(e) => setDaily(e.target.value)}
@@ -824,6 +821,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.weeklyLabel")}
               value={weekly}
               onChange={(e) => setWeekly(e.target.value)}
@@ -834,6 +832,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.monthlyLabel")}
               value={monthly}
               onChange={(e) => setMonthly(e.target.value)}

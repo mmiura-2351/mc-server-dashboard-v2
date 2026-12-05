@@ -62,6 +62,7 @@ from mc_server_dashboard_api.dependencies import (
     get_bedrock_joinability,
     get_create_server,
     get_delete_server,
+    get_enabled_backup_schedules,
     get_export_server,
     get_import_server,
     get_list_game_sessions,
@@ -127,6 +128,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ListServers,
     ReadServer,
     UpdateServer,
@@ -420,6 +422,11 @@ class ServerResponse(BaseModel):
     # ``None`` while unconfigured. Written via the backups retention endpoints
     # (backup:schedule), surfaced here so the read path carries the policy.
     backup_retention: dict[str, Any] | None = None
+    # Whether the server has an enabled ``backup`` schedule (issue #4167),
+    # derived from its schedules at read time. With ``backup_retention`` null
+    # it keeps every scheduled backup: the WebUI warns any ``backup:read``
+    # holder from this, as the schedules themselves need ``schedule:read``.
+    has_enabled_backup_schedule: bool
 
     @classmethod
     def from_entity(
@@ -428,6 +435,7 @@ class ServerResponse(BaseModel):
         join_hostname_config: JoinHostnameConfig,
         *,
         has_enabled_geyser: bool,
+        has_enabled_backup_schedule: bool,
     ) -> "ServerResponse":
         bedrock_address = (
             join_hostname_config.bedrock_address()
@@ -479,6 +487,7 @@ class ServerResponse(BaseModel):
             ),
             creation_incomplete=server.creation_incomplete,
             backup_retention=server.backup_retention,
+            has_enabled_backup_schedule=has_enabled_backup_schedule,
         )
 
 
@@ -624,6 +633,8 @@ async def create_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        # A server just created or imported has no schedule (issue #4167).
+        has_enabled_backup_schedule=False,
     )
 
 
@@ -829,6 +840,8 @@ async def import_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        # A server just created or imported has no schedule (issue #4167).
+        has_enabled_backup_schedule=False,
     )
 
 
@@ -841,6 +854,9 @@ async def list_servers(
     use_case: Annotated[ListServers, Depends(get_list_servers)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> list[ServerResponse]:
     servers = await use_case(community_id=CommunityId(community_id))
     # Batched Geyser-enabled check (issue #1555): one query for the whole list,
@@ -853,9 +869,14 @@ async def list_servers(
         if join_config.bedrock_address() is not None
         else frozenset[ServerId]()
     )
+    # One query for the whole list too (issue #4167).
+    backup_ids = await backup_schedules.for_servers([server.id for server in servers])
     return [
         ServerResponse.from_entity(
-            server, join_config, has_enabled_geyser=server.id in bedrock_ids
+            server,
+            join_config,
+            has_enabled_geyser=server.id in bedrock_ids,
+            has_enabled_backup_schedule=server.id in backup_ids,
         )
         for server in servers
     ]
@@ -878,6 +899,9 @@ async def read_server(
     use_case: Annotated[ReadServer, Depends(get_read_server)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     try:
         server = await use_case(
@@ -890,6 +914,7 @@ async def read_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1193,6 +1218,9 @@ async def update_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     """Edit a server's name/config/game port.
 
@@ -1245,7 +1273,7 @@ async def update_server(
     after that check, the deferred write answers the same 409 over a committed
     port change, which is audited as a success (issue #3448). A storage failure
     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-    after the commit (#1705), so the row carries the new port while the file does
+    after the commit (#1705), so the row carries the new port while the file may
     not.
 
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
@@ -1346,7 +1374,7 @@ async def update_server(
         # failure, or the lifecycle lock was lost before that rewrite (issue
         # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
         # after the commit (#1705), so the row already carries the change while
-        # the file does not; re-issuing the update rewrites the file, as the file
+        # the file may not; re-issuing the update rewrites the file wherever it
         # still disagrees with the row (issue #2825). The overrides are the
         # exception once a config edit in between changed only other keys, such
         # as the memory limit: the re-issued config then neither changes them nor
@@ -1362,6 +1390,7 @@ async def update_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1467,6 +1496,9 @@ async def start_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     accept_eula: Annotated[bool, Query()] = False,
 ) -> ServerResponse:
     try:
@@ -1487,6 +1519,7 @@ async def start_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1508,6 +1541,9 @@ async def stop_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     # Default false = today's graceful stop; ?force=true skips the Worker's
     # graceful path and kills the process immediately (issue #270).
     force: Annotated[bool, Query()] = False,
@@ -1525,6 +1561,7 @@ async def stop_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1575,6 +1612,9 @@ async def release_server_without_snapshot(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     """Release a server its Worker holds after refusing the final snapshot (#4055).
 
@@ -1614,6 +1654,7 @@ async def release_server_without_snapshot(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1635,6 +1676,9 @@ async def restart_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     try:
         server = await use_case(
@@ -1655,6 +1699,7 @@ async def restart_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 

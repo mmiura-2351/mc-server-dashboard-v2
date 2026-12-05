@@ -3,13 +3,19 @@ import openapi from "../../openapi.json";
 import {
   MAX_CONSOLE_LINE_BYTES,
   MAX_EDIT_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
   utf8ByteLength,
 } from "./limits.ts";
 
 type Schemas = Record<
   string,
-  { properties: Record<string, { maxLength?: number; anyOf?: unknown[] }> }
+  {
+    properties: Record<
+      string,
+      { maxLength?: number; anyOf?: { maximum?: number }[] }
+    >;
+  }
 >;
 const schemas = openapi.components.schemas as unknown as Schemas;
 
@@ -31,6 +37,13 @@ describe("limits", () => {
     expect(schemas.WriteFileRequest.properties.content_base64.maxLength).toBe(
       4 * Math.ceil(MAX_EDIT_BYTES / 3),
     );
+  });
+
+  it("holds the retention count bound the API declares", () => {
+    const { properties } = schemas.RetentionPolicyBody;
+    for (const field of ["keep_last", "daily", "weekly", "monthly"]) {
+      expect(properties[field].anyOf?.[0].maximum).toBe(MAX_RETENTION_COUNT);
+    }
   });
 
   it("measures text in UTF-8 bytes, not characters", () => {

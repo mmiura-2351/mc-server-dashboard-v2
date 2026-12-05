@@ -662,7 +662,7 @@ class ObjectStorage(Storage):
         A read-modify-write of the single combined marker (issues #763, #847): line 1
         the bumped generation, line 2 the publishing Worker id (omitted when None),
         line 3 the base it declared (issue #4005; only a snapshot commit passes one).
-        Writing them as one atomic PUT keeps the pair consistent — a crash between two
+        Writing them as one atomic PUT keeps the three consistent — a crash between two
         separate writes could attribute the previous publisher to the new generation
         and invert the publish-time guard. Snapshots for one server are serialized by
         the scheduler (one in-flight transfer), so the marker is not contended,

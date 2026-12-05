@@ -30,7 +30,7 @@
 | Topic | Decision |
 |---|---|
 | Visual tone | Dark operations-console style (Grafana/Portainer family). |
-| UI language | English, with all strings behind an i18n dictionary so Japanese can be added later. |
+| UI language | English and Japanese, with all strings behind an i18n dictionary and a language switch in the shell (Section 7.5). |
 | Mockup form | Multiple static HTML pages + shared CSS/JS, mock data embedded in JS. No real API calls. |
 | Placement | `webui/` in this monorepo, alongside `api/` / `worker/` / `proto/`. The mockup stays under `docs/ui/mockup/` as a design reference. |
 | Stack | React + TypeScript + Vite (Section 7.6). |
@@ -39,7 +39,16 @@
 ## 2. API surface inventory
 
 Complete endpoint list (generated from the FastAPI OpenAPI schema).
-`[A]` = platform-admin axis; everything else is community-permission-gated.
+`[A]` = platform-admin axis. Three kinds of route need no community
+permission: the unauthenticated ones (`POST /users`, the four `/auth/*` routes,
+`/healthz`, `/readyz`, and `GET` / `HEAD /public/resource-packs/{id}/{filename}`);
+the ones any signed-in user may call (`/meta`, `/users/me` and the paths below
+it, `GET /communities`, `/ports/check/{port}`, `/ports/available`,
+`GET /versions`, `GET /versions/{type}`, `GET /resource-packs`, and `GET` /
+`HEAD /resource-packs/{id}/download`); and the resource-pack upload and delete,
+which have gates of their own (2.5). Every other route without `[A]` is
+community-permission-gated, except `/communities/{cid}/me/permissions`, which
+needs only membership.
 
 > **`/api` prefix.** The entire HTTP API — every path in the tables
 > below, the WebSocket endpoints in 2.5, and the OpenAPI schema/docs — is
@@ -60,6 +69,7 @@ Complete endpoint list (generated from the FastAPI OpenAPI schema).
 | POST | `/auth/logout` | invalidates the refresh token. |
 | GET / PATCH / DELETE | `/users/me` | Profile read / update (username, email) / account deletion. |
 | PUT | `/users/me/password` | Change password (current + new). |
+| GET / DELETE | `/users/me/sessions[/{id}]` | List the caller's sessions / revoke one, or every one but the current ([AUTH_API.md](../app/AUTH_API.md) Section 7). The account page does not offer them (Section 8). |
 | GET | `/admin/users` `[A]` | Paginated user list (`limit`/`offset`, returns `total`, `active`, `created_at`). |
 | POST | `/admin/users` `[A]` | Create a user (username, email, password); exempt from the open-registration switch and per-IP cap. |
 | POST | `/admin/users/{id}/deactivate` · `/reactivate` `[A]` | Suspend / restore login. |
@@ -110,6 +120,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | GET / PATCH / DELETE | `…/{sid}` | Read / update (name, config, game_port) / delete. Every PATCH edit needs `server:update`. A `name` that is blank, shows as empty (#4002) or carries a control character, a line or paragraph separator or a lone surrogate, or is over 100 characters (#3915), is a `422` (`invalid_server_name`), with nothing changed (#3957, #3988). The check is on the name sent, even when it equals the stored one. The Settings tab sends the name only when it changed (#3988), so a server stored with such a name before the rule still saves its other settings, and the `game_port` only when it changed (#4002), so a safe-keys-only edit of a running server is not refused for a port it did not touch; a rename onto a name another server of the community holds is a `409` (`server_name_exists`), shown as its own toast. Reads return a stored name as it is. `backup_interval_hours` is not a config key; a PATCH carrying it is `422` (`retired_config_key`; DATABASE.md Section 7) — backup cadence is a `backup` schedule. A `config` breaking the blob's bounds is a `422` naming the rule it broke, the same four reasons create answers with — `config_invalid_shape` / `config_null_value` / `config_lone_surrogate` / `config_too_large` (rules and limits: DATABASE.md Section 7). Every field of the PATCH reads `null` as not sent, so `"config": null` leaves the stored config as it is; `"config": {}` clears it (DATABASE.md Section 7, #3063). A `game_port` change against a server whose `server.properties` is missing is a `409` (`server_properties_missing`): the rewrite preserves the file's other keys, so it refuses rather than republish one without `rcon.password`. A DELETE needs the server at rest (`409 server_not_stopped` otherwise) and no Worker assigned: a stop holds its Worker until the final snapshot settles and the server is released, which can wait for the reconciler, and a delete before then is a `409` (`server_assigned`) whose `detail` says what holds the server and when to try again. A DELETE that waited out the lifecycle lock's acquire budget behind another lifecycle operation is the `409 server_busy` instead, which a retry in a moment clears. |
 | POST | `…/{sid}/start` · `/stop?force=` · `/restart` | Lifecycle. Stop supports force. A stop of a server already `desired=stopped` but still assigned to a Worker (a drained server still running, a stop left half-done) is accepted and converges it at once, as the reconciler would after its grace window; with no Worker assigned it is `409 invalid_transition`, and while another stop of that server is still converging, or its Worker is not connected and the API is still committing an upload of it from that Worker (#4483), it is `409 transition_conflict`. A stop of a server `desired=running` with no Worker assigned yet withdraws the start intent and dispatches nothing. A stop whose final snapshot the Worker refuses `BUSY` or `UNAVAILABLE` still answers `200`, with the server stopped, still assigned and `final_snapshot_refusal` set; the API retries the snapshot on its own, and a stop of such a server retries it at once and is `409 final_snapshot_refused` when the Worker refuses it again (#4056). While that Worker is not connected, the stop releases nothing and is `503 worker_unavailable` with `worker_state: "not_connected"` and a `detail` naming what releases the server: the Worker's return, the reconciler's full grace, or the release without the snapshot below (#4111). A start of a server whose create seed or import did not finish (`creation_incomplete`, DATABASE.md Section 7) is `409 creation_incomplete`, with nothing written or dispatched: its working set is only what was written, and no retry clears it, so the remedy is to delete the server and create or import it again. A start whose stored files hold a folder nested deeper than 128 levels or a path longer than 4,095 bytes is `409 member_name_refused` (#3976): the Worker refused to load a tree it could never snapshot, the start is compensated back to stopped, and no retry clears it, so the remedy is to delete or move that folder while the server is stopped. A `503 worker_unavailable` from any of the three carries a `worker_state` member, `not_connected` or `no_answer`, when the API knows why the Worker gave no answer ([AUTH_API.md](../app/AUTH_API.md) Section 2); Section 7.4 says how the UI uses it. |
 | POST | `…/{sid}/release-without-snapshot` | Release a server whose Worker refused its stop's final snapshot (`final_snapshot_refusal` set), or whose final snapshot keeps meeting the end of its Worker's session (`final_snapshot_failure` is `session_ended`, #4007), without that snapshot (#4055). Needs `server:stop`; no body; answers the server, unassigned, with `final_snapshot_refusal: null` and no `session_ended`. It sends the Worker nothing and cannot be undone; what it gives up is in "A stopped server a Worker still holds", below. It is `409 invalid_transition` unless the server is `desired=stopped`, at rest (`stopped`, `crashed` or `unknown`), still assigned to a Worker and holds a refusal or `session_ended`: a server held for any other reason waits for its snapshot. It is `409 transition_conflict`, with nothing changed, while a stop of the server is still converging, its final snapshot is still in flight or the API is still committing an upload of it from its Worker (#4478), or when a Worker report lands as it releases. Recorded as `server:release_without_snapshot`, `success` or `denied`. |
+| GET | `…/{sid}/sessions?limit=&offset=` | The server's recorded game sessions, newest first (`session:read`, community-level, since player IPs are PII; [RELAY.md](../app/RELAY.md) Section 15). |
 | POST | `…/{sid}/command` | RCON line → `{output}`. `line` is at most 1,446 UTF-8 bytes (`422`; "Console lines" below). |
 | GET | `…/{sid}/files?path=&list=` | Read file (base64) or list directory (entries + `truncated`). |
 | PUT / DELETE | `…/{sid}/files?path=` | Write (base64, versioned) / delete. The root `server.properties` is guarded on **every** files-API write path — `PUT`, `DELETE`, either end of a rename, an upload (direct or archive member), and a rollback: an operation that would change or drop a platform-managed key — `server-port`, the RCON triple, the resource-pack keys — is a `422` (`platform_managed_key`) naming it in the `key` member. The guard is over the keys, not the filename: editing the file's other keys is unaffected, and a root `server.properties` that carries none of those keys still deletes and still renames away. A `PUT` to a path **under** that name is a `422` (`platform_managed_path`) instead — the write creates the name as a directory, which the key guard cannot see and the platform's writes cannot survive. A `PUT` to a root name starting `.mcsd_generation` — the Worker's generation marker — or under one is a `422` (`reserved_name`), running or at rest; a `DELETE` of such an entry stays allowed, so one planted before the guard can be removed while the server is stopped. A `PUT` whose path the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) is a `422`, running or at rest and on either storage backend: `path_too_deep` for a file more than 128 directory levels deep (the root is level 0 and only directories count, so a file path may have 129 components), `name_too_long` for a component over 255 bytes in UTF-8, `path_too_long` for a path over 4,095 bytes. One whose path carries a `\`, a C1 control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter in any component is a `422` (`invalid_name_character`); C0 and DEL stay `invalid_path` (#3969, #3973). A `DELETE` does not ask, so a name created before the rule, or by the running server, can still be removed. |
@@ -120,6 +131,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/files/rename` | `{from, to}`. Both ends are guarded against the root `server.properties`: renaming it away is refused when it holds a platform-managed key, and renaming another file onto that name is refused when that file carries one — either is a `422` (`platform_managed_key`) naming the key. A rename **onto** that name whose source exceeds the edit cap is a `413`, since the guard compares the source bytes rather than scanning an unbounded body. Renaming a **directory** onto that name, or anything — a file included — to a path **under** it, is a `422` (`platform_managed_path`) — a directory there breaks the platform's writes; moving one already standing there away still works. A destination at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`); the source is not guarded, so such an entry can still be renamed away. The destination is judged by the same name rule as a `PUT`, its depth and length only where the move grows them: the depth when it has more components than the source, a directory's destination counting as a level, and the length when it has more bytes. A directory rename also judges the names the move creates below the destination the same way, so a subtree that would end up more than 128 directory levels deep or with a path over 4,095 bytes is a `422` (`path_too_deep` / `path_too_long`) with nothing moved. A name already past a limit can still be renamed at its own level, to a longer name too; the names below are measured as stored and not judged by their characters, so one no path can spell moves with the rest. The source is not judged, so a name created before the rule can be renamed to one it admits (#3973). |
 | POST | `…/{sid}/files/search` | `{query, by, max_results}` → matching paths. |
 | GET | `…/{sid}/files/history?path=` | Retained version ids. |
+| GET | `…/{sid}/files/version?path=&version_id=` | One retained version's content (base64), read-only, for a preview before a rollback. Gated by `file:read`, as the current-file read is: `file:history` lists versions but grants no content. |
 | POST | `…/{sid}/files/rollback?path=` | `{version_id}`. Rolling the root `server.properties` back to a version whose platform-managed keys differ from the file's current ones — a stale `server-port` or `rcon.password` — is a `422` (`platform_managed_key`); a version differing only in the user's own keys rolls back normally. A path at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), even for a version retained before the name was reserved. A rollback of a file that no longer exists creates its name again, so a path the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`) then (#4008); a file still there rolls back in place whatever its name. A rollback whose path now lies below a file — `a/b.txt` after `a` became one — is a `409` (`destination_exists`) on either storage backend, with nothing written (#4318). |
 | GET / POST | `…/{sid}/backups` | List / create on-demand backup. A working set whose archive would decompress past the 8 GiB backup cap is a `409` (`working_set_too_large`), with nothing written: such a backup could be neither restored nor uploaded again (#3859). So is one whose archive would hold more than 1,000,000 members, files and folders, the upload's entry cap: such a backup could not be uploaded again (#3932). |
 | GET | `…/{sid}/backups/statistics` | count / total bytes / newest / oldest. |
@@ -128,7 +140,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/backups/{bid}/download-grant` | Mint that grant: `{download_url, expires_at}`, `Cache-Control: no-store`. Same `backup:read` gate as the download; `auth.token.download_grant_ttl_seconds`, 30 s by default (AUTH_API.md Section 3). |
 | POST | `…/{sid}/backups/{bid}/restore[?force=true]` | **Server must be stopped.** `?force=true` overrides the quarantine gate. |
 | DELETE | `…/{sid}/backups/{bid}` | Delete. |
-| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`. Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
+| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`, and a count above 10,000 is 422 `validation_error` (#4519). Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
 | GET | `…/{sid}/groups` | Groups attached to this server. |
 | GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule, less its length limit: one that is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
@@ -137,6 +149,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | GET / POST | `…/{sid}/schedules` | List / create a per-server schedule (`name`, `action` ∈ command\|start\|stop\|restart\|backup, `cron` XOR `interval_seconds`, `timezone`, `enabled`, `command` for `command`, `warning_steps` for stop/restart, `only_when_running` for backup — defaults to `true`, skipping an occurrence that finds the server stopped; rejected on any other action). Reads need `schedule:read`; writes need `schedule:manage` **and** the action's own permission (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`, `backup`→`backup:schedule`) — anti-escalation. Authorization is write-time only: the runner executes as the system, so revoking a permission does not stop existing schedules. `next_run_at` is null while disabled, recomputed on enable. |
 | GET / PATCH / DELETE | `…/{sid}/schedules/{scid}` | Read / edit (partial; action immutable) / delete a schedule. |
 | GET | `…/{sid}/schedules/{scid}/runs` | Execution history newest-first (`schedule:read`). |
+| POST | `…/{sid}/schedules/preview` | The next 5 occurrences of a cadence (`cron` or `interval_seconds`, and `timezone`) without creating a schedule (`schedule:read`); an invalid one is the create's 422 (`invalid_cron`, `invalid_cadence`, `invalid_timezone`). |
 
 **A stopped server a Worker still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and that snapshot then replaces the
@@ -395,7 +408,9 @@ DATABASE.md Section 7),
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start is `409 creation_incomplete`; DATABASE.md Section 7),
 `backup_retention` (the scheduled-backup retention policy; null while
-unconfigured).
+unconfigured),
+`has_enabled_backup_schedule` (whether the server has an enabled `backup`
+schedule, read from its schedules at the time of the read; #4167).
 
 Server state model: `desired_state` ∈ {running, stopped};
 `observed_state` ∈ {starting, running, stopping, stopped, restarting, crashed,
@@ -426,7 +441,7 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/resource-packs` | Upload a resource pack (multipart; requires `server:update` in at least one community). An object-store outage answers 503 `storage_unavailable`: the file is stored before the pack row is inserted, so no pack was created and the upload is safe to send again (each attempt uses a fresh id). The failed attempt can leave a stored file no pack references — never served, and reclaimed by the resource-pack GC ([`STORAGE.md`](../app/STORAGE.md) Section 4.3). The filename becomes the last segment of the pack's storage key and of its public URL, so one that cannot be that is a 422 `invalid_filename`, refused before the upload is read, and nothing is stored: a name that is blank, carries a control character (C0, DEL or C1), a line or paragraph separator (U+2028, U+2029, #3988), a lone surrogate or a Unicode noncharacter (U+FFFE, U+FFFF and the other 64, #3922), contains `/` or `\`, or is over 255 bytes in UTF-8. Any other Unicode name is accepted, an unassigned code point included. A name not ending `.zip` is a 422 `filename_not_zip`. Packs stored before the filename check keep their names, and list, download and GC as before. The `display_name` is stored stripped; stripped, one that is empty or shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), over 200 characters, or carries a control character, a line or paragraph separator or a lone surrogate is a 422 `invalid_display_name`, refused before the upload is read (#3922, #3988). |
+| POST | `/resource-packs` | Upload a resource pack (multipart; requires `server:update` through a role in at least one community, where a per-server grant of it does not count, or the platform-admin flag). An object-store outage answers 503 `storage_unavailable`: the file is stored before the pack row is inserted, so no pack was created and the upload is safe to send again (each attempt uses a fresh id). The failed attempt can leave a stored file no pack references — never served, and reclaimed by the resource-pack GC ([`STORAGE.md`](../app/STORAGE.md) Section 4.3). The filename becomes the last segment of the pack's storage key and of its public URL, so one that cannot be that is a 422 `invalid_filename`, refused before the upload is read, and nothing is stored: a name that is blank, carries a control character (C0, DEL or C1), a line or paragraph separator (U+2028, U+2029, #3988), a lone surrogate or a Unicode noncharacter (U+FFFE, U+FFFF and the other 64, #3922), contains `/` or `\`, or is over 255 bytes in UTF-8. Any other Unicode name is accepted, an unassigned code point included. A name not ending `.zip` is a 422 `filename_not_zip`. Packs stored before the filename check keep their names, and list, download and GC as before. The `display_name` is stored stripped; stripped, one that is empty or shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), over 200 characters, or carries a control character, a line or paragraph separator or a lone surrogate is a 422 `invalid_display_name`, refused before the upload is read (#3922, #3988). |
 | GET | `/resource-packs` | List all resource packs (authenticated). |
 | DELETE | `/resource-packs/{id}` | Delete a resource pack (uploader or platform admin; 409 when still assigned to a server). The pack row is deleted first and the stored file's removal is best-effort, so an object-store outage still answers 204 — the pack is gone and a repeat is a 404 — and leaves an orphaned file that is logged, never served, and reclaimed by the resource-pack GC ([`STORAGE.md`](../app/STORAGE.md) Section 4.3). |
 | GET / HEAD | `/resource-packs/{id}/download` | Download (authenticated). The response declares `Cache-Control: no-store`. `HEAD` is the metadata probe: the same gate and the same headers with no body, so a client learns the `Content-Length` without starting a transfer; it never opens the blob nor records a `resource_pack:download` audit event. |
@@ -439,8 +454,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -458,7 +473,9 @@ them): the persisted observed and desired states, the assigned Worker
 none), the backup retention policy
 (`backup_retention`, `null` when none) and whether the creation has yet to
 finish (`creation_incomplete`) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
-subscribed streams), every server of the community for the community stream.
+subscribed streams), every server of the community for the community stream —
+and whether each has an enabled backup schedule
+(`has_enabled_backup_schedule`), read from their schedules right after.
 Its `ts` is the time the snapshot was read. Its `crash_reason` and `crash_detail`
 are the stored `reason` and `detail` of the crashed `status` frame. The live
 `detail` of any other state is not stored, so the snapshot has no counterpart
@@ -551,6 +568,18 @@ list on that frame can find the flag set, and this frame clears it. A creation
 that fails or is interrupted publishes nothing and leaves the flag set until
 the server is deleted.
 
+Every create, update or delete of a server's `backup` schedule publishes a
+`status` frame `{has_enabled_backup_schedule}` too, after the write commits
+(#4167): whether the server has an enabled backup schedule once it has. The
+write holds the server's row until it commits, so two such writes of one
+server publish in the order they commit. A write that leaves the value as it
+was publishes it again, which is harmless. A write whose transaction rolls
+back publishes nothing. A schedule of another action publishes no such frame.
+A server is created or imported with no schedule, and its deletion deletes
+them. The schedule runner's quarantine of a backup schedule it cannot load
+disables it without a frame, so a client keeps the old value until its next
+read or snapshot.
+
 Every change of a community's server set publishes a `servers` frame on the
 community stream, after the write that made it commits (#3308): `{change:
 "created"}` for a server created or imported, `{change: "deleted"}` for one
@@ -568,11 +597,12 @@ reload (#3428), gates Start and Stop on the current assignment (#3818) and
 shows a held server's notice and release by the current refusal (#4057), and
 the server's page shows its failed final snapshot (#3977), and
 an open Backups or Schedules tab shows the current retention policy and its
-keep-all warning (#4169), and the dashboard and the server's page show an
+keep-all warning (#4169), also as backup schedules are enabled or disabled
+elsewhere (#4167), and the dashboard and the server's page show an
 unfinished creation, with Start held, until its end (#4068). A frame that
 carries only `final_snapshot_refusal`, only the failed final snapshot, only
-`backup_retention` or only `creation_incomplete` is one of these, not a malformed
-frame.
+`backup_retention`, only `creation_incomplete` or only
+`has_enabled_backup_schedule` is one of these, not a malformed frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
 status transition published from then on reaches the subscriber's buffer.
@@ -703,8 +733,10 @@ request is safe to send again. An update removes its old jar after that, and
 an outage there takes the record back to the old version too, with the new jar
 left beside the old one until a repeat writes it again and removes the old one
 (#4472). Remove deletes the jar before the record and reads that delete back
-the same way: when the jar is gone the removal finishes with `204`, and
-otherwise it answers the 503 with the plugin still listed and its jar in place.
+the same way: when the read-back finds the jar gone the removal finishes with
+`204`, and otherwise it answers the 503 with the plugin still listed and its
+jar in place, unless the delete landed and the read-back failed too, which
+leaves the jar already gone; a repeat finishes the removal.
 `POST …/plugins/resolve/apply` stops at an outage with the 503: each dep it
 installed before then stays installed, and a repeat plans again and installs
 the rest. The Plugins tab's message for this 503 asks the user to try again
@@ -1136,10 +1168,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   reads stay: browsing, opening, the downloads, Copy and the history. A
   draft typed while held is kept for the save once the release frame frees
   it.
-- A context-menu delete or rename, or a Delete-key delete, closes the open
-  file only when it is among the targets or inside a target directory, and
-  asks first when the file has unsaved changes, as other navigation does. A
-  change to another file leaves the open file and its draft alone (#4490).
+- Every delete, rename or move closes the open file only when it is among the
+  targets or inside a target directory, and asks first when the file has
+  unsaved changes, as other navigation does: the context menu's delete,
+  rename and "Move to…", the Delete and F2 keys, a drag move, and the bulk
+  delete and move. A change to another file leaves the open file and its
+  draft alone (#4490, #4492).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
@@ -1211,7 +1245,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (daily / weekly / monthly buckets); Save `PUT`s `…/{sid}/backups/retention`
   (`{keep_last}` XOR `{daily, weekly, monthly}`), or `DELETE`s it when the
   mode is keep-all and a policy exists. Client-side validation mirrors the API
-  rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0) inline; a server
+  rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0; each count at most
+  10,000, #4519) inline; a server
   422 `invalid_retention_policy` maps to the same inline error. A hint states
   the policy prunes **only** scheduled backups (the table's source badge
   distinguishes the rows); manual / uploaded / event backups are never
@@ -1224,12 +1259,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   keeps it only when its day, week or month has no backup ranked ahead of it.
   The keep-all hint mentions neither, since nothing is pruned.
 - Keep-all warning (#4084): while the server has no retention policy
-  (`backup_retention` null) and at least one enabled `backup` schedule (from
-  the `…/{sid}/schedules` list), a warning above the retention editor says
-  scheduled backups accumulate without bound; for `backup:schedule` holders it
-  points at the editor below. A disabled backup schedule takes no backups and
-  any policy bounds them, so neither warns. The schedule list needs
-  `schedule:read`, so a member without it gets no warning on this tab.
+  (`backup_retention` null) and at least one enabled `backup` schedule
+  (`has_enabled_backup_schedule` on the server read, #4167), a warning above
+  the retention editor says scheduled backups accumulate without bound; for
+  `backup:schedule` holders it points at the editor below. A disabled backup
+  schedule takes no backups and any policy bounds them, so neither warns. The
+  tab reads no schedule list for it, so every member who sees the tab
+  (`backup:read`) gets the warning, with or without `schedule:read`.
 
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
@@ -1378,7 +1414,8 @@ numbers): the UI for the general scheduler.
   `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`).
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
-  (editable; a whole number ≥ 1, checked before anything is sent) or keep all,
+  (editable; a whole number from 1 to 10,000, checked before anything is sent)
+  or keep all,
   with a hint for the choice made. Keep-last-N prunes the server's existing
   scheduled backups beyond N as soon as it is set, so the step counts them
   from the backups list (`backup:read`), read since the dialog opened: a list
@@ -1412,7 +1449,10 @@ numbers): the UI for the general scheduler.
 - Keep-all warning: the Backups tab's warning (6.7) also shows above this
   table, under the same condition; for a member with `backup:read` and
   `backup:schedule` it links to the Backups tab, where the retention editor
-  is.
+  is. A member with `backup:read` but without `schedule:read` gets it above
+  the message that schedules cannot be viewed (#4167). Every schedule write
+  from this tab reads the server again, so the warning follows it without
+  waiting on the status frame.
 - Delete: confirm dialog (run history cascades away with the schedule).
 - Run history: per-schedule dialog, newest first — outcome badge
   (`success`/`failure`/`skipped`/`unknown`), sanitized detail, started/finished
@@ -1882,7 +1922,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   since the API always refuses it there.
 - The same verb-specific treatment extends to the **503 `worker_unavailable`** —
   the API's rendering of a dispatch to a Worker that is not connected or lost
-  its session, of one that timed out, and of a Worker that answered that its
+  its session, of one that timed out, of a stop's final snapshot that a
+  connected Worker answered as failed while its upload was still being
+  committed (#4004), and of a Worker that answered that its
   container runtime did not (a start or a restart's relaunch whose container
   calls timed out, or a container a failed start left behind that it could not
   end) — where the generic "wait a moment
@@ -1989,8 +2031,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   typed-confirm dialogs.
 
 ### 7.5 i18n & theming
-- All strings through a `t('key')` dictionary; English is provided, Japanese
-  addable. Dark theme via CSS custom properties (a light theme later is a
+- All strings through a `t('key')` dictionary; English and Japanese are
+  provided (#502), each a dictionary with the same keys.
+  Dark theme via CSS custom properties (a light theme later is a
   token swap, not a rewrite).
 
 ### 7.6 Tech stack

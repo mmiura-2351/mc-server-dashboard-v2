@@ -167,6 +167,27 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def lock(self, server_id: ServerId) -> None:
+        """Hold the server's row until the transaction ends (issue #4167).
+
+        A backup schedule write takes it before it writes a schedule row, the
+        order the server's deletion locks them in, so that two such writes of
+        one server read whether an enabled backup schedule remains one after
+        the other, and publish in commit order. A missing id locks nothing.
+        """
+
+    @abc.abstractmethod
+    async def announce_backup_schedule(
+        self, server_id: ServerId, enabled: bool
+    ) -> None:
+        """Announce whether the server has an enabled backup schedule (#4167).
+
+        Writes nothing: stages the status event ``{has_enabled_backup_schedule}``
+        that the commit publishes. Called by a backup schedule write, under
+        :meth:`lock`, with the value the transaction commits.
+        """
+
+    @abc.abstractmethod
     async def update_lifecycle(
         self,
         server: Server,

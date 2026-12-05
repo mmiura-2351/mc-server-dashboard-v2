@@ -26,6 +26,7 @@ import {
 } from "./eventsSocket.ts";
 import {
   assignmentOf,
+  backupScheduleOf,
   creationIncompleteOf,
   type RetentionPolicy,
   refusalOf,
@@ -45,8 +46,10 @@ type ScheduleAction = components["schemas"]["ScheduleAction"];
  * (#3818), a refusal of the stop's final snapshot carries
  * `finalSnapshotRefusal`, which a release clears to `null` (#4054), and a
  * write of the backup retention policy carries `backupRetention`, `null` once
- * cleared (#4169), and the end of the server's creation carries
- * `creationIncomplete: false` (#4068). A `crashed` transition also carries the
+ * cleared (#4169), the end of the server's creation carries
+ * `creationIncomplete: false` (#4068), and a write of one of its backup
+ * schedules carries `hasEnabledBackupSchedule` (#4167). A `crashed` transition
+ * also carries the
  * crash reason the Worker classified, `""` when none, which decides whether
  * the reconciler leaves the crash alone (#3281).
  */
@@ -58,6 +61,7 @@ export interface StatusEvent {
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
+  hasEnabledBackupSchedule?: boolean;
   crashReason?: string;
 }
 
@@ -65,8 +69,8 @@ export interface StatusEvent {
  * One server of the status snapshot: its observed state and, when the API
  * reports them, its desired state (#3428), assigned Worker (#3818), whether
  * the reconciler leaves its crash alone (#3281), the final-snapshot refusal
- * (#4054), the backup retention policy (#4169) and whether its creation has
- * yet to finish (#4068).
+ * (#4054), the backup retention policy (#4169), whether its creation has
+ * yet to finish (#4068) and whether it has an enabled backup schedule (#4167).
  */
 export interface SnapshotEntry {
   serverId: string;
@@ -77,6 +81,7 @@ export interface SnapshotEntry {
   finalSnapshotRefusal?: string | null;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
+  hasEnabledBackupSchedule?: boolean;
 }
 
 /**
@@ -205,13 +210,15 @@ export function parseCommunityFrame(raw: string): CommunityFrame | null {
   const finalSnapshotRefusal = refusalOf(payload);
   const backupRetention = retentionOf(payload);
   const creationIncomplete = creationIncompleteOf(payload);
+  const hasEnabledBackupSchedule = backupScheduleOf(payload);
   if (
     typeof state !== "string" &&
     typeof desired_state !== "string" &&
     assignedWorkerId === undefined &&
     finalSnapshotRefusal === undefined &&
     backupRetention === undefined &&
-    creationIncomplete === undefined
+    creationIncomplete === undefined &&
+    hasEnabledBackupSchedule === undefined
   ) {
     return null;
   }
@@ -224,6 +231,7 @@ export function parseCommunityFrame(raw: string): CommunityFrame | null {
     ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
     ...(backupRetention !== undefined && { backupRetention }),
     ...(creationIncomplete !== undefined && { creationIncomplete }),
+    ...(hasEnabledBackupSchedule !== undefined && { hasEnabledBackupSchedule }),
     ...(state === "crashed" && {
       crashReason: typeof reason === "string" ? reason : "",
     }),
@@ -297,7 +305,8 @@ function parseServerSet(
 /**
  * Parse a SNAPSHOT frame's `{servers: [{server_id, state, desired_state,
  * assigned_worker_id, crash_not_restarted, final_snapshot_refusal,
- * backup_retention, creation_incomplete}]}` payload. A malformed entry
+ * backup_retention, creation_incomplete, has_enabled_backup_schedule}]}`
+ * payload. A malformed entry
  * rejects the whole frame: a partial snapshot would misreport the community's
  * server set.
  */
@@ -325,6 +334,7 @@ function parseSnapshot(payload: unknown): CommunityFrame | null {
     const finalSnapshotRefusal = refusalOf(entry as object);
     const backupRetention = retentionOf(entry as object);
     const creationIncomplete = creationIncompleteOf(entry as object);
+    const hasEnabledBackupSchedule = backupScheduleOf(entry as object);
     parsed.push({
       serverId: server_id,
       state,
@@ -336,6 +346,9 @@ function parseSnapshot(payload: unknown): CommunityFrame | null {
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
+      ...(hasEnabledBackupSchedule !== undefined && {
+        hasEnabledBackupSchedule,
+      }),
     });
   }
   return { kind: "snapshot", servers: parsed };

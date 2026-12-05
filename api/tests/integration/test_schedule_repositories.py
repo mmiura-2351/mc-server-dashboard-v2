@@ -621,7 +621,7 @@ async def test_delete_use_case_removes_a_corrupt_row(engine: AsyncEngine) -> Non
         engine, server_id=server_id, name="corrupt", next_run_at=_NOW
     )
 
-    await DeleteSchedule(uow=ServersUnitOfWork(factory))(
+    await DeleteSchedule(uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()))(
         community_id=server.community_id,
         server_id=ServerId(server_id),
         schedule_id=ScheduleId(bad_id),

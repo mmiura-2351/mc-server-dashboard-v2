@@ -61,6 +61,7 @@ type Fields = Partial<
     | "final_snapshot_refusal"
     | "backup_retention"
     | "creation_incomplete"
+    | "has_enabled_backup_schedule"
     | "crash_not_restarted"
   >
 >;
@@ -125,17 +126,18 @@ export function useCommunityEvents(communityId: string): boolean {
 
     // The live observed and desired states, assignments, final-snapshot
     // refusals, backup retention policies, whether each creation has yet to
-    // finish and whether the reconciler leaves each crash alone, not yet
-    // superseded by a REST read, each stamped with when it was received
-    // (#3213). They are stamped apart, as different frames carry them (#3428,
-    // #3818, #4054, #4169, #4068, #3281): a read can supersede one and not
-    // another.
+    // finish, whether each server has an enabled backup schedule and whether
+    // the reconciler leaves each crash alone, not yet superseded by a REST
+    // read, each stamped with when it was received (#3213). They are stamped
+    // apart, as different frames carry them (#3428, #3818, #4054, #4169,
+    // #4068, #4167, #3281): a read can supersede one and not another.
     const observed = new Map<string, Stamped>();
     const desired = new Map<string, Stamped>();
     const assigned = new Map<string, Stamped<string | null>>();
     const refused = new Map<string, Stamped<string | null>>();
     const retained = new Map<string, Stamped<RetentionPolicy | null>>();
     const unfinished = new Map<string, Stamped<boolean>>();
+    const backingUp = new Map<string, Stamped<boolean>>();
     const notRestarted = new Map<string, Stamped<boolean>>();
     // The latest snapshot's server set, until a REST read supersedes it.
     let members: { ids: Set<string>; at: number } | null = null;
@@ -155,6 +157,7 @@ export function useCommunityEvents(communityId: string): boolean {
       const refusal = refused.get(id);
       const retention = retained.get(id);
       const creating = unfinished.get(id);
+      const scheduled = backingUp.get(id);
       const held = notRestarted.get(id);
       if (
         state === undefined &&
@@ -163,6 +166,7 @@ export function useCommunityEvents(communityId: string): boolean {
         refusal === undefined &&
         retention === undefined &&
         creating === undefined &&
+        scheduled === undefined &&
         held === undefined
       ) {
         return null;
@@ -174,6 +178,9 @@ export function useCommunityEvents(communityId: string): boolean {
         ...(refusal !== undefined && { final_snapshot_refusal: refusal.value }),
         ...(retention !== undefined && { backup_retention: retention.value }),
         ...(creating !== undefined && { creation_incomplete: creating.value }),
+        ...(scheduled !== undefined && {
+          has_enabled_backup_schedule: scheduled.value,
+        }),
         ...(held !== undefined && { crash_not_restarted: held.value }),
       };
     };
@@ -211,6 +218,7 @@ export function useCommunityEvents(communityId: string): boolean {
           ...refused.keys(),
           ...retained.keys(),
           ...unfinished.keys(),
+          ...backingUp.keys(),
         ].some((id) => !listed.has(id)) ||
         [...changes].some(
           ([id, change]) => change.value === "created" && !listed.has(id),
@@ -234,6 +242,7 @@ export function useCommunityEvents(communityId: string): boolean {
           refused,
           retained,
           unfinished,
+          backingUp,
           notRestarted,
           changes,
         ]) {
@@ -268,7 +277,8 @@ export function useCommunityEvents(communityId: string): boolean {
     // A status frame sets the states it carries: an observed transition, a
     // change of the server's intent (#3428), a placement or release (#3818),
     // a final-snapshot refusal (#4054), a retention policy written or cleared
-    // (#4169), or the end of a creation (#4068). Whether the reconciler leaves
+    // (#4169), the end of a creation (#4068), or a backup schedule write
+    // (#4167). Whether the reconciler leaves
     // a crash alone is the API's rule, a crash newer than every write to the
     // row with a reason that recurs, whose running-intent term
     // `crashNotRestarted` checks (#3281): a crashed frame is the newest thing
@@ -310,6 +320,12 @@ export function useCommunityEvents(communityId: string): boolean {
           at,
         });
       }
+      if (event.hasEnabledBackupSchedule !== undefined) {
+        backingUp.set(event.serverId, {
+          value: event.hasEnabledBackupSchedule,
+          at,
+        });
+      }
       const carried: Fields = {
         ...(event.state !== undefined && { observed_state: event.state }),
         ...(event.desiredState !== undefined && {
@@ -327,6 +343,9 @@ export function useCommunityEvents(communityId: string): boolean {
         ...(event.creationIncomplete !== undefined && {
           creation_incomplete: event.creationIncomplete,
         }),
+        ...(event.hasEnabledBackupSchedule !== undefined && {
+          has_enabled_backup_schedule: event.hasEnabledBackupSchedule,
+        }),
         ...(held !== undefined && { crash_not_restarted: held }),
       };
       reconcile((id) => (id === event.serverId ? carried : null));
@@ -342,6 +361,7 @@ export function useCommunityEvents(communityId: string): boolean {
       refused.clear();
       retained.clear();
       unfinished.clear();
+      backingUp.clear();
       notRestarted.clear();
       changes.clear();
       for (const s of servers) {
@@ -360,6 +380,9 @@ export function useCommunityEvents(communityId: string): boolean {
         }
         if (s.creationIncomplete !== undefined) {
           unfinished.set(s.serverId, { value: s.creationIncomplete, at });
+        }
+        if (s.hasEnabledBackupSchedule !== undefined) {
+          backingUp.set(s.serverId, { value: s.hasEnabledBackupSchedule, at });
         }
         if (s.crashNotRestarted !== undefined) {
           notRestarted.set(s.serverId, { value: s.crashNotRestarted, at });

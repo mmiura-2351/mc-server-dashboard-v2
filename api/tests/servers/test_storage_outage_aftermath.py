@@ -528,8 +528,8 @@ async def test_remove_whose_working_set_delete_hits_an_outage_converges(
 ) -> None:
     """The jar is deleted before the row (the owner's decision on #3317), and an
     outage there is read back. A delete that landed finishes the removal. One
-    that did not, or whose read-back fails too, leaves the row and the jar as
-    they were, and the repeat removes both."""
+    that did not, or whose read-back fails too, leaves the row, and the jar
+    unless the delete landed, and the repeat removes both."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})

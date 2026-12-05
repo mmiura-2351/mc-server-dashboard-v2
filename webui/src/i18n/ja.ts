@@ -657,9 +657,10 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
-  "backups.retention.error.keepLast": "1以上の整数を入力してください。",
+  "backups.retention.error.keepLast":
+    "1以上{max}以下の整数を入力してください。",
   "backups.retention.error.tiered":
-    "0以上の整数を入力し、少なくとも1つは0より大きい値にしてください。",
+    "0以上{max}以下の整数を入力し、少なくとも1つは0より大きい値にしてください。",
   "backups.retention.error.invalid": "その保持ポリシーは無効です。",
   // An enabled backup schedule with no retention policy (keep all) grows
   // without bound (#4084): warned on both the Backups and Schedules tabs.

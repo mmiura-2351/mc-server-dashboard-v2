@@ -65,8 +65,9 @@ concurrency and feature fit, not scale. The API is a single instance
 (NFR-SCALE-1), but it serves concurrent requests and a long-lived Worker control
 stream that writes observed state (FR-SRV-4) while user requests mutate desired
 state; SQLite's single-writer lock makes that contention awkward. PostgreSQL also
-gives first-class `timestamptz`, native `uuid`, partial/expression indexes (used
-for the refresh-token and audit-query paths), and `ON DELETE` cascade semantics
+gives first-class `timestamptz`, native `uuid`, partial/expression indexes (partial
+ones on the refresh-token and schedule paths, an expression one on
+`lower(username)`), and `ON DELETE` cascade semantics
 the model relies on. The operational cost is one managed process, acceptable at
 this scale and implied in any case by a server-side deployment. Because
 everything is behind the persistence Port, a deployment that genuinely wants a
@@ -107,13 +108,22 @@ once, at startup, so stop it before replacing its database.
 - **Primary keys** are `uuid` (application-generated), not auto-increment
   integers. UUIDs are stable across environments, do not leak counts, and let an
   entity be referenced (e.g. in an `AuditLog` target) without a round-trip.
-- **Timestamps** are `timestamptz` (UTC). Every entity carries `created_at`;
-  mutable entities also carry `updated_at`.
+  Some tables are keyed otherwise: a join table by the pair it joins
+  (`membership_role`, `server_group`), `server_group_sync_pending` by
+  `(server_id, kind)`, `server_resource_pack_assignments` by `server_id`,
+  `worker_drain` by the Worker's id, and the one `installation` row by a
+  `boolean` (Section 1.1).
+- **Timestamps** are `timestamptz` (UTC). Most entities carry `created_at`, and
+  most mutable ones also `updated_at`; each table below lists the ones it has.
+  Some carry none (`player_group`, `group_player`, `membership_role`,
+  `server_group`, `server_group_sync_pending`), or only the times of the event
+  they record (`refresh_token`, `game_session`, `schedule_run`, `worker_drain`).
 - **Soft vs hard delete.** Rows are hard-deleted. The audit trail (Section 9) is the
   record of what happened; entities themselves are removed on delete, with
   cascades (Section 10) keeping the graph consistent. `AuditLog` rows are
   retained even when their referenced actors/targets are gone (Section 9).
-- **Naming.** Tables are singular (`user`, `server`), snake_case columns. Foreign
+- **Naming.** Tables are singular (`user`, `server`), except `resource_packs` and
+  `server_resource_pack_assignments`, with snake_case columns. Foreign
   keys are `<entity>_id`. This is a logical model; exact DDL is owned by the
   Alembic migrations (`api/migrations/`).
 - **Enums** are stored as short text with a `CHECK` constraint (or a native enum
@@ -194,14 +204,15 @@ table.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
-| `username` | text | unique; case-insensitive uniqueness recommended; at most 64 characters on write |
+| `username` | text | unique, and unique on `lower(username)` too (`uq_user_username_lower`); at most 64 characters on write |
 | `email` | text | unique; at most 254 characters on write |
 | `password_hash` | text | bcrypt/argon2 output incl. per-user salt (FR-AUTH-3) |
 | `is_platform_admin` | bool | the admin axis (FR-AUTH-6, FR-AUTHZ-5); default false, **except** the first user created on an empty table, which is auto-granted true at registration to bootstrap the platform admin — no manual DB step |
 | `active` | bool | account lifecycle flag; default true. A deactivated account keeps its row but cannot authenticate: login refuses it with the uniform 401, and an outstanding access token is rejected on its next request |
 | `created_at` / `updated_at` | timestamptz | |
 
-Constraints: `UNIQUE(username)`, `UNIQUE(email)`.
+Constraints: `UNIQUE(username)`, a unique index on `lower(username)`
+(`uq_user_username_lower`), `UNIQUE(email)`.
 
 The length caps (issue #3689) are application-level: the domain enforces them
 on a value being created or changed, and the API schemas declare them on
@@ -451,8 +462,7 @@ member per resource (its `permissions` set is amended in place). FK
 ### `server`
 
 The authoritative record of a Minecraft server (FR-SRV-3): identity, Community,
-config, **desired** state, last-known **observed** state, execution backend, and
-assigned Worker.
+config, **desired** state, last-known **observed** state, and assigned Worker.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -466,7 +476,7 @@ assigned Worker.
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
 | `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
-| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). `NULL` means no retention — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
+| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
 | `observed_state` | text | last state reported by the Worker: `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
@@ -904,11 +914,13 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
 row per jar path per server. Indexes on `(server_id)` and `(checksum_sha512)`.
-Rows cascade away when their server is deleted, and with it when the server's
-Community is deleted (Section 10). The four manifest columns and
-`catalog_dependencies` are nullable: a row carries NULL for metadata its ingest
-did not produce, until it is re-ingested (a re-install picks the metadata up);
-the repository maps a NULL JSON column to an empty list.
+Rows cascade away when their server is deleted; a Community that holds a
+server is not deleted (Section 10). The four manifest columns and
+`catalog_dependencies` are nullable. An ingest writes NULL to `mod_identifier`
+when the jar carried no recognized manifest, and an empty list to a JSON column
+for metadata it did not produce; a JSON column holds NULL only on a row written
+before it was added (`0021`, `0023`), until it is re-ingested (a re-install
+picks the metadata up). The repository maps a NULL JSON column to an empty list.
 
 **The row and the jar's file change in one order** (issue #4001). Install,
 catalog install, update, enable, disable and side change each commit the row
@@ -943,9 +955,11 @@ Section 9).
 
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on
-the delete is read back: when the jar is gone the row is deleted and the
-removal succeeds; otherwise nothing is committed, and the route answers `503
-storage_unavailable` with the row and the jar in place. A failed commit after
+the delete is read back: when the read-back finds the jar gone the row is deleted
+and the removal succeeds; otherwise nothing is committed, and the route answers
+`503 storage_unavailable` with the row and the jar in place, or with the jar
+already gone when the delete landed and the read-back failed too; a repeat
+then finds the jar gone and deletes the row. A failed commit after
 the delete leaves the row without its jar until a repeat, which finds the jar
 gone and deletes the row.
 
@@ -1246,8 +1260,10 @@ The row has no detail column, so the steps the delete completed are logged at
 deliberately *not* FKs: an audit trail must outlive the entities it describes
 (deleting a user or Community must not erase the record of what they did, and must
 not be blocked by audit rows). The IDs are stored as plain values for forensic
-reference. This is the one place the model abandons referential integrity, by
-design.
+reference. The model abandons referential integrity by design here and in the
+other columns this document marks **no FK** or soft: the Worker ids (there is no
+`worker` table) and the user who installed, uploaded, assigned or created a
+row.
 
 Indexes: `(community_id, created_at)` for member-scoped, Community-bounded queries
 (FR-AUD-3); `(actor_id, created_at)` for "what did this user do"; `(created_at)`

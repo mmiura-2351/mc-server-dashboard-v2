@@ -780,7 +780,7 @@ export interface paths {
          *     after that check, the deferred write answers the same 409 over a committed
          *     port change, which is audited as a success (issue #3448). A storage failure
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-         *     after the commit (#1705), so the row carries the new port while the file does
+         *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
          *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
@@ -854,9 +854,11 @@ export interface paths {
          *     `backup:set_retention` with the acting user, so the causal actor behind
          *     those actor-less prune rows stays recoverable. The policy is readable as
          *     `backup_retention` on the server read. An invalid shape is 422
-         *     `invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy
-         *     is set only while the server has none: a server that has one by then
-         *     answers 409 `retention_already_set`, and nothing is written or pruned.
+         *     `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`
+         *     (issue #4519), and nothing is written or pruned. With `only_if_unset`
+         *     (issue #4168) the policy is set only while the server has none: a server
+         *     that has one by then answers 409 `retention_already_set`, and nothing is
+         *     written or pruned.
          */
         put: operations["set_backup_retention_api_communities__community_id__servers__server_id__backups_retention_put"];
         post?: never;
@@ -2131,10 +2133,11 @@ export interface paths {
          * @description Remove an installed plugin (plugin:manage).
          *
          *     The jar is deleted before the plugin's record (issue #3317). A store outage
-         *     on that delete is read back: when the jar is gone the removal finishes and
-         *     the route answers ``204``; otherwise it answers ``503``
-         *     ``storage_unavailable`` with the plugin still listed and its jar in place, so
-         *     the request is safe to send again.
+         *     on that delete is read back: when the read-back finds the jar gone the
+         *     removal finishes and the route answers ``204``; otherwise it answers ``503``
+         *     ``storage_unavailable`` with the plugin still listed and its jar in place, or
+         *     already gone when the delete landed and the read-back failed too, so the
+         *     request is safe to send again.
          */
         delete: operations["remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete"];
         options?: never;
@@ -4449,8 +4452,9 @@ export interface components {
          *     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered
          *     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,
          *     ``keep_last`` omitted). The use case validates; a violation is 422
-         *     ``invalid_retention_policy``. The same shape is the response of a
-         *     successful PUT.
+         *     ``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a
+         *     sanity bound the schema checks: a larger one is 422 ``validation_error``.
+         *     The same shape is the response of a successful PUT.
          */
         RetentionPolicyBody: {
             /** Daily */
@@ -4673,6 +4677,8 @@ export interface components {
             final_snapshot_refusal: string | null;
             /** Game Port */
             game_port: number | null;
+            /** Has Enabled Backup Schedule */
+            has_enabled_backup_schedule: boolean;
             /** Id */
             id: string;
             /** Join Hostname */

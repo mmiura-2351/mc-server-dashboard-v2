@@ -22,6 +22,7 @@ import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
   utf8ByteLength,
 } from "../api/limits.ts";
@@ -265,10 +266,21 @@ export function ServerSchedulesTab({
   // so a schedule:manage holder with no action permission cannot create at all.
   const permittedActions = ACTIONS.filter(canAction);
   const canCreate = canManage && permittedActions.length > 0;
+  const canReadBackups = can("backup:read", { serverId });
   // The keep-all warning links to the Backups tab's retention editor, which
   // needs both (WEBUI_SPEC.md 6.7); without them it shows the text alone.
   const canSetRetention =
-    can("backup:read", { serverId }) && can("backup:schedule", { serverId });
+    canReadBackups && can("backup:schedule", { serverId });
+  // The warning reads the server, not the schedule list (#4167), so a member
+  // who cannot read schedules but can read backups gets it too.
+  const unboundedWarning = (canRead || canReadBackups) &&
+    backupsGrowUnbounded(server) && (
+      <UnboundedBackupsWarning>
+        {canSetRetention && (
+          <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
+        )}
+      </UnboundedBackupsWarning>
+    );
 
   const listQuery = useQuery({
     queryKey: schedulesKey(communityId, serverId),
@@ -286,6 +298,12 @@ export function ServerSchedulesTab({
   const refresh = () => {
     queryClient.invalidateQueries({
       queryKey: schedulesKey(communityId, serverId),
+    });
+    // The server read says whether a backup schedule is enabled (#4167), so
+    // the keep-all warning follows this tab's own writes without waiting on
+    // their status frame.
+    queryClient.invalidateQueries({
+      queryKey: serverKey(communityId, serverId),
     });
   };
 
@@ -353,7 +371,12 @@ export function ServerSchedulesTab({
   });
 
   if (!canRead) {
-    return <p className="sub">{t("schedules.noRead")}</p>;
+    return (
+      <>
+        {unboundedWarning}
+        <p className="sub">{t("schedules.noRead")}</p>
+      </>
+    );
   }
   if (listQuery.isPending) {
     return <p className="sub">{t("schedules.loading")}</p>;
@@ -368,13 +391,7 @@ export function ServerSchedulesTab({
 
   return (
     <section className="schedules">
-      {backupsGrowUnbounded(schedules, server.backup_retention) && (
-        <UnboundedBackupsWarning>
-          {canSetRetention && (
-            <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
-          )}
-        </UnboundedBackupsWarning>
-      )}
+      {unboundedWarning}
       {canCreate && (
         <div className="schedules-toolbar">
           <button
@@ -640,11 +657,13 @@ function ScheduleDialog({
     "keepLast",
   );
   const [keepLast, setKeepLast] = useState("7");
-  // A whole number of 1 or more, or null for any other input.
+  // A whole number from 1 to MAX_RETENTION_COUNT (#4519), or null for any
+  // other input.
   const keepLastN =
     keepLast.trim() !== "" &&
     Number.isInteger(Number(keepLast)) &&
-    Number(keepLast) >= 1
+    Number(keepLast) >= 1 &&
+    Number(keepLast) <= MAX_RETENTION_COUNT
       ? Number(keepLast)
       : null;
   // Keep-last N deletes the server's scheduled backups beyond N as soon as it
@@ -962,7 +981,9 @@ function ScheduleDialog({
       return;
     }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
-      setRetentionError(t("backups.retention.error.keepLast"));
+      setRetentionError(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      );
       return;
     }
     save.mutate();
@@ -1310,6 +1331,7 @@ function ScheduleDialog({
               <input
                 type="number"
                 min={1}
+                max={MAX_RETENTION_COUNT}
                 value={keepLast}
                 onChange={(e) => {
                   setKeepLast(e.target.value);

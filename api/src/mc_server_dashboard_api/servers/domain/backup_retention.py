@@ -192,6 +192,10 @@ def _window_weeks(now_date: dt.date, weeks: int) -> set[tuple[int, int]]:
 
 
 def _window_months(now_date: dt.date, months: int) -> set[tuple[int, int]]:
+    # No date lies before January of year 1, so a longer window holds no other
+    # month. The clamp keeps a stored huge count, from before the API bounded
+    # it, from counting down for ever (issue #4519).
+    months = min(months, (now_date.year - 1) * 12 + now_date.month)
     year, month = now_date.year, now_date.month
     window: set[tuple[int, int]] = set()
     for _ in range(months):

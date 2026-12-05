@@ -35,8 +35,9 @@ export type RetentionPolicy = Record<string, unknown>;
  * clears to `null` (#4054), a final snapshot that failed carries
  * `snapshotFailure`, its fields `null` once cleared (#3977), a write of the
  * backup retention policy carries `backupRetention`, `null` once cleared
- * (#4169), and the end of the server's creation carries
- * `creationIncomplete: false` (#4068). `reason` names a crash
+ * (#4169), the end of the server's creation carries
+ * `creationIncomplete: false` (#4068), and a write of one of its backup
+ * schedules carries `hasEnabledBackupSchedule` (#4167). `reason` names a crash
  * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
  * for an unclassified crash and for every other state.
  */
@@ -49,6 +50,7 @@ export interface StatusFrame {
   snapshotFailure?: SnapshotFailure;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
+  hasEnabledBackupSchedule?: boolean;
   detail: string;
   reason: string;
 }
@@ -94,8 +96,9 @@ export interface SnapshotFailure {
  * desired state (#3428), assigned Worker (#3818), last crash and whether the
  * reconciler leaves that crash alone (#3281), the final-snapshot refusal
  * (#4054), the failed final snapshot (#3977), the backup retention policy
- * (#4169) and whether its creation has yet to finish (#4068). The live `detail`
- * of any other state is not stored, so it has no counterpart.
+ * (#4169), whether its creation has yet to finish (#4068) and whether it has an
+ * enabled backup schedule (#4167). The live `detail` of any other state is not
+ * stored, so it has no counterpart.
  */
 export interface SnapshotFrame {
   kind: "snapshot";
@@ -108,6 +111,7 @@ export interface SnapshotFrame {
   snapshotFailure?: SnapshotFailure;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
+  hasEnabledBackupSchedule?: boolean;
 }
 
 /** A gap marker: the client fell behind and missed events (best-effort). */
@@ -235,6 +239,20 @@ export function creationIncompleteOf(payload: object): boolean | undefined {
 }
 
 /**
+ * The `has_enabled_backup_schedule` a status or snapshot payload carries
+ * (#4167), or `undefined` when it does not carry it as a boolean.
+ */
+export function backupScheduleOf(payload: object): boolean | undefined {
+  if (!("has_enabled_backup_schedule" in payload)) {
+    return undefined;
+  }
+  const { has_enabled_backup_schedule } = payload;
+  return typeof has_enabled_backup_schedule === "boolean"
+    ? has_enabled_backup_schedule
+    : undefined;
+}
+
+/**
  * The last crash a snapshot payload carries, or `undefined` when it does not
  * carry both fields as a string or `null`.
  */
@@ -283,6 +301,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const snapshotFailure = snapshotFailureOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
+    const hasEnabledBackupSchedule = backupScheduleOf(payload);
     if (
       typeof state !== "string" &&
       typeof desired_state !== "string" &&
@@ -290,7 +309,8 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       finalSnapshotRefusal === undefined &&
       snapshotFailure === undefined &&
       backupRetention === undefined &&
-      creationIncomplete === undefined
+      creationIncomplete === undefined &&
+      hasEnabledBackupSchedule === undefined
     ) {
       return null;
     }
@@ -303,6 +323,9 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(snapshotFailure !== undefined && { snapshotFailure }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
+      ...(hasEnabledBackupSchedule !== undefined && {
+        hasEnabledBackupSchedule,
+      }),
       detail: typeof detail === "string" ? detail : "",
       reason: typeof reason === "string" ? reason : "",
     };
@@ -320,6 +343,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const snapshotFailure = snapshotFailureOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
+    const hasEnabledBackupSchedule = backupScheduleOf(payload);
     const crash = crashOf(payload);
     const { crash_not_restarted } = payload as {
       crash_not_restarted?: unknown;
@@ -337,6 +361,9 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(snapshotFailure !== undefined && { snapshotFailure }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
+      ...(hasEnabledBackupSchedule !== undefined && {
+        hasEnabledBackupSchedule,
+      }),
     };
   }
   if (stream === "log") {

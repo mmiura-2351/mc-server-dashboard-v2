@@ -1,5 +1,5 @@
-// English dictionary (shipped). A second locale (e.g. Japanese) can be added as
-// a sibling object with the same keys; see WEBUI_SPEC.md Section 7.5.
+// English dictionary (shipped). Japanese (`ja.ts`) is a sibling object with the
+// same keys; see WEBUI_SPEC.md Section 7.5.
 export const en = {
   "app.title": "mc-server-dashboard",
 
@@ -766,9 +766,9 @@ export const en = {
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
-  "backups.retention.error.keepLast": "Enter a whole number of 1 or more.",
+  "backups.retention.error.keepLast": "Enter a whole number from 1 to {max}.",
   "backups.retention.error.tiered":
-    "Enter whole numbers (0 or more), with at least one above 0.",
+    "Enter whole numbers from 0 to {max}, with at least one above 0.",
   "backups.retention.error.invalid": "That retention policy is not valid.",
   // An enabled backup schedule with no retention policy (keep all) grows
   // without bound (#4084): warned on both the Backups and Schedules tabs.

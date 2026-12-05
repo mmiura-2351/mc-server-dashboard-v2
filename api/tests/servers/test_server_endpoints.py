@@ -49,6 +49,7 @@ from mc_server_dashboard_api.dependencies import (
     get_create_server,
     get_current_user,
     get_delete_server,
+    get_enabled_backup_schedules,
     get_list_servers,
     get_membership_visibility,
     get_permission_checker,
@@ -63,6 +64,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ReadServer,
     UpdateServer,
 )
@@ -107,6 +109,12 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     ServerPlugin,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     MAX_SERVER_NAME_LENGTH,
     CrashReason,
@@ -141,6 +149,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeLifecycleLock,
     FakePluginRepository,
+    FakeScheduleRepository,
     FakeUnitOfWork,
     FakeVersionValidator,
 )
@@ -274,6 +283,7 @@ def _app(
     delete: _FakeUseCase | DeleteServer | None = None,
     join_config: JoinHostnameConfig | None = None,
     bedrock: BedrockJoinability | None = None,
+    backup_schedules: EnabledBackupSchedules | None = None,
     recorder: RecordingAuditRecorder | None = None,
 ) -> object:
     app = _shared_app
@@ -297,6 +307,10 @@ def _app(
         app.dependency_overrides[get_join_hostname_config] = lambda: join_config
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
+    if backup_schedules is not None:
+        app.dependency_overrides[get_enabled_backup_schedules] = lambda: (
+            backup_schedules
+        )
     # Always overridden (never a live DB in this fake-only suite): no plugins by
     # default, i.e. no server is Geyser-enabled unless a test seeds one.
     app.dependency_overrides[get_bedrock_joinability] = lambda: (
@@ -2325,3 +2339,73 @@ def test_list_servers_bedrock_fields_reflect_per_server_geyser_state() -> None:
     assert by_id[str(enabled_server.id.value)]["bedrock_port"] == 19132
     assert by_id[str(disabled_server.id.value)]["bedrock_address"] is None
     assert by_id[str(disabled_server.id.value)]["bedrock_port"] is None
+
+
+# --- has_enabled_backup_schedule (issue #4167) --------------------------------
+
+
+def _schedule(
+    server_id: ServerId,
+    *,
+    name: str,
+    enabled: bool,
+    action: ScheduleAction = ScheduleAction.BACKUP,
+) -> Schedule:
+    return Schedule(
+        id=ScheduleId.new(),
+        server_id=server_id,
+        name=name,
+        action=action,
+        cadence=Cadence.from_interval(3600),
+        enabled=enabled,
+        created_at=_NOW,
+        updated_at=_NOW,
+        only_when_running=True if action is ScheduleAction.BACKUP else None,
+        next_run_at=_NOW if enabled else None,
+    )
+
+
+def test_server_read_says_whether_a_backup_schedule_is_enabled() -> None:
+    # The keep-all warning's signal for a member without schedule:read: an
+    # enabled backup schedule sets it; a disabled one, or an enabled schedule
+    # of another action, does not.
+    community = uuid.uuid4()
+    backing_up = _server_entity(community_id=community, name="a", slug="a")
+    paused = _server_entity(community_id=community, name="b", slug="b")
+    bare = _server_entity(community_id=community, name="c", slug="c")
+    schedules = FakeScheduleRepository()
+    schedules.seed(_schedule(backing_up.id, name="nightly", enabled=True))
+    schedules.seed(_schedule(backing_up.id, name="hourly", enabled=False))
+    schedules.seed(_schedule(paused.id, name="nightly", enabled=False))
+    schedules.seed(
+        _schedule(
+            paused.id, name="restart", enabled=True, action=ScheduleAction.RESTART
+        )
+    )
+    expected = {backing_up.id: True, paused.id: False, bare.id: False}
+    gate = EnabledBackupSchedules(uow=FakeUnitOfWork(schedules=schedules))
+
+    app = _app(
+        member=True,
+        allow=True,
+        list_=_FakeUseCase(result=[backing_up, paused, bare]),
+        backup_schedules=gate,
+    )
+    listed = _client(app).get(f"/api/communities/{community}/servers")
+    assert listed.status_code == 200
+    assert {row["id"]: row["has_enabled_backup_schedule"] for row in listed.json()} == {
+        str(server_id.value): flag for server_id, flag in expected.items()
+    }
+
+    for server in (backing_up, paused, bare):
+        app = _app(
+            member=True,
+            allow=True,
+            read=_FakeUseCase(result=server),
+            backup_schedules=gate,
+        )
+        read = _client(app).get(
+            f"/api/communities/{community}/servers/{server.id.value}"
+        )
+        assert read.status_code == 200
+        assert read.json()["has_enabled_backup_schedule"] is expected[server.id]
