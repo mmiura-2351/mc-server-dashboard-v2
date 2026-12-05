@@ -1188,13 +1188,13 @@ class TestAssignResourcePack:
 
         assert file_store.files["server.properties"] == b"motd=hi\n"
 
-    async def test_assign_whose_properties_write_fails_commits_nothing(
+    async def test_assign_whose_properties_write_fails_keeps_the_committed_row(
         self,
     ) -> None:
-        # The file write runs before the commit, so a storage failure leaves the
-        # staged row to roll back rather than committing an assignment the file
-        # does not carry (issue #2853). It surfaces as the typed error the edge
-        # maps to 503, not as whatever the storage layer raised (issue #2458).
+        # The row commits before the file is written (issue #4496), so the
+        # assignment stands whatever the failed write left in the file. It
+        # surfaces as the typed error the edge maps to 503, not as whatever the
+        # storage layer raised (issue #2458).
         server = _at_rest_server()
         servers = FakeServerRepository()
         servers.seed(server)
@@ -1215,7 +1215,7 @@ class TestAssignResourcePack:
                 public_base_url=_BASE_URL,
             )
 
-        assert uow.commits == 0
+        assert uow.commits == 1
 
 
 class TestUnassignResourcePack:

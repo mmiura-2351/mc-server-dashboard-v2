@@ -658,10 +658,21 @@ async def assign_resource_pack(
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
     except WorkingSetSeedFailedError as exc:
-        # Writing server.properties failed before the assignment committed, so the
-        # row rolled back (issue #2458): a mapped 503 the caller retries, as for
-        # the other working-set writes, not an unmapped 500. Only the row is known
-        # to be undone -- the storage write may have replaced the file first.
+        # Writing server.properties failed after the assignment committed (issue
+        # #4496): a mapped 503, as for the other working-set writes, not an
+        # unmapped 500 (issue #2458). The file may not carry the pack yet, and
+        # assigning again writes it. The assignment stands, so it is audited as
+        # the success path does, as a server update's seed_failed is (#3483).
+        await recorder.record(
+            AuditEvent(
+                operation=ops.RESOURCE_PACK_ASSIGN,
+                outcome=Outcome.SUCCESS,
+                actor_id=auth_user.user_id.value,
+                community_id=community_id,
+                target_type=ops.TARGET_SERVER,
+                target_id=server_id,
+            )
+        )
         raise _service_unavailable("seed_failed") from exc
     except ServerFileStorageUnavailableError as exc:
         # The server.properties READ hit a store outage (issue #3233). It runs
