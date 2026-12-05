@@ -352,22 +352,13 @@ export function ServerFilesTab({
   // URL synchronously — no effect-based nav→URL sync needed.
   //
   // For browser back/forward, React Router's location changes are detected via
-  // a useEffect on `urlParams`. A skip-counter prevents echoing our own pushes.
-  //
-  // Invariant: every increment of skipUrlSync must be matched by exactly one
-  // URL-change effect that decrements it. If nav state and the URL diverge
-  // such that setUrlParams no-ops, a stale increment remains and the next
-  // genuine browser Back gets swallowed. The navigate/goBack/goForward
-  // wrappers guard this by early-returning when next === current.
-  const skipUrlSync = useRef(0);
+  // a useEffect on `urlParams`, which compares the URL with the view (#4508).
+  const navRef = useRef(nav);
+  navRef.current = nav;
 
   const navigate = useCallback(
     (next: NavState) => {
-      // Only increment the skip counter if navigation will actually happen.
-      // navNavigate no-ops when the target equals the current state; an
-      // unconsumed increment would cause a later browser-Back to be skipped.
       if (next.dir === dir && next.openFile === openFile) return;
-      skipUrlSync.current += 1;
       navNavigate(next);
       setUrlParams(next.dir, next.openFile);
     },
@@ -375,7 +366,6 @@ export function ServerFilesTab({
   );
   const goBack = useCallback(() => {
     if (!canGoBack) return;
-    skipUrlSync.current += 1;
     const target = navGoBack();
     // In-app back: replace the URL (the browser history already has this
     // state from the original navigation push).
@@ -383,17 +373,18 @@ export function ServerFilesTab({
   }, [canGoBack, navGoBack, setUrlParams]);
   const goForward = useCallback(() => {
     if (!canGoForward) return;
-    skipUrlSync.current += 1;
     const target = navGoForward();
     // In-app forward: replace the URL (same reason as goBack above).
     setUrlParams(target.dir, target.openFile, { replace: true });
   }, [canGoForward, navGoForward, setUrlParams]);
 
-  // URL → nav state: browser back/forward changed the URL externally. The
-  // skip counter filters out URL changes triggered by our own navigate/
-  // goBack/goForward calls above. Uses `jumpTo` (not `navNavigate`) so the
-  // external change replaces the current entry instead of pushing, which
-  // would corrupt the internal back/forward stack.
+  // URL → nav state: browser back/forward changed the URL externally. It runs
+  // only when the URL changes: the router renders a pushed location after the
+  // view it was pushed for, so our own pushes (navigate/goBack/goForward
+  // above, the step-up below) arrive already showing the view, and pass.
+  // Uses `jumpTo` (not `navNavigate`) so the external change replaces the
+  // current entry instead of pushing, which would corrupt the internal
+  // back/forward stack.
   //
   // When the user has unsaved edits, browser back/forward is intercepted:
   // restore the URL (so the browser's address bar stays correct) and show
@@ -412,10 +403,8 @@ export function ServerFilesTab({
   const routerNavigate = useRouterNavigate();
 
   useEffect(() => {
-    if (skipUrlSync.current > 0) {
-      skipUrlSync.current -= 1;
-      return;
-    }
+    const { dir, openFile } = navRef.current;
+    if (urlParams.dir === dir && urlParams.file === openFile) return;
     const next: NavState = { dir: urlParams.dir, openFile: urlParams.file };
     if (hasDraftRef.current) {
       // Unsaved changes — block the external navigation. Restore the URL to
@@ -437,13 +426,12 @@ export function ServerFilesTab({
         `${loc.pathname}${search ? `?${search}` : ""}${loc.hash}`,
         { replace: true },
       );
-      skipUrlSync.current += 1;
       pendingActionRef.current = { type: "navigate", state: next };
       setDiscardConfirmOpen(true);
       return;
     }
     jumpTo(next);
-  }, [urlParams.dir, urlParams.file, jumpTo, dir, openFile, routerNavigate]);
+  }, [urlParams.dir, urlParams.file, jumpTo, routerNavigate]);
 
   // Gate in-app navigation: check hasDraft before navigating.
   const guardedNavigate = useCallback(
@@ -589,7 +577,6 @@ export function ServerFilesTab({
   useEffect(() => {
     if (!listingGone) return;
     const parent = parentDir(dir);
-    skipUrlSync.current += 1;
     jumpTo({ dir: parent, openFile });
     setUrlParams(parent, openFile, { replace: true });
   }, [listingGone, dir, openFile, jumpTo, setUrlParams]);
