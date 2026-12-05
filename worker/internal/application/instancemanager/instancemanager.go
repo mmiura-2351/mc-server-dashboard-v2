@@ -787,10 +787,10 @@ func (m *Manager) joinStop() (done func()) {
 // flushTimeout + stopDeadline + the kill call + the post-kill exit confirmation +
 // restoreSaveTimeout (90 + 370 + 30 + 30 + 30 s at the containerdriver defaults;
 // stopDeadline is the progress-aware stop's 360 s cap plus 10 s, issue #3436).
-// Stops in flight run side by side, so several cost what the longest one does.
 // Those last three ADD rather than share: the kill runs on a context detached from
 // stopDeadline so it reaches the daemon even when the earlier phases consumed the
-// whole budget, and waitExitDone honours no context at all. The one reclaim id in
+// whole budget, and waitExitDone honours no context at all. Stops in flight run
+// side by side, so several cost what the longest one does. The one reclaim id in
 // flight costs a RemoveAll per tree instead (3.4 s for a 4 GB / 21k-file working
 // set, measured warm on ext4). Docker's 10 s default cut both.
 //
@@ -865,8 +865,8 @@ func (m *Manager) Close() {
 	// the join below does not wait for (#3168). A hung server would then stay up
 	// until the next boot's Sweep. For a joined stop the join is what keeps the
 	// process, and with it the hand-off's retries, alive until the stop ends. The
-	// hand-off runs beside the rest of Close and
-	// is bounded by stopHandOffTimeout, so it adds nothing to CloseBound; Close
+	// hand-off runs beside the rest of Close and is bounded by stopHandOffTimeout,
+	// so it adds nothing to CloseBound; Close
 	// returns only once it is done, so the request reaches the daemon before the
 	// process exits.
 	handOffs := m.handOffStops()
@@ -883,8 +883,8 @@ func (m *Manager) Close() {
 	// the first read. A stop the join waits for (#3168) closes that bracket itself
 	// before the join ends, unless its own restore fails and leaves the entry; a stop
 	// that registered only after closed was set is not joined at all, and the Worker
-	// would exit under a survivor with auto-save off. The second
-	// read happens after the join, when nothing Close joins is left to arm anything,
+	// would exit under a survivor with auto-save off. The second read happens
+	// after the join, when nothing Close joins is left to arm anything,
 	// and it SEALS the ledger in the same critical section, so a flush that arrives
 	// later declines to disable auto-save instead. Two passes, no loop, and the
 	// termination argument is local: after the seal no debt can exist.
