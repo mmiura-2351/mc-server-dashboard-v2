@@ -28,9 +28,9 @@ the resource-pack upload validates the pack there (issue #3912). The plugin
 upload and the resource-pack upload admit at most
 :data:`ADMITTED_PLUGIN_AND_PACK_UPLOADS` uploads at a time between them, through
 an :class:`ArchiveUploadAdmission` of their own (issue #3917), sized as the
-archive uploads' is. So an admitted archive upload waits behind at most that many
-of them. The catalog's and the reconcile's reads take no slot, and nothing bounds
-how many of those queue for a thread.
+archive uploads' is. The catalog's and the reconcile's reads take no slot, and
+nothing bounds how many of those queue for a thread, so an admitted upload can
+wait behind them.
 """
 
 from __future__ import annotations
