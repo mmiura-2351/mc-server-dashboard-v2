@@ -29,11 +29,11 @@ encoded into it either.
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Sequence
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -43,6 +43,11 @@ _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
+# A JSON body up to this size is walked on the event loop, a larger one in a
+# worker thread. A 64 KiB body of tiny items holds the loop about 5 ms, a 1 MiB
+# one about 100 ms. It is also the anonymous body limit, so a login is never
+# offloaded.
+_WALK_ON_LOOP_MAX_BYTES = 64 * 1024
 
 _NUL = ("string_contains_nul", "String should not contain a NUL character")
 # Pydantic's own answer to a lone surrogate in a constrained string.
@@ -116,9 +121,13 @@ def _refuse_in_params(request: Request) -> None:
 class _TextCheckedRequest(Request):
     async def json(self) -> Any:
         value = await super().json()
-        # Off the event loop: a body of millions of tiny items, at the edit
-        # route's 11 MB, takes about a second to walk.
-        await asyncio.to_thread(_refuse_in_json, value)
+        if len(await self.body()) <= _WALK_ON_LOOP_MAX_BYTES:
+            _refuse_in_json(value)
+        else:
+            # Starlette's thread pool, on which FastAPI already runs every sync
+            # dependency; not asyncio's default executor, which the fs Storage
+            # and the sweep can fill (issue #1696).
+            await run_in_threadpool(_refuse_in_json, value)
         return value
 
 
