@@ -51,7 +51,7 @@ community-permission-gated, except `/communities/{cid}/me/permissions`, which
 needs only membership.
 
 > **`/api` prefix.** The entire HTTP API — every path in the tables
-> below, the WebSocket endpoints in 2.5, and the OpenAPI schema/docs — is
+> below, the WebSocket endpoints in 2.6, and the OpenAPI schema/docs — is
 > namespaced under `/api` so it can never collide with an SPA client-side route
 > (see 7.7). Paths are written here without the prefix for brevity; the real path
 > is `/api` + the listed path (e.g. `/api/auth/login`,
