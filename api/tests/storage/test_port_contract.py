@@ -35,6 +35,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     IntegrityCheckError,
     MissingRegionsError,
     NotFoundError,
+    PathOccupiedError,
     PathTraversalError,
     SnapshotHandleError,
     StaleGenerationError,
@@ -3711,6 +3712,65 @@ async def test_make_dir_then_write_file_under_it(harness: StorageHarness) -> Non
 
     entries = await harness.storage.list_dir(community, server, RelPath("plugins"))
     assert {e.name for e in entries} == {"p.jar"}
+
+
+async def test_a_file_in_the_way_of_a_mutation_is_a_conflict(
+    harness: StorageHarness,
+) -> None:
+    """A mutation that needs a file's name as a directory is a conflict (#4318).
+
+    ``regular/child`` reaches its leaf through ``regular``, a plain file. fs cannot
+    make that directory (ENOTDIR / EEXIST, issue #2433). The object backend has no
+    directories and used to write the key below the file, so the name listed as a
+    file and as a directory. Both refuse it and leave the store as it was.
+    """
+
+    community, server = new_scope()
+    await harness.publish(community, server, {"regular": b"X", "g": b"G", "dd/i": b"I"})
+    storage = harness.storage
+    under_file = RelPath("regular/child")
+
+    with pytest.raises(PathOccupiedError):
+        await storage.write_file(community, server, under_file, b"NEW")
+    with pytest.raises(PathOccupiedError):
+        await storage.make_dir(community, server, under_file)
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_file(community, server, RelPath("g"), under_file)
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_dir(community, server, RelPath("dd"), under_file)
+
+    assert await storage.read_file(community, server, RelPath("regular")) == b"X"
+    assert await storage.read_file(community, server, RelPath("g")) == b"G"
+    assert await storage.read_file(community, server, RelPath("dd/i")) == b"I"
+    root = await storage.list_dir(community, server, RelPath("."))
+    assert sorted((e.name, e.is_dir) for e in root) == [
+        ("dd", True),
+        ("g", False),
+        ("regular", False),
+    ]
+
+
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(12 * 10 + 30)
+async def test_make_dir_onto_a_file_is_a_conflict(harness: StorageHarness) -> None:
+    """``make_dir`` onto a file's name is a conflict, and the file still saves.
+
+    The object backend used to write the ``.dir`` marker below the file, so the
+    name listed twice and every later save of the file was refused (#4324).
+    """
+
+    community, server = new_scope()
+    await harness.publish(community, server, {"occupied": b"X"})
+
+    with pytest.raises(PathOccupiedError):
+        await harness.storage.make_dir(community, server, RelPath("occupied"))
+
+    await harness.storage.write_file(community, server, RelPath("occupied"), b"Y")
+    assert (
+        await harness.storage.read_file(community, server, RelPath("occupied")) == b"Y"
+    )
+    root = await harness.storage.list_dir(community, server, RelPath("."))
+    assert [(e.name, e.is_dir) for e in root] == [("occupied", False)]
 
 
 # 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
