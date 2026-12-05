@@ -515,6 +515,14 @@ async def create_server(
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
 ) -> ServerResponse:
+    """Create a server in the community.
+
+    **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
+    whatever is sent is checked as the blob, so ``"config": null`` is refused
+    with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
+    as ``config`` left out (DATABASE.md Section 7).
+    """
+
     config = _validated_config(body.config)
     # Merge the top-level convenience field into config (issue #1849). When
     # both locations carry different values, reject the ambiguity (#2148).
@@ -1190,6 +1198,13 @@ async def update_server(
     ``backup:schedule`` is gone: the backup cadence moved to the general
     scheduler (its own ``schedule:*`` surface), so that config key is retired
     (#1840).
+
+    **A null field is not sent (issue #3063).** Every field of this PATCH reads
+    ``null`` as left out, so ``"config": null`` leaves the stored config
+    unchanged; beside it, ``memory_limit_mb`` is 422
+    ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
+    so ``"config": {}`` clears every operator-set key; the system-written
+    ``resolved_jar_*`` keys keep the row's values (DATABASE.md Section 7).
 
     **Error precedence (issue #115).** Validation runs first: config-bounds
     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /

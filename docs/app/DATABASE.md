@@ -524,6 +524,22 @@ UI's own messages already quote.
 | `config_lone_surrogate` | No key or value anywhere in the blob may carry an unpaired surrogate code point (a `"\ud800"` escape), which no UTF-8 encoder accepts and the column therefore cannot store. Checked before the size ceiling, so a blob breaking both is refused as a lone surrogate | Retype or remove the broken text — typically half of an emoji left behind by a copy-paste |
 | `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted | Shorten or remove values until the blob fits |
 
+**A `null` `config`, and how to clear one (issue #3063).** The two routes read
+a top-level `"config": null` differently, by owner decision. The update PATCH
+is a partial edit, and every one of its fields (`name`, `config`, `game_port`,
+`slug` and `memory_limit_mb`) reads `null` as not sent. So `"config": null`
+there is read as if `config` were left out, and the stored config is
+unchanged. The one place a caller sees this is the `memory_limit_mb` alias:
+sent beside a `null` `config`, it is refused with `422`
+`memory_limit_requires_config`, as it is when `config` is left out. Create's
+`config` is `{}` when left out, and whatever is sent is checked as the blob, so
+a `null` there is refused with `422` `config_invalid_shape`. A `null` therefore
+clears nothing. The PATCH replaces the stored config with the one it sends, so
+a caller clears it with `"config": {}`, and removes one key by sending the
+stored config without that key. Clearing removes every operator-set key; the
+system-written `resolved_jar_sha256` and `resolved_jar_source` stay, because
+the update puts back the row's values.
+
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated
 only by API operations (start/stop). `observed_state` + `observed_at` are written

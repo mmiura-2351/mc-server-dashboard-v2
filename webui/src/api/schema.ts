@@ -596,7 +596,15 @@ export interface paths {
         /** List Servers */
         get: operations["list_servers_api_communities__community_id__servers_get"];
         put?: never;
-        /** Create Server */
+        /**
+         * Create Server
+         * @description Create a server in the community.
+         *
+         *     **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
+         *     whatever is sent is checked as the blob, so ``"config": null`` is refused
+         *     with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
+         *     as ``config`` left out (DATABASE.md Section 7).
+         */
         post: operations["create_server_api_communities__community_id__servers_post"];
         delete?: never;
         options?: never;
@@ -726,6 +734,13 @@ export interface paths {
          *     ``backup:schedule`` is gone: the backup cadence moved to the general
          *     scheduler (its own ``schedule:*`` surface), so that config key is retired
          *     (#1840).
+         *
+         *     **A null field is not sent (issue #3063).** Every field of this PATCH reads
+         *     ``null`` as left out, so ``"config": null`` leaves the stored config
+         *     unchanged; beside it, ``memory_limit_mb`` is 422
+         *     ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
+         *     so ``"config": {}`` clears every operator-set key; the system-written
+         *     ``resolved_jar_*`` keys keep the row's values (DATABASE.md Section 7).
          *
          *     **Error precedence (issue #115).** Validation runs first: config-bounds
          *     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /
