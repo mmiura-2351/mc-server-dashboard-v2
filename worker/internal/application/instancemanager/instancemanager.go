@@ -333,6 +333,8 @@ type Manager struct {
 	// join them: "signalled" is not "gone", and a signal a goroutine cannot act on
 	// yet still has to be waited out. A converger caught mid-round is still driving
 	// driver calls, and a pump past its WaitGroup Done still holds its frame.
+	// background also counts each StopServer and restart stop leg executing on a
+	// command lane, a goroutine the manager did not start (joinStop, issue #3168).
 	// A restart's relaunch also runs under shutdown, on its command's lane rather
 	// than a goroutine of the manager's, so it outlives the session that sent it
 	// (issue #3304). Close cancels it, but background does not count it, so Close
@@ -417,9 +419,9 @@ type Manager struct {
 	// container with auto-save off: the container is not a Compose service, so
 	// nothing stops it on the way out. Close drains this map and issues the save-on
 	// itself, beside its join rather than in front of it and bounded by
-	// closingSaveOnTimeout, so its worst-case bound is unchanged — and it reaches the
-	// one lane no timer can, the operator stop that Runner.serve abandons without
-	// waiting (#3168).
+	// closingSaveOnTimeout, so its worst-case bound is unchanged — and it also
+	// reaches a stop Close does not wait for, one that began only after the
+	// shutdown did (#3168).
 	pendingSaveOn map[string]saveOnTarget
 	// unsettledSaveOff maps each server a save-off may still be in effect on to the
 	// GENERATION of its latest one: a flush issued it (marked with its pendingSaveOn
@@ -715,6 +717,24 @@ func (m *Manager) goBackground(fn func()) bool {
 	return true
 }
 
+// joinStop counts a stop that is about to run on a command lane in the work Close
+// joins, so a shutdown waits for a StopServer or a restart's stop leg exactly as it
+// waits for the converger's retry stop (issue #3168): both run the same
+// attemptStop. The caller runs the returned func once the stop has returned. On a
+// closed manager it counts nothing and returns a no-op, for the reason goBackground
+// gives: the Add happens under the mu Close sets closed under, so a stop that
+// registers before Close takes the lock is waited for, and one that registers
+// later runs unjoined, its kill still handed to the driver's backend.
+func (m *Manager) joinStop() (done func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return func() {}
+	}
+	m.background.Add(1)
+	return m.background.Done
+}
+
 // Close ends EVERY goroutine the manager started and waits for them to exit: the
 // failed-stop-orphan convergers (issue #2493), the status dispatcher New starts,
 // the deleted-scratch reclaims ReclaimDeletedScratches and a delete report start
@@ -729,14 +749,17 @@ func (m *Manager) goBackground(fn func()) bool {
 //
 // The wait is the point: a converger caught mid-round is inside a driver call, so
 // returning on the signal alone would leave exactly the window this closes. The
-// probe is bound to the same cancelled context and returns at once, but a retry
-// stop already in flight is not interruptible by design — the driver detaches the
+// probe is bound to the same cancelled context and returns at once, but a stop
+// already in flight is not interruptible by design — the driver detaches the
 // escalation from its caller's context so a dropped stream cannot abandon a
 // half-stopped container (issue #770) — so Close can take that stop's remaining
-// budget to return. Waiting out a stop the Worker is already driving is the right
-// end of that trade: the alternative is exiting while a SIGKILL escalation is
-// half-issued. The pumps and the dispatcher add nothing to that bound: each parks
-// on the shutdown alongside its own wait and leaves at once. A reclaim in flight
+// budget to return. That holds for a converger's retry stop and, through joinStop,
+// for a StopServer or a restart's stop leg executing on a command lane (issue
+// #3168): all three run the same attemptStop. Waiting out a stop the Worker is
+// already driving is the right end of that trade: the alternative is exiting while
+// a SIGKILL escalation is half-issued. The pumps and the dispatcher add nothing to
+// that bound: each parks on the shutdown alongside its own wait and leaves at
+// once. A reclaim in flight
 // does add to it, for the same reason and by the same trade, but only for the ONE
 // id it is on: that id's body is uninterruptible filesystem work, and the
 // alternative is exiting mid-RemoveAll and leaving a half-removed working set
@@ -760,10 +783,11 @@ func (m *Manager) goBackground(fn func()) bool {
 // long between SIGTERM and SIGKILL, and the two numbers are a pair: change this
 // bound and the compose value is wrong, and vice versa.
 //
-// The bound is 550 s (CloseBound). A retry stop already inside inst.Stop costs
+// The bound is 550 s (CloseBound). A stop already inside inst.Stop costs
 // flushTimeout + stopDeadline + the kill call + the post-kill exit confirmation +
 // restoreSaveTimeout (90 + 370 + 30 + 30 + 30 s at the containerdriver defaults;
 // stopDeadline is the progress-aware stop's 360 s cap plus 10 s, issue #3436).
+// Stops in flight run side by side, so several cost what the longest one does.
 // Those last three ADD rather than share: the kill runs on a context detached from
 // stopDeadline so it reaches the daemon even when the earlier phases consumed the
 // whole budget, and waitExitDone honours no context at all. The one reclaim id in
@@ -782,7 +806,7 @@ func (m *Manager) goBackground(fn func()) bool {
 //     registration's reclaim finishes the removal. The sweep order in
 //     reclaimDeletedScratches is what makes this true at every point in the body
 //     rather than most of them.
-//   - a retry stop cut between the flush's save-off and restoreSaveOnAfterFailedStop
+//   - a stop cut between the flush's save-off and restoreSaveOnAfterFailedStop
 //     leaves a SURVIVING MC container with auto-save disabled: the container is not
 //     a compose service, so nothing stops it on the way out, and
 //     containerdriver.sweepSaveOn (issue #1710) issues its RCON save-on to every
@@ -798,20 +822,20 @@ func (m *Manager) goBackground(fn func()) bool {
 //     server does not answer, which leaves this bound where it was.
 //
 // The cost is bounded: the value is a CEILING, not a wait, so a Close with nothing
-// in flight still returns in milliseconds and the timer is never observed. What it
-// does NOT reach is the same escalation dispatched as an operator StopServer: that
-// runs on a session lane nothing joins, so it is abandoned the moment run()
-// returns, at any value. Closing that one is a change to the lanes, not to this
-// timer (#3168) — though the auto-save half of it is already covered, because the
-// drain above is keyed on the outstanding save-off rather than on which lane
-// issued it, and so is its kill: Close hands every stop in flight, joined or not,
-// to the driver's backend first (StopHandOff, issue #3436), so the daemon still
-// SIGKILLs a server that never finishes after the Worker is gone.
+// in flight still returns in milliseconds and the timer is never observed. It
+// covers the same escalation dispatched as an operator StopServer or a restart's
+// stop leg: Close joins a stop that is executing when the shutdown begins, whoever
+// dispatched it (#3168). What it does NOT reach is a stop that registers with
+// joinStop only after Close has set closed, which runs unjoined. The drain above
+// is keyed on the outstanding save-off rather than on which stop issued it, and so
+// is the kill: Close hands every stop in flight, joined or not, to the driver's
+// backend first (StopHandOff, issue #3436), so the daemon still SIGKILLs a server
+// that never finishes after the Worker is gone.
 //
-// A RUNNING SNAPSHOT'S save-off is the same debt on the same kind of lane: its
-// save-on is the body's deferred restore or the command's, both on a session lane
-// nothing joins, and its bracket spans the settle and the whole pack. Close does not
-// join that lane either. It cancels each snapshot whose save-off is armed
+// A RUNNING SNAPSHOT'S save-off is the same debt on a session lane: its save-on is
+// the body's deferred restore or the command's, both on a session lane nothing
+// joins, and its bracket spans the settle and the whole pack. Close does not join
+// that lane. It cancels each snapshot whose save-off is armed
 // (snapshotSaveOffs), then sends the save-on itself (issue #3176), beside the join
 // and under the same closingSaveOnTimeout, which leaves this bound where it was. The
 // snapshot is lost, as it already was.
@@ -836,9 +860,12 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 	// Hand every stop still in flight to its backend FIRST (issue #3436). A driver
 	// that escalates a stop from inside this process would otherwise take the final
-	// SIGKILL down with it: an operator stop rides a session lane nothing joins
-	// (#3168), so the Worker can exit seconds into it, and a hung server would stay
-	// up until the next boot's Sweep. The hand-off runs beside the rest of Close and
+	// SIGKILL down with it whenever the process exits first: a Worker killed at its
+	// stop_grace_period, or a stop that registered only after closed was set, which
+	// the join below does not wait for (#3168). A hung server would then stay up
+	// until the next boot's Sweep. For a joined stop the join is what keeps the
+	// process, and with it the hand-off's retries, alive until the stop ends. The
+	// hand-off runs beside the rest of Close and
 	// is bounded by stopHandOffTimeout, so it adds nothing to CloseBound; Close
 	// returns only once it is done, so the request reaches the daemon before the
 	// process exits.
@@ -850,11 +877,13 @@ func (m *Manager) Close() {
 	// already waiting out, so a Close that had work to do pays nothing for them and
 	// one with nothing outstanding starts none.
 	//
-	// THE LEDGER IS READ TWICE, and the second read is why. A stop dispatched before
-	// the shutdown began has its own RCON dial between the command and its save-off —
-	// a TCP connect and an AUTH handshake, up to rcon's 30 s ceiling each — so it can open
-	// a bracket long after the first read, and its lane is one Close never joins
-	// (#3168): the Worker would exit under a survivor with auto-save off. The second
+	// THE LEDGER IS READ TWICE, and the second read is why. A stop has its own RCON
+	// dial between the command and its save-off — a TCP connect and an AUTH
+	// handshake, up to rcon's 30 s ceiling each — so it can open a bracket long after
+	// the first read. A stop the join waits for (#3168) closes that bracket itself
+	// before the join ends, unless its own restore fails and leaves the entry; a stop
+	// that registered only after closed was set is not joined at all, and the Worker
+	// would exit under a survivor with auto-save off. The second
 	// read happens after the join, when nothing Close joins is left to arm anything,
 	// and it SEALS the ledger in the same critical section, so a flush that arrives
 	// later declines to disable auto-save instead. Two passes, no loop, and the
@@ -895,7 +924,7 @@ func (m *Manager) Close() {
 	}
 	settle(m.takePendingSaveOn())
 	// A running snapshot's save-off is the same debt on a lane Close does not join
-	// either (issue #3176). Each one is CANCELLED FIRST, synchronously, and only then
+	// (issue #3176). Each one is CANCELLED FIRST, synchronously, and only then
 	// is its save-on sent: the pack checks the context before every write and the
 	// upload does not start on a done context, so nothing the pack reads after the
 	// save-on can reach the store. A read stuck in a system call is not interrupted,
@@ -1494,7 +1523,7 @@ func (m *Manager) handOffStops() *sync.WaitGroup {
 }
 
 // CloseBound is Manager.Close's worst case on a driver whose longest stop is
-// maxStop: a retry stop already inside inst.Stop, then the save-on restore a
+// maxStop: a stop already inside inst.Stop, then the save-on restore a
 // failed stop runs after it (restoreSaveTimeout). compose.yaml's
 // stop_grace_period on the Worker must cover it (issues #2934, #3436); a test in
 // cmd/worker pins that against containerdriver.MaxStopDuration.
@@ -1509,7 +1538,7 @@ func CloseBound(maxStop time.Duration) time.Duration {
 //
 //   - restoreSaveTimeout is spent inside a Close that is already waiting out the
 //     escalation it follows, so it is hidden. This one has nothing to hide behind —
-//     Close joins no command lane at all — so whatever it spends is added to the
+//     the join may hold no stop at all — so whatever it spends is added to the
 //     Worker's shutdown, which is the cost the whole change exists to avoid.
 //   - the work is one rcon.Dial (TCP connect plus the AUTH handshake) and one
 //     Execute round trip, both of which are sub-second whenever the server answers
@@ -3362,6 +3391,9 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 		return fail(cmd.CommandID, session.CommandErrorBusy,
 			"instancemanager: a lifecycle command is already in flight for this server")
 	}
+	// A shutdown waits for this stop, its release included (issue #3168).
+	done := m.joinStop()
+	defer done()
 	// The id is now reserved across the eviction -> stop-confirmed window so the
 	// detached stop is the sole writer; released on every return below (issue #780).
 	defer m.release(cmd.ServerID)
@@ -4044,9 +4076,10 @@ func (m *Manager) attemptStop(ctx context.Context, serverID string, inst executi
 	// The flush's save-off stays in pendingSaveOn until it is settled: a confirmed
 	// termination below leaves nobody to restore it for, and a failure keeps it until
 	// restoreSaveOnAfterFailedStop succeeds. A restore that fails leaves it for the next
-	// attempt and for Close (issue #3485). Never cleared before that restore — Close
-	// joins no command lane, so a drain landing in between would find an empty map and
-	// let the process exit under a survivor with auto-save still off (issue #3166).
+	// attempt and for Close (issue #3485). Never cleared before that restore — a drain
+	// landing in between would find an empty map, and if the restore then failed, or
+	// the stop is one Close does not join (#3168), let the process exit under a
+	// survivor with auto-save still off (issue #3166).
 	if err != nil {
 		// Record the orphan and hand it to a converger, so the Worker keeps working
 		// the stop on its own instead of waiting for an operator to notice (issue
@@ -4195,7 +4228,15 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	// orphan as a plain StopServer would, so the reconciler's retry path can still
 	// terminate it rather than double-instancing over it (issue #251). The reservation
 	// is dropped on this failure path; the orphan record then guards the id instead.
-	if err := m.attemptStop(ctx, cmd.ServerID, inst, true, start.Driver, start.MinecraftVersion); err != nil {
+	//
+	// A shutdown waits for the stop leg as it does for a StopServer (issue #3168),
+	// but not for the relaunch, so the join ends as soon as the stop returns. It is
+	// taken here rather than at the take, where the restoreRunning returns above
+	// would leave it counted.
+	done := m.joinStop()
+	err := m.attemptStop(ctx, cmd.ServerID, inst, true, start.Driver, start.MinecraftVersion)
+	done()
+	if err != nil {
 		m.release(cmd.ServerID)
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: restart stop: %v", err))

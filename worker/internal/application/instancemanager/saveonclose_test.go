@@ -342,12 +342,10 @@ func TestCloseRestoresSaveOnForAConvergerStopStillInFlight(t *testing.T) {
 	}
 }
 
-// The same window on the OPERATOR lane, which is where a timer cannot reach it:
-// Runner.serve joins no command lane (#3168), so an in-flight StopServer is
-// abandoned the moment run() returns and its save-off was never restored at all —
-// not by the escalation (the process exits under it) and not by compose's
-// stop_grace_period (nothing waits for that lane). Close's drain is keyed on the
-// outstanding save-off rather than on which lane issued it, so this lane is
+// The same window on the OPERATOR lane. Close waits for this stop now, as it waits
+// for the converger's (#3168), and its drain still re-enables auto-save at the
+// moment the shutdown starts rather than after the escalation: the drain is keyed
+// on the outstanding save-off rather than on which lane issued it, so this lane is
 // covered by the same code (issue #3166).
 func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 	rec := &saveOnRecorder{}
@@ -377,7 +375,7 @@ func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 	go func() { m.Close(); close(closed) }()
 
 	awaitLine(t, rec, "save-on",
-		"the shutdown must re-enable auto-save for a stop on a lane it does not join")
+		"the shutdown must re-enable auto-save while the operator stop is still escalating, not after it")
 
 	inst.releaseStop()
 	select {
@@ -400,8 +398,9 @@ func TestCloseRestoresSaveOnForAnOperatorStopStillInFlight(t *testing.T) {
 // A fixture that answers instantly cannot show this, which is why the dial is
 // gated here: the test proves Close is still inside itself while the restore is
 // parked in the dial, then releases it and requires the save-on to be recorded by
-// the time Close returns. The stop runs on the operator lane deliberately — Close
-// joins nothing there, so the restore is the ONLY thing that can be holding it.
+// the time Close returns. Close joins the stop (#3168), so the stop confirms
+// termination and has returned before that check, leaving the restore the ONLY
+// thing that can be holding Close.
 func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 	rec := &saveOnRecorder{}
 	gate := newGatedDialControl(rec)
@@ -412,6 +411,9 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 		t.Fatalf("seed running instance: %+v", res)
 	}
 	inst := d.inst
+	// The released stop confirms termination, so it runs no restore of its own
+	// through the gated dial.
+	inst.stopErr = nil
 	t.Cleanup(func() { gate.releaseDial(); inst.releaseStop(); m.Close() })
 
 	stopped := make(chan session.CommandResult, 1)
@@ -428,6 +430,12 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 	go func() { m.Close(); close(closed) }()
 	awaitEnter(t, gate.dialEntered)
 
+	inst.releaseStop()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the operator stop did not return once released")
+	}
 	select {
 	case <-closed:
 		t.Fatal("Close returned while its save-on was still dialing: the process exit that follows kills the restore")
@@ -435,7 +443,6 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 	}
 
 	gate.releaseDial()
-	inst.releaseStop()
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
@@ -443,11 +450,6 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 	}
 	if !rec.has("save-on") {
 		t.Fatalf("rcon lines = %v, want save-on to have landed before Close returned", rec.all())
-	}
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the operator stop did not return once released")
 	}
 }
 
@@ -459,8 +461,8 @@ func TestCloseWaitsForTheShutdownRestoreToLand(t *testing.T) {
 // already cover. An unbounded wait here would instead put the failure path's
 // generous restoreSaveTimeout on a shutdown leg that nothing overlaps.
 //
-// The gate is never released, so the only thing that can end this Close is the
-// bound.
+// The gate is never released, and the stop Close joins (#3168) confirms termination
+// once released, so the only thing that can end this Close is the bound.
 func TestCloseBoundsTheWaitForAnUnreachableRestore(t *testing.T) {
 	// The relationship is the requirement, not the number: the shutdown restore has
 	// no escalation to hide behind, so it cannot carry the budget sized for one that
@@ -480,6 +482,9 @@ func TestCloseBoundsTheWaitForAnUnreachableRestore(t *testing.T) {
 		t.Fatalf("seed running instance: %+v", res)
 	}
 	inst := d.inst
+	// The released stop confirms termination, so it runs no restore of its own
+	// through the gated dial.
+	inst.stopErr = nil
 	t.Cleanup(func() { gate.releaseDial(); inst.releaseStop(); m.Close() })
 
 	stopped := make(chan session.CommandResult, 1)
@@ -492,28 +497,29 @@ func TestCloseBoundsTheWaitForAnUnreachableRestore(t *testing.T) {
 
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
+	// The drain has taken the stop's entry, so its restore is under way; only then
+	// may the stop confirm termination, which would otherwise leave nothing to drain.
+	waitFor(t, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_, pending := m.pendingSaveOn[s1]
+		return !pending
+	})
+	inst.releaseStop()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the operator stop did not return once released")
+	}
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close never returned: the shutdown restore's wait is unbounded")
 	}
 	// Nothing landed, and that is the point: the bound is what ended this Close, and
-	// the unreachable server is left to the next boot's sweepSaveOn. Asserted before
-	// the release below, because the stop's OWN failure-path restore issues a save-on
-	// once the dial answers.
+	// the unreachable server is left to the next boot's sweepSaveOn.
 	if rec.has("save-on") {
 		t.Fatalf("rcon lines = %v, want no save-on: the gated dial never answered", rec.all())
-	}
-
-	// The failure-path restore that follows the stop carries the generous
-	// restoreSaveTimeout, so the dial is released first rather than making the test
-	// wait that budget out.
-	gate.releaseDial()
-	inst.releaseStop()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the operator stop did not return once released")
 	}
 }
 
@@ -587,9 +593,10 @@ func TestCloseRestoresSaveOnWhenTheFlushSaveOffReportedFailure(t *testing.T) {
 }
 
 // The debt must outlive the driver Stop's RETURN, all the way past the restore that
-// the failure calls for. Forgetting it in between is not a cosmetic ordering: Close
-// joins no command lane, so a drain landing in that window finds an empty map and
-// the process exits under a survivor with auto-save still off.
+// the failure calls for. Forgetting it in between is not a cosmetic ordering: a
+// drain landing in that window finds an empty map, and if the restore then fails,
+// or the stop is one Close does not join (#3168), the process exits under a
+// survivor with auto-save still off.
 //
 // Asserted from inside the restore's own dial, which is the one instant where the
 // ordering is observable without a race.
@@ -1084,17 +1091,17 @@ func TestOrphanExitSettlesItsOutstandingSaveOff(t *testing.T) {
 	}
 }
 
-// THE LEDGER IS READ MORE THAN ONCE, because a stop already dispatched can open its
-// bracket AFTER the first read. The flush's own RCON dial stands between the command
-// and its save-off, and that dial is a TCP connect plus an AUTH handshake — up to
-// rcon's 30 s ceiling, not an instant — so a stop that was in flight when the
-// shutdown began can land its save-off well after Close drained. Close outlives that
-// by however long its joined work takes and then returns: the operator lane it
-// belongs to is never joined (#3168), so the process exited under a survivor with
-// auto-save off.
+// THE LEDGER IS READ MORE THAN ONCE, because a stop can open its bracket AFTER the
+// first read. The flush's own RCON dial stands between the command and its
+// save-off, and that dial is a TCP connect plus an AUTH handshake — up to rcon's
+// 30 s ceiling, not an instant — so a stop can land its save-off well after Close
+// drained. Close outlives that by however long its joined work takes and then
+// returns: a stop that registered only after Close set closed is not joined
+// (#3168), so the process exited under a survivor with auto-save off.
 //
-// The window is reproduced exactly: Close starts BEFORE the save-off, with a parked
-// converger holding it inside its join so the late bracket has somewhere to land.
+// The window is reproduced exactly: the operator stop is dispatched after Close has
+// begun, and parks in its flush's dial BEFORE the save-off, with a parked converger
+// holding Close inside its join so the late bracket has somewhere to land.
 func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 	rec := &saveOnRecorder{}
 	gate := newGatedDialControl(rec)
@@ -1117,8 +1124,18 @@ func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 	m.recordOrphan(s2, converger, "container", "1.21")
 	awaitEnter(t, converger.stopEntered)
 
-	// The operator stop is dispatched now and parks in its flush's DIAL, before any
-	// save-off — the state the window starts from.
+	closed := make(chan struct{})
+	go func() { m.Close(); close(closed) }()
+	// Close has now set closed, read the ledger once and is inside its join, held by
+	// the parked converger.
+	select {
+	case <-m.shutdown.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not cancel the shutdown context")
+	}
+
+	// The operator stop is dispatched now, too late for the join, and parks in its
+	// flush's DIAL, before any save-off — the state the window starts from.
 	stopped := make(chan session.CommandResult, 1)
 	go func() {
 		stopped <- m.Handle(context.Background(),
@@ -1127,16 +1144,6 @@ func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 	awaitEnter(t, gate.dialEntered)
 	if rec.hasFor(s1, "save-off") {
 		t.Fatalf("s1 rcon lines = %v, want the flush to still be dialing", rec.allFor(s1))
-	}
-
-	closed := make(chan struct{})
-	go func() { m.Close(); close(closed) }()
-	// Close has now read the ledger once and is inside its join, held by the parked
-	// converger.
-	select {
-	case <-m.shutdown.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not cancel the shutdown context")
 	}
 
 	// Only now does the operator flush get its connection and disable auto-save: the
@@ -1190,13 +1197,6 @@ func TestFlushSkipsSaveOffOnceTheSaveOnLedgerIsSealed(t *testing.T) {
 	inst := d.inst
 	t.Cleanup(func() { gate.releaseDial(); inst.releaseStop(); m.Close() })
 
-	stopped := make(chan session.CommandResult, 1)
-	go func() {
-		stopped <- m.Handle(context.Background(),
-			session.Command{CommandID: "stop1", ServerID: s1, Kind: "StopServer"})
-	}()
-	awaitEnter(t, gate.dialEntered)
-
 	// Nothing holds this Close: it joins its pumps and seals the ledger.
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
@@ -1205,6 +1205,15 @@ func TestFlushSkipsSaveOffOnceTheSaveOnLedgerIsSealed(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return")
 	}
+
+	// A stop that registers after Close set closed is not joined (#3168), so it can
+	// still be running when the ledger is sealed.
+	stopped := make(chan session.CommandResult, 1)
+	go func() {
+		stopped <- m.Handle(context.Background(),
+			session.Command{CommandID: "stop1", ServerID: s1, Kind: "StopServer"})
+	}()
+	awaitEnter(t, gate.dialEntered)
 
 	// The flush gets its connection only now, with the ledger sealed.
 	gate.releaseDial()
@@ -1296,10 +1305,14 @@ func TestCloseWaitsForAnInFlightSaveOffBeforeRestoring(t *testing.T) {
 // never landed and auto-save is still on — while a save-on issued over a save-off
 // that lands later leaves auto-save OFF, which is the very state being repaired. Such
 // a server is the one containerdriver.sweepSaveOn covers at the next boot (#1710).
+//
+// Close joins the stop (#3168), which is parked inside that write, so the decline
+// is observed while the write is still held rather than by Close returning.
 func TestCloseDeclinesToRestoreAnUnconfirmedSaveOff(t *testing.T) {
 	rec := &saveOnRecorder{blockLines: map[string]chan struct{}{"save-off": make(chan struct{})}}
 	d := &flushGatedDriver{}
-	m := newSaveOnManager(t, d, rec.open)
+	h := &syncSlogHandler{}
+	m := newSaveOnManager(t, d, rec.open).WithLogger(slog.New(h))
 	m.closingSaveOnTimeout = 50 * time.Millisecond
 	seedScratch(t, m, s1)
 	if res := m.Handle(context.Background(), startCmd()); !res.Success {
@@ -1317,21 +1330,24 @@ func TestCloseDeclinesToRestoreAnUnconfirmedSaveOff(t *testing.T) {
 
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close never returned: the hold on an unconfirmed save-off is unbounded")
-	}
+	awaitLogged(t, h, slog.LevelError, "the server never confirmed its save-off")
 	if rec.hasFor(s1, "save-on") {
 		t.Fatalf("s1 rcon lines = %v: a save-on was issued over a save-off the Worker never saw return", rec.allFor(s1))
 	}
 
+	// Released, the save-off returns and the failed stop's own restore re-enables
+	// auto-save; that one has seen its save-off return.
 	rec.release("save-off")
 	inst.releaseStop()
 	select {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the operator stop did not return once released")
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return once the stop it joined had finished")
 	}
 }
 
@@ -1367,16 +1383,12 @@ func TestCloseRestoresOnceTheSaveOffReturnsWithoutAwaitingTheRestOfTheFlush(t *t
 		t.Fatalf("s1 rcon lines = %v, want save-off to have returned before save-all was entered", rec.allFor(s1))
 	}
 
+	// Close joins the stop (#3168), which is held on save-all, so the restore is
+	// awaited while that write is still on the wire rather than by Close returning.
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return")
-	}
-	if !rec.hasFor(s1, "save-on") {
-		t.Fatalf("s1 rcon lines = %v, want save-on: the save-off returned, so the hold had nothing left to wait for", rec.allFor(s1))
-	}
+	awaitLine(t, rec, "save-on",
+		"the save-off returned, so the hold had nothing left to wait for")
 
 	rec.releaseAll()
 	inst.releaseStop()
@@ -1384,5 +1396,10 @@ func TestCloseRestoresOnceTheSaveOffReturnsWithoutAwaitingTheRestOfTheFlush(t *t
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the operator stop did not return once released")
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return once the stop it joined had finished")
 	}
 }
