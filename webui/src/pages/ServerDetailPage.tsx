@@ -1833,6 +1833,7 @@ function Settings({
     const { target, key } = serverSettingsErrorPresentation(
       error instanceof ApiError ? error.reason : undefined,
       refusal,
+      error instanceof ApiError ? error.body : undefined,
     );
     if (target === "slug") {
       setSlugError(t(key));
