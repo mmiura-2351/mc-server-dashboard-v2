@@ -901,9 +901,9 @@ async def _reconcile_plugins(
        ``fs`` backends), or a blob the cache does not hold or cannot serve, the
        jar is the only copy and stays. Such a row matches its jar with or
        without the ``.disabled`` suffix (issue #4577), so a backup that holds
-       the jar under its other name does not add a second row. A row so
-       matched whose jar step 3 finds is no longer client-only takes the jar's
-       name, and its enabled state from that name.
+       the jar under its other name does not add a second row. A row whose
+       jar step 3 finds is no longer client-only takes the jar's name, and its
+       enabled state from that name, whichever name matched it (issue #4583).
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -1080,6 +1080,7 @@ async def _reconcile_plugins(
             # Content changed: update checksums and re-parse manifest.
             plugin.checksum_sha512 = new_checksum
             plugin.size_bytes = len(jar_bytes)
+            was_client = plugin.side == "client"
             try:
                 loader = modrinth_loader_for_server_type(server.server_type)
                 manifest = await run_archive_validation(
@@ -1092,9 +1093,10 @@ async def _reconcile_plugins(
                 plugin.side = manifest.side
             except Exception:  # noqa: BLE001
                 pass
-            if plugin.side != "client" and disk_path != plugin.rel_path:
-                # Matched under its other name while client-only, the row now
-                # holds a working-set file, so it names the jar as restored.
+            if was_client and plugin.side != "client":
+                # No longer client-only, the row now holds a working-set file.
+                # It names the jar as restored, and is enabled as that name
+                # says, whichever name matched it (issues #4577, #4583).
                 plugin.rel_path = disk_path
                 plugin.enabled = strip_disabled_suffix(disk_path) == disk_path
             if clock is not None:
@@ -1372,9 +1374,14 @@ class PruneScheduledBackups:
     (:func:`_backfill_null_sizes`, issue #4107), with no unit of work open, and
     their sizes recorded: a legacy row whose archive exists then ranks as the
     sized row it is. A row whose archive the store reports missing stays NULL,
-    so it ranks last. Any other store failure stops the prune before it selects
-    or deletes anything, with a WARNING that names the backup, rather than rank
-    on partial information; the next run retries.
+    so it ranks last, and the pass does not delete it even when the policy
+    selects it (issue #4162): a NotFound that was false, from a store that
+    flapped, would take the real archive with the row. The next pass HEADs it
+    again. A row whose archive is truly gone therefore stays until the
+    dangling-row repair (:class:`DeleteDanglingBackups`) removes it. Any other
+    store failure stops the prune before it selects or deletes anything, with a
+    WARNING that names the backup, rather than rank on partial information; the
+    next run retries.
 
     Runs under the same per-server :class:`LifecycleLock` that
     :class:`RestoreBackup` / :class:`DeleteBackup` hold, so a backup can never
@@ -1442,7 +1449,15 @@ class PruneScheduledBackups:
                     )
                     raise
             await _record_sizes(self.uow, sizes)
-            pruned = backups_to_prune(policy, scheduled, self.clock.now())
+            # A row still NULL here is one whose HEAD answered NotFound in this
+            # pass. That answer can be false, from a store that flapped, so the
+            # row is left out of this pass's deletions; the next pass HEADs it
+            # again (issue #4162).
+            pruned = [
+                b
+                for b in backups_to_prune(policy, scheduled, self.clock.now())
+                if b.size_bytes is not None
+            ]
             deleted: list[Backup] = []
             for backup in pruned:
                 try:

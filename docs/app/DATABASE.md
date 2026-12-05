@@ -1079,9 +1079,13 @@ Before it ranks, the prune sizes each scheduled row whose `size_bytes` is NULL,
 as a listing does (issue #4107): a storage HEAD per row, with no unit of work
 open across it (the lifecycle lock's own connection stays held), and the sizes
 recorded in a short transaction of their own. A row whose archive the store
-reports missing stays NULL, so it ranks last. Any other store failure stops the
-prune before it selects or deletes anything, with a WARNING; the next run
-retries.
+reports missing stays NULL, so it ranks last. That pass does not delete it,
+even when the policy selects it (issue #4162): a NotFound that was false, from
+a store that flapped, would take the real archive with the row. The next pass
+sends its HEAD again. A row whose archive is truly gone therefore stays until
+the dangling-row repair removes it (STORAGE.md Section 7.3). Any other store
+failure stops the prune before it selects or deletes anything, with a WARNING;
+the next run retries.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 

@@ -1760,6 +1760,13 @@ A report the API drops — it comes from a Worker that no longer owns the server
 or it is no fresher than the state already recorded, counted from the instant
 it arrived (Section 4.2) — is not relayed.
 
+A report dropped because its Worker does not own the server can still say that
+the Worker runs an instance of it: `STARTING`, `RUNNING` or `STOPPING`. When the
+server's desired state is `stopped`, the API then sends that Worker a
+`StopServer` for it, with the stop's own budget (issue #3740). The server is left
+as it is: the API assigns it no Worker and takes no final snapshot. While that
+stop is in flight, a further report from the Worker sends no other.
+
 Real-time delivery is best-effort end to end: if the control plane is down the
 API's REST endpoints still function and clients simply miss live updates
 (FR-MON-4). That degradation is API-side behaviour, not part of this contract.
