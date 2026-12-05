@@ -44,6 +44,10 @@ def unescape_key_name(key_name: str) -> str | None:
     ASCII byte other than DEL is not.
     """
 
+    # A key holds no surrogate, so one without DEL is its own name. Most are,
+    # and a listing decodes every key it returns.
+    if _ESCAPE not in key_name:
+        return key_name
     name = _ESCAPED_BYTE.sub(_unescaped, key_name)
     return name if escape_key_name(name) == key_name else None
 
