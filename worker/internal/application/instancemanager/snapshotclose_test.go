@@ -179,8 +179,10 @@ func TestCloseCancelsARunningSnapshotThenRestoresSaveOn(t *testing.T) {
 		t.Fatalf("%d save-on(s) arrived while the snapshot was still running; want Close to cancel it first", live)
 	}
 
-	pack.unblock()
+	// The command answers before the pack is released: the fake pack and upload
+	// ignore their context, so a body released first could still publish and win.
 	assertFailed(t, awaitAnswer(t, done))
+	pack.unblock()
 	awaitFinished(t, released, 10*time.Second) // a fake pack and upload, no files
 }
 
@@ -205,12 +207,16 @@ func TestASnapshotWhoseRconOpenOutlastsCloseSendsNoSaveOff(t *testing.T) {
 	}
 }
 
-// Done when 4, released within the budget: Close's save-on waits for the save-off
-// still on the wire, so the server receives it after the save-off, never before.
+// Done when 4, released within the budget: by the time Close returns, the server
+// has received a save-on after the save-off, and none before it. Close's own
+// save-on waits for the save-off still on the wire. The save-off is released once
+// Close has cancelled the snapshot, which can be just before Close reads what the
+// attempt owes: the body's own restore may then confirm a save-on first, and Close
+// rightly sends none. Either way the save-on is on the wire before Close returns.
 func TestCloseRestoresSaveOnAfterAHeldSaveOffReturns(t *testing.T) {
 	r := newGatedRcon()
 	r.holdSaveOff = newStall(t)
-	m, _, h := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7}, nil)
+	m, _, _ := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7}, nil)
 	released := awaitSnapshotReleased(m)
 
 	done := goHandle(m, snapshotCmd())
@@ -220,17 +226,11 @@ func TestCloseRestoresSaveOnAfterAHeldSaveOffReturns(t *testing.T) {
 	r.holdSaveOff.unblock()
 	awaitClosed(t, closed, 5*time.Second)
 
-	wire, redialed := r.lines()
+	wire, _ := r.lines()
 	off := slices.Index(wire, "save-off")
 	on := slices.Index(wire, "save-on")
 	if off < 0 || on < off {
 		t.Fatalf("rcon lines = %v, want save-off and every save-on after it", wire)
-	}
-	if !slices.Contains(redialed, "save-on") {
-		t.Fatalf("redialed lines = %v, want Close's save-on", redialed)
-	}
-	if n := logged(h, slog.LevelWarn, "worker closing: cancelled the running snapshot and re-enabled auto-save"); n != 1 {
-		t.Fatalf("Close's restore WARN logged %d times, want 1", n)
 	}
 
 	assertFailed(t, awaitAnswer(t, done))
