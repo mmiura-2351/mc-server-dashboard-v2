@@ -2612,8 +2612,9 @@ older generation replaced the scratch since. The lags that reach the allowance:
   before the commit. The Worker got no success answer, so its marker still
   reads that base, and its scratch is the tree it packed, or newer, which
   descends from the world `current` holds. Its next publish declares that base
-  and is let through, and a start on that Worker in the same registration skips
-  the hydrate on the same stamp.
+  and is let through. A start on that Worker skips the hydrate on the same
+  stamp when the API recorded its held generation in its current registration
+  (Section 2).
 - Never a restore or an at-rest edit: both stamp an API publisher, so a stale
   publish after one is refused as a different publisher's, and the next start
   hydrates. Neither runs while a Worker is still assigned (issue #3998), so a

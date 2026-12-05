@@ -183,7 +183,7 @@ async def commit_and_publish(
     :meth:`SqlAlchemyServerRepository.lock`; a new row is seen by no other
     writer before its commit), so a later writer of that server stages it, and
     asks for its turn, only after this commit has landed in the database, when
-    this committer holds the turn already. The one exception is a backup
+    this committer holds the turn already. One exception is a backup
     schedule write that the server's deletion commits ahead of (issue #4167):
     its lock matches no row, and it stages its ``{has_enabled_backup_schedule}``
     frame anyway. No later writer of that server remains to order it against.

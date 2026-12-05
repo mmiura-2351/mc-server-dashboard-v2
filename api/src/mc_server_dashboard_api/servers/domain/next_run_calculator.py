@@ -31,7 +31,7 @@ class NextRunCalculator(abc.ABC):
 
         ``expr`` is evaluated on local wall-clock time in the IANA zone ``tz``
         (already zoneinfo-validated by the ``Schedule`` entity). Across a DST
-        change it behaves as Debian cron does, by the minute and hour fields:
+        change the result depends on the minute and hour fields:
 
         - Neither starts with ``*`` (``30 2 * * *``, ``30 1-2 * * *``): a
           nonexistent local time (spring forward) fires once, right after the
