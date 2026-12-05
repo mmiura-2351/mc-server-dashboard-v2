@@ -126,12 +126,14 @@ func (r rconRoundTrips) attr() slog.Attr {
 // control-plane stream (CONTROL_PLANE.md Section 5).
 type Transfer interface {
 	// Hydrate downloads the working set from url into workingDir (an empty/204
-	// response leaves it empty). It returns the authoritative store GENERATION the
-	// API served (the value of its response header, issue #763); 0 when the header
-	// is absent (a server with no published snapshot, or an older API). On a 200 it
-	// writes marker(generation) as the generation marker into the unpacked tree before
-	// swapping it in (issue #917); marker renders the signed form (issue #3349).
-	Hydrate(ctx context.Context, url, token, workingDir string, marker func(gen uint64) []byte) (uint64, error)
+	// response leaves it empty), naming workerID as the Worker it is for: the API
+	// serves it only to the Worker the server is assigned to (issue #4005). It
+	// returns the authoritative store GENERATION the API served (the value of its
+	// response header, issue #763); 0 when the header is absent (a server with no
+	// published snapshot, or an older API). On a 200 it writes marker(generation) as
+	// the generation marker into the unpacked tree before swapping it in (issue
+	// #917); marker renders the signed form (issue #3349).
+	Hydrate(ctx context.Context, url, token, workingDir, workerID string, marker func(gen uint64) []byte) (uint64, error)
 	// PackSnapshot packs workingDir into a tar spool file and returns its path.
 	// The returned cleanup function removes the spool; the caller must invoke it
 	// when the spool is no longer needed. Only the pack reads the working
@@ -1339,7 +1341,7 @@ func (m *Manager) handleHydrate(ctx context.Context, cmd session.Command) sessio
 		return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "hydrate", err))
 	}
 	marker := func(gen uint64) []byte { return m.genKey.seal(cmd.ServerID, gen) }
-	gen, err := m.transfer.Hydrate(transferCtx, cmd.TransferURL, cmd.TransferToken, workingDir, marker)
+	gen, err := m.transfer.Hydrate(transferCtx, cmd.TransferURL, cmd.TransferToken, workingDir, m.workerID, marker)
 	if err != nil {
 		// Only an error the transfer marked as from before its swap says the working
 		// dir is as it was (issue #4041). Any other may come from the swap, so the

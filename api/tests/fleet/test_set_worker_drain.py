@@ -621,7 +621,12 @@ async def test_drain_converges_through_reconciler_with_final_snapshot() -> None:
             store_generation=FakeStoreGenerationReader(),
             file_store=FakeFileStore(seed_eula=True),
         ),
-        make_stop_server=lambda: StopServer(uow=uow, control_plane=cp, clock=clock),
+        make_stop_server=lambda: StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=clock,
+        ),
         control_plane=cp,
         store_generation=FakeStoreGenerationReader(),
         clock=clock,

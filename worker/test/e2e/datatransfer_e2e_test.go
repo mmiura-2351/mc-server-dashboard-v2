@@ -53,13 +53,17 @@ func scopeURL(base, community, server, suffix string) string {
 // proven-complete publish), then hydrates it back into a fresh dir and compares
 // bytes. This covers both transfer directions against the real endpoint without
 // needing the full server-creation API.
+//
+// The server is the row seed.sql inserts, assigned to the test's Worker: the API
+// serves a hydrate only to the Worker the server is assigned to (issue #4005). A
+// rerun publishes over the prior run's set and hydrates its own.
 func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	base := env(t, "MCD_E2E_API_URL")
 	credential := env(t, "MCD_E2E_CREDENTIAL")
 
-	// A fresh scope per run keeps reruns independent of any prior published set.
 	community := "11111111-1111-1111-1111-111111111111"
-	server := newServerID(t)
+	server := "33333333-3333-3333-3333-333333333333"
+	worker := "22222222-2222-2222-2222-222222222222"
 
 	client := datatransfer.New(httpClient())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -78,7 +82,6 @@ func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	// id is recorded as the publisher (#847 bug 3). The API requires it to be a
 	// UUID, as registration does (#3542).
 	snapshotURL := scopeURL(base, community, server, "snapshot")
-	worker := "22222222-2222-2222-2222-222222222222"
 	if _, err := client.Snapshot(ctx, snapshotURL, credential, src, 0, worker); err != nil {
 		t.Fatalf("Snapshot against real API: %v", err)
 	}
@@ -89,7 +92,7 @@ func TestSnapshotThenHydrateRoundTrip(t *testing.T) {
 	// The marker's content is the caller's (the Worker signs it, issue #3349); this
 	// test asserts the working set's files only.
 	marker := func(gen uint64) []byte { return []byte(strconv.FormatUint(gen, 10)) }
-	if _, err := client.Hydrate(ctx, hydrateURL, credential, dest, marker); err != nil {
+	if _, err := client.Hydrate(ctx, hydrateURL, credential, dest, worker, marker); err != nil {
 		t.Fatalf("Hydrate against real API: %v", err)
 	}
 
@@ -121,7 +124,7 @@ func TestHydrateRejectsWrongCredential(t *testing.T) {
 	defer cancel()
 
 	hydrateURL := scopeURL(base, community, server, "working-set")
-	_, err := client.Hydrate(ctx, hydrateURL, "wrong-credential", t.TempDir(), func(uint64) []byte { return nil })
+	_, err := client.Hydrate(ctx, hydrateURL, "wrong-credential", t.TempDir(), "", func(uint64) []byte { return nil })
 	if err == nil {
 		t.Fatal("expected an error hydrating with a wrong credential (401)")
 	}

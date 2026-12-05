@@ -590,7 +590,7 @@ type soundTreeTransfer struct {
 	gen uint64
 }
 
-func (s soundTreeTransfer) Hydrate(_ context.Context, _, _, workingDir string, _ func(uint64) []byte) (uint64, error) {
+func (s soundTreeTransfer) Hydrate(_ context.Context, _, _, workingDir, _ string, _ func(uint64) []byte) (uint64, error) {
 	if err := os.RemoveAll(workingDir); err != nil {
 		return 0, err
 	}
@@ -904,7 +904,7 @@ type stampOnlyTransfer struct {
 	gen uint64
 }
 
-func (s stampOnlyTransfer) Hydrate(context.Context, string, string, string, func(uint64) []byte) (uint64, error) {
+func (s stampOnlyTransfer) Hydrate(context.Context, string, string, string, string, func(uint64) []byte) (uint64, error) {
 	return s.gen, nil
 }
 

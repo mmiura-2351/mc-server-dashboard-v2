@@ -62,7 +62,7 @@ func TestHydrateRefusesAWorkingSetThePackWouldRefuse(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "server")
 			writeTree(t, dest, map[string]string{"server.properties": "live"})
 
-			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker)
+			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker)
 
 			if !tc.refused {
 				if err != nil {

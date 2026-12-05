@@ -107,11 +107,13 @@ _GENERATION_HEADER = "X-Working-Set-Generation"
 # (datatransfer.go).
 _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 
-# The REQUEST header carrying the publishing Worker's own id (issue #847 bug 3),
-# recorded alongside the generation at commit so the guard can tell a same-Worker
-# re-publish (lost-response self-heal) from a different-Worker stale-scratch publish
-# (A->B->A). Absent means "publisher unknown" — the guard then cannot prove a foreign
-# publisher and stays permissive. Mirrors the constant the Worker sends
+# The REQUEST header carrying the Worker's own id. On a publish (issue #847 bug 3)
+# it is recorded alongside the generation at commit so the guard can tell a
+# same-Worker re-publish (lost-response self-heal) from a different-Worker
+# stale-scratch publish (A->B->A); absent there means "publisher unknown" — the
+# guard then cannot prove a foreign publisher and stays permissive. On a hydrate
+# (issue #4005) it is required, and the working set is served only to the Worker
+# the server is assigned to. Mirrors the constant the Worker sends
 # (datatransfer.go).
 _WORKER_ID_HEADER = "X-Worker-Id"
 
@@ -271,7 +273,11 @@ async def hydrate_working_set(
     server_id: uuid.UUID,
     storage: Annotated[Storage, Depends(get_storage)],
     resolved_jar: Annotated[ResolvedJarLookup, Depends(get_resolved_jar_lookup)],
+    assigned_worker: Annotated[
+        AssignedWorkerLookup, Depends(get_assigned_worker_lookup)
+    ],
     transfer_semaphore: Annotated[asyncio.Semaphore, Depends(get_transfer_semaphore)],
+    worker_header: Annotated[str, Header(alias=_WORKER_ID_HEADER)],
 ) -> StreamingResponse:
     """Stream the authoritative working set + resolved JAR as a tar (hydrate).
 
@@ -287,7 +293,27 @@ async def hydrate_working_set(
     published snapshot and no resolved JAR. With a resolved JAR but no snapshot
     (e.g. a never-started-then-started fresh server), the body is a tar carrying
     just ``server.jar`` so the Worker can still launch.
+
+    The working set is served only to the Worker the server is assigned to
+    (issue #4005), named by the required ``X-Worker-Id`` header: absent or not a
+    UUID is 422, and another Worker, or a server with no assignment, is 409
+    ``worker_not_assigned``. A start sends its hydrate to the Worker it placed the
+    server on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.
+    The check runs before the transfer slot is taken, so a refused GET holds no
+    slot and no lease.
     """
+
+    worker = _canonical_publisher(worker_header)
+    assigned = await assigned_worker(community_id, server_id)
+    if assigned is None or assigned.worker_id != worker:
+        _logger.warning(
+            "hydrate refused: worker %s is not the assigned worker of server %s "
+            "(assigned %s)",
+            worker,
+            server_id,
+            None if assigned is None else assigned.worker_id,
+        )
+        raise problem(status.HTTP_409_CONFLICT, "worker_not_assigned")
 
     await transfer_semaphore.acquire()
     try:

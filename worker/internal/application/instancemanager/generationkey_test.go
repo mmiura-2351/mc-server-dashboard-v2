@@ -308,8 +308,8 @@ type observingTransfer struct {
 	afterHydrate func(workingDir string)
 }
 
-func (o observingTransfer) Hydrate(ctx context.Context, url, token, workingDir string, marker func(uint64) []byte) (uint64, error) {
-	gen, err := o.Transfer.Hydrate(ctx, url, token, workingDir, marker)
+func (o observingTransfer) Hydrate(ctx context.Context, url, token, workingDir, workerID string, marker func(uint64) []byte) (uint64, error) {
+	gen, err := o.Transfer.Hydrate(ctx, url, token, workingDir, workerID, marker)
 	o.afterHydrate(workingDir)
 	return gen, err
 }

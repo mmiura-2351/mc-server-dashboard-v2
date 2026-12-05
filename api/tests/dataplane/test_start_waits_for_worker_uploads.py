@@ -91,6 +91,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeJarProvisioner,
     FakeLifecycleLock,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -165,15 +166,25 @@ async def _no_jar(_c: uuid.UUID, _s: uuid.UUID) -> str | None:
 
 
 async def _serve_hydrate(
-    storage: Storage, community: uuid.UUID, server: uuid.UUID
+    storage: Storage, community: uuid.UUID, server: uuid.UUID, worker: WorkerId
 ) -> int:
     """Serve a hydrate through the data plane's handler, as a Worker's GET does.
 
+    The GET comes from ``worker``, the Worker the start placed the server on.
     Returns the generation it served.
     """
 
+    async def _assigned(_c: uuid.UUID, _s: uuid.UUID) -> WorkerAssignment:
+        return WorkerAssignment(worker_id=str(worker.value), awaiting_hydrate=True)
+
     response = await hydrate_working_set(
-        community, server, storage, _no_jar, asyncio.Semaphore(1)
+        community,
+        server,
+        storage,
+        _no_jar,
+        _assigned,
+        asyncio.Semaphore(1),
+        str(worker.value),
     )
     async for _ in response.body_iterator:
         pass
@@ -220,7 +231,9 @@ class _WorkerServesHydrates(FakeControlPlane):
             timeout_seconds=timeout_seconds,
         )
         self.served.append(
-            await _serve_hydrate(self._storage, community_id.value, server_id.value)
+            await _serve_hydrate(
+                self._storage, community_id.value, server_id.value, worker_id
+            )
         )
         return outcome
 
@@ -295,9 +308,12 @@ async def _stop(
     By default the stop runs before the start, so its writes are stamped earlier.
     """
 
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(at))(
-        community_id=server.community_id, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(at),
+    )(community_id=server.community_id, server_id=server.id)
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 

@@ -525,6 +525,7 @@ class _StopDuringSnapshotRead:
             if self._reads == self._snapshot_read:
                 with pytest.raises(WorkerUnavailableError):
                     await StopServer(
+                        store_generation=FakeStoreGenerationReader(),
                         uow=ServersUnitOfWork(factory, self._bus),
                         control_plane=FakeControlPlane(unavailable_kinds={"stop"}),
                         clock=FakeClock(_NOW),

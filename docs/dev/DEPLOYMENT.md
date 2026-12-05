@@ -1813,6 +1813,18 @@ for any new code is in place before the worker starts emitting it.
 > and, when their profiles are enabled, `seaweedfs` and `cloudflared`.
 > See Section 4, "Container log rotation", under "Existing deployments".
 
+> **Upgrading past issue #4005: upgrade the API and the Worker together.** From
+> that version on, the API serves a hydrate only to the Worker the server is
+> assigned to, which names itself in the `X-Worker-Id` header. A Worker from
+> before it sends no such header, and the new API answers its hydrate `422`, so
+> that Worker cannot start a server that needs a hydrate: the start fails with
+> `TRANSFER_FAILED`. A start sent from the Web UI is then reverted and must be
+> sent again; one the reconciler re-dispatches is retried on a later tick. An
+> older API ignores the header, so a Worker may be upgraded before the API.
+> `docker compose up -d --build` and `make update` rebuild both, the API first,
+> so only a start that hydrates between the two restarts fails. See
+> [`../app/STORAGE.md`](../app/STORAGE.md) Section 8.
+
 **Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
 detects which components changed since the last deploy (via `.last-deploy-sha`),
 rebuilds only what changed (api before worker — worker restart bounces running MC
@@ -1851,14 +1863,15 @@ Docker kills the process when the grace runs out, and a kill runs no cleanup. A
 backup killed mid-run leaves no row, since its archive is written before its
 row, but it can leave an archive with no row, which the row-less archive
 reclaim deletes after its grace ([`../app/STORAGE.md`](../app/STORAGE.md)
-Section 4.3). With the defaults, the cancel and its 5 s cleanup fit in the 10 s,
-unless the HTTP requests of step 1 use them up first. Two parts of the
-teardown are outside that 5 s: its wait for the Worker sessions' teardowns,
-which normally takes milliseconds but is bounded only at 10 s plus 2 s
-(#3555), and a cancel that lands during a backup's archive write, which the
-store finishes or abandons itself (#4186). A test in the api suite pins that
-the default drain and the 5 s cleanup stay below the api's grace: a necessary
-condition, not a proof that the whole teardown fits.
+Section 4.3). With the defaults, the teardown fits in the 10 s, unless the HTTP
+requests of step 1 use them up first: the cancel's 5 s cleanup and the wait for
+the Worker sessions' teardowns, which normally takes milliseconds and is
+bounded at 1 s plus 2 s (#3555, #4185), add up to 8 s
+([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14, "The
+shutdown budget"). A cancel that lands during a backup's archive write is
+outside them: the store finishes or abandons that write itself (#4186). A test
+in the api suite runs the sessions' wait at its bounds and fails if, after the
+default drain and the 5 s cleanup, it leaves less than 1 s of the api's grace.
 
 **To let a scheduled run finish on a stop**, set both on the `api` service, for
 example in a `compose.override.yaml` beside `compose.yaml`, which `docker
@@ -1880,7 +1893,7 @@ does not reach the container. The grace must exceed the drain, the 5 s cleanup
 and the teardown, and leave room for the HTTP wait of step 1. It is a ceiling,
 not a wait: a stop with nothing in flight still exits at once. The cost is that
 step 1 can now hold the API up but unreachable for up to the grace, instead of
-10 s. Whether to ship this by default is Decide #4185.
+10 s. Decide #4185 kept the bundled default: no grace, and a drain of `0`.
 
 A drain longer than the grace less 5 s is worse than none: Docker kills the API
 mid-drain, and the cleanup of step 3 never runs.

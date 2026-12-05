@@ -181,6 +181,7 @@ def _reconciler(
             file_store=FakeFileStore(seed_eula=True),
         ),
         make_stop_server=lambda: StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=world.uow(),
             control_plane=control_plane,
             clock=clock,

@@ -600,7 +600,12 @@ def _post_real_stop(
 ) -> httpx2.Response:
     uow = FakeUnitOfWork(servers=servers)
     uow.servers.seed(server)
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_stop_server] = lambda: use_case
     if recorder is not None:
@@ -1533,6 +1538,7 @@ def test_a_stop_of_another_communitys_converging_server_is_404_unaudited() -> No
     # and is converging.
     server, uow, guard = _held_in_flight()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=FakeControlPlane(),
         clock=FakeClock(_NOW),
