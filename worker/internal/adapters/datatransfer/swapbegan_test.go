@@ -124,7 +124,7 @@ func TestHydrateFailureSaysWhetherItsSwapBegan(t *testing.T) {
 				tc.inject(t, dest)
 			}
 
-			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker)
+			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker)
 
 			if err == nil {
 				t.Fatal("Hydrate succeeded, want the injected failure")
