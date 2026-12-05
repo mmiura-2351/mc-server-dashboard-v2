@@ -1817,13 +1817,17 @@ class FsStorage(Storage):
         fence: Callable[[], bool] | None = None,
         declared_base: int | None = None,
     ) -> int:
-        """Publish the snapshot, then bump and return the generation (issue #763).
+        """Bump the generation, publish the snapshot, return the generation (#763).
 
         The generation advances on every authoritative publish that replaces
         ``current/`` — a snapshot commit (the worker pushed a new working set) and a
-        backup restore (:meth:`_publish_restore`). A commit's is bumped after
-        ``current`` points at the new snapshot, so the persisted generation never
-        claims a set newer than ``current`` resolves to.
+        backup restore (:meth:`_publish_restore`). A commit's is written once the
+        staging has moved into ``snapshots/``, immediately before the replace of
+        ``current`` (``on_attempt``), as a restore's and an edit's lead their
+        mutation (issue #4495). A replace that lands, or a failure after it, never
+        leaves the new world live at the old generation. A replace that fails
+        leaves the prior world one generation ahead, which holders of the old one
+        only hydrate again; a failed move into ``snapshots/`` bumps nothing.
 
         The generation and the ``publisher`` (the producing Worker's id, issue #847)
         are written as ONE atomic marker: a crash between two separate writes could
@@ -1837,9 +1841,9 @@ class FsStorage(Storage):
         ``expected_base`` is the commit-time stale re-check (issue #899): under the
         server lock — the same lock an in-place edit takes for its bump — re-read the
         generation and refuse if it advanced past the base the pre-stream guard
-        validated against. Holding the lock across the re-check, the pointer flip, and
-        the bump is what closes the window: an edit cannot land between the re-check
-        and the flip. ``None`` skips the re-check (no base claim).
+        validated against. Holding the lock across the re-check, the bump, and the
+        pointer flip is what closes the window: an edit cannot land between the
+        re-check and the flip. ``None`` skips the re-check (no base claim).
 
         ``fence`` is the commit's publisher fence (issue #3544), called under the
         lock immediately before the publish; ``False`` raises
@@ -1888,9 +1892,14 @@ class FsStorage(Storage):
                     raise MissingRegionsError(missing)
             if fence is not None and not fence():
                 raise PublisherFencedError("the publisher fence refused the publish")
-            old_snapshot = self._publish(community_id, server_id, staging)
             generation = self._read_generation(server_root) + 1
-            self._write_marker(server_root, generation, publisher, declared_base)
+
+            def _bump(_snapshot: str) -> None:
+                self._write_marker(server_root, generation, publisher, declared_base)
+
+            old_snapshot = self._publish(
+                community_id, server_id, staging, on_attempt=_bump
+            )
             return generation, old_snapshot
 
         generation, old_snapshot = await self._under_server_lock(
@@ -1911,7 +1920,7 @@ class FsStorage(Storage):
         """Publish a restored backup, bumping the generation first (issue #3564).
 
         The restore stamps the RESTORE_PUBLISHER sentinel (issue #873), and bumps
-        BEFORE the flip, the reverse of a commit: no Worker holds the restored
+        BEFORE the flip, as a commit does (issue #4495): no Worker holds the restored
         world, so a flip whose bump never landed would let a same-worker scratch
         with held == store skip the hydrate (#767) and boot the PRE-restore world,
         then publish it over the restore. A bump whose flip never lands only makes
@@ -2015,10 +2024,12 @@ class FsStorage(Storage):
 
         ``on_attempt`` is called with the new snapshot's name immediately before
         the replace of ``current``, and ``on_flip`` once that replace has returned
-        (issue #3564). A replace that returned flipped ``current``, so a later
-        failure leaves it published. One that raised may still have renamed (a
-        remote filesystem such as NFS can apply a rename and report it failed,
-        rename(2) BUGS), so only a read of the link can tell.
+        (issue #3564). A commit writes its generation marker in ``on_attempt``
+        (issue #4495), so it can raise there, with nothing replaced; the moved
+        snapshot is then left to the sweep. A replace that returned flipped
+        ``current``, so a later failure leaves it published. One that raised may
+        still have renamed (a remote filesystem such as NFS can apply a rename and
+        report it failed, rename(2) BUGS), so only a read of the link can tell.
         """
 
         server_root = self._server_root(community_id, server_id)

@@ -342,8 +342,10 @@ class WorkingSetStore(abc.ABC):
         generation (presence at a fresh-enough generation, generalizing the
         presence-only skip of issue #698). The reconciler reads the authoritative
         generation directly from Storage (``Storage.current_generation``), not from
-        a DB column. The bump is part of the publish, so the
-        persisted generation and ``current/`` never disagree. Refused publishes
+        a DB column. The bump is written under the publish's lock immediately
+        before the flip (issue #4495), so a publish that fails after it never
+        leaves the new ``current/`` at the old generation; one whose flip fails
+        leaves the prior ``current/`` one generation ahead. Refused publishes
         (integrity gate, incomplete transfer) do NOT bump.
 
         ``publisher`` records the id of the Worker producing this snapshot alongside
