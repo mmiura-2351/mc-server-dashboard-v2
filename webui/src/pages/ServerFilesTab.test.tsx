@@ -184,6 +184,18 @@ function renderPageInBrowser() {
   );
 }
 
+// Press the browser's Back (-1) or Forward (1). Inside act, so the router's
+// location and the tab's answer to it have rendered when this returns.
+async function browserGo(delta: number) {
+  await act(async () => {
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history.go(delta);
+    await popped;
+  });
+}
+
 function urlParam(name: string) {
   return new URLSearchParams(window.location.search).get(name);
 }
@@ -750,24 +762,22 @@ describe("ServerFilesTab viewer / editor", () => {
     fireEvent.click(await screen.findByText(/a\.yml/));
     await screen.findByLabelText(t("files.editorLabel"));
 
-    window.history.back();
-    await waitFor(() => expect(fileViewer()).toBeNull());
+    await browserGo(-1);
+    expect(fileViewer()).toBeNull();
     expect(screen.getByText(/a\.yml/)).toBeInTheDocument();
-    window.history.back();
-    await waitFor(() =>
-      expect(screen.queryByText(/a\.yml/)).not.toBeInTheDocument(),
-    );
-    window.history.forward();
-    await screen.findByText(/a\.yml/);
-    window.history.forward();
+    await browserGo(-1);
+    expect(screen.queryByText(/a\.yml/)).not.toBeInTheDocument();
+    await browserGo(1);
+    expect(screen.getByText(/a\.yml/)).toBeInTheDocument();
+    await browserGo(1);
     fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
       target: { value: "DRAFT" },
     });
 
     // Back with a draft held puts the URL back and asks; Discard then goes.
-    window.history.back();
-    await screen.findByText(t("files.unsaved.title"));
-    await waitFor(() => expect(urlParam("file")).toBe("plugins/a.yml"));
+    await browserGo(-1);
+    expect(screen.getByText(t("files.unsaved.title"))).toBeInTheDocument();
+    expect(urlParam("file")).toBe("plugins/a.yml");
     expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
     fireEvent.click(
       screen.getByRole("button", { name: t("files.unsaved.discard") }),
@@ -1388,11 +1398,9 @@ describe("ServerFilesTab operations", () => {
     ).not.toBeInTheDocument();
 
     // The next Back lands on the entry the step-up left, and the tab follows.
-    window.history.back();
-    await waitFor(() =>
-      expect(urlParam("file")).toBe("plugins/Foo/data/config.yml"),
-    );
-    await waitFor(() => expect(fileViewer()).not.toBeNull());
+    await browserGo(-1);
+    expect(urlParam("file")).toBe("plugins/Foo/data/config.yml");
+    expect(fileViewer()).not.toBeNull();
   });
 
   it("stays in the folder when a delete leaves a file in it (#4271)", async () => {
