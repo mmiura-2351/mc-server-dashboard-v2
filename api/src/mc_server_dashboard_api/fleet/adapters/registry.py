@@ -103,6 +103,10 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         # layer reads it via held_generation to skip the destructive hydrate on a
         # same-worker restart only when the held generation is fresh enough.
         self._held: dict[WorkerId, dict[str, int]] = {}
+        # The server ids whose held entry record_held_generation wrote in the
+        # Worker's current registration, not its advertisement (issue #4005).
+        # Reset with the map on every (re)register.
+        self._held_recorded: dict[WorkerId, set[str]] = {}
 
     def register(
         self, worker: Worker, held_servers: Mapping[str, int] = MappingProxyType({})
@@ -117,6 +121,7 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         # fewer ids, so a stale "held" claim never survives a re-register and the
         # lifecycle layer hydrates rather than booting an empty working set.
         self._held[worker.id] = dict(held_servers)
+        self._held_recorded[worker.id] = set()
         # Committed assignments reset on (re)register; the server-lifecycle layer
         # (epic #7) MUST reconcile them from worker status reports after reconnect —
         # a reconnected worker may still be running servers. Reserved placements are
@@ -142,9 +147,19 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         held = self._held.get(worker_id)
         if held is not None:
             held[server_id] = generation
+            self._held_recorded[worker_id].add(server_id)
+
+    def forget_held_generation(self, worker_id: WorkerId, server_id: str) -> None:
+        held = self._held.get(worker_id)
+        if held is not None:
+            held.pop(server_id, None)
+            self._held_recorded[worker_id].discard(server_id)
 
     def held_generation(self, worker_id: WorkerId, server_id: str) -> int | None:
         return self._held.get(worker_id, {}).get(server_id)
+
+    def held_generation_recorded(self, worker_id: WorkerId, server_id: str) -> bool:
+        return server_id in self._held_recorded.get(worker_id, ())
 
     def record_heartbeat(
         self, worker_id: WorkerId, session: SessionToken, at: dt.datetime

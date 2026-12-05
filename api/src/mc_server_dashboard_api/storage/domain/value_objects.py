@@ -89,6 +89,20 @@ class BackupKey:
 
 
 @dataclass(frozen=True)
+class GenerationStamp:
+    """The server's generation marker as one read (STORAGE.md Section 2).
+
+    ``generation`` and ``publisher`` are lines 1 and 2. ``base`` (line 3) is the
+    base generation the publisher declared, written only by a snapshot commit
+    that declared one (issue #4005); every other write of the marker drops it.
+    """
+
+    generation: int
+    publisher: str | None = None
+    base: int | None = None
+
+
+@dataclass(frozen=True)
 class SnapshotId:
     """An opaque id naming one published working-set snapshot (STORAGE.md Section 2).
 

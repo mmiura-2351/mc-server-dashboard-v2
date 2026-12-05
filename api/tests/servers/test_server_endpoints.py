@@ -1743,6 +1743,20 @@ def test_create_non_object_config_is_422_invalid_shape() -> None:
     assert resp.json()["reason"] == "config_invalid_shape"
 
 
+def test_create_null_config_is_422_invalid_shape() -> None:
+    # Create reads ``"config": null`` as a value, not as an omitted field, and
+    # refuses it as not an object (issue #3063, DATABASE.md Section 7).
+    use_case = _FakeUseCase()
+    app = _app(member=True, allow=True, create=use_case)
+    client = _client(app)
+    body = _create_body()
+    body["config"] = None
+    resp = client.post(f"/api/communities/{uuid.uuid4()}/servers", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "config_invalid_shape"
+    assert use_case.calls == []
+
+
 def test_create_null_config_value_is_422_null_value() -> None:
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
@@ -1790,6 +1804,24 @@ def test_update_non_object_config_is_422_invalid_shape() -> None:
     )
     assert resp.status_code == 422
     assert resp.json()["reason"] == "config_invalid_shape"
+
+
+def test_update_null_config_leaves_the_stored_config() -> None:
+    # On the PATCH a ``null`` field is an omitted one, so ``"config": null``
+    # changes nothing; ``{}`` is how a caller clears the config (issue #3063,
+    # DATABASE.md Section 7).
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server_id}",
+        json={"config": None},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["config"] == {"motd": "hi"}
+    assert uow.servers.by_id[ServerId(server_id)].config == {"motd": "hi"}
 
 
 def test_update_null_config_value_is_422_null_value() -> None:

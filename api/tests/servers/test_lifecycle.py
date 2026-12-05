@@ -96,6 +96,7 @@ from mc_server_dashboard_api.servers.domain.jar_provisioner import JarProvisioni
 from mc_server_dashboard_api.servers.domain.server_properties import (
     new_server_properties,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
@@ -962,13 +963,13 @@ async def test_start_survives_a_generation_read_failure_before_the_hydrate() -> 
             super().__init__(generation=6)
             self.reads = 0
 
-        async def current_generation(
+        async def current_stamp(
             self, *, community_id: CommunityId, server_id: ServerId
-        ) -> int:
+        ) -> StoreStamp:
             self.reads += 1
             if self.reads == 2:
                 raise OSError("storage hiccup")
-            return await super().current_generation(
+            return await super().current_stamp(
                 community_id=community_id, server_id=server_id
             )
 
@@ -1004,9 +1005,9 @@ async def test_start_generation_read_failure_compensates_without_dispatching() -
     community, server_id, worker = _ids()
 
     class _FailingStoreGeneration(FakeStoreGenerationReader):
-        async def current_generation(
+        async def current_stamp(
             self, *, community_id: CommunityId, server_id: ServerId
-        ) -> int:
+        ) -> StoreStamp:
             raise OSError("storage hiccup")
 
     uow = FakeUnitOfWork()
@@ -1829,11 +1830,11 @@ class _GenerationReadHook(FakeStoreGenerationReader):
         self._during = during
         self.waited = 0
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
+    ) -> StoreStamp:
         self._during()
-        return await super().current_generation(
+        return await super().current_stamp(
             community_id=community_id, server_id=server_id
         )
 
@@ -3458,6 +3459,43 @@ async def test_late_successful_snapshot_clears_held_assignment() -> None:
     )
 
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
+
+
+async def test_a_late_successful_final_snapshot_forgets_the_held_entry() -> None:
+    # Issue #4005: a final snapshot that published deleted the Worker's scratch,
+    # so the entry recorded earlier in the session no longer describes it. The
+    # store's stamp records the base the publish declared, which is that entry,
+    # so a start on this Worker would skip the hydrate over a scratch that is
+    # gone. The on-time result forgets it in the control-plane adapter; a late one
+    # forgets it here.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+            worker_id=worker,
+        )
+    )
+    cp = FakeControlPlane(held={(WorkerId(worker), ServerId(server_id)): 1})
+
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).clear_assignment_after_late_snapshot(
+        server_id=ServerId(server_id),
+        worker_id=WorkerId(worker),
+        outcome=CommandOutcome(status=CommandStatus.OK),
+    )
+
+    assert (
+        cp.held_generation(worker_id=WorkerId(worker), server_id=ServerId(server_id))
+        is None
+    )
 
 
 async def test_late_snapshot_clears_held_crashed_release() -> None:
@@ -6471,11 +6509,11 @@ class _GenerationReadRunsHook(FakeStoreGenerationReader):
         super().__init__(generation=generation)
         self._during_read = during_read
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
+    ) -> StoreStamp:
         self._during_read()
-        return await super().current_generation(
+        return await super().current_stamp(
             community_id=community_id, server_id=server_id
         )
 

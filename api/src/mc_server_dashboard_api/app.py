@@ -804,8 +804,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # raises too, so the problem handler answers it 503 (issue #4010).
         translate_connect_outages(engine)
         app.state.engine = engine
-        # The data-plane assignment fence reads the server row while holding the
-        # storage per-server publish lock (issue #3544), so it gets its own
+        # The data plane reads a server's assignment on this engine: the snapshot
+        # publish's fence, which reads the row while holding the storage
+        # per-server publish lock (issue #3544), and the hydrate's check that it
+        # serves the assigned Worker (issue #4005). The fence gets its own
         # connection rather than a slot in the pool that operations waiting on
         # that lock can hold. One is enough: each read is a single short query.
         assignment_fence_engine = create_engine(

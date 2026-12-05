@@ -119,8 +119,8 @@ last intent commit and the last Worker report). This gives the normal in-flight
 path time to converge (a start that is mid-launch reports ``starting``, not a
 divergence) before the reconciler intervenes. The grace is per-action (issue
 #999): a ``redispatch_start`` whose assigned Worker is connected AND already holds
-a fresh-enough working set will SKIP hydrate (the same ``held >= store`` predicate
-the lifecycle uses, #763), so it is command-only and gets the short
+a fresh-enough working set will SKIP hydrate (the same ``may_skip_hydrate``
+predicate the lifecycle uses, #763, #4005), so it is command-only and gets the short
 ``held_start_grace_seconds`` — the full hydrate-based grace is pure dead waiting
 there, and the cross-worker duplicate-live-instance race the long grace guards
 cannot occur on a re-dispatch to the SAME connected Worker. Every other path
@@ -425,6 +425,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -482,19 +483,19 @@ class _Backoff:
 
 @dataclass(frozen=True)
 class _GraceDecision:
-    """The grace window for a candidate, plus the generation it was decided from.
+    """The grace window for a candidate, plus the store stamp it was decided from.
 
-    ``store_generation`` is set ONLY on the SHORT held-start grace (issue #999):
-    the generation that grace was granted on is carried into the
-    ``redispatch_start`` dispatch so that use case's own skip-hydrate decision is
-    made from the SAME generation, never a second read that a store bump could have
-    advanced between (issue #2482). ``None`` on every other path — the stop-side
-    actions, ``place_and_start``, and the non-held full-grace ``redispatch_start``
-    (which always hydrates, so a hydrate is affordable and re-reading is safe).
+    ``store`` is set ONLY on the SHORT held-start grace (issue #999): the stamp
+    that grace was granted on is carried into the ``redispatch_start`` dispatch so
+    that use case's own skip-hydrate decision is made from the SAME stamp, never a
+    second read that a store bump could have advanced between (issue #2482).
+    ``None`` on every other path — the stop-side actions, ``place_and_start``, and
+    the non-held full-grace ``redispatch_start`` (which always hydrates, so a
+    hydrate is affordable and re-reading is safe).
     """
 
     grace_seconds: int
-    store_generation: int | None = None
+    store: StoreStamp | None = None
 
 
 @dataclass(frozen=True)
@@ -721,7 +722,7 @@ class RunReconcilerTick:
         attempt = self._attempts.get(server.id)
         if attempt is not None and now < attempt.next_eligible_at:
             return
-        await self._run(server, action, now, decision.store_generation, worker)
+        await self._run(server, action, now, decision.store, worker)
 
     def _read_worker(self, server: Server) -> _WorkerReading:
         worker_id = server.assigned_worker_id
@@ -786,25 +787,23 @@ class RunReconcilerTick:
             if server.observed_state is ObservedState.STOPPING
             else 0
         )
-        # Read the authoritative generation ONCE here and carry it in the decision:
+        # Read the authoritative stamp ONCE here and carry it in the decision:
         # ``_run`` hands it to ``redispatch_start`` so that use case's own
-        # skip-hydrate check is made from this exact generation, not a second read a
+        # skip-hydrate check is made from this exact stamp, not a second read a
         # store bump could have advanced between (issue #2482) — which would let a
         # redispatch HYDRATE under the short grace granted for a command-only start.
-        store_generation = await self.store_generation.current_generation(
+        store = await self.store_generation.current_stamp(
             community_id=server.community_id, server_id=server.id
         )
         if self.control_plane.holds_fresh_working_set(
             worker_id=server.assigned_worker_id,
             server_id=server.id,
-            store_generation=store_generation,
+            store=store,
         ):
-            return _GraceDecision(
-                max(self.held_start_grace_seconds, floor), store_generation
-            )
+            return _GraceDecision(max(self.held_start_grace_seconds, floor), store)
         # Non-held: the full grace runs and the redispatch WILL hydrate, which is
         # always affordable, so there is nothing to confine — do NOT carry the
-        # generation. Carrying a possibly-lower value here could only nudge
+        # stamp. Carrying a possibly-older one here could only nudge
         # ``redispatch_start`` toward skip_hydrate (the #696-unsafe direction) for no
         # benefit; ``None`` makes it re-read Storage itself exactly as it did before.
         return _GraceDecision(max(self.grace_seconds, floor))
@@ -927,7 +926,7 @@ class RunReconcilerTick:
         server: Server,
         action: str,
         now: dt.datetime,
-        store_generation: int | None,
+        store: StoreStamp | None,
         worker: _WorkerReading,
     ) -> None:
         _LOG.info(
@@ -938,7 +937,7 @@ class RunReconcilerTick:
             action,
         )
         try:
-            dispatched = await self._dispatch(server, action, store_generation, worker)
+            dispatched = await self._dispatch(server, action, store, worker)
         except Exception as exc:  # noqa: BLE001 - never abort the tick
             if (
                 action in ("place_and_start", "redispatch_start")
@@ -1077,7 +1076,7 @@ class RunReconcilerTick:
         self,
         server: Server,
         action: str,
-        store_generation: int | None,
+        store: StoreStamp | None,
         worker: _WorkerReading,
     ) -> Server:
         # Build a FRESH use case per action so each runs on its own unit of work
@@ -1094,14 +1093,14 @@ class RunReconcilerTick:
                 community_id=server.community_id, server_id=server.id
             )
         elif action == "redispatch_start":
-            # Carry the generation the grace decision was made from (issue #2482), so
+            # Carry the stamp the grace decision was made from (issue #2482), so
             # redispatch_start's skip-hydrate check cannot see a bumped generation and
             # hydrate under the short held-start grace. ``None`` on the non-held path
             # (the full grace ran); redispatch_start then reads it itself.
             return await self.make_start_server().redispatch_start(
                 community_id=server.community_id,
                 server_id=server.id,
-                store_generation=store_generation,
+                store=store,
             )
         elif action == "clear_stale_assignment":
             # Routed on the reading the grace was measured on (issue #3981).

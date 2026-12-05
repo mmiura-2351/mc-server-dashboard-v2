@@ -118,6 +118,18 @@ class WorkerRegistry(abc.ABC):
         """
 
     @abc.abstractmethod
+    def forget_held_generation(self, worker_id: WorkerId, server_id: str) -> None:
+        """Drop ``worker_id``'s entry for ``server_id`` (issue #4005).
+
+        For an event that shows the Worker no longer holds the tree the entry
+        named: a successful snapshot on which it declared nothing. Forgetting is
+        the safe direction of the invariant :meth:`record_held_generation` states:
+        :meth:`held_generation` then reads ``None`` until a hydrate or the next
+        :meth:`register` records the server again. Ignored for an unknown Worker or
+        server.
+        """
+
+    @abc.abstractmethod
     def held_generation(self, worker_id: WorkerId, server_id: str) -> int | None:
         """Return the generation ``worker_id`` reported holding for ``server_id``.
 
@@ -134,6 +146,15 @@ class WorkerRegistry(abc.ABC):
         held set is stale), and skips only when the store generation is also 0 — a
         never-snapshotted server, where ``0 >= 0`` keeps the Worker's existing
         working set rather than hydrating an empty published set over it.
+        """
+
+    @abc.abstractmethod
+    def held_generation_recorded(self, worker_id: WorkerId, server_id: str) -> bool:
+        """Whether :meth:`record_held_generation` wrote the held entry (issue #4005).
+
+        True when the entry for ``server_id`` was recorded since ``worker_id`` last
+        registered. False for a generation the Worker advertised at registration,
+        and for no entry. :meth:`register` resets it with the map.
         """
 
     @abc.abstractmethod

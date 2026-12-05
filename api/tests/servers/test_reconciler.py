@@ -73,6 +73,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -688,11 +689,11 @@ class _BumpingStoreGenerationReader(StoreGenerationReader):
         self._bumped = bumped
         self.calls = 0
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
+    ) -> StoreStamp:
         self.calls += 1
-        return self._first if self.calls == 1 else self._bumped
+        return StoreStamp(self._first if self.calls == 1 else self._bumped)
 
     async def uploads_settled(
         self,
