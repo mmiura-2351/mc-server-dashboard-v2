@@ -276,7 +276,8 @@ describe("finalSnapshotRefusal", () => {
 
 describe("releaseWithoutSnapshotApplies", () => {
   // The precondition of the API's `…/release-without-snapshot` (#4055): at
-  // rest under a stopped intent, still assigned, and held by a refusal.
+  // rest under a stopped intent, still assigned, and held by a refusal or by
+  // session ends (#4007).
   const atRestStates: readonly ObservedState[] = [
     "stopped",
     "crashed",
@@ -285,26 +286,35 @@ describe("releaseWithoutSnapshotApplies", () => {
   const rows = ["running", "stopped"].flatMap((desired) =>
     KNOWN.flatMap((observed) =>
       [false, true].flatMap((assigned) =>
-        ([null, "busy", "unavailable"] as const).map((refusal) => ({
-          desired,
-          observed,
-          assigned,
-          refusal,
-          applies:
-            desired === "stopped" &&
-            atRestStates.includes(observed) &&
-            assigned &&
-            refusal !== null,
-        })),
+        ([null, "busy", "unavailable"] as const).flatMap((refusal) =>
+          [false, true].map((sessionEnded) => ({
+            desired,
+            observed,
+            assigned,
+            refusal,
+            sessionEnded,
+            applies:
+              desired === "stopped" &&
+              atRestStates.includes(observed) &&
+              assigned &&
+              (refusal !== null || sessionEnded),
+          })),
+        ),
       ),
     ),
   );
 
   it.each(rows)(
-    "$desired / $observed / assigned=$assigned / refusal=$refusal answers $applies",
-    ({ desired, observed, assigned, refusal, applies }) => {
+    "$desired / $observed / assigned=$assigned / refusal=$refusal / sessionEnded=$sessionEnded answers $applies",
+    ({ desired, observed, assigned, refusal, sessionEnded, applies }) => {
       expect(
-        releaseWithoutSnapshotApplies(observed, desired, assigned, refusal),
+        releaseWithoutSnapshotApplies(
+          observed,
+          desired,
+          assigned,
+          refusal,
+          sessionEnded,
+        ),
       ).toBe(applies);
     },
   );

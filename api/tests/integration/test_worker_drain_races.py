@@ -41,7 +41,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId,
 )
 from tests.integration.races import await_settled, race_database
-from tests.servers.fakes import FakeClock
+from tests.servers.fakes import FakeClock, FakeControlPlane
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -190,7 +190,9 @@ async def test_a_drain_overlapping_a_disconnect_of_its_worker_does_not_deadlock(
     pause = _Pause()
     drain = asyncio.create_task(
         StopServersAssignedToWorker(
-            uow=_PausingUnitOfWork(factory, pause), clock=FakeClock(_DRAINED_AT)
+            uow=_PausingUnitOfWork(factory, pause),
+            clock=FakeClock(_DRAINED_AT),
+            control_plane=FakeControlPlane(),
         )(worker_id=worker)
     )
     await pause.reached.wait()

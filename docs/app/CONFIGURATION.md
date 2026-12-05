@@ -507,8 +507,12 @@ without it. The hold has no bound (issue #3701), so once three final snapshots
 in a row of one hold meet a session end, the API records that on the server
 it still holds (`final_snapshot_failure` set to `session_ended`, with the
 Worker; issue #4007), and the server's page shows a notice that names the
-Worker to check. Any other outcome of a final snapshot in between starts the
-count again, and so does an API restart, since the count is kept in memory.
+Worker to check. A holder of `server:stop` can then release the server
+without the snapshot, as for a refused one below. Any other outcome of a
+final snapshot in between starts the count again. So does an edit of the
+server that the hold allows, a `PATCH` of its slug or of safe config keys
+only, since the count belongs to the server's `updated_at`, which the edit
+writes. And so does an API restart, since the count is kept in memory.
 Every release of the server ends that record: a release that records a
 failure replaces it, and any other release clears it. A snapshot
 the API could not send, or one the Worker failed, still releases the server,

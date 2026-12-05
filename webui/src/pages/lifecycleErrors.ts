@@ -542,8 +542,9 @@ export function lifecycleErrorMessage(
 
 // The 409s of the release of a held server without its final snapshot (issue
 // #4055). Neither is the lifecycle race the state-changed toast names:
-// `invalid_transition` says no refusal holds the server any more (its snapshot
-// may have succeeded since, or someone else released it), and
+// `invalid_transition` says neither a refusal nor session ends (#4007) hold the
+// server any more (its snapshot may have succeeded since, or someone else
+// released it), and
 // `transition_conflict` that a stop or a final snapshot of it is still in
 // flight, which the release must not cut short (issue #4057).
 const RELEASE_409_MESSAGE: Record<string, TranslationKey> = {

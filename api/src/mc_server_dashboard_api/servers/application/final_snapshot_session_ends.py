@@ -11,9 +11,11 @@ So ``StopServer._final_snapshot`` counts the session ends in a row of one hold
 here, and once they reach a few it records the hold on the row
 (``final_snapshot_failure`` = ``session_ended``), which the server's page shows.
 Any other answer forgets the count: the snapshot was answered, timed out, refused,
-not sent, or not owed. The count is per hold: a session end of another Worker, or
-of a later hold (the row's ``updated_at``, which only a new stop or start
-writes), starts it again at one.
+not sent, or not owed. The count is per hold, which the row's ``updated_at``
+names: a session end of another Worker, or under another ``updated_at``, starts
+it again at one. A new stop or start writes ``updated_at``, and so does an edit
+of the server that the hold allows (a slug or safe-keys-only ``UpdateServer``),
+so such an edit restarts the count too.
 
 In memory, like ``unannounced_refusals.py``: the API is a single instance
 (REQUIREMENTS.md NFR-SCALE-1). An API restart loses the count, so the record
