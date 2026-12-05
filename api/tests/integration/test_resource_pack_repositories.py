@@ -31,6 +31,7 @@ import datetime as dt
 import os
 import uuid
 from collections.abc import AsyncIterator
+from typing import BinaryIO
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -57,11 +58,13 @@ from mc_server_dashboard_api.servers.application.manage_server import CreateServ
 from mc_server_dashboard_api.servers.application.resource_packs import (
     AssignResourcePack,
     DeleteResourcePack,
+    UnassignResourcePack,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     ResourcePackInUseError,
     ResourcePackNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerNotFoundError,
     WorkingSetSeedFailedError,
 )
@@ -271,9 +274,8 @@ class _DeletePackOnReadFileStore(FakeFileStore):
     assignment INSERT name a ``resource_packs`` row that is gone.
 
     The racer lands on the *read*, never the write (issue #2853): the write now
-    follows the INSERT's flush, whose FK check holds a key-share lock on the pack
-    row, so a racer awaited from inside the write would block on that lock for
-    good.
+    follows the assignment's commit (issue #4496), so a racer there would find
+    the pack in use.
     """
 
     def __init__(self, engine: AsyncEngine, pack_id: ResourcePackId) -> None:
@@ -353,18 +355,42 @@ async def test_assign_resource_pack_reports_a_concurrent_delete_as_not_found(
     assert file_store.files["server.properties"] == b"motd=hi\n"
 
 
-async def test_assign_whose_properties_write_fails_leaves_no_assignment(
+class _LandThenFailFileStore(FakeFileStore):
+    """A write that lands and then answers a store outage, as one whose answer
+    was lost or whose pointer rewrite failed does (the FileStore port, #3279)."""
+
+    outage = True
+
+    async def write_file(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: str,
+        content: bytes | BinaryIO,
+    ) -> None:
+        await super().write_file(
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+            content=content,
+        )
+        if self.outage:
+            raise ServerFileStorageUnavailableError(str(server_id.value))
+
+
+async def test_assign_whose_properties_write_lands_then_fails_keeps_the_assignment(
     engine: AsyncEngine,
 ) -> None:
-    # The write runs between the INSERT's flush and the commit, so a storage
-    # failure rolls the flushed row back: no committed assignment is left naming
-    # a pack the file does not advertise (issue #2853).
+    # The row commits before the file is written (issue #4496), so the pack
+    # keys the landed write put in the file have the assignment behind them,
+    # with no repeat: an unassign clears them.
     server = await _seed_server(engine)
     factory = create_session_factory(engine)
     pack = _pack()
     await _seed_pack(engine, pack)
 
-    file_store = FakeFileStore(fail_write=True)
+    file_store = _LandThenFailFileStore()
     file_store.files["server.properties"] = b"motd=hi\n"
     use_case = AssignResourcePack(
         uow=ServersUnitOfWork(factory),
@@ -376,14 +402,22 @@ async def test_assign_whose_properties_write_fails_leaves_no_assignment(
             community_id=server.community_id,
             server_id=server.id,
             resource_pack_id=pack.id,
-            require_resource_pack=False,
+            require_resource_pack=True,
             resource_pack_prompt=None,
             assigned_by=_UPLOADER,
             public_base_url="https://mcsd.example",
         )
 
+    assert b"require-resource-pack=true" in file_store.files["server.properties"]
     async with ServersUnitOfWork(factory) as uow:
-        assert await uow.resource_packs.get_assignment_by_server(server.id) is None
+        row = await uow.resource_packs.get_assignment_by_server(server.id)
+    assert row is not None and row.resource_pack_id == pack.id
+
+    file_store.outage = False
+    await UnassignResourcePack(uow=ServersUnitOfWork(factory), file_store=file_store)(
+        community_id=server.community_id, server_id=server.id
+    )
+    assert file_store.files["server.properties"] == b"motd=hi\n"
 
 
 # --- concurrent server delete during an assign (issue #2852) ------------------

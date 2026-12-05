@@ -298,18 +298,19 @@ class AssignResourcePack:
     Validates server at-rest state, holds the lifecycle lock, reads/writes
     ``server.properties``, and upserts the assignment row.
 
-    The file is written after the assignment INSERT is flushed and before it
-    commits (issue #2853). The flush is where a pack deleted since the pre-read is
-    refused, so losing that race leaves the file untouched; and a failed write
-    rolls the uncommitted row back, so neither failure leaves the row and the file
-    disagreeing. From the flush on, the INSERT's foreign-key check holds the pack
-    row, so a concurrent delete waits for the commit and then finds the pack in use.
+    The file is written after the assignment commits (issue #4496). The INSERT's
+    flush is where a pack deleted since the pre-read is refused, so losing that
+    race leaves the file untouched (issue #2853). From the flush on, the INSERT's
+    foreign-key check holds the pack row, so a concurrent delete waits for the
+    commit and then finds the pack in use.
 
-    That failed write surfaces as :class:`WorkingSetSeedFailedError` (mapped to
-    503) rather than as whatever the storage layer raised (issue #2458): the
-    assignment row was not committed, so assigning again is all the caller has to
-    do. Nothing is promised about the file -- the storage write is not rolled back
-    with the row, and may have replaced it before failing.
+    A failed write surfaces as :class:`WorkingSetSeedFailedError` (mapped to 503)
+    rather than as whatever the storage layer raised (issue #2458). The
+    assignment stands by then. A store outage does not say whether the write
+    landed (the :class:`FileStore` port), so the file may carry the pack keys or
+    still hold what it held, a previous pack's keys included. Either way the row
+    names this pack: an unassign clears the file's pack keys, and assigning again
+    writes them.
 
     An assignment with no prompt removes any ``resource-pack-prompt`` line the
     previous assignment left behind (issue #2792): the row now says "no prompt", and
@@ -406,23 +407,22 @@ class AssignResourcePack:
                 # Flushes the INSERT, so a pack deleted since the pre-read is
                 # refused here -- before the file names it (issue #2853).
                 await self.uow.resource_packs.add_assignment(assignment)
-                # Between the flush and the commit: a failed write rolls the row
-                # back rather than committing one the file does not carry. The
-                # write and the commit right behind it rely on the lifecycle lock
-                # (issue #3927).
+                # The commit and the write right behind it rely on the lifecycle
+                # lock (issue #3927).
                 await lock.ensure_held()
-                try:
-                    # server.properties: a fixed root name the member-name rule admits,
-                    # so this write does not ask it (issue #4008).
-                    await self.file_store.write_file(
-                        community_id=community_id,
-                        server_id=server_id,
-                        rel_path="server.properties",
-                        content=new_props,
-                    )
-                except Exception as exc:
-                    raise WorkingSetSeedFailedError(str(server_id.value)) from exc
+                # The row commits before the file names the pack (issue #4496).
                 await self.uow.commit()
+            try:
+                # server.properties: a fixed root name the member-name rule admits,
+                # so this write does not ask it (issue #4008).
+                await self.file_store.write_file(
+                    community_id=community_id,
+                    server_id=server_id,
+                    rel_path="server.properties",
+                    content=new_props,
+                )
+            except Exception as exc:
+                raise WorkingSetSeedFailedError(str(server_id.value)) from exc
 
         return assignment, pack
 

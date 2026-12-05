@@ -525,9 +525,9 @@ describe("ServerResourcePackSection — unsettled mutation errors", () => {
 });
 
 describe("ServerResourcePackSection — storage failure", () => {
-  // Reading or writing server.properties failed before the assignment changed,
-  // so the same action is safe to retry (#3278): the assign's write answers
-  // 503 seed_failed, the reads and the unassign's write 503 storage_unavailable.
+  // Writing or reading server.properties failed, and the same action is safe
+  // to retry (#3278): the assign's write answers 503 seed_failed, the reads and
+  // the unassign's write 503 storage_unavailable.
   it.each([
     ["seed_failed", "assign", null],
     ["storage_unavailable", "unassign", ASSIGNMENT],
@@ -570,6 +570,27 @@ describe("ServerResourcePackSection — storage failure", () => {
       ).not.toBeNull();
     },
   );
+
+  it("shows the assignment an assign's 503 seed_failed committed", async () => {
+    // The assignment commits before the server.properties write (#4496).
+    routeGet({ assignment: null });
+    mockApi.post.mockImplementation(async () => {
+      routeGet({ assignment: ASSIGNMENT });
+      throw new ApiError(503, { reason: "seed_failed" });
+    });
+    await openSettings();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("serverDetail.resourcePack.assign"),
+      }),
+    );
+    const select = await screen.findByRole("combobox");
+    fireEvent.change(select, { target: { value: PACK.id } });
+    fireEvent.click(dialogSubmit());
+
+    expect(await screen.findByText(PACK.sha1_hash)).toBeInTheDocument();
+  });
 });
 
 describe("ServerResourcePackSection — a server the stop still holds", () => {
