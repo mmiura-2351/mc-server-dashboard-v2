@@ -497,23 +497,25 @@ def _jar_delete(op: str, key: str) -> bool:
 @pytest.mark.parametrize(
     ("fault", "landed"),
     [
-        pytest.param("when", False, id="delete-refused"),
-        pytest.param("lose_response", True, id="delete-answer-lost"),
+        pytest.param(("when", _jar_delete), False, id="delete-refused"),
+        # The read-back fails too, so the removal cannot tell the jar is gone.
+        pytest.param(("when", lambda op, key: True), False, id="store-down"),
+        pytest.param(("lose_response", _jar_delete), True, id="delete-answer-lost"),
     ],
 )
 async def test_remove_whose_working_set_delete_hits_an_outage_converges(
-    fault: str, landed: bool
+    fault: tuple[str, Any], landed: bool
 ) -> None:
     """The jar is deleted before the row (the owner's decision on #3317), and an
     outage there is read back. A delete that landed finishes the removal. One
-    that did not leaves the row and the jar as they were, and the repeat removes
-    both."""
+    that did not, or whose read-back fails too, leaves the row and the jar as
+    they were, and the repeat removes both."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
     plugin = await _install_mod(rig)
     remove = RemovePlugin(uow=rig.uow, file_store=rig.files, clock=FakeClock(_NOW))
-    setattr(rig.faults, fault, _jar_delete)
+    setattr(rig.faults, *fault)
 
     if landed:
         await remove(**rig.scope, plugin_id=plugin.id)
