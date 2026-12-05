@@ -7,6 +7,7 @@ import {
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
+import { MAX_SERVER_NAME_LENGTH, serverNameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
@@ -331,6 +332,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugCreateValid(slug);
+  const nameOk = serverNameFits(name);
 
   async function onCreate() {
     setSubmitting(true);
@@ -483,10 +485,18 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               placeholder={t("serverCreate.namePlaceholder")}
               onChange={(e) => setName(e.target.value)}
             />
-            {nameError !== undefined && (
+            {nameError !== undefined ? (
               <div className="error" role="alert">
                 {nameError}
               </div>
+            ) : (
+              !nameOk && (
+                <div className="error" role="alert">
+                  {t("serverCreate.nameTooLong", {
+                    max: MAX_SERVER_NAME_LENGTH,
+                  })}
+                </div>
+              )
             )}
           </div>
 
@@ -609,6 +619,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               disabled={
                 submitting ||
                 name.trim() === "" ||
+                !nameOk ||
                 !memoryLimitOk ||
                 !cpuAllocationOk ||
                 !slugOk
@@ -814,6 +825,7 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
+  const nameOk = serverNameFits(name);
   const progress = useUploadProgress();
 
   async function onSubmit(event: FormEvent) {
@@ -869,10 +881,16 @@ function ImportForm({ communityId }: { communityId: string }) {
           onChange={(e) => setName(e.target.value)}
           required
         />
-        {nameError !== undefined && (
+        {nameError !== undefined ? (
           <div className="error" role="alert">
             {nameError}
           </div>
+        ) : (
+          !nameOk && (
+            <div className="error" role="alert">
+              {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
+            </div>
+          )
         )}
       </div>
       <div className="field">
@@ -899,7 +917,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         <button
           type="submit"
           className="btn primary"
-          disabled={submitting || name.trim() === ""}
+          disabled={submitting || name.trim() === "" || !nameOk}
         >
           {submitting
             ? t("serverCreate.import.importing")

@@ -499,7 +499,10 @@ restore would refuse is a `422 invalid_archive` at upload, not a backup that
 fails later (issue #3579). The gate also refuses a member the member-name rule
 refuses (Section 6.2, issue #3973), as `422 invalid_archive` naming the member
 and the reason. Like restore and the probe, the gate reads `\` as an ordinary
-name character, so `world\..\level.dat` is one name (issue #4274). The gate,
+name character, so `world\..\level.dat` is one name (issue #4274). Restore
+writes it under that name on both backends. On object that takes a store that
+keeps `\` in a key, which SeaweedFS does only when started with
+`-s3.allowBackslashInKey` (Section 7.3, issue #4500). The gate,
 restore and the probe all read the archive
 whole (issues #3778, #3798, `archive_member.EndCheckedReader`): the tar is
 decompressed by our own gzip reader (`archive_member.GzipReader`, issue #3835),
@@ -2159,6 +2162,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 | Atomic publish | **Pointer-object flip** (Section 4.2): write data objects under a fresh prefix, then atomically overwrite a single pointer/manifest object to reference it. Relies on the store's read-after-write and atomic single-object PUT. |
 | Single-file write | PUT the new object, then update the pointer; the pointer flip is the atomic point. |
 | Path-traversal | The same canonicalization is applied to derive the **key** from `rel_path`; a `rel_path` that would escape the server's key prefix is rejected (Section 6). No symlinks exist, removing that vector. |
+| Key characters | Storage reads `\` in a name as an ordinary character (Section 3.3), and fs keeps it in a file name, so the store must keep it in a key. SeaweedFS rewrites it to `/` unless started with `-s3.allowBackslashInKey`, which `compose.yaml` passes (issues #4499, #4500). A key stored before the flag keeps its `/` ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-backslash-in-an-object-key)). |
 | Garbage collection | Orphaned prefixes (from aborted/crashed publishes, or old prefixes after a flip) are reclaimed by a sweep keyed off the live pointer (Section 4.3). |
 | Best for | Decoupling the authoritative store from any host filesystem; durability/scale beyond local disk. |
 | Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |

@@ -458,7 +458,7 @@ assigned Worker.
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE RESTRICT` — a Community that holds a server cannot be deleted (Section 10) |
-| `name` | text | unique within the Community |
+| `name` | text | unique within the Community. The API stores it trimmed and writes at most 100 characters (code points, #3915); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `mc_edition` | text | e.g. `java` |
 | `mc_version` | text | e.g. `1.21.1` (FR-SRV-1) |
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` (CHECK enum). All are resolvable by the version catalog (forge resolves to the installer JAR — the worker runs `--installServer` on first start) |

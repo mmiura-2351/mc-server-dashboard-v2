@@ -413,6 +413,34 @@ owner claim on that version. On 2026-11-21 the canonical host's store still ran
 4.41 has not been checked for the faults above. Recreate the `seaweedfs`
 container on the pinned image with or before the API upgrade.
 
+### A backslash in an object key
+
+`compose.yaml` starts SeaweedFS with `-s3.allowBackslashInKey`, and the
+`live-s3` job runs its copy of the command line with it too (issues #4499,
+#4500). Storage reads a `\` in a name as an ordinary character, and the fs
+backend keeps it in the file name. The files API refuses to write such a
+name, but a server import, a backup upload or restore, and a snapshot of what
+a running server wrote can carry one. Without the flag, SeaweedFS rewrites `\` in a key
+to `/`, so such a name was stored somewhere else:
+
+- A server import whose archive held a `\server.properties` member wrote it
+  over the root `server.properties`, the file the import gives the server's
+  port and RCON keys. The server could then run with the archive's own port
+  and RCON settings.
+- A backup holding `world\..\x.dat` uploaded, and every restore of it then
+  failed with `503 storage_unavailable`.
+
+With the flag, such a name is a key of its own, and the object backend
+behaves as fs does. An S3 store other than SeaweedFS must keep `\` in a key
+the same way.
+
+**The flag rewrites no stored key.** A key written under a `\` name before
+the flag sits at the `/` path SeaweedFS made of it, and stays there. Listings,
+hydrates and reads show it under that `/` name, and a read by its old `\`
+name now answers not found. Data that the rewrite already changed is not
+repaired: a server imported from such an archive before the flag keeps the
+archive's port and RCON settings in its `server.properties`.
+
 ### Operational trade-off: cost/perf scales with operation count
 
 The object backend's cost and latency are driven by **operation count**, not
@@ -536,7 +564,7 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk --entrypoint sh "$SWFS_IMAGE" -c \
-  'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -volume.max=24'
+  'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
 cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
   MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
@@ -546,6 +574,10 @@ cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
 
 docker rm -f swfs-test
 ```
+
+`-s3.allowBackslashInKey` is the deployment's own flag
+([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
+backslash cases fail.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
@@ -1831,6 +1863,21 @@ for any new code is in place before the worker starts emitting it.
 > `docker compose up -d --build` and `make update` rebuild both, the API first,
 > so only a start that hydrates between the two restarts fails. See
 > [`../app/STORAGE.md`](../app/STORAGE.md) Section 8.
+
+> **Upgrading past issues #4499 and #4500: recreate the `seaweedfs`
+> container.** From that version on, `compose.yaml` starts SeaweedFS with
+> `-s3.allowBackslashInKey`, and a container keeps the command it was created
+> with. `docker compose up -d --build` and `make update` recreate it, because
+> its configuration changed; a `docker compose restart seaweedfs` does not. To
+> confirm the running store has the flag, read the argv of its `weed`
+> process, which must include `-s3.allowBackslashInKey`:
+>
+> ```sh
+> docker compose exec seaweedfs sh -c 'tr "\0" " " < /proc/1/cmdline; echo'
+> ```
+>
+> The flag rewrites no key stored before it, and repairs nothing the old
+> rewrite changed. See Section 5, "A backslash in an object key".
 
 **Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
 detects which components changed since the last deploy (via `.last-deploy-sha`),
