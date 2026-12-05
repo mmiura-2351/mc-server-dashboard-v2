@@ -462,6 +462,33 @@ async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() ->
     await storage.prune_to_final_snapshot(community, server)
 
 
+async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> None:
+    # A backup may hold DEL and a name byte that is not UTF-8, which botocore
+    # cannot send in a key (issue #4503). The adapter escapes both into its keys.
+    # The byte takes three bytes there, so 85 of them make a 255-byte key
+    # segment, the longest SeaweedFS's filer holds by default: a longer one
+    # fails as "entry name too long".
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    longest = "world/" + "\udcff" * 85
+    members = {"x\x7fy": b"del", "world/a\udcffb.dat": b"ff", longest: b"long"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert _name_bytes(hydrated) == _name_bytes(members)
+    assert await storage.read_file(community, server, RelPath(longest)) == b"long"
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+def _name_bytes(files: dict[str, bytes]) -> dict[bytes, bytes]:
+    return {
+        name.encode("utf-8", "surrogateescape"): data for name, data in files.items()
+    }
+
+
 async def _put_backup(
     storage: ObjectStorage,
     community: CommunityId,

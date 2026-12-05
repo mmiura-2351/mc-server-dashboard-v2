@@ -333,6 +333,9 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストに接続できず、サーバーは切り離されないままです。ホストが最終スナップショットを拒否しているため、もう一度停止しても切り離されません。ホストが戻って最終スナップショットを取ったとき、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）、または停止の権限を持つ人が保存せずに切り離したときに切り離されます。",
   "dashboard.lifecycle.restartWorkerOffline":
     "サーバーホストに接続できないため、システムはこのサーバーを再起動できません。ホストが戻ったら、もう一度再起動してください。別のホストへ移す場合は、停止を2回行ってから起動してください。ただし、元のホストが確実に停止していると分かってから行ってください。そうでないと、同じワールドが2つのホストで同時に動く恐れがあります。",
+  // 503 worker_not_yet_reconnected on stop (#3966); see en.ts.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "システムの再起動後、サーバーホストがまだ再接続していないため、停止しても切り離していません。ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればそのホストで最終スナップショットを取って停止が完了します。ホストが戻らない場合は、システムの起動から再調整の待ち時間（既定で約11分）が過ぎたあとにもう一度停止すると、最終スナップショットを取らずに切り離せます。別のホストへ移すのは、元のホストが確実に停止していると分かってからにしてください。",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "再接続中 — 表示の更新が遅れることがあります",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -466,11 +469,12 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.held.unavailable":
     "サーバーホストが最終スナップショットを取れませんでした。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
-  "serverDetail.snapshotFailed.title": "最終スナップショットに失敗しました",
+  "serverDetail.snapshotFailed.title":
+    "最終スナップショットの保存を確認できませんでした",
   "serverDetail.snapshotFailed.body":
     "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、ホスト {worker} で起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "ホストがスナップショットを取得できなかったか、ストレージに送信できませんでした (transfer_failed)",
+    "ホストは、スナップショットがストレージに届いたことを確認できませんでした (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "ホストが接続されていなかったため、スナップショットを取得していません (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":

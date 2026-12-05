@@ -888,14 +888,22 @@ async def _reconcile_plugins(
     2. **Ghosts** -- ``.jar`` files on disk with no matching DB row. Ingested
        with manifest parsing.
     3. **Shifted** -- DB rows where the file exists but its checksum changed.
-       Updated with new checksums and re-parsed manifest metadata.
+       Updated with new checksums and re-parsed manifest metadata. A jar the
+       plugin cache cannot store leaves its row as it was, less the ``sha256``
+       that named the old jar (issue #4576). A later restore stores the jar
+       it finds: as a shift, or, for the jar the row's checksum names, as a
+       row with no blob.
     4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
        no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
        its jar is removed after the commit, so the server does not load it. It
        is removed only when the plugin cache holds the row's blob, from which a
        later side change to server puts the file back. With no cache store (the
        ``fs`` backends), or a blob the cache does not hold or cannot serve, the
-       jar is the only copy and stays.
+       jar is the only copy and stays. Such a row matches its jar with or
+       without the ``.disabled`` suffix (issue #4577), so a backup that holds
+       the jar under its other name does not add a second row. A row so
+       matched whose jar step 3 finds is no longer client-only takes the jar's
+       name, and its enabled state from that name.
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -927,9 +935,6 @@ async def _reconcile_plugins(
     async with uow:
         db_plugins = await uow.plugins.list_for_server(server_id)
 
-        # Build a map of rel_path -> plugin for quick lookup.
-        db_by_path: dict[str, ServerPlugin] = {p.rel_path: p for p in db_plugins}
-
         # Scan the content directory for .jar (and .jar.disabled) files on
         # disk after restore. Disabled plugins use a ``.jar.disabled`` suffix
         # (issue #1308), so both must be included to avoid deleting disabled
@@ -957,6 +962,22 @@ async def _reconcile_plugins(
             if lower.endswith(".jar") or lower.endswith(".jar.disabled"):
                 disk_jars.add(f"{content_dir}/{entry.name}")
 
+        # The jar on disk each row tracks, by the row's rel_path. A client-only
+        # row matches its jar with or without the ``.disabled`` suffix (issue
+        # #4577): SetPluginSide leaves the row its clean path, while the backup
+        # may hold the jar under its disabled name, or the other way round.
+        jar_of = {p.rel_path: p.rel_path for p in db_plugins if p.rel_path in disk_jars}
+        unmatched = {
+            strip_disabled_suffix(path): path
+            for path in sorted(disk_jars.difference(jar_of))
+        }
+        for plugin in db_plugins:
+            if plugin.side == "client" and plugin.rel_path not in jar_of:
+                path = unmatched.pop(strip_disabled_suffix(plugin.rel_path), None)
+                if path is not None:
+                    jar_of[plugin.rel_path] = path
+        matched = set(jar_of.values())
+
         changed = False
         ghosts: list[ServerPlugin] = []
 
@@ -972,7 +993,7 @@ async def _reconcile_plugins(
 
         # 2. Ingest ghosts: files on disk with no DB row.
         for jar_path in sorted(disk_jars):
-            if jar_path in db_by_path:
+            if jar_path in matched:
                 continue
             jar_bytes = await _read_listed_jar(
                 file_store,
@@ -1006,33 +1027,59 @@ async def _reconcile_plugins(
                 )
                 continue
             ghosts.append(ghost)
+            jar_of[jar_path] = jar_path
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
         for plugin in db_plugins:
-            if plugin.rel_path not in disk_jars:
-                continue  # Already deleted as orphan.
+            disk_path = jar_of.get(plugin.rel_path)
+            if disk_path is None:
+                continue  # Already deleted as orphan, or client-only with no jar.
             jar_bytes = await _read_listed_jar(
                 file_store,
                 community_id=community_id,
                 server_id=server_id,
-                rel_path=plugin.rel_path,
+                rel_path=disk_path,
             )
             if jar_bytes is None:
                 continue
             new_checksum = (
                 await asyncio.to_thread(hashlib.sha512, jar_bytes)
             ).hexdigest()
-            if new_checksum == plugin.checksum_sha512:
+            unchanged = new_checksum == plugin.checksum_sha512
+            # An unchanged jar is stored only for a row that names no blob, as a
+            # failed put below leaves it (issue #4576).
+            if unchanged and (cache is None or plugin.sha256 is not None):
                 continue
-            # Content changed: update checksums and re-parse manifest.
-            plugin.checksum_sha512 = new_checksum
-            plugin.size_bytes = len(jar_bytes)
             if cache is not None:
                 try:
                     plugin.sha256 = await ingest_into_cache(cache, jar_bytes)
                 except Exception:  # noqa: BLE001
-                    pass
+                    # The row's blob is the old jar's, which a later write from
+                    # the cache would put over the restored one (issue #4576).
+                    # The row names no blob instead, and keeps its old checksum,
+                    # so a later restore stores whichever jar it finds.
+                    _LOG.warning(
+                        "plugin reconcile: could not store %s in the plugin "
+                        "cache; its row is left for the next restore",
+                        plugin.rel_path,
+                        extra={"server_id": str(server_id.value)},
+                    )
+                    plugin.sha256 = None
+                    if clock is not None:
+                        plugin.updated_at = clock.now()
+                    await uow.plugins.update(plugin)
+                    changed = True
+                    continue
+            if unchanged:
+                if clock is not None:
+                    plugin.updated_at = clock.now()
+                await uow.plugins.update(plugin)
+                changed = True
+                continue
+            # Content changed: update checksums and re-parse manifest.
+            plugin.checksum_sha512 = new_checksum
+            plugin.size_bytes = len(jar_bytes)
             try:
                 loader = modrinth_loader_for_server_type(server.server_type)
                 manifest = await run_archive_validation(
@@ -1045,6 +1092,11 @@ async def _reconcile_plugins(
                 plugin.side = manifest.side
             except Exception:  # noqa: BLE001
                 pass
+            if plugin.side != "client" and disk_path != plugin.rel_path:
+                # Matched under its other name while client-only, the row now
+                # holds a working-set file, so it names the jar as restored.
+                plugin.rel_path = disk_path
+                plugin.enabled = strip_disabled_suffix(disk_path) == disk_path
             if clock is not None:
                 plugin.updated_at = clock.now()
             await uow.plugins.update(plugin)
@@ -1052,9 +1104,9 @@ async def _reconcile_plugins(
 
         # 4. Client-only rows whose jar the restore put in the working set.
         client_rows = [
-            plugin
+            (plugin, jar_of[plugin.rel_path])
             for plugin in (*db_plugins, *ghosts)
-            if plugin.side == "client" and plugin.rel_path in disk_jars
+            if plugin.side == "client" and plugin.rel_path in jar_of
         ]
 
         if changed:
@@ -1062,18 +1114,18 @@ async def _reconcile_plugins(
             await uow.commit()
 
     client_jars: list[str] = []
-    for plugin in client_rows:
+    for plugin, jar_path in client_rows:
         if (
             cache is not None
             and plugin.sha256 is not None
             and await _holds_blob(cache, plugin.sha256)
         ):
-            client_jars.append(plugin.rel_path)
+            client_jars.append(jar_path)
         else:
             _LOG.info(
                 "plugin reconcile: the plugin cache holds no copy of client-only "
                 "%s; its jar stays in the working set",
-                plugin.rel_path,
+                jar_path,
                 extra={"server_id": str(server_id.value)},
             )
     if client_jars:

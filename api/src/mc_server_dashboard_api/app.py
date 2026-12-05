@@ -841,6 +841,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Readiness flag for /readyz (issue #282): the control-plane gRPC server
         # has not started yet; flipped True once start() returns below.
         app.state.grpc_started = False
+        # When the control-plane listener started (issue #3966), set below once it
+        # has; ``None`` while no listener runs.
+        app.state.listener_started_at = None
         # Boot-time reachability probe for object storage (issue #945): a
         # misconfigured or unreachable S3 endpoint must fail fast with a clear
         # diagnostic rather than degrading silently at the first runtime op.
@@ -1172,8 +1175,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await grpc_server.start()
             # No Worker can have registered with this process before now, so the
             # reconciler measures a disconnected Worker's releases from no earlier
-            # than this (issue #3916).
+            # than this (issue #3916), and an operator stop releases a Worker's
+            # server without the final snapshot only once a grace has passed since
+            # it, or once the Worker has registered (issue #3966).
             listener_started_at = ServersSystemClock().now()
+            app.state.listener_started_at = listener_started_at
             app.state.grpc_server = grpc_server
             app.state.grpc_started = True
             logging.getLogger(__name__).info(

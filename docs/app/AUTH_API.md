@@ -161,6 +161,13 @@ branches on exactly one contract:
   connected also carries a `detail`: the stop released nothing, and the
   detail names what releases the server (issue #4111; CONFIGURATION.md
   Section 5.6).
+- A `503` with `reason: "worker_not_yet_reconnected"` from a server's `stop`
+  says the stop would have released the server from a Worker that has not
+  registered with the API since it started, while less than
+  `reconciler.grace_seconds` has passed since its control-plane listener
+  started, and released nothing (issue #3966; CONFIGURATION.md Section 5.6).
+  It carries `Retry-After: <delta-seconds>`, the seconds left until that
+  grace ends, rounded up, and no other member.
 - Some answers also carry RFC 9457's own `detail` member: an English text,
   for a person, that says what the `reason` alone does not. These carry it,
   and no others (issue #3876):

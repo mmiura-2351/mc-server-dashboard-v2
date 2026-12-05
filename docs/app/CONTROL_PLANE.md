@@ -1344,7 +1344,10 @@ names its Worker, as for a start's wait (Section 5).
 
 A release while the Worker is not connected takes no final snapshot: the
 reconciler's once a full grace has passed since the drop (Section 4.4), or an
-operator's stop at once. It follows the same rule (issue #4483). The data plane
+operator's stop at once (after an API start, only once the Worker has
+registered with the new process or a grace has passed since its listener
+started, issue #3966; CONFIGURATION.md Section 5.6). It follows the same rule
+(issue #4483). The data plane
 goes on committing an upload whose body it holds after the Worker's session has
 ended, so while one of the server from that Worker is in flight, the release
 writes nothing and the server stays assigned. The stop answers

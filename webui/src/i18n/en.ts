@@ -394,6 +394,12 @@ export const en = {
     "The server host is not reachable, and the server stays held: the host refused its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+  // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
+  // above, right after an API restart, while the Worker has not re-registered.
+  // It released nothing, since the host may come back with the server running;
+  // a stop once the reconcile wait since the restart has passed releases it.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -548,11 +554,13 @@ export const en = {
   // The last stop was released without its final snapshot (#3977). {reason} is
   // one of the lines below; {worker} is the host's short id. The API takes the
   // notice down, so it says what does.
-  "serverDetail.snapshotFailed.title": "The final save failed",
+  // The host's failed answer does not prove the save failed: storage may still
+  // have taken the upload (#4493), so neither the title nor a reason says so.
+  "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
   "serverDetail.snapshotFailed.body":
     "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. A start on host {worker} loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. This notice clears once the server runs again or a snapshot of it succeeds.",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "the host could not take the save or send it to storage (transfer_failed)",
+    "the host could not confirm that the save reached storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "the host was not connected, so the save was not taken (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":
