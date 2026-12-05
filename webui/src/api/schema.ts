@@ -845,7 +845,9 @@ export interface paths {
          *     one whose `size_bytes` is null, whatever its `health`. A backup keeps a
          *     keep-N slot only when too few backups of the ranks above it are left to
          *     fill the N, and a tier bucket only when the bucket holds none of them.
-         *     Every scheduled backup no slot or bucket keeps is deleted.
+         *     Every scheduled backup no slot or bucket keeps is deleted, except one whose
+         *     `size_bytes` stays null because the store reports its archive missing: that
+         *     report can be false, so the prune leaves it (issue #4162).
          *     Setting it starts a prune at once (best-effort), and every successful
          *     scheduled backup run prunes thereafter. The prune runs in the background:
          *     the answer comes once the policy is committed, before the prune ends, so a

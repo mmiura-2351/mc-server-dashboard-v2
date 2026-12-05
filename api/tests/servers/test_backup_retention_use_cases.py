@@ -43,6 +43,7 @@ from mc_server_dashboard_api.servers.domain.backup import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    BackupNotFoundError,
     BackupStorageUnavailableError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
@@ -715,22 +716,37 @@ async def test_prune_ranks_a_sized_legacy_row_by_its_health() -> None:
     assert env.uow.backups.by_id[legacy.id].size_bytes == 10
 
 
-async def test_prune_ranks_a_row_with_no_archive_last() -> None:
+async def test_a_row_the_store_reports_missing_is_left_for_the_next_prune() -> None:
     # A HEAD that answers NotFound leaves the row NULL, so it ranks last: the
-    # older sized row keeps keep_last=1 and the newer dangling row is pruned.
+    # older sized row keeps keep_last=1. The NotFound can be false, from a store
+    # that flapped, so the pass deletes neither the row nor its archive (issue
+    # #4162). The next pass HEADs it again and, once the store answers, prunes
+    # it as the policy says.
     env = _Env()
     await env.seed_retention({"keep_last": 1})
-    dangling = _unsized(_backup(env.server.id, _NOW))
-    older = _backup(env.server.id, _NOW - dt.timedelta(days=1))
-    for backup in (dangling, older):
+    flapped = _unsized(_backup(env.server.id, _NOW - dt.timedelta(days=1)))
+    older = _backup(env.server.id, _NOW - dt.timedelta(days=2))
+    for backup in (flapped, older):
         env.seed_backup(backup)
-    env.store.archives.discard(dangling.storage_ref)
+    env.store.size_error = BackupNotFoundError(flapped.storage_ref)
 
     pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
 
-    assert env.store.size_calls == [dangling.storage_ref]
-    assert [(b.id, b.size_bytes) for b in pruned] == [(dangling.id, None)]
-    assert older.id in env.uow.backups.by_id
+    assert env.store.size_calls == [flapped.storage_ref]
+    assert pruned == []
+    assert env.store.deleted == []
+    assert flapped.storage_ref in env.store.archives
+    assert set(env.uow.backups.by_id) == {flapped.id, older.id}
+    assert env.audit.events == []
+
+    env.store.size_error = None
+    env.seed_backup(_backup(env.server.id, _NOW))
+
+    pruned = await env.prune(community_id=_COMMUNITY, server_id=env.server.id)
+
+    assert [b.id for b in pruned] == [flapped.id, older.id]
+    assert (env.server.id, flapped.storage_ref) in env.store.deleted
+    assert flapped.id not in env.uow.backups.by_id
 
 
 async def test_a_store_error_while_sizing_fails_the_prune_before_any_deletion(

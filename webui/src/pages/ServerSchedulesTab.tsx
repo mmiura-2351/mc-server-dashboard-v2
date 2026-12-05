@@ -692,10 +692,15 @@ function ScheduleDialog({
         { signal },
       ),
   });
+  // A scheduled backup of unknown size is not counted. The listing has tried
+  // to size it, so the store reports its archive missing: it ranks behind
+  // every sized one and the prune does not delete it (#4162). The backups
+  // beyond N are then the sized ones beyond N.
   const scheduledBackups =
     canReadBackups && backupsQuery.isSuccess && backupsQuery.isFetchedAfterMount
       ? backupsQuery.data.backups.filter(
-          (backup) => backup.source === "scheduled",
+          (backup) =>
+            backup.source === "scheduled" && backup.size_bytes !== null,
         ).length
       : null;
   const pruneCount =

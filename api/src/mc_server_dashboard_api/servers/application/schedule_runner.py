@@ -590,9 +590,10 @@ class ExecuteScheduleAction:
         the start command, or on a refusal :class:`StartServer` compensates, the
         intent is reverted and the start will not happen. Once the start command
         is reached, an unreachable Worker, a lost answer (a timeout or a
-        disconnect) or a ``BUSY`` refusal leaves the intent and assignment
-        standing, and so does a hydrate refused ``BUSY``, ``UNAVAILABLE`` or
-        ``EXPIRED`` (issue #3890), and a wait for the Worker's uploads that used
+        disconnect) or a ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` refusal leaves
+        the intent and assignment standing (issue #3923), and so does a hydrate
+        refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` (issue #3890) or left
+        unanswered (issue #3923), and a wait for the Worker's uploads that used
         the hydrate budget (issue #3950). The reconciler re-sends the start once the
         assigned Worker is connected (it skips the row while that Worker is gone).
         The row tells these apart.

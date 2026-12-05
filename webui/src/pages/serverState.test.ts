@@ -143,9 +143,17 @@ describe("actionApplies", () => {
       expect(actionApplies("stop", state, "running", false)).toBe(true);
     }
     expect(actionApplies("stop", "running", "running", false)).toBe(false);
-    expect(actionApplies("stop", "stopped", "running", true)).toBe(false);
     expect(actionApplies("stop", "stopped", "running")).toBe(false);
     expect(actionApplies("stop", "starting", "running", false)).toBe(false);
+  });
+
+  // A start its Worker kept without launching it (refused BUSY, UNAVAILABLE or
+  // EXPIRED, or left unanswered) reads stopped under a running intent with the
+  // Worker assigned (#3923). Start answers invalid_transition there, so Stop is
+  // the way to give the start up: the API stops it and releases the server.
+  it("offers stop but not start on a kept start (running, stopped, assigned)", () => {
+    expect(actionApplies("stop", "stopped", "running", true)).toBe(true);
+    expect(startRefusal("running", true)).toBe("invalid_transition");
   });
 
   // The API also refuses a restart of a row no Worker is assigned to, under a

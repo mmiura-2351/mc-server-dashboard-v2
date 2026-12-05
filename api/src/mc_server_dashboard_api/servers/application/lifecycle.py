@@ -36,24 +36,27 @@ every failure where NO instance can be live on the assigned Worker — not only
 pre-dispatch ones. That includes the pre-dispatch failures where the start command
 demonstrably never reached the Worker (placement, jar provisioning, a failing
 skip-hydrate generation read, a failed hydrate, a failed re-read before the send,
-or a pre-dispatch ``WorkerUnavailableError``) AND a post-dispatch explicit
+or a hydrate the Worker was not connected for) AND a post-dispatch explicit
 refusal that definitively did not start (``PORT_CONFLICT``, ``IMAGE_MISSING``,
 ``DRIVER_UNAVAILABLE``, ``INTERNAL``). Only a timeout/lost-response AFTER the start
 was sent (the command MAY have been applied), a post-dispatch ``BUSY`` outcome (the
 Worker refusing because another mutating command is already in flight, or because a
 failed-stop orphan it is still converging holds the id — either way the outcome is
-unknown), an ``INVALID_STATE`` outcome of the start or of its hydrate (the Worker
+unknown), a post-dispatch ``UNAVAILABLE`` or ``EXPIRED`` outcome (a container the
+driver could not end may run, or the start waited behind a restart of the server,
+issue #3923), an ``INVALID_STATE`` outcome of the start or of its hydrate (the Worker
 refusing because an instance is already live there), and a hydrate refused ``BUSY``,
-``UNAVAILABLE`` or ``EXPIRED`` (an answer that does not rule an instance there out),
-do NOT compensate — see the assignment-stickiness note below.
+``UNAVAILABLE`` or ``EXPIRED`` or left unanswered (an answer that does not rule an
+instance there out, or none), do NOT compensate — see the assignment-stickiness
+note below.
 
 Start dispatch is hydrate-then-start (FR-DATA-4). After the intent commits,
 ``StartServer`` first drives the Worker to pull the authoritative working set from
 Storage (a server with no published working set yet hydrates to an empty dir, the
 data-plane endpoint being 204), then dispatches the launch; a failure before the
-start command is sent (a failed hydrate, unless its refusal leaves an instance on
-the Worker possible as below, or a pre-dispatch ``WorkerUnavailableError``)
-compensates the committed intent. The
+start command is sent (a failed hydrate, unless its refusal or lost answer leaves
+an instance on the Worker possible as below, or a hydrate the Worker was not
+connected for) compensates the committed intent. The
 launch carries a conventional ``server.jar`` relpath and the server's recorded MC
 version (FR-EXE-5: the Worker picks the Java runtime).
 
@@ -93,7 +96,9 @@ command or a failed-stop orphan holds the id, a container the Worker does not tr
 may run against the working set, or the hydrate expired before the Worker looked.
 Both ``__call__`` and ``place_and_start`` keep the assignment, record
 observed=unknown, and raise the refusal as before, so the reconciler retries the
-start on that same Worker.
+start on that same Worker. A hydrate that got no answer, because it timed out or
+the Worker's session ended while it waited, is kept the same way (issue #3923): the
+lost answer may have been any of these, or ``INVALID_STATE``.
 
 A kept Worker has not hydrated the server, and its scratch may be a leftover older
 than the store. The placement's commit sets the row's ``awaiting_hydrate``, as
@@ -363,6 +368,21 @@ def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
     return (
         outcome.status is CommandStatus.SERVER_NOT_FOUND
         and _WORKING_SET_ABSENT_MARKER in outcome.message
+    )
+
+
+def _unanswered_hydrate(exc: Exception) -> bool:
+    """Whether a start's hydrate reached the Worker and got no answer (#3923).
+
+    It timed out, or the Worker's session ended while it waited. Either way the
+    Worker may have answered that an instance of the server runs there, so the
+    start keeps it, as for a hydrate refused BUSY (issue #3890). A hydrate the
+    Worker was not connected for, or that this API could not send, was never
+    sent, and gives the Worker back.
+    """
+
+    return isinstance(exc, WorkerUnavailableError) and (
+        exc.upload_may_be_live or exc.session_ended_in_flight
     )
 
 
@@ -836,9 +856,10 @@ class StartServer:
                 raise
 
         # Generation-gated skip-hydrate (#1007): the placed Worker may already
-        # hold a working set at least as fresh as the store (a same-worker
-        # stop→start where the final snapshot published before this start ran),
-        # or the lineage of the store's generation when it published that
+        # hold a working set at least as fresh as the store (the scratch a
+        # same-worker stop left behind when its final snapshot failed or never
+        # arrived; one that publishes removes the scratch, issue #841), or the
+        # lineage of the store's generation when it published that
         # generation itself and lost the answer, in the registration the API
         # recorded its held generation in (issue #4005). Hydrating would
         # unpack the snapshot OVER the Worker's newer scratch, rolling back region
@@ -937,9 +958,16 @@ class StartServer:
             # resolves it as already-running. Compensating here would orphan a live
             # instance and let a later start place a second one on a different
             # Worker. Only a PRE-dispatch failure never reached the Worker, so the
-            # committed intent is safe to compensate: an unavailable hydrate, or the
-            # re-read before the send raising (a database error, issue #3741).
-            if not dispatch.attempted:
+            # committed intent is safe to compensate: a hydrate the Worker was not
+            # connected for, or the re-read before the send raising (a database
+            # error, issue #3741). A hydrate that reached the Worker and got no
+            # answer keeps the Worker instead (issue #3923), as one refused BUSY does
+            # below: the lost answer may have said an instance runs there.
+            if not dispatch.attempted and _unanswered_hydrate(exc):
+                await self._record_unknown(
+                    server, worker_id, owe_again=owed_group_files
+                )
+            elif not dispatch.attempted:
                 await self._compensate(
                     community_id,
                     server_id,
@@ -999,7 +1027,11 @@ class StartServer:
         failure = _dispatch_failure(
             server_id=server_id, kind="StartServer", outcome=outcome
         )
-        if dispatch.attempted and outcome.status is CommandStatus.BUSY:
+        if dispatch.attempted and outcome.status in (
+            CommandStatus.BUSY,
+            CommandStatus.UNAVAILABLE,
+            CommandStatus.EXPIRED,
+        ):
             # The Worker refused the START with BUSY, which means one of two unsettled
             # states — another mutating lifecycle command for this id is already in
             # flight (issue #824), or the Worker holds a failed-stop orphan its
@@ -1014,6 +1046,13 @@ class StartServer:
             # genuine success then emits a StatusChange; a failure leaves the row
             # diverged for the next retry). A PRE-dispatch BUSY, a hydrate refused
             # for either reason, keeps the Worker too, in the arm below.
+            #
+            # UNAVAILABLE and EXPIRED keep it the same way (issue #3923), as
+            # ``place_and_start`` does: neither proves that nothing of the server
+            # runs there. An UNAVAILABLE start may have left a container the driver
+            # could not end, and an EXPIRED one may have waited behind a restart of
+            # the server. The #2499 replay's hydrate, sent after the start, is kept
+            # on these answers too.
             raise failure
         if (
             not dispatch.attempted
@@ -1063,7 +1102,7 @@ class StartServer:
 
         - Before the start command was dispatched (placement, jar provisioning, a
           failed hydrate) -> safe: ``_unassign`` so a later tick re-places. No start
-          ever reached a Worker, so re-placing elsewhere cannot double-start. Four
+          ever reached a Worker, so re-placing elsewhere cannot double-start. Five
           exceptions keep the assignment. The re-read just before the send raising
           (a database error, issue #3741): the hydrate succeeded, so the
           assignment is kept for a re-send to the same Worker (see ``_launch``).
@@ -1078,7 +1117,8 @@ class StartServer:
           #3950): no hydrate was sent, and the server stays on this Worker so
           that the retry's hydrate serves what the upload publishes. That one
           records observed=unknown and raises as well, and the next tick retries
-          this Worker.
+          this Worker. And a hydrate that got no answer (issue #3923), kept as a
+          refused ``BUSY`` one is.
         - After the start was dispatched (a failed outcome, or a timeout/lost-response
           ``WorkerUnavailableError`` — the command MAY have been applied) -> KEEP the
           assignment. Subsequent ticks then take the ``redispatch_start`` path to the
@@ -1187,8 +1227,13 @@ class StartServer:
             # A timeout/lost-response AFTER the start was sent (dispatch.attempted)
             # MAY have been applied by the Worker: keep the assignment so the next
             # tick redispatches to the SAME Worker (stickiness invariant). Only a
-            # pre-dispatch unavailable (a failed hydrate) is safe to unassign.
-            if not dispatch.attempted:
+            # pre-dispatch unavailable is safe to unassign, and not a hydrate that
+            # got no answer (issue #3923): it is kept as in ``__call__``.
+            if not dispatch.attempted and _unanswered_hydrate(exc):
+                await self._record_unknown(
+                    server, worker_id, owe_again=owed_group_files
+                )
+            elif not dispatch.attempted:
                 await self._unassign(
                     community_id,
                     server_id,
@@ -1877,7 +1922,8 @@ class StartServer:
         """Record observed=unknown for a server kept on ``worker_id`` (issue #3890).
 
         The Worker refused the hydrate with an answer that does not rule out an
-        instance of the server there, and the start keeps the server on it. The
+        instance of the server there, or left it unanswered (issue #3923), and the
+        start keeps the server on it. The
         observed state the row carries was not reported by this Worker, which
         cannot report on a server no record named, so it says nothing about it.
         ``unknown`` is what the API knows. It also sends both reconciler arms back
@@ -2205,7 +2251,8 @@ class StartServer:
         Called by ``place_and_start`` only when the failure happened BEFORE the start
         command was sent (a failed hydrate, but not one refused ``INVALID_STATE``,
         which proves a live instance, nor one whose refusal leaves an instance
-        possible, issue #3890): no start ever reached a Worker, so
+        possible, issue #3890, nor one left unanswered, issue #3923): no start
+        ever reached a Worker, so
         clearing the assignment to let a later tick re-place elsewhere cannot
         double-start (issue #101's stickiness invariant). A post-dispatch failure
         does NOT call this — the assignment must stick for a same-Worker redispatch.

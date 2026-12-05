@@ -3416,6 +3416,17 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 	inst, driver, mcVersion, outcome := m.takeStoppableReserve(cmd.ServerID)
 	switch outcome {
 	case takeNotFound:
+		// No instance or orphan is tracked, but a start the daemon did not answer
+		// may have left a container running against the working set (issue #3672).
+		// The API releases the server on this answer, and a start may then place it
+		// on another Worker, so it is given only once no container of the server
+		// may run here (issue #3923). What the driver left behind is ended first,
+		// as a stop's final snapshot does (issue #4053): no start follows a stop,
+		// so nothing else would end it.
+		defer m.release(cmd.ServerID)
+		if err := m.endLeftovers(ctx, cmd.ServerID, filepath.Join(m.scratchDir, cmd.ServerID)); err != nil {
+			return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "stop", err))
+		}
 		return fail(cmd.CommandID, session.CommandErrorServerNotFound,
 			"instancemanager: server not running")
 	case takeInFlight:
@@ -4048,8 +4059,9 @@ const orphanPendingMsg = "instancemanager: server has a failed-stop orphan pendi
 // termination, issue #251), reserving the id in the same critical section. If neither
 // is tracked it reports takeInFlight when the id is already reserved (another
 // lifecycle command — typically the original detached stop — is in flight) and
-// takeNotFound only for genuinely unknown ids. The caller must release on every
-// return path.
+// takeNotFound only for genuinely unknown ids, which it reserves too, so the
+// caller can end a container no instance tracks (issue #3923). The caller must
+// release on every return path but takeInFlight.
 //
 // The returned driver is the execution driver name for the instance and
 // mcVersion its Minecraft version: read from startCmds for a running instance
@@ -4083,6 +4095,7 @@ func (m *Manager) takeStoppableReserve(serverID string) (execution.Instance, str
 		m.reserved[serverID] = reservation{leg: legStopping, inst: entry.inst}
 		return entry.inst, entry.driver, entry.mcVersion, takeFound
 	}
+	m.reserved[serverID] = reservation{leg: legNone}
 	return nil, "", "", takeNotFound
 }
 
