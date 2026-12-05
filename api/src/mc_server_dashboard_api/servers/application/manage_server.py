@@ -1039,7 +1039,7 @@ class UpdateServer:
         except Exception as exc:
             _logger.warning(
                 "rewriting server.properties for a server update failed; the "
-                "update is committed and the file is behind it",
+                "update is committed and the file may not carry it",
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc

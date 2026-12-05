@@ -680,13 +680,16 @@ reach it before anything is recorded — `POST …/plugins`,
 headers (an outage on a later jar ends the transfer incomplete). Nothing was
 installed or changed, so the request is safe to send again. An outage that
 strikes the working-set step **after** the plugin was recorded is not a 503 on
-any of these routes, nor on remove / enable / disable / side: the routes answer
-the generic 500. Install, catalog install, update, enable, disable and side take
-the record back when the jar's write, rename or delete fails (#4001), so the
-plugin list shows the state from before the request. An update removes its old
-jar after that, and an outage there leaves the new version recorded with the old
-jar still in the working set. Remove has already deleted the record, so its jar
-may stay in the working set. A path the store refuses on that step is a
+any of these routes, nor on remove / enable / disable / side. Install, catalog
+install, update, enable, disable and side read the working set back (#4231):
+when the jar's write, rename or delete landed despite the outage, the change
+stands and the route answers as on success. Otherwise, or when the read-back
+fails too, they take the record back (#4001), so the plugin list shows the
+state from before the request, and the route answers the generic 500. An update
+removes its old jar after that, and an outage there is the generic 500 with the
+new version recorded and the old jar still in the working set. Remove has
+already deleted the record, so its outage is the generic 500 and its jar may
+stay in the working set. A path the store refuses on that step is a
 `422` naming the store's reason (`invalid_path`, `name_too_long`) on these six
 routes, with nothing changed (#4001). On either backend, a content directory that
 is a regular file is a `409 destination_exists`, as on the file routes, on these
