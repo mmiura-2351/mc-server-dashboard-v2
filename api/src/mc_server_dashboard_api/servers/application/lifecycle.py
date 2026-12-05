@@ -3237,27 +3237,43 @@ class StopServer:
 
         ``recorded`` is the row's record as read before the dispatch. The same
         record is not written again, so a hold writes it, and publishes its
-        frame, once. A write that fails is logged, not raised, as a refusal's is
-        (issue #4103): the session end decides what the caller does, and the next
-        one in the hold writes it again. The entity takes the record once the
-        row holds it.
+        frame, once, unless a COMMIT of it went unanswered. A write that fails
+        is logged, not raised, as a refusal's is (issue #4103): the session end
+        decides what the caller does, and the next one of the hold that records
+        it writes it again. The entity takes the record once the row holds it.
+
+        A COMMIT that fails, or whose caller is cancelled at its await, may
+        have landed with its answer unread, and then the row holds the record
+        with no frame published. That write is noted
+        (``final_snapshot_session_ends``, issue #4507), and the next session
+        end that records it writes it even when it reads it recorded, which
+        publishes the frame. A COMMIT that returns drops the note at once,
+        before the block exits, as ``_commit_refusal`` does (issue #4216).
         """
 
         failure = FinalSnapshotFailure(
             reason=FINAL_SNAPSHOT_SESSION_ENDED, worker_id=worker_id
         )
-        if recorded != failure:
+        session_ends = self.final_snapshot_session_ends
+        if recorded != failure or session_ends.unannounced(server.id):
             try:
                 async with self.uow:
                     written = await self.uow.servers.record_held_final_snapshot_failure(
                         server.id, failure
                     )
-                    await self.uow.commit()
+                    try:
+                        await self.uow.commit()
+                    except BaseException:
+                        # A cancellation at the await may leave it landed too.
+                        session_ends.record_unannounced(server.id)
+                        raise
+                    session_ends.announced(server.id)
             except Exception:
                 _LOG.warning(
                     "could not record on server %s that its final snapshot keeps "
                     "meeting the end of worker %s's session: the next session end "
-                    "records it (issue #4007)",
+                    "records it, or announces it if this write's COMMIT landed "
+                    "unanswered (issues #4007, #4507)",
                     server.id.value,
                     worker_id.value,
                     exc_info=True,
