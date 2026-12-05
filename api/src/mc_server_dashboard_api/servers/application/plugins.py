@@ -5,18 +5,23 @@ The at-rest gate and lock pattern mirrors the file and backup use cases.
 
 Every mutation that changes a plugin's jar in the working set writes in one
 order: it commits the row first, then changes the working set, and takes the
-row back when that change fails (:func:`undo_on_failure`, issue #4001).
+row back when that change fails (:func:`undo_on_failure`, issue #4001). A
+store outage on that change is read back first, and a change that landed
+keeps its row (issue #4231).
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
+import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
@@ -46,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginCacheBlobNotFoundError,
     PluginNotFoundError,
     ServerFileNotFoundError,
+    ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
 )
@@ -78,6 +84,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     ServerType,
 )
+
+_LOG = logging.getLogger(__name__)
 
 # Plugin upload size cap: same as the file upload cap (512 MiB).
 MAX_PLUGIN_BYTES = 512 * 1024 * 1024
@@ -213,7 +221,10 @@ async def allocate_bedrock_port_if_geyser(
 
 @contextlib.asynccontextmanager
 async def undo_on_failure(
-    uow: UnitOfWork, undo: Callable[[], Awaitable[None]]
+    uow: UnitOfWork,
+    undo: Callable[[], Awaitable[None]],
+    *,
+    landed: Callable[[], Awaitable[bool]],
 ) -> AsyncIterator[None]:
     """Take a committed plugin change back when the working-set step fails.
 
@@ -224,10 +235,16 @@ async def undo_on_failure(
     block: the write for an install or an update, the reconcile (a rename, a
     write from the cache or a delete) for the others. Whenever that step raises,
     ``undo`` writes the row back as it was before the request, which commits too,
-    still under the lifecycle lock, and the failure goes on to the caller. When
-    the store applied the step before raising, the row and the file can then
-    disagree (issue #4231). An update removes its old file after this block, so
-    a failure there leaves the new version recorded and the old file in place.
+    still under the lifecycle lock, and the failure goes on to the caller.
+
+    A store outage says nothing about whether the step was applied (the
+    :class:`FileStore` port): its answer can be lost after it landed, or its last
+    call can fail after the change. So the working set is read back first
+    (``landed``, issue #4231). A step that landed keeps its row, and the block
+    ends as on success, so the row and the file agree and the request succeeds.
+    One that did not land, or whose read-back fails too, is taken back as above,
+    so a repeat converges. An update removes its old file after this block, so a
+    failure there leaves the new version recorded and the old file in place.
 
     A jar missing from the content-addressed cache as well is not undone (issue
     #3437): no retry can bring its bytes back, so the change stands, and the edge
@@ -238,10 +255,87 @@ async def undo_on_failure(
         yield
     except PluginCacheBlobNotFoundError:
         raise
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, ServerFileStorageUnavailableError) and await _read_back(
+            landed
+        ):
+            _LOG.warning(
+                "the store answered a plugin's working-set step with an outage, "
+                "but the step landed; the change stands",
+                exc_info=True,
+            )
+            return
         await undo()
         await uow.commit()
         raise
+
+
+async def _read_back(landed: Callable[[], Awaitable[bool]]) -> bool:
+    """``landed()``, or ``False`` when the read-back fails too: unsure is undone."""
+
+    try:
+        return await landed()
+    except Exception:
+        return False
+
+
+async def holds_jar(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    rel_path: str,
+    sha256: str,
+) -> bool:
+    """Whether the working set's ``rel_path`` holds the jar ``sha256`` names.
+
+    The read-back of an install's or an update's write (issue #4231). It checks
+    the bytes, not the name: an update can keep its file's name, and a file
+    already at the name is not the jar. Hashed a chunk at a time off the loop,
+    as ingest does, since a jar can be near the 512 MiB cap.
+    """
+
+    hasher = hashlib.sha256()
+    stream = cast(
+        "AsyncGenerator[bytes, None]",
+        file_store.open_file_stream(
+            community_id=community_id, server_id=server_id, rel_path=rel_path
+        ),
+    )
+    try:
+        async with contextlib.aclosing(stream):
+            async for chunk in stream:
+                await asyncio.to_thread(hasher.update, chunk)
+    except ServerFileNotFoundError:
+        return False
+    return hasher.hexdigest() == sha256
+
+
+async def reconciled(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    clean_path: str,
+    current_path: str | None,
+    desired_path: str | None,
+) -> bool:
+    """Whether a reconcile from ``current_path`` to ``desired_path`` landed.
+
+    The read-back of an enable, a disable or a side change (issue #4231). It
+    looks at the clean path when the step creates or removes it, as that is the
+    name the server loads, and otherwise at the one path the step touches. The
+    step landed when that path is present exactly when it is the desired one. A
+    rename stopped between its copy and its delete leaves both names, and the
+    clean one decides: the ``.disabled`` copy is inert.
+    """
+
+    touched = [path for path in (current_path, desired_path) if path is not None]
+    probe = clean_path if clean_path in touched else touched[0]
+    present = await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path=probe
+    )
+    return present == (probe == desired_path)
 
 
 async def withdraw_install(
@@ -457,7 +551,7 @@ class InstallPlugin:
                 # tracked + cached but never written there. The write follows
                 # the commit so a commit failure cannot orphan a working-set
                 # jar with no DB row (issue #1706), and a failed write takes
-                # the row back out (issue #4001).
+                # the row back out (issue #4001) unless the jar landed (#4231).
                 if working_set_present(enabled=True, side=side):
                     async with undo_on_failure(
                         self.uow,
@@ -467,6 +561,13 @@ class InstallPlugin:
                             plugin_id=plugin.id,
                             bedrock_port=bedrock_port,
                             now=now,
+                        ),
+                        landed=lambda: holds_jar(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=rel_path,
+                            sha256=sha256,
                         ),
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
@@ -632,9 +733,19 @@ class TogglePlugin:
                 await self.uow.commit()
                 # Reconcile the working-set file after the DB commit so a
                 # commit failure does not leave rel_path diverged (#1706), and
-                # put the row back when the reconcile fails (#4001).
+                # put the row back when the reconcile fails (#4001) unless it
+                # landed (#4231).
                 async with undo_on_failure(
-                    self.uow, lambda: self.uow.plugins.update(previous)
+                    self.uow,
+                    lambda: self.uow.plugins.update(previous),
+                    landed=lambda: reconciled(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        clean_path=clean_path,
+                        current_path=current_path,
+                        desired_path=new_path,
+                    ),
                 ):
                     await _reconcile_working_set(
                         file_store=self.file_store,
@@ -732,9 +843,19 @@ class SetPluginSide:
                 await self.uow.commit()
                 # Reconcile the working-set file after the DB commit so a
                 # commit failure does not leave the file diverged (#1706), and
-                # put the row back when the reconcile fails (#4001).
+                # put the row back when the reconcile fails (#4001) unless it
+                # landed (#4231).
                 async with undo_on_failure(
-                    self.uow, lambda: self.uow.plugins.update(previous)
+                    self.uow,
+                    lambda: self.uow.plugins.update(previous),
+                    landed=lambda: reconciled(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        clean_path=clean_path,
+                        current_path=current_path,
+                        desired_path=desired_path,
+                    ),
                 ):
                     await _reconcile_working_set(
                         file_store=self.file_store,
