@@ -128,7 +128,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/backups/{bid}/download-grant` | Mint that grant: `{download_url, expires_at}`, `Cache-Control: no-store`. Same `backup:read` gate as the download; `auth.token.download_grant_ttl_seconds`, 30 s by default (AUTH_API.md Section 3). |
 | POST | `…/{sid}/backups/{bid}/restore[?force=true]` | **Server must be stopped.** `?force=true` overrides the quarantine gate. |
 | DELETE | `…/{sid}/backups/{bid}` | Delete. |
-| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`. Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
+| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`, and a count above 10,000 is 422 `validation_error` (#4519). Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
 | GET | `…/{sid}/groups` | Groups attached to this server. |
 | GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule, less its length limit: one that is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
@@ -1230,7 +1230,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (daily / weekly / monthly buckets); Save `PUT`s `…/{sid}/backups/retention`
   (`{keep_last}` XOR `{daily, weekly, monthly}`), or `DELETE`s it when the
   mode is keep-all and a policy exists. Client-side validation mirrors the API
-  rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0) inline; a server
+  rule (`keep_last` ≥ 1; tiers each ≥ 0, at least one > 0; each count at most
+  10,000, #4519) inline; a server
   422 `invalid_retention_policy` maps to the same inline error. A hint states
   the policy prunes **only** scheduled backups (the table's source badge
   distinguishes the rows); manual / uploaded / event backups are never
@@ -1398,7 +1399,8 @@ numbers): the UI for the general scheduler.
   `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`).
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
-  (editable; a whole number ≥ 1, checked before anything is sent) or keep all,
+  (editable; a whole number from 1 to 10,000, checked before anything is sent)
+  or keep all,
   with a hint for the choice made. Keep-last-N prunes the server's existing
   scheduled backups beyond N as soon as it is set, so the step counts them
   from the backups list (`backup:read`), read since the dialog opened: a list

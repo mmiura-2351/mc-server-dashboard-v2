@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
 } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
@@ -1567,7 +1568,9 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await submitCreate();
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(createCalls().length).toBe(0);
     expect(mockApi.put).not.toHaveBeenCalled();
@@ -1586,7 +1589,9 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await submitCreate();
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(createCalls().length).toBe(0);
     expect(mockApi.put).not.toHaveBeenCalled();
