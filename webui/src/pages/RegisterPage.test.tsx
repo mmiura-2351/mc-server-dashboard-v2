@@ -12,7 +12,8 @@ import { SessionProvider } from "../auth/SessionProvider.tsx";
 import { resetForTesting } from "../auth/session.ts";
 import { clearAccessToken, getAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { setLanguage, t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import { RegisterPage } from "./RegisterPage.tsx";
 
 function PathProbe() {
@@ -142,11 +143,12 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("maps a structural 422 validation_error to inline field errors", async () => {
+  it("maps a structural 422 validation_error to inline field errors in the active language", async () => {
     // Empty username/email with a long-enough password passes localValidate and
     // submits, where Pydantic's min_length=1 rejects it as a structural
     // validation_error carrying the per-field errors list (#410, #395 shape:
-    // loc/msg/type, input/ctx scrubbed).
+    // loc/msg/type, input/ctx scrubbed). The field error is chosen by `type`,
+    // never the English `msg` (#4517).
     queueUsers(
       new Response(
         JSON.stringify({
@@ -171,16 +173,57 @@ describe("RegisterPage", () => {
         },
       ),
     );
+    setLanguage("ja");
+    try {
+      renderRegister();
+      fillValid();
+      submit();
+
+      expect(
+        await screen.findByText(ja["common.fieldError.tooShort"]),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(ja["common.fieldError.invalid"]),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("String should have at least 1 character"),
+      ).toBeNull();
+      expect(
+        screen.queryByText("value is not a valid email address"),
+      ).toBeNull();
+    } finally {
+      setLanguage("en");
+    }
+  });
+
+  it("shows the generic field message for an unknown validation type", async () => {
+    queueUsers(
+      new Response(
+        JSON.stringify({
+          reason: "validation_error",
+          status: 422,
+          errors: [
+            {
+              loc: ["body", "username"],
+              msg: "Some future Pydantic message",
+              type: "some_future_type",
+            },
+          ],
+        }),
+        {
+          status: 422,
+          headers: { "content-type": "application/problem+json" },
+        },
+      ),
+    );
     renderRegister();
     fillValid();
     submit();
 
     expect(
-      await screen.findByText("String should have at least 1 character"),
+      await screen.findByText(t("common.fieldError.invalid")),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("value is not a valid email address"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText("Some future Pydantic message")).toBeNull();
   });
 
   it("falls back to the generic toast for an unmappable structural 422", async () => {
