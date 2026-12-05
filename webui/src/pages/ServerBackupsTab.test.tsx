@@ -517,6 +517,36 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
       ),
     );
   });
+
+  // A keep-last prune runs after its PUT answers (#4494), so the list can hold
+  // a backup the API no longer has (#4530).
+  it("re-reads the list and says so when the deleted backup is gone", async () => {
+    routeGet();
+    mockApi.delete.mockImplementation(() => {
+      routeGet({ backups: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.delete") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.deleteDialog.phrase")),
+      { target: { value: "DELETE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.deleteDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("backups.error.generic")),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
@@ -837,6 +867,40 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     expect(
       screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
     ).toHaveValue("RESTORE");
+  });
+
+  // No retry can restore a backup the API no longer has (#4530).
+  it("closes the dialog and re-reads the list when the backup is gone", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({ srv: stopped });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ srv: stopped, backups: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(
+      screen.queryByPlaceholderText(t("backups.restoreDialog.phrase")),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
   });
 });
 
