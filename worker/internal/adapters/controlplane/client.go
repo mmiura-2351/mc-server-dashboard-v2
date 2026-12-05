@@ -293,7 +293,7 @@ func (t *transport) SendStatusChange(_ context.Context, event session.StatusEven
 				Event: &controlplanev1.Event_StatusChange{
 					StatusChange: &controlplanev1.StatusChange{
 						State:       mapServerState(event.State),
-						Detail:      strings.ToValidUTF8(event.Detail, "�"),
+						Detail:      strings.ToValidUTF8(event.Detail, "\uFFFD"),
 						CrashReason: mapCrashReason(event.CrashReason),
 					},
 				},

@@ -35,7 +35,7 @@ func TestAStatusDetailThatIsNotUTF8IsDelivered(t *testing.T) {
 	}
 	select {
 	case msg := <-api.events:
-		if got, want := msg.GetEvent().GetStatusChange().GetDetail(), "exit �"; got != want {
+		if got, want := msg.GetEvent().GetStatusChange().GetDetail(), "exit \uFFFD"; got != want {
 			t.Fatalf("detail = %q, want %q", got, want)
 		}
 	case <-time.After(10 * time.Second):
