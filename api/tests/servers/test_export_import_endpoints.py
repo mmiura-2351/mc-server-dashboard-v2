@@ -1219,6 +1219,8 @@ def test_import_with_an_unsafe_plugin_entry_is_422_invalid_export_metadata() -> 
         pytest.param(b"a\x00b", None, "invalid_server_name", id="nul"),
         pytest.param(b"a\nb", None, "invalid_server_name", id="lf"),
         pytest.param(b"a\x1b[2Jb", None, "invalid_server_name", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param(b"a" * 101, None, "invalid_server_name", id="101-characters"),
         # A declared charset decodes a lone surrogate. The field's
         # ``min_length`` check refuses it as ``string_unicode`` first.
         pytest.param(b"a+2AA-b", "utf-7", "validation_error", id="lone-surrogate"),

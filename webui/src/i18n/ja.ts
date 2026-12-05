@@ -490,6 +490,7 @@ export const ja: Record<TranslationKey, string> = {
   // Settings tab (WEBUI_SPEC.md 6.9).
   "serverDetail.settings.general": "全般",
   "serverDetail.settings.name": "サーバー名",
+  "serverDetail.settings.nameTooLong": "サーバー名は{max}文字までです。",
   "serverDetail.settings.gamePort": "ゲームポート",
   "serverDetail.settings.config": "設定の上書き",
   "serverDetail.settings.configKey": "キー",
@@ -1188,6 +1189,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.portCheckFailed": "そのポートを確認できませんでした。",
   "serverCreate.nameLabel": "サーバー名",
   "serverCreate.namePlaceholder": "survival",
+  "serverCreate.nameTooLong": "サーバー名は{max}文字までです。",
   // Per-server resource allocation in the create wizard (issue #715).
   "serverCreate.memoryLimitLabel": "メモリ上限（MiB）",
   "serverCreate.memoryLimitDefault": "既定値",

@@ -810,6 +810,8 @@ def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -
     [
         pytest.param("a\x00b", "invalid_server_name", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
         # The body's ``min_length`` check refuses a lone surrogate as
         # ``string_unicode``, so FastAPI's validation answers first.
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
@@ -836,6 +838,29 @@ def test_create_refuses_a_server_name(name: str, reason: str) -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == reason
     assert uow.servers.by_id == {}
+
+
+def test_create_takes_a_name_of_100_characters() -> None:
+    # The longest name (issue #3915). It is counted in characters, not in UTF-8
+    # bytes, and once trimmed, as it is stored.
+    name = "\u3042" * 100
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=FakeUnitOfWork(),
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), "name": f" {name} "},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["name"] == name
 
 
 def test_create_game_port_out_of_schema_bound_is_422() -> None:
@@ -1334,6 +1359,8 @@ def test_update_empty_body_requires_server_update_403() -> None:
     [
         pytest.param("a\x00b", id="nul"),
         pytest.param("a\x1b[2Jb", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, id="101-characters"),
         # The rename body sets no bound, so a lone surrogate reaches the name.
         pytest.param("a\ud800b", id="lone-surrogate"),
     ],

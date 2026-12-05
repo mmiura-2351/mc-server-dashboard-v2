@@ -2970,6 +2970,31 @@ describe("ServerDetailPage settings", () => {
     expect(toast.textContent).toMatch(/blank/);
   });
 
+  // A name is at most 100 characters (#3915). A server stored with a longer
+  // name still saves its other settings, as the name is sent only when changed.
+  it("blocks the save of a changed name over 100 characters", async () => {
+    const stored = "s".repeat(101);
+    routeGet({ srv: { observed_state: "stopped", name: stored } });
+    renderPage();
+
+    await screen.findAllByText(stored);
+    openSettings();
+    const input = screen.getByDisplayValue(stored);
+    const save = screen.getByRole("button", {
+      name: t("serverDetail.settings.save"),
+    });
+    const tooLong = t("serverDetail.settings.nameTooLong", { max: 100 });
+    expect(save).toBeEnabled();
+    expect(screen.queryByText(tooLong)).toBeNull();
+
+    fireEvent.change(input, { target: { value: "a".repeat(101) } });
+    expect(screen.getByText(tooLong)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    await act(async () => {});
+    expect(mockApi.patch).not.toHaveBeenCalled();
+  });
+
   it("routes a save 403 through the permission glue, not the mapper", async () => {
     routeGet({ srv: { observed_state: "stopped" } });
     mockApi.patch.mockRejectedValue(
