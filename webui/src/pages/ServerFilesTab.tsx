@@ -66,6 +66,7 @@ import {
   isProbablyText,
 } from "./fileText.ts";
 import {
+  fileChangeErrorPresentation,
   fileListErrorPresentation,
   fileOperationErrorPresentation,
   fileReadErrorPresentation,
@@ -596,6 +597,34 @@ export function ServerFilesTab({
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
 
+  // A delete, rename or rollback the store stopped answering during may have
+  // landed in part or in full (#3317): say so, fetch the listing again, and
+  // run `refresh`, which updates the rest of the tab as the change's success
+  // would, so the tab shows what stands. Any other failure is the tab's usual
+  // toast.
+  const onChangeError = (error: unknown, refresh?: () => void) => {
+    const presentation = fileChangeErrorPresentation(error);
+    if (presentation === undefined) {
+      onError(error);
+      return;
+    }
+    showToast(t(presentation.key), "error");
+    refetchList();
+    refresh?.();
+  };
+
+  // Close the open file when a delete or rename took it away: when it is one
+  // of `paths`, or lies inside one of them. Through guardedNavigate, so an
+  // unsaved draft asks first; a change to another file leaves it open (#4490).
+  const closeIfTaken = (paths: string[]) => {
+    if (
+      openFile !== null &&
+      paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
+    ) {
+      guardedNavigate({ dir, openFile: null });
+    }
+  };
+
   const serverId = server.id;
 
   // Upload state lifted so the drop zone and context menu can share it.
@@ -666,7 +695,7 @@ export function ServerFilesTab({
         ) {
           showToast(t("files.error.moveConflict", { name }), "error");
         } else {
-          onError(error);
+          onChangeError(error);
         }
       }
     }
@@ -1022,24 +1051,23 @@ export function ServerFilesTab({
   const [kbRenameEntry, setKbRenameEntry] = useState<DirEntry | null>(null);
 
   const kbDelete = useMutation({
-    mutationFn: async () => {
-      const paths = Array.from(selected);
+    mutationFn: async (paths: string[]) => {
       for (const path of paths) {
         await api.delete(
           `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         );
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, paths) => {
       showToast(t("files.deleted"), "success");
       setKbDeleteOpen(false);
       setSelected(new Set());
       refetchList();
-      navigate({ dir, openFile: null });
+      closeIfTaken(paths);
     },
-    onError: (error) => {
+    onError: (error, paths) => {
       setKbDeleteOpen(false);
-      onError(error);
+      onChangeError(error, () => closeIfTaken(paths));
       refetchList();
     },
   });
@@ -1304,6 +1332,7 @@ export function ServerFilesTab({
         heldReason={heldReason}
         onChanged={refetchList}
         onError={onError}
+        onChangeError={onChangeError}
         selected={selected}
         dir={dir}
         entries={listing.data?.entries ?? []}
@@ -1396,11 +1425,10 @@ export function ServerFilesTab({
               held={held}
               openFile={openFile}
               onEnter={enter}
-              onChanged={() => {
-                refetchList();
-                navigate({ dir, openFile: null });
-              }}
+              onChanged={refetchList}
+              onTaken={closeIfTaken}
               onError={onError}
+              onChangeError={onChangeError}
               selected={selected}
               onSelectionChange={setSelected}
               lastClickedIdx={lastClickedIdx}
@@ -1479,6 +1507,7 @@ export function ServerFilesTab({
               }
               onClose={() => guardedNavigate({ dir, openFile: null })}
               onError={onError}
+              onChangeError={onChangeError}
               onDraftChange={setHasDraft}
             />
           </div>
@@ -1494,7 +1523,7 @@ export function ServerFilesTab({
         }
         confirmLabel={t("files.delete.confirm")}
         busy={kbDelete.isPending}
-        onConfirm={() => kbDelete.mutate()}
+        onConfirm={() => kbDelete.mutate(Array.from(selected))}
         onClose={() => setKbDeleteOpen(false)}
       />
       {kbRenameEntry !== null && (
@@ -1508,7 +1537,7 @@ export function ServerFilesTab({
             setKbRenameEntry(null);
             refetchList();
           }}
-          onError={onError}
+          onError={onChangeError}
         />
       )}
       <SimpleConfirmDialog
@@ -1755,7 +1784,9 @@ function Listing({
   openFile,
   onEnter,
   onChanged,
+  onTaken,
   onError,
+  onChangeError,
   selected,
   onSelectionChange,
   lastClickedIdx,
@@ -1779,7 +1810,11 @@ function Listing({
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
+  /** These paths were deleted or renamed: close the open file if among them. */
+  onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
+  /** A failed delete or rename: it may have landed (#3317). */
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
   lastClickedIdx: React.MutableRefObject<number | null>;
@@ -1811,14 +1846,15 @@ function Listing({
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(joinPath(dir, entry.name))}` as never,
       ),
-    onSuccess: () => {
+    onSuccess: (_data, entry) => {
       showToast(t("files.deleted"), "success");
       setDeleting(null);
       onChanged();
+      onTaken([joinPath(dir, entry.name)]);
     },
-    onError: (error) => {
+    onError: (error, entry) => {
       setDeleting(null);
-      onError(error);
+      onChangeError(error, () => onTaken([joinPath(dir, entry.name)]));
     },
   });
 
@@ -2041,8 +2077,11 @@ function Listing({
           onRenamed={() => {
             setRenaming(null);
             onChanged();
+            onTaken([joinPath(dir, renaming.name)]);
           }}
-          onError={onError}
+          onError={(error) =>
+            onChangeError(error, () => onTaken([joinPath(dir, renaming.name)]))
+          }
         />
       )}
       <SimpleConfirmDialog
@@ -2369,6 +2408,7 @@ function Viewer({
   fileSize,
   onClose,
   onError,
+  onChangeError,
   onDraftChange,
 }: {
   path: string;
@@ -2385,6 +2425,8 @@ function Viewer({
   fileSize?: number;
   onClose: () => void;
   onError: (error: unknown) => void;
+  /** A failed rollback: it may have landed (#3317). */
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
   const { showToast } = useToast();
@@ -2567,7 +2609,14 @@ function Viewer({
             queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
-          onError={onError}
+          onChangeError={(error, refresh) =>
+            // It may have landed: read the file again, as a success does. A
+            // draft stays, since it may not have.
+            onChangeError(error, () => {
+              refresh?.();
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            })
+          }
         />
       )}
       {isText ? (
@@ -2625,7 +2674,7 @@ function HistoryDrawer({
   heldReason,
   onClose,
   onRolledBack,
-  onError,
+  onChangeError,
 }: {
   path: string;
   communityId: string;
@@ -2640,7 +2689,7 @@ function HistoryDrawer({
   heldReason: TranslationKey;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
-  onError: (error: unknown) => void;
+  onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -2696,7 +2745,10 @@ function HistoryDrawer({
       setConfirming(null);
       const presentation = fileRollbackErrorPresentation(error);
       if (presentation === undefined) {
-        onError(error);
+        // One that landed retained the file it replaced: fetch the history too.
+        onChangeError(error, () =>
+          queryClient.invalidateQueries({ queryKey: historyKey }),
+        );
         return;
       }
       showToast(t(presentation.key), "error");
@@ -2848,6 +2900,7 @@ function Toolbar({
   heldReason,
   onChanged,
   onError,
+  onChangeError,
   selected,
   dir,
   entries,
@@ -2867,6 +2920,8 @@ function Toolbar({
   heldReason: TranslationKey;
   onChanged: () => void;
   onError: (error: unknown) => void;
+  /** A failed bulk delete or move: it may have landed (#3317). */
+  onChangeError: (error: unknown) => void;
   selected: Set<string>;
   dir: string;
   entries: DirEntry[];
@@ -2889,6 +2944,7 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.delete.progress", { done, total }));
       try {
@@ -2899,6 +2955,9 @@ function Toolbar({
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+        }
       }
     }
     setBulkBusy(false);
@@ -2911,6 +2970,8 @@ function Toolbar({
         "error",
       );
     }
+    // Once, however many failed that way.
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
   };
@@ -3093,6 +3154,7 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
       const name = path.split("/").at(-1) ?? path;
@@ -3109,6 +3171,9 @@ function Toolbar({
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+        }
       }
     }
     setBulkBusy(false);
@@ -3118,6 +3183,7 @@ function Toolbar({
     } else {
       showToast(t("files.bulk.move.partial", { done, total, failed }), "error");
     }
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
   };

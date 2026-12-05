@@ -1480,6 +1480,10 @@ export interface paths {
          *     lives nowhere else — included, so a delete that would drop a platform-owned
          *     key is 422 ``platform_managed_key`` with that key in the ``key`` member. A
          *     root ``server.properties`` carrying none of those keys still deletes.
+         *
+         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The delete
+         *     may have been applied, in part or in whole: a directory goes entry by entry.
+         *     A repeat deletes what is left, or answers 404 once nothing is.
          */
         delete: operations["delete_file_api_communities__community_id__servers__server_id__files_delete"];
         options?: never;
@@ -1720,6 +1724,14 @@ export interface paths {
          *     be renamed at its own level, to a longer name too, and the names below are
          *     not judged by their characters. The source is not judged, so a name created
          *     before the rule can be renamed to one it admits.
+         *
+         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
+         *     may have been applied, in part or in whole. On the object backend it copies
+         *     the source, then deletes it, so both names can stand. For a directory, the
+         *     destination can be complete while the source is partial, or the reverse, so
+         *     check both before deleting either. A repeat finishes it, or answers 409
+         *     ``destination_exists`` while both names stand and 404 once the source is
+         *     gone.
          */
         post: operations["rename_file_api_communities__community_id__servers__server_id__files_rename_post"];
         delete?: never;
@@ -1761,6 +1773,10 @@ export interface paths {
          *     member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
          *     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
          *     file still there rolls back in place whatever its name.
+         *
+         *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
+         *     may already hold the restored bytes. A failed edit evicts no version (issue
+         *     #4475), so the same rollback again restores it.
          */
         post: operations["rollback_file_api_communities__community_id__servers__server_id__files_rollback_post"];
         delete?: never;

@@ -174,6 +174,22 @@ export function fileRollbackErrorPresentation(
 }
 
 /**
+ * Select the toast a failed delete, rename or rollback shows in place of the
+ * operation's, or `undefined` when it shows the operation's (issue #3317). The
+ * store stopped answering during the change, which may have landed in part or
+ * in full, so checking comes before trying again.
+ */
+export function fileChangeErrorPresentation(
+  error: unknown,
+): FileErrorPresentation | undefined {
+  return error instanceof ApiError &&
+    error.status === 503 &&
+    error.reason === "storage_unavailable"
+    ? { key: "files.error.storageMayHaveApplied" }
+    : undefined;
+}
+
+/**
  * Select the viewer's inline message for a file that could not be read
  * (#3361). The read shares the operations' reasons except two whose operation
  * wording is about changes: an unsettled server (the operations say "stop the

@@ -299,14 +299,13 @@ generic one. A stop's final snapshot never fails this way: it runs however long
 it waits.
 
 **Storage outages on the working-set routes.** When the store holding a
-server's working set cannot serve the request, the routes whose failure is safe
-to retry answer **503 `storage_unavailable`** — retry the same request
-unchanged:
+server's working set cannot serve the request, these routes answer **503
+`storage_unavailable`** — retry the same request unchanged:
 
 - every read: `GET …/files` (read and list), `…/files/history`,
   `…/files/version`, `…/files/search`, `…/files/download` and its
   `download-grant`, and `GET …/export`;
-- the writes a repeat converges for: `PUT …/files`, `…/files/upload` (archive
+- the writes a repeat completes: `PUT …/files`, `…/files/upload` (archive
   extract included — the repeat rewrites every member) and
   `…/files/directories`. The interrupted attempt may already have applied the
   change (a file can be replaced before its write reports the outage);
@@ -316,16 +315,28 @@ unchanged:
 - `POST …/start`: the EULA check, and the `accept_eula` write, both run before
   anything is started.
 
-`DELETE …/files`, `…/files/rename` and `…/files/rollback` are **not** in that
-set and answer the generic **500**: interrupted after the mutation itself, a
-repeat finds the source already gone (404) or the destination already occupied
-(409), so a 503 would promise a retry that cannot finish the job. For a
-rollback the thing that can be gone is the version: restoring it retains the
-file it replaces, and when the file's version history is full that evicts the
-oldest version — possibly the one being rolled back to — so the file may
-already hold the restored content while the same rollback again is a 404.
-Reload the listing to see what the failed request left. The same holds for `PATCH …/{sid}` when the store
-fails while a port change reads `server.properties` before its commit. Once
+`DELETE …/files`, `…/files/rename` and `…/files/rollback` answer the same
+**503 `storage_unavailable`** (#3317), but check what stands before you retry:
+the interrupted attempt may already have applied the change, in part or in
+full. A repeat converges. It finishes the change, or answers what the failed
+attempt left:
+
+| Route | What the interrupted attempt can leave | The repeat answers |
+|---|---|---|
+| `DELETE …/files` (a file or a directory) | nothing deleted, part of a directory, or all of it | `204`, or `404` once all of it is gone |
+| `…/files/rename` (a file or a directory) | nothing moved; the move done; or, on the object backend, which copies and then deletes, files under both names. For a directory, the destination can be complete while the source is partial, or the reverse | `204`, `409 destination_exists` while both names stand, or `404` once the source is gone |
+| `…/files/rollback` | the file unchanged, or holding the restored content | `204`: a failed edit evicts no version, so the version is still there to restore ([`STORAGE.md`](../app/STORAGE.md) Section 5, #4475) |
+
+After a failed directory rename, check both names before deleting either:
+either one can hold the only copy of some files. On the filesystem backend a
+rename is one `rename(2)`, so it never leaves both names. The Files tab says
+that the change may have been applied and fetches the listing again, so the
+user sees what stands. After a rollback it also fetches the history and the
+open file again; an unsaved draft stays in the editor over it. A delete or
+rename closes the open file as it does on success (Section 6.6).
+
+`PATCH …/{sid}` answers the generic **500** when the store fails while a port
+change reads `server.properties` before its commit. Once
 the edit has committed, a store failure reading or writing that file answers
 503 `seed_failed` instead: the edit stands, and the same request sent again
 once the server is stopped rewrites the file (#2825). A `config` writes its
@@ -1122,6 +1133,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   reads stay: browsing, opening, the downloads, Copy and the history. A
   draft typed while held is kept for the save once the release frame frees
   it.
+- A context-menu delete or rename, or a Delete-key delete, closes the open
+  file only when it is among the targets or inside a target directory, and
+  asks first when the file has unsaved changes, as other navigation does. A
+  change to another file leaves the open file and its draft alone (#4490).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
@@ -1141,7 +1156,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   | 422 | `invalid_archive` | The archive reader failed on an extract upload (not an archive, cut short, damage it detects, an encrypted member); nothing was written. A tar.gz is read to its gzip end, so a header that does not read, data past its end-of-archive marker and a bad gzip trailer are caught too (#3778). A problem `detail`, which names a header limit the archive broke (#3810), shows under the message as the API's own English text, untranslated (#3892). |
   | 413 | `file_too_large` | Read result or edit payload exceeds the file size cap. |
   | 503 | `worker_unavailable` | The Worker hosting a running server is not connected or did not answer in time. |
-  | 503 | `storage_unavailable` | The store holding the server's files did not answer (Section 2.3). Shown as its own message, distinct from the Worker one: retrying is the remedy, and nothing about the server's Worker is wrong. |
+  | 503 | `storage_unavailable` | The store holding the server's files did not answer (Section 2.3). Shown as its own message, distinct from the Worker one: retrying is the remedy, and nothing about the server's Worker is wrong. A delete, rename or rollback shows another message instead: the change may have been applied in part or in full, so the user checks the files, which the tab fetches again, before trying again (#3317). |
   | 503 | `upload_busy` | Too many archive uploads (extracts here, backup uploads on the Backups tab, server imports) were being checked at once, so the extract was refused with nothing written (#3843). Shown as its own message: sending it again shortly is the remedy, and nothing about the server's Worker is wrong. |
 
   A save of an open file the rule refuses by its own name (`name_too_long`, `path_too_deep`, `path_too_long` or `invalid_name_character`) is shown as "This name is no longer allowed; rename the file to edit it" instead: the file exists, so it was named before the rule or by a running server, and renaming it is the remedy (#3973).

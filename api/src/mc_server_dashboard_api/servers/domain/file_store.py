@@ -23,8 +23,9 @@ anything (issue #3279), so whatever a failed write left in place is at an
 advanced generation, and the next start hydrates it rather than letting a Worker
 boot an older copy, even when a repeat finds nothing left to write. A caller must
 not treat the failure as "nothing happened": a plugin change or removal reads the
-working set back to learn what stands (issues #4231, #3317), and where repeating
-the request does not converge, the route keeps the 500 (issue #3317).
+working set back to learn what stands (issues #4231, #3317), and a file route's
+repeat finishes the change or answers a 404 or a 409 that shows what stands
+(issue #3317).
 """
 
 from __future__ import annotations
