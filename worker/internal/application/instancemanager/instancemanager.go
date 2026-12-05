@@ -332,6 +332,10 @@ type Manager struct {
 	// join them: "signalled" is not "gone", and a signal a goroutine cannot act on
 	// yet still has to be waited out. A converger caught mid-round is still driving
 	// driver calls, and a pump past its WaitGroup Done still holds its frame.
+	// A restart's relaunch also runs under shutdown, on its command's lane rather
+	// than a goroutine of the manager's, so it outlives the session that sent it
+	// (issue #3304). Close cancels it, but background does not count it, so Close
+	// does not wait for it.
 	shutdown       context.Context
 	stopBackground context.CancelFunc
 	background     sync.WaitGroup
@@ -4097,7 +4101,13 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	// CommandResult error plus the observed stopped/crashed status event, and
 	// desired-state reconciliation (bringing the server back to its intended
 	// state) is the API's job, not the Worker's.
-	res := m.launchReserved(ctx, start, driver, launchMode, cmd.LaunchEdits)
+	//
+	// The relaunch runs on the manager's lifetime, not the session's (issue
+	// #3304). The stop above is already detached, so a session that drops during
+	// it would otherwise leave a stopped server whose relaunch fails at once on
+	// the dead context, down until the reconciler redispatches a start. Only
+	// Close cancels it, and Close does not wait for it.
+	res := m.launchReserved(m.shutdown, start, driver, launchMode, cmd.LaunchEdits)
 	// Carry the RestartServer's correlation id so the API can match the result to
 	// the command it issued, not the internal StartServer command.
 	res.CommandID = cmd.CommandID
