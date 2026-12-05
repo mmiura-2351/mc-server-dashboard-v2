@@ -126,7 +126,9 @@ async def _reconcile_working_set(
 
     ``current_path`` / ``desired_path`` are derived from ``(enabled, side)`` via
     :func:`working_set_path`, so the on-disk file always matches the plugin's
-    recorded state and the rename branch never targets its own path.
+    recorded state and the rename branch never targets its own path. A toggle
+    takes ``current_path`` from a row whose ``.disabled`` suffix is not
+    lowercase, as that is where its file is (issue #4566).
 
     A materialize or a rename creates ``desired_path``, so it is judged by the
     member-name rule first, as a files-API door judges a name it creates (issue
@@ -740,10 +742,19 @@ class TogglePlugin:
                 if plugin.enabled == enable:
                     return plugin
 
-                clean_path = plugin.rel_path.removesuffix(".disabled")
+                # A restore admits a ``.disabled`` suffix in any case (issue
+                # #4566): strip it so the toggle writes one lowercase suffix,
+                # and rename from the file the row names.
+                suffix = ".disabled"
+                has_suffix = plugin.rel_path[-len(suffix) :].lower() == suffix
+                clean_path = (
+                    plugin.rel_path[: -len(suffix)] if has_suffix else plugin.rel_path
+                )
                 current_path = working_set_path(
                     clean_path=clean_path, enabled=plugin.enabled, side=plugin.side
                 )
+                if current_path is not None and has_suffix:
+                    current_path = plugin.rel_path
                 new_path = working_set_path(
                     clean_path=clean_path, enabled=enable, side=plugin.side
                 )
