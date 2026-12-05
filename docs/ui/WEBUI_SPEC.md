@@ -305,7 +305,7 @@ server's working set cannot serve the request, these routes answer **503
 - every read: `GET …/files` (read and list), `…/files/history`,
   `…/files/version`, `…/files/search`, `…/files/download` and its
   `download-grant`, and `GET …/export`;
-- the writes a repeat converges for: `PUT …/files`, `…/files/upload` (archive
+- the writes a repeat completes: `PUT …/files`, `…/files/upload` (archive
   extract included — the repeat rewrites every member) and
   `…/files/directories`. The interrupted attempt may already have applied the
   change (a file can be replaced before its write reports the outage);
