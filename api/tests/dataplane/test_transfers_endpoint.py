@@ -3741,7 +3741,7 @@ async def _edit(
 # after ("before") that marker write, and the world it leaves.
 _MUTATIONS: dict[str, tuple[_Mutation, str, str, dict[str, bytes]]] = {
     "restore": (_restore, RESTORE_PUBLISHER, "after", {"k": b"backed-up"}),
-    "commit": (_commit, _OTHER_WORKER, "before", {"k": b"committed"}),
+    "commit": (_commit, _OTHER_WORKER, "after", {"k": b"committed"}),
     "edit": (_edit, API_EDIT_PUBLISHER, "before", {"k": b"edited"}),
 }
 
@@ -3752,8 +3752,8 @@ def _pause_mutation_at_its_marker(
     """Hold the mutation recording ``target`` at its generation marker write.
 
     ``when`` is ``"before"`` or ``"after"`` that write, so the pause splits the
-    mutation: a restore after its bump and before its flip, a commit after its
-    flip and before its bump, an edit after its file write and before its bump.
+    mutation: a restore or a commit after its bump and before its flip, an edit
+    after its file write and before its bump.
     The mutation holds the server lock while paused. Returns ``(paused,
     release)``.
     """
@@ -3944,8 +3944,8 @@ def test_a_guard_starting_during_a_mutation_observes_it_whole(
     tmp_path: Path, make_storage: Callable[[Path], Storage], mutation: str
 ) -> None:
     # Issue #3564: the mutation is paused half done while holding the server
-    # lock (a restore bumped but not flipped, a commit flipped but not bumped,
-    # an edit written but not bumped) when the guard starts. The guard's read
+    # lock (a restore or a commit bumped but not flipped, an edit written but
+    # not bumped) when the guard starts. The guard's read
     # waits for the lock, so it never moves on while the mutation is paused,
     # and it observes the mutation's final generation, never a half of it.
     # The upload is then ordered after the mutation, exactly as one sent once

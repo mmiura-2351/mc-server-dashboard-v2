@@ -23,6 +23,9 @@ injected at a chosen call); only the database is a fake.
 - A group attach or detach writes the server's player file after its commit,
   and that write is best-effort: the change succeeds, and the server's next
   start writes the file it owes (issue #3317).
+- A snapshot commit that published and then answered an outage left its world
+  at an advanced generation, so the next scheduled backup archives it (issue
+  #4495).
 """
 
 from __future__ import annotations
@@ -43,6 +46,9 @@ from starlette.types import Message
 
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse, started
+from mc_server_dashboard_api.servers.adapters.backup_store import (
+    StorageBackupStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import (
     StorageFileStoreAdapter,
 )
@@ -52,6 +58,7 @@ from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.application.backups import CreateBackup
 from mc_server_dashboard_api.servers.application.catalog import (
     InstallFromCatalog,
     UpdatePlugin,
@@ -76,6 +83,10 @@ from mc_server_dashboard_api.servers.application.resource_packs import (
     AssignResourcePack,
     UnassignResourcePack,
 )
+from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
+    SnapshotServer,
+)
+from mc_server_dashboard_api.servers.domain.backup import BackupSource
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogFile,
     CatalogProject,
@@ -112,6 +123,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId,
 )
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.errors import StorageUnavailableError
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
+)
 from tests.servers.fakes import (
     FakeCatalogProvider,
     FakeClock,
@@ -121,6 +139,7 @@ from tests.servers.fakes import (
 )
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.storage.helpers import tar_stream
 
 _NOW = dt.datetime(2026, 10, 10, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -926,6 +945,44 @@ async def test_a_port_change_left_by_a_late_failure_is_hydrated_at_start() -> No
     assert await rig.read("server.properties") == b"server-port=25570\n"
     assert await rig.generation() == landed
     assert ("hydrate", worker, rig.server.id) in control_plane.dispatched
+
+
+# --- a snapshot commit that published and answered an outage (issue #4495) --
+
+
+async def _commit(rig: _Rig, level: bytes) -> None:
+    scope = (StorageCommunityId(_COMMUNITY.value), StorageServerId(rig.server.id.value))
+    handle = await rig.storage.begin_snapshot(*scope)
+    await rig.storage.write_snapshot(handle, tar_stream({"world/level.dat": level}))
+    await rig.storage.commit_snapshot(handle)
+
+
+async def test_a_commit_whose_flip_answer_is_lost_is_archived_by_the_next_backup() -> (
+    None
+):
+    """A scheduled backup archives the server at rest. A snapshot commit's
+    pointer write then lands and answers the outage, so its world is live. The
+    commit bumped the generation before that write, so the next scheduled backup
+    of the server at rest archives that world rather than skipping it as the one
+    the first backup holds."""
+
+    rig = _Rig()
+    await _commit(rig, b"v1")
+    create = CreateBackup(
+        uow=rig.uow,
+        backup_store=StorageBackupStoreAdapter(storage=rig.storage),
+        snapshot_server=SnapshotServer(uow=rig.uow, control_plane=FakeControlPlane()),
+        clock=FakeClock(_NOW),
+    )
+    first = await create(**rig.scope, source=BackupSource.SCHEDULED)
+    rig.faults.lose_response = _pointer_rewrite
+    with pytest.raises(StorageUnavailableError):
+        await _commit(rig, b"v2")
+    rig.faults.clear()
+
+    second = await create(**rig.scope, source=BackupSource.SCHEDULED)
+
+    assert (first.generation, second.generation) == (1, 2)
 
 
 # --- the same writes with the file's version ring full ----------------------
