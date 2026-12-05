@@ -27,8 +27,10 @@ import (
 type gatedRcon struct {
 	gate chan struct{}
 	// holdSaveOff, when set, holds save-off on the wire, gate taken, until released,
-	// whatever its context says.
+	// whatever its context says. holdSaveAll, when set, holds save-all before it
+	// takes the gate, so the snapshot's work cannot reach its own save-on.
 	holdSaveOff *stall
+	holdSaveAll *stall
 
 	mu       sync.Mutex
 	wire     []string // every line, in the order the server received it
@@ -47,6 +49,9 @@ type gatedConn struct {
 }
 
 func (c gatedConn) Execute(ctx context.Context, line string) (string, error) {
+	if line == "save-all" && c.r.holdSaveAll != nil {
+		c.r.holdSaveAll.wait()
+	}
 	select {
 	case c.r.gate <- struct{}{}:
 	case <-ctx.Done():
@@ -207,16 +212,16 @@ func TestASnapshotWhoseRconOpenOutlastsCloseSendsNoSaveOff(t *testing.T) {
 	}
 }
 
-// Done when 4, released within the budget: by the time Close returns, the server
-// has received a save-on after the save-off, and none before it. Close's own
-// save-on waits for the save-off still on the wire. The save-off is released once
-// Close has cancelled the snapshot, which can be just before Close reads what the
-// attempt owes: the body's own restore may then confirm a save-on first, and Close
-// rightly sends none. Either way the save-on is on the wire before Close returns.
+// Done when 4, released within the budget: Close's own save-on waits for the
+// save-off still on the wire, so the server receives it after the save-off, never
+// before, and Close returns only once it has. The snapshot's work is held at its
+// save-all until then, so its own save-on cannot stand in for Close's: in
+// production nothing waits for that lane.
 func TestCloseRestoresSaveOnAfterAHeldSaveOffReturns(t *testing.T) {
 	r := newGatedRcon()
 	r.holdSaveOff = newStall(t)
-	m, _, _ := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7}, nil)
+	r.holdSaveAll = newStall(t)
+	m, _, h := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7}, nil)
 	released := awaitSnapshotReleased(m)
 
 	done := goHandle(m, snapshotCmd())
@@ -232,7 +237,11 @@ func TestCloseRestoresSaveOnAfterAHeldSaveOffReturns(t *testing.T) {
 	if off < 0 || on < off {
 		t.Fatalf("rcon lines = %v, want save-off and every save-on after it", wire)
 	}
+	if n := logged(h, slog.LevelWarn, "worker closing: cancelled the running snapshot and re-enabled auto-save"); n != 1 {
+		t.Fatalf("Close's restore WARN logged %d times, want 1", n)
+	}
 
+	r.holdSaveAll.unblock()
 	assertFailed(t, awaitAnswer(t, done))
 	awaitFinished(t, released, 120*time.Second) // a released settle scan reads the region dir
 }
