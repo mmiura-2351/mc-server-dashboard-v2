@@ -94,6 +94,8 @@ from tests.storage.helpers import (
 )
 
 _CREDENTIAL = "test-worker-credential"
+# The Worker a hydrate test assigns the server to and names in its GET.
+_WORKER = "3f0e9c4a-6b1d-4c7e-9a2f-8d5b1e0c7a64"
 
 _shared_app: FastAPI
 
@@ -280,6 +282,43 @@ def test_hydrate_round_trips_the_published_working_set(tmp_path: Path) -> None:
         resp = client.get(_url(community, server, "working-set"), headers=_auth())
     assert resp.status_code == 200
     assert _read_tar(resp.content) == files
+
+
+@pytest.mark.parametrize(
+    ("assigned", "worker_header", "status_code", "reason"),
+    [
+        (_WORKER, None, 422, "validation_error"),
+        (_WORKER, "not-a-uuid", 422, "validation_error"),
+        (_WORKER, "9b2d7e1f-0c4a-4f6b-8e3d-2a1c5f7b9d06", 409, "worker_not_assigned"),
+        (None, _WORKER, 409, "worker_not_assigned"),
+        (_WORKER, _WORKER, 200, None),
+    ],
+    ids=["no-header", "not-a-uuid", "another-worker", "unassigned", "assigned"],
+)
+def test_hydrate_is_served_only_to_the_assigned_worker(
+    tmp_path: Path,
+    assigned: str | None,
+    worker_header: str | None,
+    status_code: int,
+    reason: str | None,
+) -> None:
+    # Issue #4005 item 2: the hydrate is bound to the Worker the server is
+    # assigned to. A GET that names no Worker, names one in no UUID form, names
+    # another Worker, or reaches a server with no assignment is refused.
+    client, storage = _setup(tmp_path, assigned_worker_id=assigned)
+    community, server = _scope()
+    files = {"server.properties": b"motd=hi", "world/level.dat": b"\x00\x01"}
+    asyncio.run(_publish(storage, community, server, files))
+    headers = _auth()
+    if worker_header is not None:
+        headers["X-Worker-Id"] = worker_header
+    with client:
+        resp = client.get(_url(community, server, "working-set"), headers=headers)
+    assert resp.status_code == status_code
+    if reason is None:
+        assert _read_tar(resp.content) == files
+    else:
+        assert resp.json()["reason"] == reason
 
 
 def test_hydrate_unpublished_server_is_204(tmp_path: Path) -> None:

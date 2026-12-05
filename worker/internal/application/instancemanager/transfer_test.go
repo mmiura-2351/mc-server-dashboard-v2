@@ -3,6 +3,8 @@ package instancemanager
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/datatransfer"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
@@ -222,6 +225,33 @@ func TestHydrateTriggerPullsIntoWorkingDir(t *testing.T) {
 	want := filepath.Join(m.scratchDir, s1)
 	if len(tr.hydrated) != 1 || tr.hydrated[0] != want {
 		t.Fatalf("hydrated = %v, want [%q]", tr.hydrated, want)
+	}
+}
+
+// A hydrate names the Worker it is for (issue #4005): the API serves the working
+// set only to the Worker the server is assigned to.
+func TestHydrateSendsTheWorkerID(t *testing.T) {
+	const worker = "22222222-2222-4222-8222-222222222222"
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("X-Worker-Id")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(datatransfer.New(srv.Client())).WithWorkerID(worker)
+	hydrate := hydrateCmd()
+	hydrate.TransferURL = srv.URL
+
+	if res := m.Handle(context.Background(), hydrate); !res.Success {
+		t.Fatalf("HydrateTrigger result = %+v, want success", res)
+	}
+	select {
+	case id := <-got:
+		if id != worker {
+			t.Fatalf("X-Worker-Id = %q, want %q", id, worker)
+		}
+	default:
+		t.Fatal("the hydrate never reached the data plane")
 	}
 }
 
