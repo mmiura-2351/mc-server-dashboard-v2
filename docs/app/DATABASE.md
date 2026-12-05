@@ -1014,9 +1014,10 @@ newest+oldest from these rows.
 
 `source = scheduled` rows are additionally subject to the server's
 `backup_retention` policy (Section 7): after each successful
-scheduled backup run — and on every policy write — the rows the policy no
-longer keeps are pruned through the same archive-first/row-last delete path as
-a manual delete, each deletion audited as `backup:delete` with no actor.
+scheduled backup run — and on every policy write, in the background once the
+write has committed (issue #4168) — the rows the policy no longer keeps are
+pruned through the same archive-first/row-last delete path as a manual
+delete, each deletion audited as `backup:delete` with no actor.
 Each deletion stands alone (issue #4061): one that fails is logged at WARNING
 and audited as `backup:delete` with outcome `error`, its row stays for the next
 run, and the prune goes on with the next row. A lost lifecycle lock still stops

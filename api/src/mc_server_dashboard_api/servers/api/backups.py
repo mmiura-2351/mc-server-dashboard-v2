@@ -510,8 +510,11 @@ async def set_backup_retention(
     keep-N slot only when too few backups of the ranks above it are left to
     fill the N, and a tier bucket only when the bucket holds none of them.
     Every scheduled backup no slot or bucket keeps is deleted.
-    Setting it prunes immediately (best-effort), and every successful scheduled
-    backup run prunes thereafter; each pruned backup is audited as
+    Setting it starts a prune at once (best-effort), and every successful
+    scheduled backup run prunes thereafter. The prune runs in the background:
+    the answer comes once the policy is committed, before the prune ends, so a
+    backup listing read right after it can still hold backups the prune has yet
+    to delete. Each pruned backup is audited as
     `backup:delete` with no actor. The write itself is audited as
     `backup:set_retention` with the acting user, so the causal actor behind
     those actor-less prune rows stays recoverable. The policy is readable as

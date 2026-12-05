@@ -908,8 +908,9 @@ function ScheduleDialog({
           queryKey: serverKey(communityId, serverId),
         });
         queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
-        // The PUT prunes scheduled backups before it responds, so the backups
-        // table and stats strip refetch too, as after the Backups tab's editor.
+        // The PUT starts a prune of the scheduled backups, which runs on after
+        // it responds (#4168), so the backups table and stats strip refetch
+        // too, as after the Backups tab's editor.
         queryClient.invalidateQueries({
           queryKey: backupsKey(communityId, serverId),
         });
