@@ -74,6 +74,15 @@ everything is behind the persistence Port, a deployment that genuinely wants a
 single file can provide a SQLite adapter later without a domain change — the
 Port shape does not assume small scale (REQUIREMENTS.md Section 1.1).
 
+**One PostgreSQL server, with no failover.** The API assumes a single
+PostgreSQL server that is always the primary, as the bundled `compose.yaml`
+runs it. So it does not count SQLSTATE `25006` (`read_only_sql_transaction`),
+which a connection meets on a standby during a failover, as an outage (issue
+#4115): such a request answers `500 internal_error`, not `503
+database_unavailable` ([`AUTH_API.md`](AUTH_API.md) Section 2), and no retry
+path waits it out. A deployment that fails over to a standby is outside this
+assumption.
+
 The concrete migration toolchain is **Alembic**, with the migrations under
 `api/migrations/`.
 
@@ -1268,6 +1277,15 @@ or `server:admin_delete` on the admin route, and answers as the same failure
 does before the prune (#3961). The row stays, but the server's Storage changed.
 The row has no detail column, so the steps the delete completed are logged at
 `WARNING`.
+
+**A process killed between a commit and its audit records no event.** The
+event is written after the commit, so an API process killed in between leaves a
+change that stands with no row of any outcome. Server create and import make
+that window wide: they commit the server row before they write its working
+set, and the route audits only once that write has returned, so a process
+killed in between leaves a server with no `server:create` or `server:import`
+event (issue #4070). One killed before the creation finished also leaves the
+server's `creation_incomplete` set (Section 7). The window is accepted.
 
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes
