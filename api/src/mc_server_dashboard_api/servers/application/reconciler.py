@@ -970,9 +970,11 @@ class RunReconcilerTick:
                 # per-server exclusion (issue #3491). Its own snapshot outcome
                 # decides the release, so this tick neither queues behind it nor
                 # counts a failure; the next tick finds the row settled or owed.
+                # A release without the final snapshot also refuses so while an
+                # upload of the server from its Worker is in flight (issue #4483).
                 _LOG.info(
                     "reconcile action %s skipped for server %s: another stop "
-                    "convergence is in flight",
+                    "convergence, or an upload of the server, is in flight",
                     action,
                     server.id.value,
                 )
