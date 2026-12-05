@@ -63,8 +63,8 @@ describe("backupErrorPresentation", () => {
     expect(ja[key]).toMatch(/データベース.*お試しください/);
   });
 
-  // A create or restore that lost the server's lifecycle lock (issue #4498):
-  // retrying is the remedy, and the server host is fine.
+  // A create, restore, upload or delete that lost the server's lifecycle lock
+  // (issue #4498): retrying is the remedy, and the server host is fine.
   it("names an interrupted operation for a 503 lifecycle_lock_lost", () => {
     expect(backupErrorPresentation(503, "lifecycle_lock_lost")).toBe(
       "common.lifecycleLockLost",

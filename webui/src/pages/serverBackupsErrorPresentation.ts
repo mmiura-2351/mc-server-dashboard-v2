@@ -84,9 +84,9 @@ export function backupErrorPresentation(
       // server host that is fine.
       return "common.databaseUnavailable";
     case "lifecycle_lock_lost":
-      // A create or restore that lost the server's lifecycle lock (issue
-      // #4498): retrying is the remedy, so the 503 below would blame a server
-      // host that is fine.
+      // A create, restore, upload or delete that lost the server's lifecycle
+      // lock (issue #4498): retrying is the remedy, so the 503 below would
+      // blame a server host that is fine.
       return "common.lifecycleLockLost";
     case CREDENTIAL_REQUIRED_FOR_BODY:
       // A 413 for a lapsed session the client's one refresh could not mend;
