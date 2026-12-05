@@ -2472,8 +2472,19 @@ def _real_write_app(
     return app
 
 
-@pytest.mark.parametrize("bad", ["foo\x00bar", "config\r\nx", "a\x1fb"])
-def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        # The request rule refuses a NUL in any request string first (issue
+        # #4520).
+        ("foo\x00bar", "validation_error"),
+        ("config\r\nx", "invalid_path"),
+        ("a\x1fb", "invalid_path"),
+    ],
+)
+def test_write_control_char_path_is_422(
+    tmp_path: object, bad: str, reason: str
+) -> None:
     community, server = uuid.uuid4(), uuid.uuid4()
     app = _real_write_app(tmp_path, community, server)
     client = _client(app)
@@ -2484,7 +2495,7 @@ def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
         json={"content_base64": ""},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_path"
+    assert resp.json()["reason"] == reason
 
 
 def test_write_unicode_path_is_accepted(tmp_path: object) -> None:
