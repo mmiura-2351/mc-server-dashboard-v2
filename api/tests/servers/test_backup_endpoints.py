@@ -3938,6 +3938,38 @@ def test_put_retention_only_if_unset_refuses_a_policy_already_set() -> None:
     assert prunes.started == []
 
 
+@pytest.mark.parametrize("field", ["keep_last", "daily", "weekly", "monthly"])
+def test_put_retention_refuses_a_count_over_the_bound(field: str) -> None:
+    # Issue #4519: an unbounded count made the prune loop without end. A count
+    # over 10,000 is refused before the use case runs: nothing is stored and
+    # no prune starts.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    servers.seed(_stopped_server(community_id, server_id))
+    uow = ServersFakeUnitOfWork(servers=servers)
+    prunes = _RecordingPrunes()
+    use_case = SetBackupRetention(
+        uow=uow,
+        prune=PruneScheduledBackups(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            audit=RecordingAuditRecorder(),
+            clock=ServersFakeClock(_NOW),
+            lifecycle_lock=FakeLifecycleLock(),
+        ),
+        prunes=prunes,
+    )
+    app = _app(member=True, allow=True, set_retention=use_case)
+    client = _client(app)
+
+    resp = client.put(_url(community_id, server_id, "/retention"), json={field: 10_001})
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert servers.by_id[ServerId(server_id)].backup_retention is None
+    assert prunes.started == []
+
+
 def test_delete_retention_is_204_and_not_parsed_as_backup_id() -> None:
     # The literal "/backups/retention" path must route to the retention clear,
     # never be captured by the DELETE /backups/{backup_id} UUID parameter.

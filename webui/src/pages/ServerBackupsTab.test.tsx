@@ -18,6 +18,7 @@ import {
   vi,
 } from "vitest";
 import { ApiError } from "../api/client.ts";
+import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
@@ -1358,7 +1359,9 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     fireEvent.click(saveButton());
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(mockApi.put).not.toHaveBeenCalled();
   });
@@ -1372,7 +1375,28 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     fireEvent.click(saveButton());
 
     expect(
-      await screen.findByText(t("backups.retention.error.tiered")),
+      await screen.findByText(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      ),
+    ).toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
+  it("rejects a tier over the maximum inline without calling the API (#4519)", async () => {
+    routeGet();
+    await openBackups();
+
+    fireEvent.change(await modeSelect(), { target: { value: "tiered" } });
+    fireEvent.change(
+      screen.getByLabelText(t("backups.retention.monthlyLabel")),
+      { target: { value: "10001" } },
+    );
+    fireEvent.click(saveButton());
+
+    expect(
+      await screen.findByText(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(mockApi.put).not.toHaveBeenCalled();
   });
