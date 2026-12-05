@@ -74,6 +74,15 @@ func TestToCommandMapsPayload(t *testing.T) {
 			}},
 		},
 		{
+			// The server.properties a start writes when the working set has none
+			// (issue #2826).
+			name: "start with a server.properties seed",
+			cmd: &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Start{Start: &controlplanev1.StartServer{
+				ServerPropertiesSeed: []byte("server-port=30001\n"),
+			}}},
+			want: session.Command{Kind: "StartServer", PropertiesSeed: []byte("server-port=30001\n")},
+		},
+		{
 			name: "stop with force",
 			cmd:  &controlplanev1.ApiCommand{Command: &controlplanev1.ApiCommand_Stop{Stop: &controlplanev1.StopServer{Force: true}}},
 			want: session.Command{Kind: "StopServer", Force: true},

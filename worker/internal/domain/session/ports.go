@@ -125,6 +125,11 @@ type Command struct {
 	// LaunchEdits are the files a StartServer or RestartServer writes into the
 	// working set right before it launches (issue #3271); empty writes nothing.
 	LaunchEdits []FileEdit
+	// PropertiesSeed is the server.properties a StartServer writes into the
+	// working set before it launches when the set has none, and a restart's
+	// relaunch on the same terms (issue #2826); empty writes nothing. It holds the
+	// RCON password, so it is never logged.
+	PropertiesSeed []byte
 	// TunnelEndpoint is the relay tunnel endpoint to dial for a TunnelDial,
 	// host:port (RELAY.md Section 5).
 	TunnelEndpoint string

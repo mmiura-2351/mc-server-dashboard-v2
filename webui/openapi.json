@@ -11273,7 +11273,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/resolve/apply": {
       "post": {
-        "description": "Apply dependency auto-resolution (plugin:manage, issue #1309).\n\nInstalls each non-blocked needs-import dep from Modrinth onto the server via\nthe catalog install path, then re-plans. At-rest gated (409\n``server_unsettled`` while the server is running); a per-dep install failure\nis isolated and reported in ``failed``; a blocked (conflicting) dep is never\ninstalled.",
+        "description": "Apply dependency auto-resolution (plugin:manage, issue #1309).\n\nInstalls each non-blocked needs-import dep from Modrinth onto the server via\nthe catalog install path, then re-plans. At-rest gated (409\n``server_unsettled`` while the server is running); a per-dep install failure\nis isolated and reported in ``failed``; a blocked (conflicting) dep is never\ninstalled. A store outage stops the apply with ``503``\n``storage_unavailable`` (issue #3317): each dep it reached is installed whole\nor taken back, so a repeat plans again from what stands and installs the\nrest.",
         "operationId": "apply_plugin_resolution_api_communities__community_id__servers__server_id__plugins_resolve_apply_post",
         "parameters": [
           {
@@ -11501,7 +11501,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/{plugin_id}": {
       "delete": {
-        "description": "Remove an installed plugin (plugin:manage).",
+        "description": "Remove an installed plugin (plugin:manage).\n\nThe jar is deleted before the plugin's record (issue #3317). A store outage\non that delete is read back: when the jar is gone the removal finishes and\nthe route answers ``204``; otherwise it answers ``503``\n``storage_unavailable`` with the plugin still listed and its jar in place, so\nthe request is safe to send again.",
         "operationId": "remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete",
         "parameters": [
           {
@@ -11750,7 +11750,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/{plugin_id}/disable": {
       "post": {
-        "description": "Disable an enabled plugin (plugin:manage).\n\nThe new state is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was;\na path the store or the member-name rule refuses (issue #4008) is a 422 that\nnames it, such as ``name_too_long``.\nWhen that step needs the plugin's jar -- the working-set file is gone -- and\nthe jar is missing from the content-addressed cache too, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
+        "description": "Disable an enabled plugin (plugin:manage).\n\nThe new state is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was,\nunless a store outage struck after the step landed: then the state stands\nand the route answers as on success (issue #4231). A store outage otherwise\nanswers ``503`` ``storage_unavailable``, and the request is safe to send\nagain (issue #3317); a path the store or the member-name rule refuses (issue\n#4008) is a 422 that names it, such as ``name_too_long``.\nWhen that step needs the plugin's jar -- the working-set file is gone -- and\nthe jar is missing from the content-addressed cache too, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
         "operationId": "disable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__disable_post",
         "parameters": [
           {
@@ -11836,7 +11836,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/{plugin_id}/enable": {
       "post": {
-        "description": "Enable a disabled plugin (plugin:manage).\n\nThe new state is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was;\na path the store or the member-name rule refuses (issue #4008) is a 422 that\nnames it, such as ``name_too_long``.\nWhen that step needs the plugin's jar -- the working-set file is gone -- and\nthe jar is missing from the content-addressed cache too, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
+        "description": "Enable a disabled plugin (plugin:manage).\n\nThe new state is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was,\nunless a store outage struck after the step landed: then the state stands\nand the route answers as on success (issue #4231). A store outage otherwise\nanswers ``503`` ``storage_unavailable``, and the request is safe to send\nagain (issue #3317); a path the store or the member-name rule refuses (issue\n#4008) is a 422 that names it, such as ``name_too_long``.\nWhen that step needs the plugin's jar -- the working-set file is gone -- and\nthe jar is missing from the content-addressed cache too, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
         "operationId": "enable_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__enable_post",
         "parameters": [
           {
@@ -11922,7 +11922,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/{plugin_id}/side": {
       "post": {
-        "description": "Override an installed plugin's side (plugin:manage, issue #1308).\n\nChanging the side re-materializes the working set: a client-only jar is\nremoved from the running server, and a server-relevant jar is materialized\nfrom the content-addressed cache. At-rest gated (409 ``server_unsettled``).\n\nThe new side is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was;\na path the store or the member-name rule refuses (issue #4008) is a 422 that\nnames it, such as ``name_too_long``.\nWhen the jar to materialize is missing from the cache, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
+        "description": "Override an installed plugin's side (plugin:manage, issue #1308).\n\nChanging the side re-materializes the working set: a client-only jar is\nremoved from the running server, and a server-relevant jar is materialized\nfrom the content-addressed cache. At-rest gated (409 ``server_unsettled``).\n\nThe new side is committed before the working set is reconciled, and taken\nback when that step fails (issue #4001), so the plugin list stays as it was,\nunless a store outage struck after the step landed: then the side stands\nand the route answers as on success (issue #4231). A store outage otherwise\nanswers ``503`` ``storage_unavailable``, and the request is safe to send\nagain (issue #3317); a path the store or the member-name rule refuses (issue\n#4008) is a 422 that names it, such as ``name_too_long``.\nWhen the jar to materialize is missing from the cache, the route answers\n``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the\nplugin list shows it, the working set holds no file for the plugin, and\nrepeating the request is a no-op. Removing the plugin and installing it again\nrestores its jar.",
         "operationId": "set_plugin_side_api_communities__community_id__servers__server_id__plugins__plugin_id__side_post",
         "parameters": [
           {

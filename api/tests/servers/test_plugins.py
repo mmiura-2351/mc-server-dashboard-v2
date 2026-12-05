@@ -1584,8 +1584,10 @@ async def test_install_failed_commit_leaves_no_orphan_jar() -> None:
     assert fs.files == {}
 
 
-async def test_remove_failed_commit_leaves_jar_intact() -> None:
-    """A failed DB commit must not delete the working-set jar (#1706)."""
+async def test_remove_failed_commit_comes_after_the_jar_is_gone() -> None:
+    """A removal deletes the jar before the row (#3317), the reverse of #1706:
+    a failed DB commit leaves the row without its jar, never a jar that no row
+    describes, and a repeat finds the jar gone and deletes the row."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -1596,8 +1598,7 @@ async def test_remove_failed_commit_leaves_jar_intact() -> None:
     uc = RemovePlugin(uow=uow, file_store=fs, clock=FakeClock(_NOW))
     with pytest.raises(RuntimeError, match="simulated commit failure"):
         await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id)
-    # The jar must still exist on disk.
-    assert "mods/test.jar" in fs.files
+    assert "mods/test.jar" not in fs.files
 
 
 async def test_toggle_failed_commit_leaves_file_unchanged() -> None:

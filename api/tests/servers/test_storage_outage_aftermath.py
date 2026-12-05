@@ -10,14 +10,15 @@ injected at a chosen call); only the database is a fake.
 - Where the repeat completes the operation, the route answers 503
   ``storage_unavailable``: file write / upload / archive extract, a start's EULA
   read and ``accept_eula`` write, a resource pack assign's properties read and an
-  unassign's read and write, and a plugin install's cache ingest.
-- Where it does not — the row is already committed, or the mutation already
-  landed — no route maps the outage and the edge keeps its 500: file delete and
-  rename, and the working-set delete that follows a plugin removal's commit.
-- A plugin change's working-set step follows its commit too. The working set is
+  unassign's read and write, and every plugin route (below).
+- Where it does not — the mutation already landed — no route maps the outage
+  and the edge keeps its 500: file delete and rename.
+- A plugin change's working-set step follows its commit. The working set is
   read back: a step that landed keeps the row and succeeds (issue #4231); one
   that did not, or whose read-back fails too, takes the row back out (issue
-  #4001), so a repeat converges. The route still answers the 500.
+  #4001), so a repeat converges. An update's delete of its old file is taken
+  back the same way (issue #4472). A removal deletes its jar before its row and
+  reads the delete back too (issue #3317).
 - A group attach or detach writes the server's player file after its commit,
   and that write is best-effort: the change succeeds, and the server's next
   start writes the file it owes (issue #3317).
@@ -83,7 +84,6 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
     PluginCacheStorageUnavailableError,
-    PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     WorkingSetSeedFailedError,
@@ -488,25 +488,49 @@ async def test_install_whose_working_set_write_hits_an_outage_can_be_repeated() 
     assert await rig.read(plugin.rel_path) == b"jar-bytes"
 
 
-async def test_remove_whose_working_set_delete_hits_an_outage_cannot_be_repeated() -> (
-    None
-):
-    """Why the removal keeps its 500: the row is deleted before the jar, so the
-    repeat finds no plugin while the jar is still in the working set."""
+def _jar_delete(op: str, key: str) -> bool:
+    """The delete of ``mods/mod.jar`` from the live working set."""
+
+    return op == "delete_object" and key.endswith("/mods/mod.jar")
+
+
+@pytest.mark.parametrize(
+    ("fault", "landed"),
+    [
+        pytest.param(("when", _jar_delete), False, id="delete-refused"),
+        # The read-back fails too, so the removal cannot tell the jar is gone.
+        pytest.param(("when", lambda op, key: True), False, id="store-down"),
+        pytest.param(("lose_response", _jar_delete), True, id="delete-answer-lost"),
+    ],
+)
+async def test_remove_whose_working_set_delete_hits_an_outage_converges(
+    fault: tuple[str, Any], landed: bool
+) -> None:
+    """The jar is deleted before the row (the owner's decision on #3317), and an
+    outage there is read back. A delete that landed finishes the removal. One
+    that did not, or whose read-back fails too, leaves the row and the jar as
+    they were, and the repeat removes both."""
 
     rig = _Rig(server_type=ServerType.FABRIC)
     await rig.seed({"eula.txt": b"eula=true\n"})
     plugin = await _install_mod(rig)
     remove = RemovePlugin(uow=rig.uow, file_store=rig.files, clock=FakeClock(_NOW))
-    rig.faults.always()
+    setattr(rig.faults, *fault)
 
-    with pytest.raises(ServerFileStorageUnavailableError):
+    if landed:
+        await remove(**rig.scope, plugin_id=plugin.id)
+    else:
+        with pytest.raises(ServerFileStorageUnavailableError):
+            await remove(**rig.scope, plugin_id=plugin.id)
+        rig.faults.clear()
+        assert await rig.uow.plugins.list_for_server(rig.server.id) == [plugin]
+        assert await rig.read(plugin.rel_path) == b"jar-bytes"
+
         await remove(**rig.scope, plugin_id=plugin.id)
 
     rig.faults.clear()
-    with pytest.raises(PluginNotFoundError):
-        await remove(**rig.scope, plugin_id=plugin.id)
-    assert await rig.read(plugin.rel_path) == b"jar-bytes"
+    assert await rig.uow.plugins.list_for_server(rig.server.id) == []
+    assert not await rig.files.path_exists(**rig.scope, rel_path=plugin.rel_path)
 
 
 # --- a plugin change the store applied before it answered (issue #4231) -----
@@ -719,6 +743,41 @@ async def test_a_landed_step_whose_read_back_also_fails_is_taken_back_and_repeat
     plugin = await _install_mod(rig)
 
     assert await rig.read(plugin.rel_path) == _JAR
+
+
+@pytest.mark.parametrize(
+    "put_answer_lost", [False, True], ids=["put-answered", "put-answer-lost"]
+)
+async def test_an_update_whose_old_jar_delete_fails_is_taken_back_and_finished_by_a_repeat(  # noqa: E501
+    put_answer_lost: bool,
+) -> None:
+    """An update to a new file name writes the new jar, then deletes the old
+    one (issue #4472). The store refuses that delete, after a write that was
+    answered or whose answer was lost after it landed. The row goes back to
+    the old version, so the repeat sees a file to replace and an old one to
+    delete, and finishes the update."""
+
+    rig = _Rig(server_type=ServerType.FABRIC)
+    await rig.seed({"eula.txt": b"eula=true\n"})
+    act = await _arrange_update(rig, to="mod-2.jar")
+    rig.faults.when = _jar_delete
+    if put_answer_lost:
+        rig.faults.lose_response = _working_set_put("mod-2.jar")
+
+    async def rows() -> list[tuple[str, str | None]]:
+        plugins = await rig.uow.plugins.list_for_server(rig.server.id)
+        return [(plugin.rel_path, plugin.sha256) for plugin in plugins]
+
+    with pytest.raises(ServerFileStorageUnavailableError):
+        await act()
+
+    rig.faults.clear()
+    assert await rows() == [("mods/mod.jar", _sha256(_V1))]
+
+    await act()
+
+    assert await rows() == [("mods/mod-2.jar", _sha256(_V2))]
+    assert await _mods(rig) == {"mod-2.jar": _V2}
 
 
 # --- group attach / detach (issue #3317) ------------------------------------
