@@ -1056,7 +1056,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   is connected, and at once by another stop, and asks the reader to check that
   Worker. It also says what gives up the save: with the Worker taken offline,
   the server is released without it once the Worker has been away for the
-  reconcile wait (about 11 minutes by default), or at once by another stop.
+  reconcile wait (about 11 minutes by default), or by another stop once the
+  API has finished storing what the Worker already sent (#4483).
   The API takes the notice down once a save succeeds or the server is
   released. A holder of `server:stop` also gets **Release without saving…**
   beside Stop, with the same confirmation as for a refusal. While a refusal

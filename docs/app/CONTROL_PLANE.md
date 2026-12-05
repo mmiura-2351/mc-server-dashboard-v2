@@ -670,7 +670,7 @@ once its Worker drops, it waits the same full grace from the drop, a Worker back
 within it gets the snapshot retried, and past it the server is released without
 the snapshot (issue #3697). A stop's final snapshot that a reconnect retires
 while the Worker is back is held too, but there is no drop to wait from and
-nothing of it is in flight, so the reconciler retries it once
+the Worker sends nothing more of it, so the reconciler retries it once
 `reconciler.refused_stop_grace_seconds` has passed (CONFIGURATION.md Section
 5.6, issue #4007). The reconciler does not restart a
 `desired=running` server until the Worker reconnects. If it does not come back, an
