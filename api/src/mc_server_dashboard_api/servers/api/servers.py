@@ -405,7 +405,9 @@ class ServerResponse(BaseModel):
     # How the final snapshot of the last stop failed (issue #3977), and the Worker
     # that still holds the working set: both ``None`` unless that stop was
     # released without it. The reason is the status the Worker answered, or
-    # ``not_sent`` / ``not_connected`` where no Worker answered.
+    # ``not_sent`` / ``not_connected`` where no Worker answered. A stop still
+    # held whose final snapshot keeps meeting a session end reads
+    # ``session_ended`` (issue #4007).
     final_snapshot_failure: str | None
     final_snapshot_failed_worker_id: str | None
     # Whether the server's create seed or import has yet to finish (issue
