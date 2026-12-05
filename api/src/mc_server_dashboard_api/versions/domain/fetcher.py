@@ -26,7 +26,11 @@ from collections.abc import Callable
 
 
 class FetchError(Exception):
-    """The document could not be fetched (network failure or non-2xx status).
+    """The document could not be fetched or read.
+
+    Raised for a network failure, a non-2xx status, a body over the size cap, a
+    200 that is not JSON from :meth:`JsonFetcher.get_json`, or a host the SSRF
+    guard blocks.
 
     The retry/cache wrapper catches this to decide between a retry, a cached
     fallback, or surfacing a catalog-unavailable error (FR-VER-2).
