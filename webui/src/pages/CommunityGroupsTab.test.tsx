@@ -272,6 +272,78 @@ describe("CommunityGroupsTab", () => {
     });
   });
 
+  it.each([
+    {
+      action: "create",
+      open: "communitySettings.groups.create",
+      submit: "communitySettings.groups.createSubmit",
+    },
+    {
+      action: "rename",
+      open: "communitySettings.groups.rename",
+      submit: "communitySettings.groups.renameSubmit",
+    },
+  ] as const)(
+    "surfaces a 409 group_name_exists on $action as an inline message",
+    async ({ open, submit }) => {
+      routeGet({ groups: [group({ name: "Admins" })] });
+      const conflict = new ApiError(409, { reason: "group_name_exists" });
+      mockApi.post.mockRejectedValue(conflict);
+      mockApi.patch.mockRejectedValue(conflict);
+      renderPage();
+      await openGroupsTab();
+
+      fireEvent.click(await screen.findByRole("button", { name: t(open) }));
+      fireEvent.change(
+        screen.getByLabelText(t("communitySettings.groups.nameLabel")),
+        { target: { value: "Mods" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: t(submit) }));
+
+      expect(
+        await screen.findByText(t("communitySettings.groups.errNameTaken")),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(t("communitySettings.groups.error")),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("surfaces a 422 invalid_player on add player as an inline message", async () => {
+    routeGet({ groups: [group({ players: [] })], groupServers: [] });
+    mockApi.post.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_player" }),
+    );
+    renderPage();
+    await openGroupsTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("communitySettings.groups.expand"),
+      }),
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.groups.uuidLabel")),
+      { target: { value: "not-a-uuid" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(t("communitySettings.groups.usernameLabel")),
+      { target: { value: "steve" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("communitySettings.groups.addPlayer"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(t("communitySettings.groups.errInvalidPlayer")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("communitySettings.groups.error")),
+    ).not.toBeInTheDocument();
+  });
+
   it("removes a player with a DELETE after confirmation dialog", async () => {
     routeGet({
       groups: [group({ players: [{ uuid: "uuid-1", username: "steve" }] })],

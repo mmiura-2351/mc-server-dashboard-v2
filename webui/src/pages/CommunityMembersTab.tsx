@@ -7,7 +7,7 @@ import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { t } from "../i18n/index.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -15,6 +15,18 @@ import { classifyQueryResult } from "../queryState.ts";
 type MemberResponse = components["schemas"]["MemberResponse"];
 type MemberRole = components["schemas"]["MemberRoleResponse"];
 type RoleResponse = components["schemas"]["RoleResponse"];
+
+// Removing the community's only Owner, or taking the Owner role from them, is
+// refused with 409 last_owner (members.py); otherwise the action's generic copy.
+function changeErrorMessage(
+  error: unknown,
+  fallback: TranslationKey,
+): TranslationKey {
+  if (error instanceof ApiError && error.reason === "last_owner") {
+    return "communitySettings.members.errLastOwner";
+  }
+  return fallback;
+}
 
 // Members tab (WEBUI_SPEC.md 6.10): table of username + role chips, add by
 // exact username, inline role changes, remove with a revocation confirm. Role
@@ -84,7 +96,10 @@ export function CommunityMembersTab({
       if (onForbidden(error)) {
         return;
       }
-      showToast(t("communitySettings.members.removeError"), "error");
+      showToast(
+        t(changeErrorMessage(error, "communitySettings.members.removeError")),
+        "error",
+      );
     },
   });
 
@@ -229,7 +244,10 @@ function MemberRow({
       if (onForbidden(error)) {
         return;
       }
-      showToast(t("communitySettings.members.roleError"), "error");
+      showToast(
+        t(changeErrorMessage(error, "communitySettings.members.roleError")),
+        "error",
+      );
     },
     onSettled: (_data, error, { from, to }, result) => {
       // On success too: a list read since may have landed with the old roles.

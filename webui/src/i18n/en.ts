@@ -1496,6 +1496,8 @@ export const en = {
     "Could not remove the member. Please try again.",
   "communitySettings.members.roleError":
     "Could not update roles. Please try again.",
+  "communitySettings.members.errLastOwner":
+    "A community needs at least one Owner. Give the Owner role to another member first.",
 
   // Audit tab (WEBUI_SPEC.md 6.10).
   "communitySettings.audit.heading": "Audit log",
@@ -1738,6 +1740,8 @@ export const en = {
     "Pick a member, a server, and at least one permission.",
   "communitySettings.grants.createError":
     "Could not create the grant. Please try again.",
+  "communitySettings.grants.errGrantExists":
+    "This member already has a grant on this server. Revoke it first to grant different permissions.",
 
   // General tab.
   "communitySettings.general.heading": "General",
@@ -1785,6 +1789,8 @@ export const en = {
   "communitySettings.groups.kindLabel": "Kind",
   "communitySettings.groups.createSubmit": "Create group",
   "communitySettings.groups.nameEmpty": "Enter a group name.",
+  "communitySettings.groups.errNameTaken":
+    "A group with this name already exists.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",
@@ -1808,6 +1814,8 @@ export const en = {
   "communitySettings.groups.usernameLabel": "Username",
   "communitySettings.groups.usernamePlaceholder": "username",
   "communitySettings.groups.playerFieldsEmpty": "Enter a UUID and username.",
+  "communitySettings.groups.errInvalidPlayer":
+    "That is not a valid player UUID.",
   "communitySettings.groups.playerAdded": "Player added.",
   "communitySettings.groups.serversHeading": "Applied to servers",
   "communitySettings.groups.serversLoading": "Loading servers…",
