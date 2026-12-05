@@ -9,11 +9,13 @@ non-HTTPS URL — surfaced as :class:`FetchError` for the retry/cache wrapper.
 from __future__ import annotations
 
 import functools
+import gzip
+from collections.abc import AsyncIterator
 
 import httpx2
 import pytest
 
-from mc_server_dashboard_api.versions.adapters import ssrf_guard
+from mc_server_dashboard_api.versions.adapters import http_fetcher, ssrf_guard
 from mc_server_dashboard_api.versions.adapters.http_fetcher import HttpxJsonFetcher
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchError,
@@ -182,3 +184,90 @@ async def test_get_json_connects_to_pinned_ip(
 
     _install_transport(monkeypatch, handler)
     await HttpxJsonFetcher().get_json(_URL)
+
+
+@pytest.mark.asyncio
+async def test_get_json_over_cap_body_is_fetch_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A manifest larger than the cap is refused, not parsed (#3329)."""
+
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8, raising=False)
+
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"padding": "well past eight bytes"})
+
+    _install_transport(monkeypatch, handler)
+    with pytest.raises(FetchError, match="exceeded"):
+        await HttpxJsonFetcher().get_json(_URL)
+
+
+@pytest.mark.asyncio
+async def test_get_text_over_cap_body_is_fetch_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8, raising=False)
+
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, text="<metadata>well past eight</metadata>")
+
+    _install_transport(monkeypatch, handler)
+    with pytest.raises(FetchError, match="exceeded"):
+        await HttpxJsonFetcher().get_text(_URL)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get_json", "get_text"])
+async def test_compressed_manifest_is_aborted_before_it_is_inflated_whole(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The cap counts decoded bytes, so a small gzip body cannot slip past it.
+
+    The body is valid JSON that inflates to 32x the cap: it must be refused while
+    streaming, with only a bounded amount ever inflated (#3329).
+    """
+
+    cap = 1024 * 1024
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", cap, raising=False)
+    bomb = gzip.compress(b'{"pad": "' + b"a" * (32 * cap) + b'"}')
+
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, headers={"Content-Encoding": "gzip"}, stream=httpx2.ByteStream(bomb)
+        )
+
+    inflated = 0
+    aiter_bytes = httpx2.Response.aiter_bytes
+
+    async def counting(
+        self: httpx2.Response, chunk_size: int | None = None
+    ) -> AsyncIterator[bytes]:
+        nonlocal inflated
+        async for chunk in aiter_bytes(self, chunk_size):
+            inflated += len(chunk)
+            yield chunk
+
+    monkeypatch.setattr(httpx2.Response, "aiter_bytes", counting)
+    _install_transport(monkeypatch, handler)
+    with pytest.raises(FetchError, match="exceeded"):
+        await getattr(HttpxJsonFetcher(), method)(_URL)
+    assert inflated <= 4 * cap
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get_json", "get_text"])
+async def test_non_ascii_host_is_fetch_error(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A non-ASCII host is refused by the guard, not left to fail encoding (#3329)."""
+
+    requested: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requested.append(str(request.url))
+        return httpx2.Response(200, json={})
+
+    _install_transport(monkeypatch, handler)
+    with pytest.raises(FetchError, match="ASCII"):
+        await getattr(HttpxJsonFetcher(), method)("https://bücher.example/x.json")
+    assert requested == []

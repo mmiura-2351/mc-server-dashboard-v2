@@ -1016,6 +1016,7 @@ class StartServer(_message.Message):
     MEMORY_LIMIT_BYTES_FIELD_NUMBER: _builtins.int
     CPU_MILLIS_FIELD_NUMBER: _builtins.int
     EDITS_BEFORE_LAUNCH_FIELD_NUMBER: _builtins.int
+    SERVER_PROPERTIES_SEED_FIELD_NUMBER: _builtins.int
     driver: Global___ExecutionDriverKind.ValueType
     """driver is the execution backend to use; it MUST be one the Worker
     advertised (FR-EXE-3 fixes it per server).
@@ -1061,6 +1062,17 @@ class StartServer(_message.Message):
     driver's default weight", so a command from an API that does not set the
     field is unchanged.
     """
+    server_properties_seed: _builtins.bytes
+    """server_properties_seed is the server.properties a newly created server is
+    seeded with, rendered by the API from the server's assigned game port and a
+    fresh RCON password (issue #2826). The Worker writes it into the working set
+    before the launch only when nothing is at server.properties, so the server
+    binds its assigned port with RCON on instead of Minecraft's defaults. A file,
+    link or anything else at the name is left as it is. The Worker records it
+    with the start, so a RestartServer's relaunch writes it on the same terms.
+    Empty means nothing is written: a server with no assigned port. It holds the
+    RCON password, so neither side logs it.
+    """
     @_builtins.property
     def edits_before_launch(self) -> _containers.RepeatedCompositeFieldContainer[Global___EditFile]:
         """edits_before_launch are files the Worker writes into the server's working
@@ -1084,10 +1096,11 @@ class StartServer(_message.Message):
         memory_limit_bytes: _builtins.int = ...,
         cpu_millis: _builtins.int = ...,
         edits_before_launch: _abc.Iterable[Global___EditFile] | None = ...,
+        server_properties_seed: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "driver", b"driver", "edits_before_launch", b"edits_before_launch", "jar_relpath", b"jar_relpath", "launch_mode", b"launch_mode", "memory_limit_bytes", b"memory_limit_bytes", "minecraft_version", b"minecraft_version"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["cpu_millis", b"cpu_millis", "driver", b"driver", "edits_before_launch", b"edits_before_launch", "jar_relpath", b"jar_relpath", "launch_mode", b"launch_mode", "memory_limit_bytes", b"memory_limit_bytes", "minecraft_version", b"minecraft_version", "server_properties_seed", b"server_properties_seed"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

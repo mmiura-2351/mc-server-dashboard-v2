@@ -427,6 +427,7 @@ class _Worker(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -437,6 +438,7 @@ class _Worker(FakeControlPlane):
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=server_properties_seed,
         )
         if self.start_hooks:
             replaced = await self.start_hooks.pop(0)()

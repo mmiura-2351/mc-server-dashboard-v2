@@ -120,7 +120,14 @@ async def test_a_backup_of_names_a_door_refuses_uploads_again(
     harness = build_harness(backend, tmp_path)
     storage = harness.storage
     community, server = new_scope()
-    names = {"a\\b": b"1", "a\x85b": b"2", "a\ufffeb": b"3", _deep(128): b"4"}
+    names = {
+        "a\\b": b"1",
+        "a\x85b": b"2",
+        "a\ufffeb": b"3",
+        _deep(128): b"4",
+        # A ``..`` between backslashes is one ordinary name (issue #4274).
+        "world\\..\\x.dat": b"5",
+    }
     await harness.publish(community, server, names)
 
     key = await storage.create_backup_from_current(community, server)

@@ -19,7 +19,7 @@ from __future__ import annotations
 import abc
 import datetime as dt
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.fleet.domain.errors import FleetError
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
@@ -249,6 +249,10 @@ class StartServerCommand:
     # Files the Worker writes into the working set right before the launch
     # (issue #3271).
     edits_before_launch: tuple[EditFileCommand, ...] = ()
+    # The server.properties the Worker writes before the launch when the working
+    # set has none (issue #2826); empty writes nothing. It holds the RCON
+    # password, so it is kept out of the repr.
+    server_properties_seed: bytes = field(default=b"", repr=False)
 
 
 @dataclass(frozen=True)
