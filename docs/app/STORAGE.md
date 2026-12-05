@@ -2525,7 +2525,10 @@ stale cross-worker publish never arises), and a spoofed id can at worst weaken
 its Worker counts as in flight from the moment its request arrives, before it
 waits for a transfer slot, until it has committed or been refused. A start that
 hydrates that Worker waits for it first, so the hydrate serves what it publishes
-(CONTROL_PLANE.md Section 5). The count is per process and keeps nothing once the
+(CONTROL_PLANE.md Section 5). A stop whose final snapshot fails waits for it
+too, and keeps the server assigned while it is still in flight, so no write is
+let through for it to lose to (issue #4004, CONTROL_PLANE.md Section 5.1). The
+count is per process and keeps nothing once the
 uploads it counts have left, so a deleted server leaves no entry behind.
 
 This is what keeps the guard's same-Worker allowance safe. A publish whose base

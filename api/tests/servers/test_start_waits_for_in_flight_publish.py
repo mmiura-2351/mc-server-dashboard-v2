@@ -12,9 +12,15 @@ If the start reads the generation without the publish lock, it reads that
 previous generation and skips the hydrate. A's commit then publishes the next
 generation, and B runs on the older world. The read has to wait for the publish.
 
-Each test holds A's commit just past the fence, waits until the start is
+Each start test holds A's commit just past the fence, waits until the start is
 waiting for the publish lock A holds, and only then lets A publish. A start that
 finishes without waiting for that lock fails the test.
+
+Since issue #4004 the failed result releases A's hold only once the data plane
+counts no upload of the server from A, so the start tests release A through a
+reader that sees none, as for an upload that names no Worker. The last test pins
+that wait: with A's upload counted, the stop holds the server until A's commit
+has published.
 """
 
 from __future__ import annotations
@@ -176,7 +182,8 @@ async def _release_a_with_its_publish_past_the_fence(
     await storage.commit_snapshot(first, publisher=str(_WORKER_B.value))
     # A's final snapshot has finished uploading; its commit is still to come.
     late = await _stage(storage, server, b"a-run")
-    # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot).
+    # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot):
+    # the reader sees no upload of A's in flight.
     await StopServer(
         store_generation=FakeStoreGenerationReader(),
         uow=uow,
