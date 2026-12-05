@@ -22,6 +22,7 @@ import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
   utf8ByteLength,
 } from "../api/limits.ts";
@@ -656,11 +657,13 @@ function ScheduleDialog({
     "keepLast",
   );
   const [keepLast, setKeepLast] = useState("7");
-  // A whole number of 1 or more, or null for any other input.
+  // A whole number from 1 to MAX_RETENTION_COUNT (#4519), or null for any
+  // other input.
   const keepLastN =
     keepLast.trim() !== "" &&
     Number.isInteger(Number(keepLast)) &&
-    Number(keepLast) >= 1
+    Number(keepLast) >= 1 &&
+    Number(keepLast) <= MAX_RETENTION_COUNT
       ? Number(keepLast)
       : null;
   // Keep-last N deletes the server's scheduled backups beyond N as soon as it
@@ -978,7 +981,9 @@ function ScheduleDialog({
       return;
     }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
-      setRetentionError(t("backups.retention.error.keepLast"));
+      setRetentionError(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      );
       return;
     }
     save.mutate();
@@ -1326,6 +1331,7 @@ function ScheduleDialog({
               <input
                 type="number"
                 min={1}
+                max={MAX_RETENTION_COUNT}
                 value={keepLast}
                 onChange={(e) => {
                   setKeepLast(e.target.value);

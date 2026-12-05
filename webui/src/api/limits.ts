@@ -45,6 +45,13 @@ export function serverNameFits(name: string): boolean {
   return [...name.trim()].length <= MAX_SERVER_NAME_LENGTH;
 }
 
+/**
+ * The largest count a retention policy takes: `keep_last` and each of `daily`,
+ * `weekly` and `monthly` (issue #4519). A sanity bound, not a product limit;
+ * `limits.test.ts` pins it to the `maximum` the OpenAPI document declares.
+ */
+export const MAX_RETENTION_COUNT = 10000;
+
 /** The size of `text` as the API measures it: its UTF-8 encoding, in bytes. */
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
