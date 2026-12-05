@@ -35,6 +35,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
+    ObjectKeyUnencodableError,
     ObjectStoreUnavailableError,
     ObjectStoreUnreachableError,
 )
@@ -106,10 +107,14 @@ def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
 
     Wraps the per-method handlers rather than replacing them: those run first and
     re-raise what they do not recognize, which lands here for classification.
+
+    A key that is not UTF-8 is named too (:func:`_unencodable`).
     """
 
     try:
         yield
+    except UnicodeEncodeError as exc:
+        raise _unencodable(key) from exc
     except ClientError as exc:
         if _is_backend_fault(exc):
             raise ObjectStoreUnavailableError(
@@ -120,6 +125,17 @@ def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
         raise ObjectStoreUnreachableError(
             f"object store {operation} failed for {key!r}"
         ) from exc
+
+
+def _unencodable(key: str) -> ObjectKeyUnencodableError:
+    """The error for ``key`` when botocore cannot encode it (issue #4503).
+
+    botocore encodes a key as UTF-8 while it builds the request, so a key holding
+    a surrogate escape raises ``UnicodeEncodeError`` before anything is sent. No
+    retry changes that, so it is named, not an outage.
+    """
+
+    return ObjectKeyUnencodableError(f"object key {key!r} is not UTF-8")
 
 
 class _Aioboto3S3Client:
@@ -167,6 +183,8 @@ class _Aioboto3S3Client:
         # mirroring upload_multipart (#2270), so no raw botocore type crosses the Port.
         try:
             await self._client.put_object(Bucket=self._bucket, Key=key, Body=body)
+        except UnicodeEncodeError as exc:
+            raise _unencodable(key) from exc
         except _UPLOAD_FAILURE_ERRORS as exc:
             raise ObjectStoreUnavailableError(
                 f"object store put failed for {key!r}"
@@ -180,6 +198,8 @@ class _Aioboto3S3Client:
             await self._client.put_object(
                 Bucket=self._bucket, Key=key, Body=body, IfNoneMatch="*"
             )
+        except UnicodeEncodeError as exc:
+            raise _unencodable(key) from exc
         except ClientError as exc:
             if _is_precondition_failed(exc):
                 return False
@@ -210,9 +230,12 @@ class _Aioboto3S3Client:
         # ``__cause__``; a non-botocore error from the ``parts`` source stream falls
         # through untranslated.
         try:
-            created = await self._client.create_multipart_upload(
-                Bucket=self._bucket, Key=key
-            )
+            try:
+                created = await self._client.create_multipart_upload(
+                    Bucket=self._bucket, Key=key
+                )
+            except UnicodeEncodeError as exc:
+                raise _unencodable(key) from exc
             upload_id = created["UploadId"]
             completed: list[dict[str, object]] = []
             buffer = bytearray()
@@ -306,6 +329,8 @@ class _Aioboto3S3Client:
         # may carry them (issue #3907).
         try:
             await self._client.delete_object(Bucket=self._bucket, Key=key)
+        except UnicodeEncodeError as exc:
+            raise _unencodable(key) from exc
         except _TRANSPORT_FAILURE_ERRORS as exc:
             raise ObjectStoreUnreachableError(
                 f"object store delete failed for {key!r}"

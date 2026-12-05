@@ -28,6 +28,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
+    ObjectKeyUnencodableError,
     ObjectStoreUnavailableError,
 )
 
@@ -82,6 +83,20 @@ class FakeS3Store:
         self.read_aborts: dict[str, list[int | None]] = {}
 
 
+def _sendable(key: str) -> None:
+    """Refuse a key that is not UTF-8, as the real client does (issue #4503).
+
+    botocore cannot encode such a key into a request, and the real client names
+    that :class:`ObjectKeyUnencodableError`. A fake that stored it would hide the
+    refusal from every test.
+    """
+
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ObjectKeyUnencodableError(f"object key {key!r} is not UTF-8") from exc
+
+
 class FakeS3Client:
     """An :class:`S3Client` over a shared :class:`FakeS3Store`."""
 
@@ -91,6 +106,7 @@ class FakeS3Client:
     async def get_object(
         self, key: str, byte_range: tuple[int, int] | None = None
     ) -> AsyncGenerator[bytes, None]:
+        _sendable(key)
         if key not in self._store.objects:
             raise NotFoundError(f"object not found: {key}")
         data = self._store.objects[key]
@@ -121,12 +137,14 @@ class FakeS3Client:
         return _gen()
 
     async def put_object(self, key: str, body: bytes) -> None:
+        _sendable(key)
         self._store.objects[key] = bytes(body)
         self._store.mtimes[key] = self._store._clock()
 
     async def put_object_if_absent(self, key: str, body: bytes) -> bool:
         # Check and write with no await between them, so the check-then-write is
         # atomic on the event loop, as the store's If-None-Match is (issue #3870).
+        _sendable(key)
         if key in self._store.objects:
             return False
         await self.put_object(key, body)
@@ -136,6 +154,7 @@ class FakeS3Client:
         # Consume part-by-part (never a single whole-body read) and tally the parts,
         # so a client that buffers the stream whole — collapsing to one part — is
         # caught by the bounded-memory assertion in the tests (Section 7.3).
+        _sendable(key)
         buf = bytearray()
         count = 0
         async for chunk in parts:
@@ -147,22 +166,27 @@ class FakeS3Client:
         self._store.mtimes[key] = self._store._clock()
 
     async def head_object(self, key: str) -> int | None:
+        _sendable(key)
         obj = self._store.objects.get(key)
         if obj is None:
             return None
         return self._store.declared_sizes.get(key, len(obj))
 
     async def copy_object(self, src_key: str, dst_key: str) -> None:
+        _sendable(src_key)
+        _sendable(dst_key)
         if src_key not in self._store.objects:
             raise NotFoundError(f"object not found: {src_key}")
         self._store.objects[dst_key] = self._store.objects[src_key]
         self._store.mtimes[dst_key] = self._store._clock()
 
     async def delete_object(self, key: str) -> None:
+        _sendable(key)
         self._store.objects.pop(key, None)
         self._store.mtimes.pop(key, None)
 
     async def list_objects(self, prefix: str) -> list[S3Object]:
+        _sendable(prefix)
         return [
             S3Object(
                 key=key,

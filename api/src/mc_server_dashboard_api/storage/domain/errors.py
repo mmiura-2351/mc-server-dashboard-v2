@@ -170,6 +170,20 @@ class ObjectStoreUnreachableError(ObjectStoreUnavailableError, StorageUnreachabl
     """
 
 
+class ObjectKeyUnencodableError(StorageError):
+    """An object key that is not UTF-8, so no request can carry it (issue #4503).
+
+    botocore encodes a key as UTF-8 while it builds the request, so a key holding
+    a surrogate escape (a name byte that is not UTF-8) raises ``UnicodeEncodeError``
+    before anything is sent. The object client raises this for it instead. It is
+    permanent, not :class:`StorageUnavailableError`: no retry changes the key.
+
+    The adapter escapes such a name in the keys it writes (STORAGE.md Section
+    7.3), so only a name looked up or written under a snapshot prefix from before
+    the escaping reaches this.
+    """
+
+
 class ArchiveUnreadableError(StorageError):
     """A stored backup archive's bytes could not be read back in full (issue #2371).
 
