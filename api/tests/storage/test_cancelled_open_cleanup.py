@@ -2,9 +2,10 @@
 
 Cancelling a caller does not stop the executor thread doing its open or read. A
 handle that thread goes on to open is owned by no one, so it must be closed
-explicitly, not left for garbage collection. A fault it goes on to raise has no
-caller left to observe it, so it must not reach asyncio's "Future exception was
-never retrieved" report either.
+explicitly, not left for garbage collection. A backup archive it goes on to
+rename into place is owned by no one too, so it must be deleted (#4186). A fault
+it goes on to raise has no caller left to observe it, so it must not reach
+asyncio's "Future exception was never retrieved" report either.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import io
+import os
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -221,3 +223,53 @@ async def test_an_awaiting_reader_still_receives_its_workers_fault(
         with pytest.raises(RuntimeError) as raised:
             await view.list_dir(RelPath("."))
     assert raised.value is failing_listing.fault
+
+
+_REPLACE = os.replace
+
+
+@dataclass
+class _HeldArchiveRename:
+    """Stands in for ``os.replace``: holds the rename of an archive into place."""
+
+    entered: threading.Event = field(default_factory=threading.Event)
+    resume: threading.Event = field(default_factory=threading.Event)
+
+    def __call__(self, src: Any, dst: Any) -> None:
+        if str(dst).endswith(".tar.gz"):
+            self.entered.set()
+            self.resume.wait()  # no timeout, as in _PausedOpen (issue #3600)
+        _REPLACE(src, dst)
+
+
+@pytest.fixture
+async def held_rename() -> AsyncIterator[_HeldArchiveRename]:  # async, as paused_open
+    held = _HeldArchiveRename()
+    yield held
+    held.resume.set()
+
+
+# 8 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(8 * 10 + 30)
+async def test_a_backup_create_cancelled_mid_rename_leaves_no_archive_once_its_thread_finishes(  # noqa: E501
+    held_rename: _HeldArchiveRename, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = FsStorage(tmp_path)
+    community, server = new_scope()
+    await publish(storage, community, server, {"a.txt": b"A"})
+    released = _watch_release(storage, monkeypatch)
+    monkeypatch.setattr(os, "replace", held_rename)
+    task = asyncio.ensure_future(storage.create_backup_from_current(community, server))
+    # Bounds, not delays: the pack's fsyncs can stall on a loaded host.
+    assert await asyncio.to_thread(held_rename.entered.wait, 120)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    held_rename.resume.set()
+
+    # The job's lease release is its first done-callback, so anything the
+    # cancel added after it has run by the time this wait returns.
+    assert await asyncio.to_thread(released.wait, 120)
+    backups = storage._server_root(community, server) / "backups"
+    assert [p.name for p in backups.iterdir()] == []

@@ -621,12 +621,13 @@ const (
 
 // initialLaunchStartTimeout and initialInstallStartTimeout bound Start's docker
 // start of the launch container and of the first Forge installer. Each runs under
-// the start's context, which carries the session's cancellation but no deadline,
-// so a stalled daemon would otherwise hold the start, and with it the server's
-// reservation, indefinitely while the session stays connected (issue #3650). A
-// healthy daemon starts a container well inside them, the scale of
-// installStartTimeout. A start the bound cuts short may still have run the
-// container, which removeCreated then removes (issue #3645).
+// the start's context, which carries the session's cancellation (for a restart's
+// relaunch, the Worker's shutdown, issue #3304) but no deadline, so a stalled
+// daemon would otherwise hold the start, and with it the server's reservation,
+// indefinitely while the session stays connected (issue #3650). A healthy daemon
+// starts a container well inside them, the scale of installStartTimeout. A start
+// the bound cuts short may still have run the container, which removeCreated then
+// removes (issue #3645).
 const (
 	initialLaunchStartTimeout  = 10 * time.Second
 	initialInstallStartTimeout = 10 * time.Second
