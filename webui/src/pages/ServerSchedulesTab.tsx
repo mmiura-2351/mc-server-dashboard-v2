@@ -368,7 +368,7 @@ export function ServerSchedulesTab({
 
   return (
     <section className="schedules">
-      {backupsGrowUnbounded(schedules, server.backup_retention) && (
+      {backupsGrowUnbounded(server) && (
         <UnboundedBackupsWarning>
           {canSetRetention && (
             <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>

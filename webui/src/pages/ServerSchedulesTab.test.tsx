@@ -95,6 +95,7 @@ function server(overrides: Record<string, unknown> = {}) {
     final_snapshot_failure: null,
     final_snapshot_failed_worker_id: null,
     creation_incomplete: false,
+    has_enabled_backup_schedule: false,
     config: {},
     join_hostname: null,
     bedrock_address: null,
@@ -1369,6 +1370,11 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     within(screen.getByRole("dialog")).getByRole("status");
   const warning = () =>
     screen.queryByText(t("backups.retention.unboundedWarning"));
+  // No retention policy, and an enabled backup schedule (#4167).
+  const KEEP_ALL = {
+    backup_retention: null,
+    has_enabled_backup_schedule: true,
+  };
   const createCalls = () =>
     mockApi.post.mock.calls.filter(
       (call) => !(call[0] as string).includes("/preview"),
@@ -1399,19 +1405,16 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
 
   it("warns only for an enabled backup schedule on a server with no retention", async () => {
     routeGet({ schedules: [schedule()] });
-    const keepAll = renderTab(
-      canFor(ALL_CODES),
-      server({ backup_retention: null }),
-    );
+    const keepAll = renderTab(canFor(ALL_CODES), server(KEEP_ALL));
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     keepAll.unmount();
 
-    // A disabled backup schedule takes no backups.
+    // No enabled backup schedule takes backups.
     routeGet({ schedules: [schedule({ enabled: false })] });
     const disabled = renderTab(
       canFor(ALL_CODES),
-      server({ backup_retention: null }),
+      server({ ...KEEP_ALL, has_enabled_backup_schedule: false }),
     );
     await screen.findByText("nightly backup");
     expect(warning()).not.toBeInTheDocument();
@@ -1419,17 +1422,10 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
 
     // A retention policy bounds what the schedule keeps.
     routeGet({ schedules: [schedule()] });
-    const bounded = renderTab(
+    renderTab(
       canFor(ALL_CODES),
-      server({ backup_retention: { keep_last: 7 } }),
+      server({ ...KEEP_ALL, backup_retention: { keep_last: 7 } }),
     );
-    await screen.findByText("nightly backup");
-    expect(warning()).not.toBeInTheDocument();
-    bounded.unmount();
-
-    // An enabled schedule of another action takes no backups.
-    routeGet({ schedules: [schedule({ action: "restart" })] });
-    renderTab(canFor(ALL_CODES), server({ backup_retention: null }));
     await screen.findByText("nightly backup");
     expect(warning()).not.toBeInTheDocument();
   });
@@ -1442,13 +1438,13 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     routeGet({ schedules: [schedule()] });
     const editor = renderTab(
       canFor([...ALL_CODES, "backup:read"]),
-      server({ backup_retention: null }),
+      server(KEEP_ALL),
     );
     await screen.findByText("nightly backup");
     expect(link()).toHaveAttribute("href", "/#backups");
     editor.unmount();
 
-    renderTab(canFor(["schedule:read"]), server({ backup_retention: null }));
+    renderTab(canFor(["schedule:read"]), server(KEEP_ALL));
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     expect(link()).not.toBeInTheDocument();
@@ -1463,7 +1459,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     routeGet({ schedules: [schedule()] });
     const noRead = renderTab(
       canFor(["schedule:read", "backup:schedule"]),
-      server({ backup_retention: null }),
+      server(KEEP_ALL),
     );
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
@@ -1471,10 +1467,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     noRead.unmount();
 
     // backup:read without backup:schedule: the editor is not offered.
-    renderTab(
-      canFor(["schedule:read", "backup:read"]),
-      server({ backup_retention: null }),
-    );
+    renderTab(canFor(["schedule:read", "backup:read"]), server(KEEP_ALL));
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     expect(link()).not.toBeInTheDocument();
@@ -1588,7 +1581,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     expect(mockApi.put).not.toHaveBeenCalled();
   });
 
-  it("keeps the created schedule and the warning when the retention cannot be set", async () => {
+  it("keeps the created schedule when the retention cannot be set", async () => {
     let schedules: object[] = [];
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/backups")) {
@@ -1620,7 +1613,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     ).not.toBeInTheDocument();
     expect(mockApi.delete).not.toHaveBeenCalled();
     expect(await screen.findByText("nightly backup")).toBeInTheDocument();
-    expect(warning()).toBeInTheDocument();
   });
 
   it("offers no retention step on a server that already has a policy", async () => {
