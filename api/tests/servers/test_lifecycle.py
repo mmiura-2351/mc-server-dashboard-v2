@@ -9301,12 +9301,16 @@ class _StaleReleaseFailsOnce(RefusalWriteFailsRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         if not self._failed:
             self._failed = True
             raise DatabaseOutageError("connection closed mid-operation")
         return await super().clear_stale_assignment(
-            server_id, worker_id, observed_at=observed_at
+            server_id,
+            worker_id,
+            observed_at=observed_at,
+            observe_unknown_at=observe_unknown_at,
         )
 
 

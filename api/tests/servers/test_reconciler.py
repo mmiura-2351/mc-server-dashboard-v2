@@ -1401,10 +1401,14 @@ class _OutageServerRepository(FakeServerRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         self._fail_if_down("clear_stale_assignment")
         return await super().clear_stale_assignment(
-            server_id, worker_id, observed_at=observed_at
+            server_id,
+            worker_id,
+            observed_at=observed_at,
+            observe_unknown_at=observe_unknown_at,
         )
 
 
@@ -1576,7 +1580,7 @@ async def test_recovery_whose_release_failed_retries_on_the_short_grace() -> Non
         # The stop was interrupted, not finished, and the Worker may still be
         # driving it, so these legs keep the full grace.
         (ObservedState.UNKNOWN, "clear_stale_assignment", False),
-        (ObservedState.STOPPING, "record_observed_state", False),
+        (ObservedState.STOPPING, "clear_stale_assignment", False),
     ],
 )
 async def test_disconnected_recovery_records_a_failed_release_only_when_finished(

@@ -557,6 +557,9 @@ class ServerRepositoryContract:
             assert parameter.default is inspect.Parameter.empty
 
     @pytest.mark.parametrize(
+        "as_unknown", [False, True], ids=["release", "release-as-unknown"]
+    )
+    @pytest.mark.parametrize(
         ("desired", "stored_worker", "stored_at", "read_at", "applies"),
         [
             (DesiredState.STOPPED, "w1", _NOW, _NOW, True),
@@ -584,14 +587,19 @@ class ServerRepositoryContract:
         stored_at: dt.datetime | None,
         read_at: dt.datetime | None,
         applies: bool,
+        as_unknown: bool,
     ) -> None:
         # Issue #3766: the release a stop convergence owes a wedged row matches only
         # while the row is still desired=stopped on the Worker it read, and no
-        # Worker report has landed since the read, a first report included.
+        # Worker report has landed since the read, a first report included. Issue
+        # #3850: so does the release of a row read stopping, which writes unknown.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
+        unknown_at = _LATER + dt.timedelta(minutes=5) if as_unknown else None
         item = server(contract_community_id)
         item.desired_state = desired
-        item.observed_state = ObservedState.STOPPED
+        item.observed_state = (
+            ObservedState.STOPPING if as_unknown else ObservedState.STOPPED
+        )
         item.observed_at = stored_at
         item.assigned_worker_id = workers[stored_worker]
         async with server_repository_harness.open() as tx:
@@ -599,16 +607,26 @@ class ServerRepositoryContract:
             await tx.commit()
         async with server_repository_harness.open() as tx:
             cleared = await tx.repository.clear_stale_assignment(
-                item.id, workers["w1"], observed_at=read_at
+                item.id,
+                workers["w1"],
+                observed_at=read_at,
+                observe_unknown_at=unknown_at,
             )
             await tx.commit()
         assert cleared is applies
         async with server_repository_harness.open() as tx:
             row = await tx.repository.get_by_id(item.id)
         assert row is not None
-        assert (row.desired_state, row.observed_at, row.assigned_worker_id) == (
+        written = applies and as_unknown
+        assert (
+            row.desired_state,
+            row.observed_state,
+            row.observed_at,
+            row.assigned_worker_id,
+        ) == (
             desired,
-            stored_at,
+            ObservedState.UNKNOWN if written else item.observed_state,
+            unknown_at if written else stored_at,
             None if applies else item.assigned_worker_id,
         )
 

@@ -3384,6 +3384,8 @@ class StopServer:
         still assigned to that worker), and also by the ``observed_at`` Step A read
         (issue #3766): a Worker report that landed since, during Step B's snapshot
         say, leaves the row assigned, and the next reconcile acts on that report.
+        The stopping leg's release carries the same guard (issue #3850), so a
+        Worker that reconnects after Step A and reports keeps the row too.
         The cached ``observed`` is trusted only as long as nothing has replaced it.
         No placement-load decrement (the stop that wedged the row already
         decremented).
@@ -3535,18 +3537,16 @@ class StopServer:
             # and the TOCTOU guard above has just established the worker really is
             # disconnected. It lands the same terminal shape the #1599 unknown leg
             # produces — at rest, unassigned, startable, claimed by no arm.
-            observed_at = self.clock.now()
+            unknown_at = self.clock.now()
             async with self.uow:
-                cleared = await self.uow.servers.record_observed_state(
+                cleared = await self.uow.servers.clear_stale_assignment(
                     server_id,
-                    observed_state=ObservedState.UNKNOWN,
-                    observed_at=observed_at,
-                    unassign=True,
-                    # Same ownership guard the clear below carries (issue #1708/#847):
-                    # the write lands only while this worker is STILL the assigned
-                    # one, and, as it unassigns, the intent still stopped (issue
-                    # #3766), so a row that moved on since Step A is left untouched.
-                    expected_worker=worker_id,
+                    worker_id,
+                    # The guard the clear below carries (issue #3850): a report
+                    # from a Worker back since Step A matches no row, nor does a
+                    # row that moved on otherwise, so it is left untouched.
+                    observed_at=server.observed_at,
+                    observe_unknown_at=unknown_at,
                 )
                 if cleared:
                     await _record_final_snapshot(self.uow, server, snapshot)
@@ -3554,7 +3554,7 @@ class StopServer:
             # Keep the return honest (issue #292): mutate the entity only when the
             # guarded write landed.
             if cleared:
-                server.observe(ObservedState.UNKNOWN, observed_at)
+                server.observe(ObservedState.UNKNOWN, unknown_at)
         else:
             # Record a failed release of a stopped or crashed row (issue #3619): the
             # process is gone, and no final snapshot can still be uploading. Step B's

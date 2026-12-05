@@ -743,24 +743,29 @@ class SqlAlchemyServerRepository(ServerRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         # clear_assignment_after_final_snapshot's guard, plus the observed_at the
         # caller read (issue #3766): a Worker report since then matches no row. IS
         # NOT DISTINCT FROM lets an expected NULL match a never-observed row only.
-        stmt = (
-            update(ServerModel)
-            .where(
-                ServerModel.id == server_id.value,
-                ServerModel.desired_state == DesiredState.STOPPED.value,
-                ServerModel.assigned_worker_id == worker_id.value,
-                ServerModel.observed_at.is_not_distinct_from(observed_at),
+        conditions = [
+            ServerModel.id == server_id.value,
+            ServerModel.desired_state == DesiredState.STOPPED.value,
+            ServerModel.assigned_worker_id == worker_id.value,
+            ServerModel.observed_at.is_not_distinct_from(observed_at),
+        ]
+        released: dict[str, Any] = {
+            "assigned_worker_id": None,
+            "awaiting_hydrate": False,
+            "final_snapshot_refusal": None,
+        }
+        if observe_unknown_at is not None:
+            # The state write stages the one frame, the release with it (#3850).
+            written = await self._write_observed_state(
+                conditions, ObservedState.UNKNOWN, observe_unknown_at, released
             )
-            .values(
-                assigned_worker_id=None,
-                awaiting_hydrate=False,
-                final_snapshot_refusal=None,
-            )
-        )
+            return written == 1
+        stmt = update(ServerModel).where(*conditions).values(**released)
         result = await self._session.execute(stmt)
         cleared = cast("CursorResult[Any]", result).rowcount == 1
         if cleared:
