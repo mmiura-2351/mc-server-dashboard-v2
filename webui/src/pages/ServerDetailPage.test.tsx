@@ -1458,6 +1458,16 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     });
   }
 
+  // Held by final snapshots that kept meeting the end of the host's session
+  // (#4007), with ``refusal`` recorded too, or none.
+  function sessionEndedHold(refusal: string | null) {
+    return server({
+      ...held(refusal),
+      final_snapshot_failure: "session_ended",
+      final_snapshot_failed_worker_id: "worker-a",
+    });
+  }
+
   function releaseButton() {
     return screen.queryByRole("button", {
       name: t("serverDetail.release.button"),
@@ -1547,6 +1557,61 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
     ).toEqual([t("serverDetail.stopGraceful"), t("serverDetail.stopForce")]);
+  });
+
+  // A hold whose final snapshot keeps meeting the end of the host's session
+  // has no bound either, so it is released the same way (#4007).
+  it("offers the release of a server held by session ends, through the same dialog", async () => {
+    mockApi.get.mockResolvedValue(sessionEndedHold(null));
+    mockApi.post.mockResolvedValue(
+      server({
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      }),
+    );
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.getByText(t("serverDetail.snapshotFailed.sessionEnded.title")),
+    ).toBeInTheDocument();
+    const dialog = await openRelease();
+    expect(
+      within(dialog).getByText(t("serverDetail.release.dialogBody")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: t("common.cancel") }),
+    ).toHaveFocus();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: t("serverDetail.release.confirm"),
+      }),
+    );
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        `/api/communities/${CID}/servers/${SID}/release-without-snapshot`,
+      ),
+    );
+  });
+
+  // A refusal recorded beside the session ends, before or after them, holds
+  // the server while its host is away, so another stop does not release it
+  // (#4111) as the session-end notice says. The refusal's notice and its
+  // release stand alone (#4007).
+  it("shows the refusal's notice, not the session-end one, when both hold the server", async () => {
+    mockApi.get.mockResolvedValue(sessionEndedHold("busy"));
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(screen.getByText(t("serverDetail.held.busy"))).toBeInTheDocument();
+    expect(releaseButton()).toBeEnabled();
+    expect(
+      screen.queryByText(t("serverDetail.snapshotFailed.sessionEnded.title")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverDetail.snapshotFailed.title")),
+    ).not.toBeInTheDocument();
   });
 
   it("releases through its own dialog to the release endpoint", async () => {

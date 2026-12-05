@@ -108,16 +108,21 @@ export function finalSnapshotRefusal(
 /**
  * Whether the API releases the server without its final snapshot
  * (`…/release-without-snapshot`, #4055): at rest under a stopped intent, still
- * assigned, and held by a refusal. It is that route's precondition, so the
- * release is offered exactly where the API accepts it.
+ * assigned, and held by a refusal or by final snapshots that keep meeting the
+ * end of the host's session (`final_snapshot_failure` is `session_ended`,
+ * #4007). It is that route's precondition, so the release is offered exactly
+ * where the API accepts it.
  */
 export function releaseWithoutSnapshotApplies(
   state: ObservedState,
   desired: string,
   assigned: boolean,
   refusal: FinalSnapshotRefusal | null,
+  sessionEnded: boolean,
 ): boolean {
-  return refusal !== null && assigned && atRest(state, desired);
+  return (
+    (refusal !== null || sessionEnded) && assigned && atRest(state, desired)
+  );
 }
 
 /**
