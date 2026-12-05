@@ -66,7 +66,8 @@ The writes that bump: a stop's and a drain's ``running -> stopped`` flip, a
 failed start's or placement's revert of its own intent (``_compensate``,
 ``_unassign``), which also bumps when its commit raises, and the two stop
 convergences above. A revert sends no stop, so a re-sent start of that same
-intent already enqueued when the revert lands is not caught. The final-snapshot
+intent already enqueued when the revert lands is not caught: an accepted
+residual (issue #3854). The final-snapshot
 clears do not bump: the flow that took the snapshot already did. A stop's and a
 drain's bump also record the ``updated_at`` their flip wrote, so that a re-sent
 start can tell the row that stop or drain holds from a later write (issue #4024).
@@ -87,7 +88,8 @@ process sent, whose instance has not reported yet, is not in it, and the clear
 releases as it did before issue #3766. Its compare of ``observed_at`` with the
 row it read is then the only cover, and only for a report that lands before the
 release. A restart's relaunch is not noted either: in-process, the entry the
-server's own start left still covers it. Issue #3854 tracks both.
+server's own start left still covers it. Both are accepted residuals (issue
+#3854).
 """
 
 from __future__ import annotations

@@ -8089,7 +8089,7 @@ async def test_a_worker_gone_stale_stop_after_a_published_crash_capture_records_
     None
 ):
     # Issue #4312: the Worker holds nothing the store lacks, so the release made
-    # without it owes no "final save failed" record.
+    # without it owes no "final save could not be confirmed" record.
     community, server_id, worker = _ids()
     uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
 

@@ -1044,6 +1044,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             relay_registration=relay_registration,
             bedrock_tunnel_table=bedrock_tunnel_table,
             bedrock_tunnel_port=settings.relay.bedrock_tunnel_port,
+            # Stops a Worker's live instance of a stopped server it does not
+            # own (issue #3740), on the stop command's own budget.
+            stop_control_plane=FleetControlPlaneAdapter(
+                registry=registry,
+                control_plane=app.state.control_plane,
+                stop_timeout_seconds=settings.control.stop_timeout_seconds,
+            ),
         )
         # A final-snapshot result that arrives after its dispatch timed out — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound

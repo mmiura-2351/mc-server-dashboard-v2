@@ -74,6 +74,15 @@ everything is behind the persistence Port, a deployment that genuinely wants a
 single file can provide a SQLite adapter later without a domain change — the
 Port shape does not assume small scale (REQUIREMENTS.md Section 1.1).
 
+**One PostgreSQL server, with no failover.** The API assumes a single
+PostgreSQL server that is always the primary, as the bundled `compose.yaml`
+runs it. So it does not count SQLSTATE `25006` (`read_only_sql_transaction`),
+which a connection meets on a standby during a failover, as an outage (issue
+#4115): such a request answers `500 internal_error`, not `503
+database_unavailable` ([`AUTH_API.md`](AUTH_API.md) Section 2), and no retry
+path waits it out. A deployment that fails over to a standby is outside this
+assumption.
+
 The concrete migration toolchain is **Alembic**, with the migrations under
 `api/migrations/`.
 
@@ -1070,9 +1079,13 @@ Before it ranks, the prune sizes each scheduled row whose `size_bytes` is NULL,
 as a listing does (issue #4107): a storage HEAD per row, with no unit of work
 open across it (the lifecycle lock's own connection stays held), and the sizes
 recorded in a short transaction of their own. A row whose archive the store
-reports missing stays NULL, so it ranks last. Any other store failure stops the
-prune before it selects or deletes anything, with a WARNING; the next run
-retries.
+reports missing stays NULL, so it ranks last. That pass does not delete it,
+even when the policy selects it (issue #4162): a NotFound that was false, from
+a store that flapped, would take the real archive with the row. The next pass
+sends its HEAD again. A row whose archive is truly gone therefore stays until
+the dangling-row repair removes it (STORAGE.md Section 7.3). Any other store
+failure stops the prune before it selects or deletes anything, with a WARNING;
+the next run retries.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 
@@ -1264,6 +1277,15 @@ or `server:admin_delete` on the admin route, and answers as the same failure
 does before the prune (#3961). The row stays, but the server's Storage changed.
 The row has no detail column, so the steps the delete completed are logged at
 `WARNING`.
+
+**A process killed between a commit and its audit records no event.** The
+event is written after the commit, so an API process killed in between leaves a
+change that stands with no row of any outcome. Server create and import make
+that window wide: they commit the server row before they write its working
+set, and the route audits only once that write has returned, so a process
+killed in between leaves a server with no `server:create` or `server:import`
+event (issue #4070). One killed before the creation finished also leaves the
+server's `creation_incomplete` set (Section 7). The window is accepted.
 
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes

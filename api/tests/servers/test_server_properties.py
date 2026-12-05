@@ -1514,6 +1514,17 @@ def test_apply_platform_properties_closes_a_continued_last_line() -> None:
     assert _raw_values(out, "require-") == [""]
 
 
+def test_set_server_port_closes_a_continued_last_line() -> None:
+    # The single-key append path had the same hazard: "motd=hi\" continued onto
+    # the appended port line, Java read motd as "hiserver-port=26590", and the
+    # server bound the default port (issue #2847). It now ends the continuation
+    # exactly as the batched path does, with an empty line.
+    out = set_server_port(b"motd=hi\\\n", 26590)
+    assert out == b"motd=hi\\\n\nserver-port=26590\n"
+    assert _raw_values(out, "server-port") == ["26590"]
+    assert _raw_values(out, "motd") == ["hi"]
+
+
 def test_apply_platform_properties_enables_rcon_past_a_continued_pack_line() -> None:
     # The other shape from issue #2994: the continued last line is a pack line,
     # so clearing it takes the continuation with it and the RCON triple lands on
