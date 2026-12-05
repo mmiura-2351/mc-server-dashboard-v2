@@ -1051,12 +1051,12 @@ class ObjectStorage(Storage):
             ):
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
             # Take the server lock (issue #899) for the stale re-check, the
-            # missing-region prior read, the pointer flip, and the generation bump —
-            # the same lock an in-place edit takes for its mutate+bump. Holding it
+            # missing-region prior read, the generation bump, and the pointer flip —
+            # the same lock an in-place edit takes for its bump+mutate. Holding it
             # across these steps closes the upload-window clobber: an at-rest edit or a
             # backup restore cannot land between the commit's re-check and its pointer
             # flip. The bulk copy ran before the lock and the old-prefix GC runs after
-            # it; only the atomic flip + bump (+ the gates that must be atomic with the
+            # it; only the bump + atomic flip (+ the gates that must be atomic with the
             # flip) are inside.
             async with self._server_lock(h.community_id, h.server_id):
                 if expected_base is not None:
@@ -1117,18 +1117,21 @@ class ObjectStorage(Storage):
                     raise PublisherFencedError(
                         "the publisher fence refused the publish"
                     )
-                old_prefix = await self._flip_pointer(
-                    client, h.community_id, h.server_id, new_prefix
-                )
-                # Bump the working-set generation now that the pointer references the
-                # new snapshot (issue #763) and record the publishing Worker (issue
-                # #847) in ONE atomic marker, with the base it declared (issue
-                # #4005). Every authoritative publish that replaces ``current/``
-                # bumps it — a snapshot commit here and a backup restore (issue
-                # #873) — so a same-worker scratch never wrongly skips the
-                # post-publish hydrate.
+                # Bump the working-set generation (issue #763) and record the
+                # publishing Worker (issue #847) in ONE atomic marker, with the base
+                # it declared (issue #4005). Every authoritative publish that
+                # replaces ``current/`` bumps it — a snapshot commit here and a
+                # backup restore (issue #873) — so a same-worker scratch never
+                # wrongly skips the post-publish hydrate. Bumped BEFORE the flip, as
+                # a restore and an edit are (issue #4495): a flip that lands, its
+                # answer lost included, is then never live at the old generation. A
+                # flip that fails leaves the prior world one generation ahead, and
+                # the copied snapshot to the sweep, as it may be live.
                 generation = await self._bump_generation(
                     client, server_prefix, publisher, declared_base
+                )
+                old_prefix = await self._flip_pointer(
+                    client, h.community_id, h.server_id, new_prefix
                 )
             # Reclaim the staging prefix and the superseded snapshot prefix AFTER the
             # lock (issue #920): no edit can observe the old prefix once the flip is
@@ -2301,7 +2304,7 @@ class ObjectStorage(Storage):
             # would let the commit flip the pointer and delete the old prefix, after
             # which this edit would PUT under the GC'd prefix and flip the pointer
             # BACK to it -- total world loss. This is the same lock the commit's
-            # re-check + flip + bump takes, so an edit cannot interleave with it.
+            # re-check + bump + flip takes, so an edit cannot interleave with it.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._read_pointer(client, server_prefix)
                 if snapshot_prefix is None:
@@ -2413,7 +2416,7 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
@@ -2456,7 +2459,7 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
