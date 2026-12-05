@@ -2576,6 +2576,11 @@ A whole server moves in and out as a single ZIP archive:
   streams a ZIP of the server's authoritative working set plus an
   `export_metadata.json` descriptor. Export is at-rest only: a running server is
   refused (409) because the authoritative copy is only well-defined when stopped.
+  A server whose create or import did not finish is refused too (409
+  `creation_incomplete`, DATABASE.md Section 7): its files are only what was
+  written, and the archive would import as a whole server that can start. Such
+  a server can only be deleted and created or imported again. Its files stay
+  readable, so download them through the files API or back them up first.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
