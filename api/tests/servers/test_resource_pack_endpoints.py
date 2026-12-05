@@ -1452,9 +1452,9 @@ class TestAssignEndpoint:
         assert resp.status_code == 409
 
     def test_assign_properties_write_failure_is_503(self) -> None:
-        # The server.properties write failed before the assignment committed, so
-        # no assignment row was left and assigning again is safe (issue #2458): the
-        # 503 the other working-set writes answer, not a generic 500.
+        # The server.properties write failed after the assignment committed (issue
+        # #4496): the 503 the other working-set writes answer, not a generic 500
+        # (issue #2458), and audited, as the assignment stands.
         uc = _FakeUseCase(error=WorkingSetSeedFailedError("nope"))
         recorder = RecordingAuditRecorder()
         app = _assignment_app(assign=uc, recorder=recorder)
@@ -1465,7 +1465,9 @@ class TestAssignEndpoint:
             )
         assert resp.status_code == 503
         assert resp.json()["reason"] == "seed_failed"
-        assert recorder.events == []
+        assert [(e.operation, e.outcome) for e in recorder.events] == [
+            (ops.RESOURCE_PACK_ASSIGN, Outcome.SUCCESS)
+        ]
 
     def test_assign_properties_read_outage_is_503(self) -> None:
         # The server.properties READ hit a store outage (issue #3233). It runs

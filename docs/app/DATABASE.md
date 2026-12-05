@@ -1238,7 +1238,8 @@ caller. Routes that follow this rule:
   (#3437);
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
-- server create, import, and update answering 503 `seed_failed` (#3483).
+- server create, import, and update answering 503 `seed_failed` (#3483);
+- a resource-pack assign answering 503 `seed_failed` (#4496).
 
 A failure raised before the commit records no event, since nothing changed.
 A route that audits a busy lifecycle lock still records one there: `denied` for
