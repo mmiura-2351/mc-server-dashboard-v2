@@ -179,10 +179,18 @@ async def commit_and_publish(
     commit until their events are published (issue #3307), so two writes of
     one server publish in commit order, whichever commit returns first. Every
     write that stages a server's event has locked its row (an UPDATE or DELETE
-    that matched it, or ``FOR UPDATE``; a new row is seen by no other writer
-    before its commit), so a later writer of that server stages it, and asks
-    for its turn, only after this commit has landed in the database, when
-    this committer holds the turn already. Nothing is staged: a plain commit.
+    that matched it, ``FOR UPDATE``, or the ``FOR NO KEY UPDATE`` of
+    :meth:`SqlAlchemyServerRepository.lock`; a new row is seen by no other
+    writer before its commit), so a later writer of that server stages it, and
+    asks for its turn, only after this commit has landed in the database, when
+    this committer holds the turn already. The one exception is a backup
+    schedule write that the server's deletion commits ahead of (issue #4167):
+    its lock matches no row, and it stages its ``{has_enabled_backup_schedule}``
+    frame anyway. No later writer of that server remains to order it against.
+    The community events relay drops the frame when its membership lookup
+    finds no row; a socket that cached the server as a member still delivers
+    it, and the dashboard answers a frame for a server not in its list with
+    one list refetch. Nothing is staged: a plain commit.
 
     A commit that raises publishes nothing and leaves the events staged, for
     the rollback to discard. :func:`require_status_events_wired` refuses the

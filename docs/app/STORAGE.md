@@ -2592,10 +2592,10 @@ count is per process and keeps nothing once the
 uploads it counts have left, so a deleted server leaves no entry behind.
 
 This is what keeps the guard's same-Worker allowance safe. A publish whose base
-is older than `current` is let through when `current` names the same Worker, and
-that is safe while the Worker's scratch descends from the tree it published
-`current` from: it holds unless a hydrate of an older generation replaced the
-scratch since. The lags that reach the allowance:
+is older than the store's generation is let through when the store's marker
+names the same Worker as its publisher, and that is safe while the Worker's
+scratch descends from the world `current` holds: it holds unless a hydrate of an
+older generation replaced the scratch since. The lags that reach the allowance:
 
 - A lost publish response. The Worker's marker reads the generation before,
   but its scratch is the tree it published, or newer. The commit stamps the
@@ -2606,6 +2606,14 @@ scratch since. The lags that reach the allowance:
   deadline or across a Worker restart. A start that hydrates that Worker waits
   for the commit, so the hydrate serves it, and a start that skips the hydrate
   runs on the tree the upload packed, or a newer one.
+- The Worker's own commit whose bump landed and whose flip failed (issue
+  #4495, Section 2). The marker names the Worker at the new generation, with
+  the base its publish declared, while `current` still holds the world from
+  before the commit. The Worker got no success answer, so its marker still
+  reads that base, and its scratch is the tree it packed, or newer, which
+  descends from the world `current` holds. Its next publish declares that base
+  and is let through, and a start on that Worker in the same registration skips
+  the hydrate on the same stamp.
 - Never a restore or an at-rest edit: both stamp an API publisher, so a stale
   publish after one is refused as a different publisher's, and the next start
   hydrates. Neither runs while a Worker is still assigned (issue #3998), so a

@@ -1386,7 +1386,11 @@ starting on stale leftover scratch.
 
 The second case is a lost publish response. The Worker's marker advances only when
 the data plane's answer reaches it, so after a lost answer it still reads the base the
-publish declared, while its scratch is the tree it packed, or newer. The store
+publish declared, while its scratch is the tree it packed, or newer. A commit whose
+bump landed and whose flip failed (issue #4495) takes this case too: no success
+answer reached the Worker, so it still reads that base, while the store's marker
+names it at the new generation and `current` still holds the world from before the
+commit, which its scratch descends from. The store
 records that base with the generation and the publisher in its marker (STORAGE.md
 Section 2), and only a snapshot commit writes one: a restore, an at-rest edit or a
 prune stamps no base, so a start after one hydrates. Without this case such a start
