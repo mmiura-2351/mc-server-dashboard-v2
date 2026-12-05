@@ -548,9 +548,11 @@ servers `observed=unknown`, except a crashed one, which stays `crashed`, and kee
 their assignment
 (`WorkerSessionServicer._teardown` in `fleet/adapters/grpc_server.py`, through
 `mark_worker_servers_unknown`). If that write fails, or is skipped after a
-refused registration, the reconciler makes it once the Worker's session has
-been over for `control.heartbeat_timeout_seconds`, stamped with the session's
-end (`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). The
+refused registration, the Worker's next registration makes it before its ack
+(issue #3745), and while the Worker stays away the reconciler makes it once
+the Worker's session has been over for `control.heartbeat_timeout_seconds`
+(`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). Both stamp it
+with the session's end. The
 reconciler skips a `desired=running` server
 whose assigned Worker is not connected (`RunReconcilerTick._action_for`), so the
 server waits for that Worker to reconnect. After an API restart the server waits
