@@ -298,6 +298,23 @@ async def test_delete_content_dir_itself_rejected() -> None:
         )
 
 
+async def test_delete_allows_folder_in_content_dir() -> None:
+    """A plugin's config folder is not a managed jar (issue #4541)."""
+    uow = FakeUnitOfWork()
+    server = _server(server_type=ServerType.PAPER)
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+    fs.files["plugins/Essentials/config.yml"] = b"setting: true"
+    uc = DeleteFile(uow=uow, file_store=fs)
+
+    await uc(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        rel_path="plugins/Essentials",
+    )
+    assert not fs.files
+
+
 async def test_delete_allows_outside_content_dir() -> None:
     uow = FakeUnitOfWork()
     server = _server(server_type=ServerType.FABRIC)
@@ -350,6 +367,24 @@ async def test_rename_dest_in_content_dir_rejected() -> None:
             from_path="backups/src.jar",
             to_path="mods/moved.jar",
         )
+
+
+async def test_rename_allows_folder_in_content_dir() -> None:
+    """A plugin's config folder is not a managed jar (issue #4541)."""
+    uow = FakeUnitOfWork()
+    server = _server(server_type=ServerType.PAPER)
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+    fs.files["plugins/Essentials/config.yml"] = b"setting: true"
+    uc = RenameFile(uow=uow, file_store=fs)
+
+    await uc(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        from_path="plugins/Essentials",
+        to_path="plugins/Essentials-old",
+    )
+    assert fs.files == {"plugins/Essentials-old/config.yml": b"setting: true"}
 
 
 async def test_rename_allows_outside_content_dir() -> None:
