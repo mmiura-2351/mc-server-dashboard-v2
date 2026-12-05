@@ -268,16 +268,16 @@ _MAX_CONCURRENT_RUNS = 4
 # The floor of the warning-send grace: how late a due player warning may still
 # broadcast (issue #1839). The effective grace is derived at wiring time as
 # max(floor, tick_seconds) — see :func:`effective_warning_grace` — so a step
-# whose offset exceeds the tick fires at worst one tick late, and strictly before
-# the occurrence (the look-ahead only surfaces still-future occurrences). The
-# warning pass runs beside the tick, so a long action does not delay it (issue
-# #4531); a warning pass that itself runs long, on a Worker slow to answer a
-# ``say``, can still delay the next one. A step whose whole send window
-# nonetheless passes unsent — an offset smaller than a coarse tick, or a
-# schedule created/enabled after the warn instant — is consumed and logged
-# instead of broadcast late: a warning that missed its moment is worthless,
-# unlike the occurrence it heralds (LATE_RUN_GRACE). The in-memory sent-state
-# makes each step fire once.
+# whose offset exceeds the tick fires at worst one tick late, and before the
+# occurrence (the look-ahead only surfaces occurrences still ahead of the pass's
+# clock read). The warning pass runs beside the tick, so a long action does not
+# delay it (issue #4531). A warning pass that itself runs long, on a Worker slow
+# to answer a ``say``, still delays its later sends and the next pass. A step
+# whose whole send window nonetheless passes unsent — an offset smaller than a
+# coarse tick, or a schedule created/enabled after the warn instant — is
+# consumed and logged instead of broadcast late: a warning that missed its
+# moment is worthless, unlike the occurrence it heralds (LATE_RUN_GRACE). The
+# in-memory sent-state makes each step fire once.
 WARNING_GRACE_FLOOR = dt.timedelta(seconds=60)
 
 
