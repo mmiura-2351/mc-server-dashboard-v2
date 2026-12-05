@@ -3200,7 +3200,9 @@ class StopServer:
 
         The wait runs outside any unit of work and holds nothing the commit
         needs. A snapshot that published, or that found no working set, does
-        not wait: nothing of it is still committed.
+        not wait: nothing of it is still committed. A failure whose upload the
+        store's stamp shows published once the wait ends is returned as
+        published (``_published_after_all``, issue #4493).
         """
 
         if snapshot.failure is None:
@@ -3214,6 +3216,8 @@ class StopServer:
             worker_id=worker_id,
             timeout=max(left, 0.0),
         ):
+            if await self._published_after_all(server, worker_id):
+                return _FinalSnapshot(answered_at=snapshot.answered_at, published=True)
             return snapshot
         _LOG.warning(
             "final snapshot for server %s failed while the data plane still "
@@ -3224,6 +3228,50 @@ class StopServer:
             worker_id.value,
         )
         return _FinalSnapshot(upload_may_be_live=True)
+
+    async def _published_after_all(self, server: Server, worker_id: WorkerId) -> bool:
+        """Whether a final snapshot ``worker_id`` answered failed published (#4493).
+
+        Read once none of its uploads is in flight: the store's stamp advanced past
+        the generation the API recorded the Worker holding, by its own publish from
+        it, :func:`may_skip_hydrate`'s test for a lost publish answer (issue #4005).
+        A stamp that cannot be read keeps the failure.
+        """
+
+        held = self.control_plane.held_generation(
+            worker_id=worker_id, server_id=server.id
+        )
+        if held is None:
+            return False
+        try:
+            store = await self.store_generation.current_stamp(
+                community_id=server.community_id, server_id=server.id
+            )
+        except Exception:
+            _LOG.warning(
+                "could not read the store's stamp of server %s after its failed final "
+                "snapshot, so the failure is recorded as the worker answered it",
+                server.id.value,
+                exc_info=True,
+            )
+            return False
+        published = held < store.generation and may_skip_hydrate(
+            held,
+            store,
+            worker_id,
+            held_recorded=self.control_plane.held_generation_recorded(
+                worker_id=worker_id, server_id=server.id
+            ),
+        )
+        if published:
+            _LOG.info(
+                "final snapshot of server %s that worker %s answered failed published "
+                "generation %s after all; recorded as published (issue #4493)",
+                server.id.value,
+                worker_id.value,
+                store.generation,
+            )
+        return published
 
     async def _record_held_session_ends(
         self,
@@ -3929,7 +3977,9 @@ class StopServer:
         While the data plane still has an upload of the server from ``worker_id``
         in flight, a failure releases nothing and records nothing. This runs on the
         Worker's inbound stream, so it does not wait for that upload: the row stays
-        held for the stale-stop arm, whose final snapshot waits for it.
+        held for the stale-stop arm, whose final snapshot waits for it. A failure
+        whose upload the store's stamp shows published is released as published,
+        as on time (``_published_after_all``, issue #4493).
 
         The held row reads ``(stopped, stopped, assigned)`` OR
         ``(stopped, crashed, assigned)``: since issue #2448 both release paths for a
@@ -4114,12 +4164,18 @@ class StopServer:
                             server_id
                         )
                     elif cleared:
+                        # A failure is past the check of its uploads above.
+                        failure = _final_snapshot_failure(worker_id, outcome)
+                        published = outcome.success or (
+                            failure is not None
+                            and await self._published_after_all(server, worker_id)
+                        )
                         await _record_final_snapshot(
                             self.uow,
                             server,
                             _FinalSnapshot(
-                                published=outcome.success,
-                                failure=_final_snapshot_failure(worker_id, outcome),
+                                published=published,
+                                failure=None if published else failure,
                             ),
                         )
                     await self.uow.commit()

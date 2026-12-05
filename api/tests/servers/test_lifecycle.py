@@ -3266,6 +3266,53 @@ async def test_late_failed_snapshot_clears_held_assignment() -> None:
     )
 
 
+async def test_a_late_failed_final_snapshot_whose_upload_published_records_no_failure() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #4493: the data plane committed the upload of a final snapshot that
+    # the Worker then answered TRANSFER_FAILED, late. The store's stamp names
+    # the Worker's own publish from the generation it holds, so the world is
+    # saved, and the release records no failed save.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+            worker_id=worker,
+        )
+    )
+    cp = FakeControlPlane()
+    cp.record_held_generation(
+        worker_id=WorkerId(worker), server_id=ServerId(server_id), generation=1
+    )
+
+    class _PublishedFromHeld(FakeStoreGenerationReader):
+        async def current_stamp(
+            self, *, community_id: CommunityId, server_id: ServerId
+        ) -> StoreStamp:
+            return StoreStamp(2, publisher=str(worker), base=1)
+
+    await StopServer(
+        store_generation=_PublishedFromHeld(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).clear_assignment_after_late_snapshot(
+        server_id=ServerId(server_id),
+        worker_id=WorkerId(worker),
+        outcome=CommandOutcome(
+            status=CommandStatus.TRANSFER_FAILED, message="deadline"
+        ),
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    assert stored.final_snapshot_failure is None
+
+
 async def test_a_late_failed_final_snapshot_releases_nothing_while_its_upload_is_in_flight(  # noqa: E501 - the name the issue fixes
     tmp_path: Path,
 ) -> None:
