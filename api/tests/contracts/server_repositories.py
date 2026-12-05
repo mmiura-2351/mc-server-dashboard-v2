@@ -1737,6 +1737,52 @@ class ServerRepositoryContract:
         assert stored is not None
         assert stored.backup_retention == {"nested": {"keep": 5}}
 
+    async def test_backup_retention_only_if_unset_writes_only_a_row_without_one(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        # Issue #4168: a policy never set and one cleared are both unset, and
+        # a set one is left as it is.
+        rows = [
+            server(contract_community_id, name=name)
+            for name in ("never", "cleared", "set")
+        ]
+        for offset, row in enumerate(rows):
+            row.game_port = 25565 + offset
+            row.bedrock_port = 19132 + offset
+            row.backup_retention = None
+        _, cleared, kept = rows
+        async with server_repository_harness.open() as tx:
+            for row in rows:
+                await tx.repository.add(row)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            await tx.repository.update_backup_retention(cleared.id, {"keep_last": 2})
+            await tx.repository.update_backup_retention(kept.id, {"keep_last": 2})
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            await tx.repository.update_backup_retention(cleared.id, None)
+            await tx.commit()
+
+        async with server_repository_harness.open() as tx:
+            written = [
+                await tx.repository.update_backup_retention(
+                    row.id, {"keep_last": 5}, only_if_unset=True
+                )
+                for row in rows
+            ]
+            await tx.commit()
+
+        assert written == [True, True, False]
+        async with server_repository_harness.open() as tx:
+            stored = [await tx.repository.get_by_id(row.id) for row in rows]
+        assert [row.backup_retention if row else None for row in stored] == [
+            {"keep_last": 5},
+            {"keep_last": 5},
+            {"keep_last": 2},
+        ]
+
 
 class BackupRepositoryContract:
     async def test_add_and_readers_detach_metadata(

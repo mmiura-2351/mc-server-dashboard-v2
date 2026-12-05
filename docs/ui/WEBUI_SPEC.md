@@ -128,7 +128,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | POST | `…/{sid}/backups/{bid}/download-grant` | Mint that grant: `{download_url, expires_at}`, `Cache-Control: no-store`. Same `backup:read` gate as the download; `auth.token.download_grant_ttl_seconds`, 30 s by default (AUTH_API.md Section 3). |
 | POST | `…/{sid}/backups/{bid}/restore[?force=true]` | **Server must be stopped.** `?force=true` overrides the quarantine gate. |
 | DELETE | `…/{sid}/backups/{bid}` | Delete. |
-| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`. Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting prunes immediately; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). Policy readable as `backup_retention` on the server read; null while unconfigured. |
+| PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`. Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
 | GET | `…/{sid}/groups` | Groups attached to this server. |
 | GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule: one that is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
@@ -1390,15 +1390,18 @@ numbers): the UI for the general scheduler.
   while nothing is asked, so a line that changes once the step is up is
   announced: a count that arrives and unticks the box, or a refetch that
   finds backups to delete.
-- Once the schedule is created, the step reads the server again and leaves a
-  policy set since (from another session) in place, and the success toast
-  says so; otherwise keep-last-N `PUT`s `{keep_last}` to
-  `…/{sid}/backups/retention`. Keep all sends nothing.
+- Once the schedule is created, keep-last-N `PUT`s
+  `{keep_last, only_if_unset: true}` to `…/{sid}/backups/retention`, so a
+  policy set since the dialog read the server (from another session) is left
+  in place: the `409 retention_already_set` that answers it is no error, and
+  the success toast says the policy was kept (#4168). Keep all sends nothing.
   After any retention attempt the server, the backups list and its statistics
   are refetched, so the keep-all warning follows what the server holds, even
-  after a write reported as failed that had landed. A failed retention write
-  does not undo the schedule: the dialog closes on it and an error toast says
-  the policy was not set (a 403 also refreshes the capabilities, 7.3).
+  after a write reported as failed that had landed. The `PUT` answers before
+  its prune ends (#4168), so the refetched list can still hold backups the
+  prune has yet to delete; a later read shows them gone. A failed retention
+  write does not undo the schedule: the dialog closes on it and an error toast
+  says the policy was not set (a 403 also refreshes the capabilities, 7.3).
   Creating a backup schedule already needs `backup:schedule`, the endpoint's
   permission. Editing, and a server that has a policy, show no step.
 - Keep-all warning: the Backups tab's warning (6.7) also shows above this

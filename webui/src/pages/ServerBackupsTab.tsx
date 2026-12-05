@@ -722,10 +722,11 @@ function RetentionEditor({
     onSuccess: (policy) => {
       showToast(t("backups.retention.saved"), "success");
       onWritten(policy);
-      // A pruning PUT deletes scheduled-backup rows synchronously before
-      // responding, so the backups table and stats strip must refetch too —
-      // otherwise stale deleted rows remain visible until a manual refresh.
-      // The list's key is a prefix of the statistics', so this covers both.
+      // The PUT starts a prune of the scheduled backups, which runs on after
+      // it answers (#4168), so the backups table and stats strip refetch too:
+      // they show what the prune has deleted so far, and a later refetch the
+      // rest. The list's key is a prefix of the statistics', so this covers
+      // both.
       queryClient.invalidateQueries({
         queryKey: backupsKey(communityId, server.id),
       });

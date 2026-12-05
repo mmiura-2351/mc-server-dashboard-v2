@@ -597,6 +597,16 @@ class InvalidRetentionPolicyError(ServerError):
     """
 
 
+class RetentionAlreadySetError(ServerError):
+    """A set-only-if-unset retention write found a policy already set (#4168).
+
+    The write asked to set the policy only while the server has none, and one
+    was set since the caller read the server, such as from another session.
+    Nothing is written and no prune starts. The edge maps this to 409
+    ``retention_already_set``.
+    """
+
+
 class BackupUnsettledError(ServerError):
     """A create-backup hit a server in a transitional state (Section 6.9).
 

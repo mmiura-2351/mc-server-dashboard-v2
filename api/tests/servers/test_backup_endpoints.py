@@ -95,8 +95,11 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.application.backups import (
     ListedBackup,
+    PruneScheduledBackups,
     RestoreBackup,
     RestoreResult,
+    RetentionPrunes,
+    SetBackupRetention,
     UploadBackup,
     download_grant_resource,
 )
@@ -323,7 +326,7 @@ def _app(
     upload: _FakeUseCase | None = None,
     statistics: _FakeUseCase | None = None,
     global_statistics: _FakeUseCase | None = None,
-    set_retention: _FakeUseCase | None = None,
+    set_retention: _FakeUseCase | SetBackupRetention | None = None,
     clear_retention: _FakeUseCase | None = None,
     recorder: RecordingAuditRecorder | None = None,
     is_admin: bool = False,
@@ -3880,6 +3883,59 @@ def test_put_retention_unknown_server_is_404() -> None:
         _url(uuid.uuid4(), uuid.uuid4(), "/retention"), json={"keep_last": 3}
     )
     assert resp.status_code == 404
+
+
+class _RecordingPrunes(RetentionPrunes):
+    """Records the servers whose prune a policy write starts, and runs none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started: list[ServerId] = []
+
+    def start(
+        self,
+        prune: PruneScheduledBackups,
+        *,
+        community_id: ServerCommunityId,
+        server_id: ServerId,
+    ) -> None:
+        self.started.append(server_id)
+
+
+def test_put_retention_only_if_unset_refuses_a_policy_already_set() -> None:
+    # Issue #4168: a write that sets the policy only while none is set finds
+    # one set since, such as from another session. It answers 409, the stored
+    # policy stays, and no prune starts.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    stored = _stopped_server(community_id, server_id)
+    stored.backup_retention = {"keep_last": 3}
+    servers.seed(stored)
+    uow = ServersFakeUnitOfWork(servers=servers)
+    prunes = _RecordingPrunes()
+    use_case = SetBackupRetention(
+        uow=uow,
+        prune=PruneScheduledBackups(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            audit=RecordingAuditRecorder(),
+            clock=ServersFakeClock(_NOW),
+            lifecycle_lock=FakeLifecycleLock(),
+        ),
+        prunes=prunes,
+    )
+    app = _app(member=True, allow=True, set_retention=use_case)
+    client = _client(app)
+
+    resp = client.put(
+        _url(community_id, server_id, "/retention"),
+        json={"keep_last": 1, "only_if_unset": True},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "retention_already_set"
+    assert servers.by_id[ServerId(server_id)].backup_retention == {"keep_last": 3}
+    assert prunes.started == []
 
 
 def test_delete_retention_is_204_and_not_parsed_as_backup_id() -> None:
