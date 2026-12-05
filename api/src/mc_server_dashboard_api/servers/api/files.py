@@ -50,6 +50,8 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   component, a character an uploaded file's name may not carry: a ``\\``, a C1
   control character, a line or paragraph separator, a lone surrogate or a
   Unicode noncharacter (issues #3969, #3973). C0 and DEL stay ``invalid_path``.
+  A NUL in a request string never reaches that check: the request rule refuses
+  it as ``validation_error`` (issue #4520).
 - ``platform_managed_path`` (422) — a mutation whose destination would leave a
   DIRECTORY at the root ``server.properties`` path. Every write door creates its
   destination's missing parents, so the make-dir and the directory rename that
@@ -469,7 +471,8 @@ async def write_file(
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     Running or at rest alike, before the Worker is asked.
     """
 
@@ -829,7 +832,8 @@ async def upload_file(
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     Judged on the resulting path, of the upload and of each member once
     joined to ``path``, in the same pre-write scan, so one refused member
     refuses the whole extract with nothing written.
@@ -1266,7 +1270,8 @@ async def rename_file(
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     A rename's destination is judged for depth and length only where the move
     grows them: the depth when it has more components than the source, a
     directory's destination counting as a level, the length when it has more
@@ -1472,7 +1477,8 @@ async def make_directory(
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     The new directory counts as a level, so it may have 128 components.
     """
 
