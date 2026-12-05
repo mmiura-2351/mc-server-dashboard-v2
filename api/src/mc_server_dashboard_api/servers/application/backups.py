@@ -890,8 +890,9 @@ async def _reconcile_plugins(
     3. **Shifted** -- DB rows where the file exists but its checksum changed.
        Updated with new checksums and re-parsed manifest metadata. A jar the
        plugin cache cannot store leaves its row as it was, less the ``sha256``
-       that named the old jar (issue #4576), so the next restore finds the
-       shift again.
+       that named the old jar (issue #4576). A later restore stores the jar
+       it finds: as a shift, or, for the jar the row's checksum names, as a
+       row with no blob.
     4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
        no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
        its jar is removed after the commit, so the server does not load it. It
@@ -1026,7 +1027,10 @@ async def _reconcile_plugins(
             new_checksum = (
                 await asyncio.to_thread(hashlib.sha512, jar_bytes)
             ).hexdigest()
-            if new_checksum == plugin.checksum_sha512:
+            unchanged = new_checksum == plugin.checksum_sha512
+            # An unchanged jar is stored only for a row that names no blob, as a
+            # failed put below leaves it (issue #4576).
+            if unchanged and (cache is None or plugin.sha256 is not None):
                 continue
             if cache is not None:
                 try:
@@ -1035,7 +1039,7 @@ async def _reconcile_plugins(
                     # The row's blob is the old jar's, which a later write from
                     # the cache would put over the restored one (issue #4576).
                     # The row names no blob instead, and keeps its old checksum,
-                    # so the next restore finds the shift and stores the jar.
+                    # so a later restore stores whichever jar it finds.
                     _LOG.warning(
                         "plugin reconcile: could not store %s in the plugin "
                         "cache; its row is left for the next restore",
@@ -1048,6 +1052,12 @@ async def _reconcile_plugins(
                     await uow.plugins.update(plugin)
                     changed = True
                     continue
+            if unchanged:
+                if clock is not None:
+                    plugin.updated_at = clock.now()
+                await uow.plugins.update(plugin)
+                changed = True
+                continue
             # Content changed: update checksums and re-parse manifest.
             plugin.checksum_sha512 = new_checksum
             plugin.size_bytes = len(jar_bytes)

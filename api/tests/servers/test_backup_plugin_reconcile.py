@@ -665,8 +665,9 @@ class _UnstorableCache(FakePluginCacheStore):
 async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> None:
     # A row left naming the old jar's blob has the cache write the old jar over
     # the restored one, and has a client-only jar taken out of the working set
-    # while the cache holds no copy of it (issue #4576). The next restore, with
-    # the cache back, stores the jar and names its blob.
+    # while the cache holds no copy of it (issue #4576). A later restore, with
+    # the cache back, stores the jar it finds, the old one included, and names
+    # its blob. A row that names one is not stored again.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -687,23 +688,27 @@ async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> No
     cache.blobs[old_sha256] = old_jar
     uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
 
-    async def restore(cache: FakePluginCacheStore) -> ServerPlugin:
+    async def restore(cache: FakePluginCacheStore, jar: bytes) -> ServerPlugin:
         # The fake archive store publishes nothing, so the jar is put here.
-        file_store.files["mods/mod.jar"] = new_jar
+        file_store.files["mods/mod.jar"] = jar
         await _make_restore(uow, archive, file_store=file_store, cache=cache)(
             community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
         )
         [row] = await plugins.list_for_server(server.id)
         return row
 
-    row = await restore(cache)
+    row = await restore(cache, new_jar)
     assert row.sha256 is None
     assert file_store.files["mods/mod.jar"] == new_jar
 
     healthy = FakePluginCacheStore()
     healthy.blobs.update(cache.blobs)
-    row = await restore(healthy)
-    assert row.sha256 == hashlib.sha256(new_jar).hexdigest()
+    row = await restore(healthy, old_jar)
+    assert row.sha256 == old_sha256
+    assert healthy.puts == [old_sha256]
+
+    await restore(healthy, old_jar)
+    assert healthy.puts == [old_sha256]
 
 
 # --- where the restored jars are hashed and parsed (issues #3936, #4245) -----
