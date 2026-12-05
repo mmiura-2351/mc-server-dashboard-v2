@@ -1467,10 +1467,21 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     noRead.unmount();
 
     // backup:read without backup:schedule: the editor is not offered.
-    renderTab(canFor(["schedule:read", "backup:read"]), server(KEEP_ALL));
+    const noSchedule = renderTab(
+      canFor(["schedule:read", "backup:read"]),
+      server(KEEP_ALL),
+    );
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     expect(link()).not.toBeInTheDocument();
+    noSchedule.unmount();
+
+    // Both, without schedule:read: the warning reads the server, not the
+    // list the member cannot see (#4167).
+    renderTab(canFor(["backup:read", "backup:schedule"]), server(KEEP_ALL));
+    expect(screen.getByText(t("schedules.noRead"))).toBeInTheDocument();
+    expect(warning()).toBeInTheDocument();
+    expect(link()).toHaveAttribute("href", "/#backups");
   });
 
   it("prefills keep-last 7 and sets it after creating the backup schedule", async () => {

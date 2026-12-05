@@ -1425,7 +1425,10 @@ numbers): the UI for the general scheduler.
 - Keep-all warning: the Backups tab's warning (6.7) also shows above this
   table, under the same condition; for a member with `backup:read` and
   `backup:schedule` it links to the Backups tab, where the retention editor
-  is.
+  is. A member with `backup:read` but without `schedule:read` gets it above
+  the message that schedules cannot be viewed (#4167). Every schedule write
+  from this tab reads the server again, so the warning follows it without
+  waiting on the status frame.
 - Delete: confirm dialog (run history cascades away with the schedule).
 - Run history: per-schedule dialog, newest first — outcome badge
   (`success`/`failure`/`skipped`/`unknown`), sanitized detail, started/finished

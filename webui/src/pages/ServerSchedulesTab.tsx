@@ -265,10 +265,21 @@ export function ServerSchedulesTab({
   // so a schedule:manage holder with no action permission cannot create at all.
   const permittedActions = ACTIONS.filter(canAction);
   const canCreate = canManage && permittedActions.length > 0;
+  const canReadBackups = can("backup:read", { serverId });
   // The keep-all warning links to the Backups tab's retention editor, which
   // needs both (WEBUI_SPEC.md 6.7); without them it shows the text alone.
   const canSetRetention =
-    can("backup:read", { serverId }) && can("backup:schedule", { serverId });
+    canReadBackups && can("backup:schedule", { serverId });
+  // The warning reads the server, not the schedule list (#4167), so a member
+  // who cannot read schedules but can read backups gets it too.
+  const unboundedWarning = (canRead || canReadBackups) &&
+    backupsGrowUnbounded(server) && (
+      <UnboundedBackupsWarning>
+        {canSetRetention && (
+          <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
+        )}
+      </UnboundedBackupsWarning>
+    );
 
   const listQuery = useQuery({
     queryKey: schedulesKey(communityId, serverId),
@@ -286,6 +297,12 @@ export function ServerSchedulesTab({
   const refresh = () => {
     queryClient.invalidateQueries({
       queryKey: schedulesKey(communityId, serverId),
+    });
+    // The server read says whether a backup schedule is enabled (#4167), so
+    // the keep-all warning follows this tab's own writes without waiting on
+    // their status frame.
+    queryClient.invalidateQueries({
+      queryKey: serverKey(communityId, serverId),
     });
   };
 
@@ -353,7 +370,12 @@ export function ServerSchedulesTab({
   });
 
   if (!canRead) {
-    return <p className="sub">{t("schedules.noRead")}</p>;
+    return (
+      <>
+        {unboundedWarning}
+        <p className="sub">{t("schedules.noRead")}</p>
+      </>
+    );
   }
   if (listQuery.isPending) {
     return <p className="sub">{t("schedules.loading")}</p>;
@@ -368,13 +390,7 @@ export function ServerSchedulesTab({
 
   return (
     <section className="schedules">
-      {backupsGrowUnbounded(server) && (
-        <UnboundedBackupsWarning>
-          {canSetRetention && (
-            <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
-          )}
-        </UnboundedBackupsWarning>
-      )}
+      {unboundedWarning}
       {canCreate && (
         <div className="schedules-toolbar">
           <button
