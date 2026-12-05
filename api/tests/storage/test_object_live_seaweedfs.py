@@ -441,6 +441,27 @@ async def test_ranged_backup_read_returns_only_the_requested_bytes() -> None:
     assert single == full[5:6]
 
 
+async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() -> None:
+    # The upload gate reads `\` as an ordinary name character, so a backup may
+    # hold `world\..\x.dat` (issue #4274). A store that rewrote it to
+    # `world/../x.dat` refused every restore of that backup (issue #4500).
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    members = {"server.properties": b"x=1\n", "world\\..\\x.dat": b"from-backup"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert hydrated == members
+    assert (
+        await storage.read_file(community, server, RelPath("world\\..\\x.dat"))
+        == b"from-backup"
+    )
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
 async def _put_backup(
     storage: ObjectStorage,
     community: CommunityId,
