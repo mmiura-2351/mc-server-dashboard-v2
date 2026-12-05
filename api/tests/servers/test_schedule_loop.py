@@ -51,6 +51,9 @@ class _Runner:
             raise
         self.finished += 1
 
+    async def send_warnings(self) -> None:
+        await asyncio.sleep(0)
+
 
 def _start(
     runner: _Runner, *, tick_seconds: float

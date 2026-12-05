@@ -670,7 +670,10 @@ The API tracks each server's Minecraft game port (DATABASE.md Section 7,
 in-range port, unique deployment-wide — so two servers never collide on a port.
 An operator may instead supply an explicit `game_port` in the
 create request; it is rejected with 422 when out of range and 409 when already
-taken. A delete frees the server's port for reuse.
+taken. A delete frees the server's port for reuse. The allocator skips port
+25575, the RCON port in every server's `server.properties`, and a create or
+update request that asks for it explicitly is refused with 409 like a taken
+port.
 
 The API also tracks each server's public Bedrock **UDP** port
 (`server.bedrock_port`), allocated from a dedicated window — an
@@ -854,7 +857,7 @@ the poll cadence; the schedules themselves are per-server rows.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too: their send grace is derived as max(60 s, `tick_seconds`), so warnings are reliable whenever the tick is at most 60. With a coarser tick a warning fires up to one tick late (always strictly before the action), and a warning offset smaller than the tick may be skipped entirely — logged, never silent. |
+| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too, in a pass of their own beside the tick, so a long scheduled action on any server (a backup, or a stop's final snapshot) does not delay them. Their send grace is derived as max(60 s, `tick_seconds`), so a warning fires at worst one tick late, always strictly before the action, unless a warning pass itself runs long on a Worker slow to answer. A warning offset smaller than the tick may be skipped entirely — logged, never silent. |
 | `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
 **A backup of a server that has not changed** (issue #4083). The store

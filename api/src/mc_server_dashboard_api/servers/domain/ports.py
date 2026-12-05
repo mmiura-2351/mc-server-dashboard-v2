@@ -25,11 +25,11 @@ class PortRange:
     """The inclusive assignable port range (``start <= end``, validated at config).
 
     ``reserved`` is a set of in-range ports the allocator must never hand out
-    even when free of any server -- the relay container's published host binds
-    (game 25565, tunnel 25665) when relay is enabled (issue #1002). It is sourced
-    from config at the composition root; an empty set (the default, relay off)
-    leaves allocation unchanged. Ports outside ``[start, end]`` in ``reserved``
-    are inert (the range never reaches them).
+    even when free of any server -- the in-container RCON port (25575, issue
+    #4543) and, when relay is enabled, the relay container's published host binds
+    (game 25565, tunnel 25665; issue #1002). It is built at the composition root;
+    an empty set (the default) leaves allocation unchanged. Ports outside
+    ``[start, end]`` in ``reserved`` are inert (the range never reaches them).
     """
 
     start: int

@@ -26,9 +26,13 @@ class CheckPort:
         async with self.uow:
             taken = await self.uow.servers.list_game_ports()
         in_range = port in self.port_range
-        # A port is assignable only if it is in range AND not already taken; an
-        # out-of-range port is reported unavailable regardless of the taken set.
-        available = in_range and port not in taken
+        # A port is assignable only if it is in range AND neither taken nor
+        # reserved (the relay binds, issue #1002, and the RCON port, #4543), as
+        # create judges it; an out-of-range port is reported unavailable
+        # regardless of the taken set.
+        available = (
+            in_range and port not in taken and port not in self.port_range.reserved
+        )
         return {"port": port, "in_range": in_range, "available": available}
 
 

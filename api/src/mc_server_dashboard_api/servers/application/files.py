@@ -294,13 +294,17 @@ def _refuse_root(rel_path: str) -> None:
 
 
 def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
-    """Reject a Files API path that is a direct child of the content directory.
+    """Reject a Files API path that is the content directory or a managed jar.
 
-    The content directory (``mods/`` or ``plugins/``) is managed exclusively by
-    the Plugin API for its top-level files (the managed JARs). Subdirectory
-    config files (e.g. ``plugins/Essentials/config.yml``) are user-editable and
-    pass through (issue #1670). Server types that do not support plugins
-    (vanilla) are unguarded -- :func:`content_dir_for_server_type` raises
+    The Plugin API alone manages the jars at the top level of the content
+    directory (``mods/`` or ``plugins/``): a name ending in ``.jar`` or
+    ``.jar.disabled``, in any case, as the restore reconcile counts them.
+    Everything else under it -- a plugin's config folder (issue #4541), a file
+    nested in one (issue #1670), any other top-level file -- is user data and
+    passes through. The judgment is by name alone, so a rename destination that
+    does not exist yet is judged the same way as an existing path. Server types
+    that do not support plugins (vanilla) are unguarded --
+    :func:`content_dir_for_server_type` raises
     :class:`UnsupportedPluginServerTypeError` for those, which we catch and
     skip.
     """
@@ -310,11 +314,13 @@ def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
     except UnsupportedPluginServerTypeError:
         return
 
-    normalized = str(PurePosixPath(rel_path))
-    if normalized == content_dir:
+    normalized = PurePosixPath(rel_path)
+    if str(normalized) == content_dir:
         raise ContentDirProtectedError(rel_path)
-    prefix = f"{content_dir}/"
-    if normalized.startswith(prefix) and "/" not in normalized[len(prefix) :]:
+    name = normalized.name.lower()
+    if str(normalized.parent) == content_dir and name.endswith(
+        (".jar", ".jar.disabled")
+    ):
         raise ContentDirProtectedError(rel_path)
 
 
