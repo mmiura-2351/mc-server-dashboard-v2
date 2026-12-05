@@ -36,6 +36,7 @@ from mc_server_dashboard_api.dependencies import (
     get_list_client_mods,
     get_list_plugin_dependencies,
     get_list_plugins,
+    get_plugin_and_pack_upload_admission,
     get_remove_plugin,
     get_resolve_plugin_dependencies,
     get_set_plugin_side,
@@ -57,6 +58,9 @@ from mc_server_dashboard_api.http_streaming import (
     started,
 )
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
+)
 from mc_server_dashboard_api.servers.application.catalog import (
     CheckPluginUpdate,
     CheckUpdates,
@@ -112,6 +116,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnsupportedPluginServerTypeError,
+    UploadBusyError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
@@ -490,6 +495,9 @@ async def install_plugin(
     ],
     use_case: Annotated[InstallPlugin, Depends(get_install_plugin)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+    admission: Annotated[
+        ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
+    ],
     display_name: Annotated[str, Form()],
 ) -> PluginResponse:
     """Install a plugin jar via multipart upload (plugin:manage).
@@ -506,6 +514,13 @@ async def install_plugin(
     line or paragraph separator or a lone surrogate is 422
     ``invalid_display_name``. Both are refused before the upload is read
     (Starlette has spooled it by then, issue #3922), the filename first.
+
+    **Only a few at a time (issue #3917).** The jar's manifest is read on the
+    small pool the archive uploads validate on. This route and the resource-pack
+    upload admit at most four uploads at a time between them, apart from the
+    archive uploads' four. One past that is 503 ``upload_busy``, refused after
+    the two names are checked and before the upload is read, with nothing
+    installed; sending it again shortly is the remedy.
     """
 
     filename = file.filename or ""
@@ -515,14 +530,17 @@ async def install_plugin(
     if stored_name is None:
         raise _unprocessable("invalid_display_name")
     try:
-        plugin = await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-            filename=filename,
-            display_name=stored_name,
-            content=file.file,
-            installed_by=authorized.user_id.value,
-        )
+        with admission.slot():
+            plugin = await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+                filename=filename,
+                display_name=stored_name,
+                content=file.file,
+                installed_by=authorized.user_id.value,
+            )
+    except UploadBusyError as exc:
+        raise _service_unavailable("upload_busy") from exc
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except UnsupportedPluginServerTypeError as exc:

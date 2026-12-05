@@ -533,16 +533,18 @@ class UnnamableImportMemberError(ServerError):
 
 
 class UploadBusyError(ServerError):
-    """Every archive-upload admission slot is taken (issue #3843).
+    """Every slot of an upload admission is taken (issues #3843, #3917).
 
     The backup upload, the files upload's extract and the server import (issue
     #3912) validate their archives on one small pool of their own, and admit only
-    a few archive uploads at a time between them. One past that is refused before
-    its body is read, with nothing stored, written or created. That
-    says nothing about the upload, so the edge maps this to 503 ``upload_busy``:
-    the same request is worth sending again once an upload ahead of it ends. No
-    ``Retry-After`` rides along: a validation takes from milliseconds to minutes,
-    so nothing knows when a slot frees.
+    a few archive uploads at a time between them. The plugin upload and the
+    resource-pack upload read their zips on that pool too, and admit only a few at
+    a time between them, apart from those (issue #3917). One past either limit is
+    refused before its body is read, with nothing stored, written, installed or
+    created. That says nothing about the upload, so the edge maps this to 503
+    ``upload_busy``: the same request is worth sending again once an upload ahead
+    of it ends. No ``Retry-After`` rides along: a validation takes from
+    milliseconds to minutes, so nothing knows when a slot frees.
     """
 
 

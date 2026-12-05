@@ -2052,6 +2052,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
   "plugins.error.storageUnavailable":
     "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
+  "plugins.error.uploadBusy":
+    "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",
@@ -2143,6 +2145,8 @@ export const ja: Record<TranslationKey, string> = {
     "リソースパックをダウンロードできませんでした。",
   "resourcePacks.error.storageUnavailable":
     "現在、リソースパックのストレージを利用できません。しばらくしてから再度お試しください。",
+  "resourcePacks.error.uploadBusy":
+    "現在、確認中のアップロードが多すぎます。リソースパックは保存されていません。しばらくしてから再度お試しください。",
 
   // Server resource pack assignment (issue #1179).
   "serverDetail.resourcePack.heading": "リソースパック",

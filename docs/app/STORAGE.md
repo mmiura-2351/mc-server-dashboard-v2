@@ -615,7 +615,10 @@ extract and the server import (issues #3843, #3912), so a slow archive cannot
 hold the default executor that the fs backend and the sweep run on. Every
 read of a plugin jar's manifest (the plugin upload, the catalog install and
 update, and the restore's plugin reconcile, issue #3936) and the resource-pack
-upload's validation run on that pool too, but are not admitted, so an admitted
+upload's validation run on that pool too. The plugin upload and the
+resource-pack upload admit at most four uploads at a time between them, apart
+from the archive uploads, and refuse one past that as `503 upload_busy` (issue
+#3917). The catalog's and the reconcile's reads are not admitted, so an admitted
 upload can wait behind them. The
 three archive upload routes admit at most four archive uploads at a time between
 them, twice as many as the pool has threads. One past that is `503 upload_busy`, refused before

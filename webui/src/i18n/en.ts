@@ -2264,6 +2264,8 @@ export const en = {
     "The server agent is disconnected. Please try again later.",
   "plugins.error.storageUnavailable":
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
+  "plugins.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
@@ -2356,6 +2358,8 @@ export const en = {
   "resourcePacks.error.downloadFailed": "Could not download the resource pack.",
   "resourcePacks.error.storageUnavailable":
     "Resource pack storage is unavailable right now. Please try again shortly.",
+  "resourcePacks.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was stored. Please try again shortly.",
 
   // Server resource pack assignment (issue #1179). Displayed as a card in the
   // server detail Settings tab.
