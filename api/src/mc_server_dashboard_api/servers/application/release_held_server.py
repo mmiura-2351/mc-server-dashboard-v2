@@ -18,7 +18,8 @@ with the hold.
 It releases nothing else. A row held for another reason (a snapshot not
 answered yet, a session end not yet recorded, a disconnected Worker's grace)
 may still get its snapshot, so it is refused. So is a row whose stop
-convergence or final snapshot is in flight: releasing under an upload that may
+convergence or final snapshot is in flight, or whose Worker's upload of it the
+data plane still commits (issue #4478): releasing under an upload that may
 still publish is the #847 race. A refused row whose retry was then left
 unanswered keeps its refusal, and stays releasable once nothing is in flight
 (issue #4111): that retry did not settle the snapshot it is held for.
@@ -52,6 +53,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     FINAL_SNAPSHOT_SESSION_ENDED,
@@ -72,11 +76,15 @@ class ReleaseHeldServer:
     or a final snapshot of the server, is in flight. ``unannounced_refusals``
     is the stops' process-wide record of a refusal written unannounced
     (``unannounced_refusals.py``), which the release forgets.
+    ``store_generation`` reads the data plane's count of the uploads in flight,
+    so the release refuses while one of the server from its Worker is still
+    being received or committed (issue #4478).
     """
 
     uow: UnitOfWork
     stop_convergence: StopConvergenceGuard
     unannounced_refusals: UnannouncedRefusals
+    store_generation: StoreGenerationReader
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
@@ -87,8 +95,9 @@ class ReleaseHeldServer:
         under a stop intent, still assigned, with a refusal or ``session_ended``
         recorded; and
         ``LifecycleTransitionConflictError``, writing nothing, while a stop
-        convergence or a final snapshot of the server is in flight, or when a
-        Worker report lands between the read and the release.
+        convergence or a final snapshot of the server is in flight, or an
+        upload of it from its Worker, or when a Worker report lands between the
+        read and the release.
         """
 
         # A server of another community is not found before the claim (issue
@@ -117,6 +126,16 @@ class ReleaseHeldServer:
                     or not server.is_at_rest()
                 ):
                     raise InvalidLifecycleTransitionError(str(server_id.value))
+                # A final snapshot that failed may still be committing its
+                # upload (issue #4004). Released under it, the server is open to
+                # a write the commit then loses to (issue #4478).
+                if not await self.store_generation.uploads_settled(
+                    community_id=community_id,
+                    server_id=server_id,
+                    worker_id=worker_id,
+                    timeout=0,
+                ):
+                    raise LifecycleTransitionConflictError(str(server_id.value))
                 # Guarded on the Worker and on the observed_at read above
                 # (issue #3766): a report since then leaves the row as it is.
                 released = await self.uow.servers.clear_stale_assignment(

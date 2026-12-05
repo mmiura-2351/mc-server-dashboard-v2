@@ -1560,7 +1560,10 @@ def test_a_stop_of_another_communitys_converging_server_is_404_unaudited() -> No
 def test_a_release_of_another_communitys_converging_server_is_404_unaudited() -> None:
     server, uow, guard = _held_in_flight()
     use_case = ReleaseHeldServer(
-        uow=uow, stop_convergence=guard, unannounced_refusals=UnannouncedRefusals()
+        uow=uow,
+        stop_convergence=guard,
+        unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
     )
     app, recorder = _release_app(use_case)
 

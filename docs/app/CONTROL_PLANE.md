@@ -984,9 +984,11 @@ Notes:
   session (`final_snapshot_failure` set to `session_ended`, issue #4007).
   The release runs under the per-server exclusion every stop convergence holds.
   While a stop of the server, the reconciler's convergence of it, a late
-  result's release, or a final snapshot whose result has not arrived is in
-  flight, it answers `409 transition_conflict` and writes nothing: an upload
-  that may still publish is never released under (issue #847). It releases
+  result's release, a final snapshot whose result has not arrived, or an
+  upload of the server from its Worker that the data plane still receives or
+  commits (Section 5.1, issue #4478) is in flight, it answers
+  `409 transition_conflict` and writes nothing: an upload that may still
+  publish is never released under (issue #847). It releases
   only a server still `desired=stopped`, at rest, assigned and holding a
   refusal or `session_ended`, and answers any other `409 invalid_transition`.
   A server held for another reason, with neither recorded (a snapshot not
@@ -1331,7 +1333,9 @@ wait keeps the server held as a snapshot timeout does. So does one a late
 failure finds: the late result arrives on the Worker's stream, which it must
 not hold up, so it does not wait. Such a hold records nothing on the server
 and counts as no session end. While it lasts, a start answers
-`409 transition_conflict`, an at-rest write `409 server_assigned`, and the
+`409 transition_conflict`, an at-rest write `409 server_assigned`, the
+release without the snapshot of a server that also records a refusal or
+`session_ended` `409 transition_conflict` (issue #4478), and the
 reconciler's stale-stop arm takes the snapshot again once its grace lapses,
 about 11 minutes at stock values. The data plane counts only an upload that
 names its Worker, as for a start's wait (Section 5).

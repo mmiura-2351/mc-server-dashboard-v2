@@ -9541,6 +9541,7 @@ async def test_a_release_forgets_the_refusal_owed_its_frame(release: str) -> Non
             uow=uow,
             stop_convergence=StopConvergenceGuard(),
             unannounced_refusals=refusals,
+            store_generation=FakeStoreGenerationReader(),
         )(community_id=c, server_id=s)
     elif release == "stale-stop":
         await stop.clear_stale_assignment(
@@ -9974,6 +9975,7 @@ async def test_the_session_end_notice_ends_with_the_hold(end: str) -> None:
             uow=hold.uow,
             stop_convergence=StopConvergenceGuard(),
             unannounced_refusals=UnannouncedRefusals(),
+            store_generation=FakeStoreGenerationReader(),
         )(community_id=CommunityId(hold.community), server_id=hold.server_id)
 
     assert released is not None
