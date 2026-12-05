@@ -162,6 +162,26 @@ func TestLogPumpDropsOldestWithMarker(t *testing.T) {
 		t.Fatalf("draining consumer: %d real lines and %d marker(s) reporting %d dropped; want lines+dropped = %d",
 			lines, markers, reported, 20*produced)
 	}
+
+	// One line overflows, then the consumer keeps exact pace: it receives one
+	// event per emitted line, so each emit finds exactly one free slot. Queueing
+	// the marker there would cost a real line, so after the first overflow no
+	// further line may be lost.
+	p = NewLogPump("s1", bufSize)
+	var got []LogEvent
+	for i := 0; i <= bufSize; i++ {
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
+	}
+	for i := bufSize + 1; i < produced; i++ {
+		got = append(got, <-p.Logs())
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
+	}
+	p.Close()
+	lines, markers, reported = countDelivered(t, append(got, drainLogs(p.Logs())...))
+	if lines != produced-1 || lines+reported != produced {
+		t.Fatalf("lockstep consumer: %d real lines and %d marker(s) reporting %d dropped; want %d lines and lines+dropped = %d",
+			lines, markers, reported, produced-1, produced)
+	}
 }
 
 // Emits after Close are dropped and never panic on the closed channel.
