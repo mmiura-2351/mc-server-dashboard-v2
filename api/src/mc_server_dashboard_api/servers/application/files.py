@@ -978,6 +978,9 @@ class RollbackFile:
     A rollback of a file that no longer exists creates its name again, so it asks
     the member-name rule first (:func:`_refuse_unstorable`, issue #4008). A name
     still there is republished in place, so it does not ask.
+
+    A managed jar is the Plugin API's alone (:func:`_guard_content_dir`, issue
+    #4542), as for every other Files mutation.
     """
 
     uow: UnitOfWork
@@ -1005,6 +1008,7 @@ class RollbackFile:
                 server = await _load(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerNotStoppedError)
+            _guard_content_dir(server.server_type, rel_path)
             if not await _path_exists(
                 self.file_store, community_id, server_id, rel_path
             ):
