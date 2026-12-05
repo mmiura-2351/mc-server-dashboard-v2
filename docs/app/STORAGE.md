@@ -498,9 +498,9 @@ code (`archive_member.unrestorable_reason`) before it is stored, so an archive
 restore would refuse is a `422 invalid_archive` at upload, not a backup that
 fails later (issue #3579). The gate also refuses a member the member-name rule
 refuses (Section 6.2, issue #3973), as `422 invalid_archive` naming the member
-and the reason, and a `..` between backslashes
-(`world\..\level.dat`), a separator only on Windows; restore reads `\` as an
-ordinary name character. The gate, restore and the probe all read the archive
+and the reason. Like restore and the probe, the gate reads `\` as an ordinary
+name character, so `world\..\level.dat` is one name (issue #4274). The gate,
+restore and the probe all read the archive
 whole (issues #3778, #3798, `archive_member.EndCheckedReader`): the tar is
 decompressed by our own gzip reader (`archive_member.GzipReader`, issue #3835),
 the member walk must stop at the end-of-archive marker, only zeros may follow

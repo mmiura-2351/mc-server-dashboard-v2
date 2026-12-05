@@ -3487,7 +3487,6 @@ def _upload_through_the_route(
         pytest.param(_member("dev/null", tarfile.CHRTYPE), id="char-device"),
         pytest.param(_member("dev/sda", tarfile.BLKTYPE), id="block-device"),
         pytest.param(_member("pipe", tarfile.FIFOTYPE), id="fifo"),
-        pytest.param(_member("world\\..\\escape"), id="backslash-dot-dot"),
     ],
 )
 def test_upload_of_a_member_restore_refuses_is_422_and_stores_nothing(
