@@ -2702,6 +2702,7 @@ async def test_a_refused_final_snapshot_hold_is_released_without_it_then_starts(
         uow=ServersUnitOfWork(factory, bus),
         stop_convergence=StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
     )(community_id=community, server_id=server_id)
 
     # The returned server is the row as the release wrote it (issue #4056).

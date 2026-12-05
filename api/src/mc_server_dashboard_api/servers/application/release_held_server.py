@@ -52,6 +52,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     FINAL_SNAPSHOT_SESSION_ENDED,
@@ -77,6 +80,7 @@ class ReleaseHeldServer:
     uow: UnitOfWork
     stop_convergence: StopConvergenceGuard
     unannounced_refusals: UnannouncedRefusals
+    store_generation: StoreGenerationReader
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId
