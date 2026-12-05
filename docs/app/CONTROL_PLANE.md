@@ -749,11 +749,13 @@ transport dies, gRPC reports the end of the inbound stream and cancels the RPC
 separately, and the cancel can arrive while the teardown is already writing. The
 teardown finishes regardless. API shutdown waits, after the gRPC server stops,
 for every `Session` to reach its teardown and for each teardown to finish,
-within one 10-second budget. A teardown still running past the budget is logged
+within one 1-second budget. A teardown still running past the budget is logged
 with its Worker id and cancelled. So is any teardown a `Session` hands off after
 the budget. Shutdown waits up to 2 more seconds for them to settle before it
 closes the database connections, and logs any Worker whose teardown is still
-pending.
+pending. The budget is this short so that the API's shutdown fits Docker's 10 s
+stop default (issue #4185, [`CONFIGURATION.md`](CONFIGURATION.md) Section 5.14,
+"The shutdown budget"); the write normally takes milliseconds.
 
 ---
 

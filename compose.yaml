@@ -360,16 +360,20 @@ services:
     # shutdown drain, schedule.shutdown_drain_seconds, and then up to 5 s for a
     # scheduled backup it cancels to delete its archive. The drain defaults to 0,
     # which cancels at once, so the default adds the 5 s. They are not the whole
-    # teardown. It also waits for the Worker sessions' teardowns, up to 10 s plus
-    # 2 s (#3555), which normally take milliseconds; and a cancel that lands
-    # during a backup's archive write is not under the 5 s at all: the store
-    # finishes or abandons that write itself (#4186). test_compose_api_stop_grace.py
-    # (api/tests) pins only a necessary condition, that the default drain plus
-    # the 5 s stay below this service's grace. An operator who sets the drain
-    # must also give this service a stop_grace_period above the drain, the 5 s
-    # and the rest of the teardown, or Docker kills the API mid-drain and no
-    # cleanup runs. Whether to ship such a grace and a non-zero drain by default
-    # is Decide #4185.
+    # teardown. It also waits for the Worker sessions' teardowns, up to 1 s plus
+    # 2 s (#3555, cut from 10 s plus 2 s by #4185), which normally take
+    # milliseconds; and a cancel that lands during a backup's archive write is
+    # not under the 5 s at all: the store finishes or abandons that write itself
+    # (#4186). So the default teardown's bounded waits add up to 8 s, inside the
+    # 10 s default (CONFIGURATION.md Section 5.14, "The shutdown budget").
+    # test_compose_api_stop_grace.py (api/tests) pins that the default drain plus
+    # the 5 s stay below this service's grace, and
+    # test_drain_gives_up_on_a_teardown_that_ignores_its_cancel
+    # (api/tests/fleet/test_grpc_session.py) that the sessions' wait fits after
+    # them. An operator who sets the drain must also give this service a
+    # stop_grace_period above the drain, the 5 s and the rest of the teardown,
+    # or Docker kills the API mid-drain and no cleanup runs. Decide #4185 kept
+    # the default: no grace here, and a drain of 0.
     environment:
       # An entry below with a LITERAL value is a pin this deployment owns, not a
       # default: setting that same MCD_API_* name in .env changes nothing,
