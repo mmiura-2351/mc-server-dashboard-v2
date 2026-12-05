@@ -449,7 +449,10 @@ export class ServerEventsClient {
     );
   }
 
-  /** Open the socket and arm the reconnect loop. Idempotent per instance. */
+  /**
+   * Open the socket and arm the reconnect loop. Call it once per instance:
+   * like the socket's own start(), a second call opens a second socket.
+   */
   start(): void {
     this.socket.start();
   }

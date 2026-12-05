@@ -568,12 +568,14 @@ class ServerFileStorageUnavailableError(ServerError):
 
 
 class ContentDirProtectedError(ServerError):
-    """A Files API operation targeted a path under the plugin content directory.
+    """A Files API operation targeted the content directory or a managed jar.
 
     The content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper)
-    is managed exclusively by the Plugin API; writes, deletes, renames, and
-    uploads through the Files API are rejected to prevent DB/FS divergence
-    (issue #1331). The edge maps this to 409 ``content_dir_protected``.
+    itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
+    are managed exclusively by the Plugin API; writes, deletes, renames, and
+    uploads of them through the Files API are rejected to prevent DB/FS
+    divergence (issue #1331). Every other entry under it is user data (issues
+    #1670, #4541). The edge maps this to 409 ``content_dir_protected``.
     """
 
 

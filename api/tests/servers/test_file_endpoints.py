@@ -1133,6 +1133,33 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
     assert [(e.name, e.kind) for e in root] == [("a", FileEntryKind.FILE)]
 
 
+def test_a_rollback_of_a_managed_jar_is_409_content_dir_protected() -> None:
+    # The Plugin API alone manages a top-level jar in the content directory. A
+    # rollback there restored a removed plugin's jar with no row, or put old
+    # bytes behind a live row's sha256 (issue #4542). Through the real route
+    # and RollbackFile.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    paper = _stopped_server(community, server)
+    paper.server_type = ServerType.PAPER
+    uow = FakeUnitOfWork()
+    uow.servers.seed(paper)
+    file_store = FakeFileStore()
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/rollback"),
+        params={"path": "plugins/Essentials.jar"},
+        json={"version_id": "v1"},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "content_dir_protected"
+    assert "rollback" not in [op for _, op in file_store.events]
+
+
 # --- upload ----------------------------------------------------------------
 
 

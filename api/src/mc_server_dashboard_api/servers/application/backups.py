@@ -1673,7 +1673,8 @@ class SetBackupRetention:
 class ClearBackupRetention:
     """Clear a server's backup retention policy (backup:schedule, issue #1841).
 
-    Sets ``backup_retention`` back to ``NULL`` — scheduled backups then
+    Writes ``None`` to ``backup_retention``, which the column binds as a JSON
+    null; like a SQL NULL it means no policy, so scheduled backups then
     accumulate unbounded again. Nothing to prune on clear.
     """
 

@@ -760,6 +760,34 @@ describe("ServerSchedulesTab toggle/delete/history", () => {
     expect(mockApi.delete.mock.calls[0][0]).toContain("/schedules/sch1");
   });
 
+  // Another member deleted it first (#4530).
+  it("re-reads the list and says so when the deleted schedule is gone", async () => {
+    routeGet();
+    mockApi.delete.mockImplementation(() => {
+      routeGet({ schedules: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab(canFor(ALL_CODES));
+
+    await screen.findByText("nightly backup");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("schedules.deleteDialog.confirm"),
+      }),
+    );
+
+    expect(
+      (await screen.findByText(t("schedules.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(await screen.findByText(t("schedules.empty"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("schedules.error.generic")),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows run history with outcome, detail, and timestamps", async () => {
     routeGet({ runs: [run()] });
     renderTab(canFor(ALL_CODES));

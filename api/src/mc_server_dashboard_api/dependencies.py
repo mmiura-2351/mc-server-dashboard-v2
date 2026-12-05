@@ -390,6 +390,7 @@ from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.versions.adapters.clock import (
     SystemClock as VersionsSystemClock,
@@ -2078,7 +2079,9 @@ def _port_range(request: Request) -> PortRange:
     # the assignable range so a server is never assigned a port the relay already
     # holds on the host (issue #1002). ``PortRange`` ignores out-of-range entries,
     # so the tunnel port is inert unless it falls inside [range_start, range_end].
-    reserved = (
+    # The in-container RCON port every server's server.properties carries is
+    # always excluded, so no server's game port equals its RCON port (#4543).
+    reserved = frozenset({RCON_PORT}) | (
         frozenset({relay.game_port, relay.tunnel_port})
         if relay.enabled
         else frozenset()

@@ -1,11 +1,11 @@
 """Lifespan driver for the periodic ``login_attempt`` prune (SECURITY.md 3).
 
 Runs :meth:`PruneLoginAttempts.tick` on a fixed cadence as an asyncio task on the
-FastAPI event loop, mirroring the snapshot and backup loop drivers. Kept out of
+FastAPI event loop, mirroring the snapshot and schedule loop drivers. Kept out of
 the application layer (pure orchestration / timing, no use-case logic, no HTTP
 type).
 
-Unlike the snapshot and backup loops, this loop is **not** gated on the control
+Unlike the snapshot and schedule loops, this loop is **not** gated on the control
 plane: it needs only the database (the one Port it drives), not a Worker channel,
 so it must run on every API process to keep the table bounded even with the
 control plane disabled. A failure inside one tick is logged and the loop

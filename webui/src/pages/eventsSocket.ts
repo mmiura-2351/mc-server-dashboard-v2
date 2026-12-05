@@ -141,7 +141,11 @@ export class EventsSocketClient {
     private readonly random: () => number = Math.random,
   ) {}
 
-  /** Open the socket and arm the reconnect loop. Idempotent per instance. */
+  /**
+   * Open the socket and arm the reconnect loop. Call it once per instance, as
+   * its owners do: it is not idempotent. A second call opens a second socket,
+   * every frame then arrives twice, and close() tears down only the second.
+   */
   start(): void {
     this.unsubscribeRotation = onAccessTokenRotation(() => this.onRotation());
     this.connect();

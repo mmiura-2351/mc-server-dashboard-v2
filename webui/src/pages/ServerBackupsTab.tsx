@@ -10,11 +10,13 @@
  * also get the scheduled-backup retention editor (keep-N / tiered / clear, the
  * #1841 API), which prunes only `scheduled` backups (#1843).
  *
- * Restore requires the server stopped (the API answers 409 `server_not_stopped`
- * otherwise) and released by the stop's Worker (409 `server_assigned`, #3998).
- * Rather than a fragile auto-chain, the restore dialog explains the
- * requirement, offers a one-click stop while the server is not stopped, and asks
- * the user to retry once it has stopped — the honest two-step (WEBUI_SPEC.md 6.7).
+ * Restore requires the server at rest, by `atRestWriteRefusal`: under a stopped
+ * intent and reading stopped, crashed or unknown (the API answers 409
+ * `server_not_stopped` otherwise, #4546), and released by the stop's Worker
+ * (409 `server_assigned`, #3998). Rather than a fragile auto-chain, the restore
+ * dialog explains the requirement, offers a one-click stop while the server is
+ * not at rest, and asks the user to retry once it is — the honest two-step
+ * (WEBUI_SPEC.md 6.7).
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -117,18 +119,20 @@ export function ServerBackupsTab({
   // on server:stop. Without it the user must ask an operator to stop the server.
   const canStop = can("server:stop", { serverId });
 
-  const stopped = normalizeState(server.observed_state) === "stopped";
+  const writeRefusal = atRestWriteRefusal(
+    normalizeState(server.observed_state),
+    normalizeState(server.desired_state),
+    server.assigned_worker_id !== null,
+  );
+  // The API takes a restore from a server at rest under a stopped intent,
+  // crashed or unknown as well as stopped (#4546).
+  const stopped = writeRefusal !== "not_at_rest";
   // A stop holds its Worker until the final snapshot settles, and the API
   // refuses a restore and a manual backup until the release (409
   // server_assigned, #3998): the server reads stopped by then, so the dialog
   // holds its confirm and the toolbar holds Create (#4146). A running server's
   // Create stays offered: it takes the snapshot path.
-  const held =
-    atRestWriteRefusal(
-      normalizeState(server.observed_state),
-      normalizeState(server.desired_state),
-      server.assigned_worker_id !== null,
-    ) === "server_assigned";
+  const held = writeRefusal === "server_assigned";
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const createHeldId = useId();
 
@@ -178,6 +182,18 @@ export function ServerBackupsTab({
     queryClient.invalidateQueries({
       queryKey: backupStatsKey(communityId, serverId),
     });
+  };
+
+  // A backup the API no longer has, such as one a keep-last prune deleted after
+  // the list was read (#4494): no retry can reach it, so the list is read again
+  // (#4530).
+  const onRowError = (error: unknown) => {
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("backups.error.gone"), "error");
+      refresh();
+      return;
+    }
+    onError(error);
   };
 
   const create = useMutation({
@@ -241,7 +257,7 @@ export function ServerBackupsTab({
       );
       saveUrlAs(grant.download_url, `${backup.id}.tar.gz`);
     },
-    onError,
+    onError: onRowError,
   });
 
   const remove = useMutation({
@@ -260,7 +276,7 @@ export function ServerBackupsTab({
       showToast(t("backups.deleted"), "success");
       refresh();
     },
-    onError,
+    onError: onRowError,
   });
 
   if (!canRead) {
@@ -866,11 +882,11 @@ function RetentionEditor({
   );
 }
 
-// Restore is stopped-only. While the server is not stopped this dialog explains
-// the requirement and offers a one-click stop; the user retries restore once it
-// has settled (the honest two-step — no auto-chain). When stopped it is a
-// typed-confirm restore, whose confirm is held, with the reason, while the
-// stop's Worker is still assigned (#4003). A 409 server_not_stopped (state
+// Restore is at-rest-only, by `atRestWriteRefusal` (#4546). While the server is
+// not at rest this dialog explains the requirement and offers a one-click stop;
+// the user retries restore once it has settled (the honest two-step — no
+// auto-chain). At rest it is a typed-confirm restore, whose confirm is held,
+// with the reason, while the stop's Worker is still assigned (#4003). A 409 server_not_stopped (state
 // changed mid-flight) is surfaced specifically.
 //
 // A quarantined backup (health === "quarantined") is known-damaged: the restore
@@ -943,6 +959,13 @@ function RestoreDialog({
         return;
       }
       const problem = error instanceof ApiError ? error : undefined;
+      // No retry can restore a backup the API no longer has (#4530).
+      if (problem?.reason === "not_found") {
+        showToast(t("backups.error.gone"), "error");
+        onDone();
+        onClose();
+        return;
+      }
       showToast(
         t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
         "error",
