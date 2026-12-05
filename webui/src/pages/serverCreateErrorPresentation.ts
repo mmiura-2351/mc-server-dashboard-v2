@@ -7,9 +7,10 @@
  * names where the message lands as well as which message it is, and each tab
  * only ever receives a target it can display.
  *
- * A structural `validation_error` on `name` carries the API's own message
- * rather than a translation key, so the component surfaces it before asking
- * this mapper. The page has no 403 glue: `server:create` gates the whole page.
+ * A structural `validation_error` on `name` is worded by its validator type
+ * (`fieldErrorsFromValidation`, #4532), not by a reason this mapper knows, so
+ * the component surfaces it before asking this mapper. The page has no 403
+ * glue: `server:create` gates the whole page.
  */
 
 import { CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";

@@ -1,6 +1,9 @@
 package execution
 
 import (
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -100,44 +103,88 @@ func TestLogPumpTruncatesLongLine(t *testing.T) {
 	}
 }
 
-// Under backpressure the pump drops the oldest line and, once a slot frees,
-// emits a dropped-count marker so the consumer learns about the loss. A slow
-// consumer (started after a burst that overflows the buffer) must still see the
-// marker, and the total delivered must be bounded by the buffer plus marker — it
-// must not be all of the produced lines.
-func TestLogPumpDropsOldestWithMarker(t *testing.T) {
-	const bufSize = 2
-	const produced = 50
-	p := NewLogPump("s1", bufSize)
-
-	// Produce a burst with no consumer so the buffer overflows and drops mount.
-	for i := 0; i < produced; i++ {
-		p.Emit("line", LogStreamStdout)
+// countDelivered splits drained events into real lines and drop markers, and
+// sums the counts the markers report. A marker must be on stderr.
+func countDelivered(t *testing.T, evs []LogEvent) (lines, markers, reported int) {
+	t.Helper()
+	re := regexp.MustCompile(`^\[mcsd\] dropped (\d+) log line\(s\) under backpressure$`)
+	for _, ev := range evs {
+		m := re.FindStringSubmatch(ev.Line)
+		if m == nil {
+			lines++
+			continue
+		}
+		if ev.Stream != LogStreamStderr {
+			t.Fatalf("drop marker should be on stderr, got stream %v", ev.Stream)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("marker count %q: %v", m[1], err)
+		}
+		markers++
+		reported += n
 	}
-	// Keep producing while a consumer drains so the marker flushes into a freed
-	// slot, then close.
-	done := make(chan []LogEvent, 1)
-	go func() { done <- drainLogs(p.Logs()) }()
+	return lines, markers, reported
+}
+
+// Under backpressure the pump drops the oldest line and reports every dropped
+// line in a marker (issue #4536): the real lines delivered plus the marker
+// counts add up to the lines produced. With no consumer the buffer ends up
+// holding a single marker, not one "dropped 1" marker per overflow.
+func TestLogPumpDropsOldestWithMarker(t *testing.T) {
+	const bufSize = 4
+	const produced = 1000
+
+	// No consumer: a burst overflows the buffer, then it is drained.
+	p := NewLogPump("s1", bufSize)
 	for i := 0; i < produced; i++ {
-		p.Emit("line", LogStreamStdout)
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
 	}
 	p.Close()
-	got := <-done
+	lines, markers, reported := countDelivered(t, drainLogs(p.Logs()))
+	if markers != 1 || lines+reported != produced {
+		t.Fatalf("no consumer: %d real lines and %d marker(s) reporting %d dropped; want 1 marker and lines+dropped = %d",
+			lines, markers, reported, produced)
+	}
 
-	var sawMarker bool
-	for _, ev := range got {
-		if strings.Contains(ev.Line, "dropped") && strings.Contains(ev.Line, "log line") {
-			sawMarker = true
-			if ev.Stream != LogStreamStderr {
-				t.Fatalf("drop marker should be on stderr, got stream %v", ev.Stream)
-			}
-		}
+	// A consumer drains while the producer overflows the buffer: markers are
+	// queued, received, and evicted along the way, and none of their counts may
+	// be lost.
+	p = NewLogPump("s1", bufSize)
+	done := make(chan []LogEvent, 1)
+	go func() { done <- drainLogs(p.Logs()) }()
+	for i := 0; i < 20*produced; i++ {
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
 	}
-	if !sawMarker {
-		t.Fatalf("expected a dropped-count marker line, got %d events", len(got))
+	p.Close()
+	lines, markers, reported = countDelivered(t, <-done)
+	if lines+reported != 20*produced {
+		t.Fatalf("draining consumer: %d real lines and %d marker(s) reporting %d dropped; want lines+dropped = %d",
+			lines, markers, reported, 20*produced)
 	}
-	if len(got) >= 2*produced {
-		t.Fatalf("expected lines to be dropped under backpressure, but got %d of %d", len(got), 2*produced)
+
+	// One line overflows, then the consumer keeps exact pace: it receives one
+	// event per emitted line, so each emit finds exactly one free slot. Queueing
+	// the marker there would cost a real line, so after the first overflow no
+	// further line may be lost. The consumer then empties the full buffer before
+	// Close, so the final marker takes no line's slot.
+	p = NewLogPump("s1", bufSize)
+	var got []LogEvent
+	for i := 0; i <= bufSize; i++ {
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
+	}
+	for i := bufSize + 1; i < produced; i++ {
+		got = append(got, <-p.Logs())
+		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
+	}
+	for i := 0; i < bufSize; i++ {
+		got = append(got, <-p.Logs())
+	}
+	p.Close()
+	lines, markers, reported = countDelivered(t, append(got, drainLogs(p.Logs())...))
+	if lines != produced-1 || lines+reported != produced {
+		t.Fatalf("lockstep consumer: %d real lines and %d marker(s) reporting %d dropped; want %d lines and lines+dropped = %d",
+			lines, markers, reported, produced-1, produced)
 	}
 }
 

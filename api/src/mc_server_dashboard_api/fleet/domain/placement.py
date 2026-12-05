@@ -8,9 +8,11 @@ least-loaded, breaking ties by lexicographic worker id so the choice is
 deterministic. An empty result is a typed :class:`NoEligibleWorker` value, not
 an exception used for flow control.
 
-At M1 ``load`` is the count of servers currently assigned to a Worker (the
-registry tracks it; epic #7 supplies real assignments). ``capacity`` is the
-Worker's advertised ``max_servers``, where ``0`` means "no advertised cap".
+``load`` is the count of a Worker's assigned servers whose desired state is
+``running``, plus its in-flight placement reservations (the registry tracks
+it). A stop or a drain takes a server out of it when it flips the desired
+state, before the server has stopped. ``capacity`` is the Worker's advertised
+``max_servers``, where ``0`` means "no advertised cap".
 
 **Resource-aware placement (#710).** Beyond the count cap, placement now
 considers the per-server resources servers *declare* (commit-based accounting,
@@ -66,11 +68,13 @@ class PlacementCandidate:
     """A placement-eligible Worker projected to just what the filter needs.
 
     ``capacity`` is the advertised ``max_servers`` (``0`` = no cap); ``load`` is
-    the current assigned-server count. ``memory_capacity_mb`` is the Worker's
-    advertised host memory (``0`` = not advertised); ``committed_memory_mb`` /
-    ``committed_cpu_millis`` are the summed declared resources of the servers
-    already assigned to it (commit-based accounting, supplied by the caller at
-    the adapter/application boundary).
+    the registry's placement load (module docstring). ``memory_capacity_mb`` is
+    the Worker's advertised host memory (``0`` = not advertised);
+    ``committed_memory_mb`` is the declared memory of the servers the load
+    counts, reservations included, from the registry; ``committed_cpu_millis`` is
+    the declared CPU of the Worker's assigned servers whose desired state is
+    ``running``, read from the database without reservations (commit-based
+    accounting, supplied by the caller at the adapter/application boundary).
     """
 
     worker_id: WorkerId

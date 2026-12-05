@@ -1,7 +1,7 @@
 """Lifespan driver for the periodic JAR-pool GC (D4, issue #293).
 
 Runs :class:`RunJarPoolGc` on a fixed cadence as an asyncio task on the FastAPI
-event loop, mirroring the snapshot/backup loops. Kept out of the application layer
+event loop, mirroring the snapshot/schedule loops. Kept out of the application layer
 (pure orchestration / timing, not a use case) and free of any HTTP type.
 
 The loop's resolution is ``tick_seconds``: it wakes that often and runs one full

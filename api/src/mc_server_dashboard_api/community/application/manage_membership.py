@@ -68,7 +68,8 @@ async def _guard_last_owner(
 
     A community must always retain at least one member holding the preset Owner
     role. This is enforced on member removal and on a role change that removes
-    the Owner role; role deletion will need the same guard (issue #71).
+    the Owner role. Role deletion needs no such guard: ``DeleteRole`` refuses a
+    preset role, the Owner role included.
 
     If ``membership`` holds the preset Owner role and is the only member that
     does, raise :class:`LastOwnerRemovalError`; otherwise return. When the

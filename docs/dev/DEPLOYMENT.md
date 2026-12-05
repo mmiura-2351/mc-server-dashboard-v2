@@ -2582,6 +2582,23 @@ A whole server moves in and out as a single ZIP archive:
   publishes the archive contents as the new server's initial working set. The new
   server's `name` comes from the request, not the archive.
 
+An export carries the working set's files, the server's type and version, and
+its plugin rows (below). A server made by import does not get these from the
+source server:
+
+- the source's `config` settings: `memory_limit_mb` becomes the deployment
+  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; unset means
+  no limit), and `cpu_millis` and `snapshot_interval_seconds` are unset. The
+  server.properties overrides the source's `config` recorded are not in the new
+  server's `config` either, though their values stay in the `server.properties`
+  the archive carries;
+- the backup retention policy;
+- the resource-pack assignment (import clears the resource-pack keys in
+  `server.properties`);
+- schedules;
+- backups;
+- empty directories: the archive holds files only.
+
 ### Export format (`format: 1`)
 
 `export_metadata.json` lives at the root of the ZIP and carries:
@@ -2594,6 +2611,7 @@ A whole server moves in and out as a single ZIP archive:
 | `mc_version`  | the Minecraft version                                |
 | `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
+| `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an

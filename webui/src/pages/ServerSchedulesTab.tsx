@@ -321,6 +321,13 @@ export function ServerSchedulesTab({
     if (onForbidden(error)) {
       return;
     }
+    // A schedule another member deleted: no retry can change it, so the list
+    // is read again (#4530).
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("schedules.error.gone"), "error");
+      refresh();
+      return;
+    }
     showToast(t("schedules.error.generic"), "error");
   };
 
@@ -780,6 +787,18 @@ function ScheduleDialog({
       return;
     }
     switch (error.reason) {
+      case "not_found":
+        // The schedule being edited is gone, so no Save can succeed (#4530).
+        // A create's 404 is the server's, which the generic toast covers.
+        if (editing) {
+          showToast(t("schedules.error.gone"), "error");
+          queryClient.invalidateQueries({
+            queryKey: schedulesKey(communityId, serverId),
+          });
+          onClose();
+          return;
+        }
+        break;
       case "invalid_cron":
         setCadenceError(t("schedules.error.invalidCron"));
         return;

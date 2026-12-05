@@ -11,7 +11,7 @@ and cron next-occurrence math need a cron engine, so they live behind the
 :class:`~.next_run_calculator.NextRunCalculator` Port (cronsim, adapters only);
 interval next-occurrence math is pure and lives here, with a deterministic
 per-schedule jitter so schedules sharing an interval do not fire in lockstep
-(the :mod:`.backup_schedule` thundering-herd pattern).
+(the :mod:`.snapshot_cadence` thundering-herd pattern).
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ MIN_INTERVAL_SECONDS = 60
 
 # The interval jitter is at most this fraction of the interval, so it staggers
 # schedules sharing a cadence without meaningfully changing that cadence (the
-# ``backup_schedule.JITTER_FRACTION`` pattern).
+# ``snapshot_cadence.JITTER_FRACTION`` pattern).
 SCHEDULE_JITTER_FRACTION = 0.1
 
 
@@ -301,7 +301,7 @@ def interval_jitter_seconds(schedule_id: ScheduleId, *, interval_seconds: int) -
 
     Derived from the schedule id via a stable hash, so it survives restarts and
     differs across schedules, spreading the due instants of schedules that share
-    an interval (the ``backup_schedule.jitter_seconds`` thundering-herd guard).
+    an interval (the ``snapshot_cadence.jitter_seconds`` thundering-herd guard).
     """
 
     digest = hashlib.sha256(schedule_id.value.bytes).digest()

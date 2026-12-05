@@ -13,6 +13,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1115,6 +1116,40 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
         "server",
       );
     });
+  });
+});
+
+// Another member removed it first (#4530).
+describe("ServerPluginsTab a plugin the API no longer has", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("re-reads the list after a remove that finds it gone", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.delete.mockImplementation(() => {
+      mockGets({ plugins: [], validation: EMPTY_VALIDATION });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("plugins.remove") }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: t("plugins.removeDialog.confirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        t("plugins.error.notFound").replaceAll("{Noun}", "Mod"),
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("Sodium")).not.toBeInTheDocument(),
+    );
   });
 });
 
