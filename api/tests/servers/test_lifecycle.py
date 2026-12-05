@@ -1183,10 +1183,11 @@ async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
 
 
 async def test_start_pre_dispatch_unavailable_compensates() -> None:
-    # A WorkerUnavailableError BEFORE the start was sent (here a failed hydrate)
-    # means the start never reached the Worker, so __call__ must compensate the
-    # committed intent it created: revert desired->stopped, unassign, and
-    # decrement the load (#773). Mirrors the pre-dispatch leg of place_and_start.
+    # A WorkerUnavailableError BEFORE the start was sent (here a hydrate the Worker
+    # was not connected for, so it was never sent) means the start never reached
+    # the Worker, so __call__ must compensate the committed intent it created:
+    # revert desired->stopped, unassign, and decrement the load (#773). Mirrors
+    # the pre-dispatch leg of place_and_start.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
