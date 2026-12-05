@@ -113,6 +113,11 @@ describe("pluginErrorPresentation", () => {
       "common.databaseUnavailable",
     ],
     [
+      "maps lifecycle_lock_lost apart from the unavailable worker (#4498)",
+      new ApiError(503, { reason: "lifecycle_lock_lost" }),
+      "common.lifecycleLockLost",
+    ],
+    [
       "maps a reason-less 503 by status",
       new ApiError(503, {}),
       "plugins.error.workerUnavailable",
