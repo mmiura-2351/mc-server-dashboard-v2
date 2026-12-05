@@ -1302,10 +1302,13 @@ world again. A caller above the Port must not read a failed edit as "nothing
 happened" (the servers `FileStore` port). The bump matters most to a caller
 that writes only when the file does not already say what it needs, such as a
 start's owed player files or a game-port change: its repeat writes nothing, so
-only the failed attempt's bump tells the Worker. Where a repeat does not
-converge (a file delete or rename) the route keeps its 500 (#3317). The
-rollback route keeps it too, although a repeated rollback now converges, as a
-failed edit evicts no version (Section 5, issue #4475). A plugin change reads
+only the failed attempt's bump tells the Worker. Every file route answers an
+outage `503 storage_unavailable`, because a repeat converges (#3317). A
+repeated write, upload, make-dir or rollback finishes the edit; the version a
+rollback restores is still there, as a failed edit evicts no version (Section
+5, issue #4475). A repeated delete or rename finishes it too, or answers what
+stands: a `404` once the source is gone, a `409 destination_exists` while both
+names stand. A plugin change reads
 the working set back, and keeps its row when its jar's change landed (#4231).
 A plugin removal deletes its jar before its row and reads the delete back the
 same way, so every plugin route answers an outage `503 storage_unavailable`
@@ -2058,8 +2061,9 @@ the bound unless the move deepens them, are not measured for their length. A
 directory the walk cannot open or list fails the rename as the adapter's errno
 posture says (issue #2555): a transient fault is `StorageUnavailableError`, and
 a standing one, such as a mode-000 directory, stays the error it is when the
-same directory is listed, read or made into. The rename route answers either as
-the 500 it answers for a failed move (issue #3233). The moved names keep their
+same directory is listed, read or made into. The rename route answers the
+transient one `503 storage_unavailable`, as it answers any outage (issue #3317),
+and the standing one 500. The moved names keep their
 characters and are not asked about them, so a directory whose name no path can
 spell moves with the rest. A server import refuses such a member before its row
 exists. It judges each member by the path rule (Section 6) there too, and
