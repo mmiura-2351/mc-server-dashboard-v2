@@ -29,8 +29,8 @@ func NewGates() *Gates {
 // OpenFromWorkingDir opens RCON as the package OpenFromWorkingDir does, and
 // gates the client's commands with every other connection opened here for
 // serverID.
-func (g *Gates) OpenFromWorkingDir(ctx context.Context, serverID, workingDir, host, mcVersion string) (*Client, error) {
-	c, err := OpenFromWorkingDir(ctx, workingDir, host, mcVersion)
+func (g *Gates) OpenFromWorkingDir(ctx context.Context, serverID, workingDir, addr, mcVersion string) (*Client, error) {
+	c, err := OpenFromWorkingDir(ctx, workingDir, addr, mcVersion)
 	if err != nil {
 		return nil, err
 	}

@@ -1,21 +1,26 @@
 """The ``LoginAttemptStore`` Port: brute-force / lockout runtime state.
 
 SECURITY.md Section 3 decides this auth-hardening state lives in the relational
-database in two tables (``login_attempt`` append-only, ``account_lockout`` one
-row per username) kept separate from the core entity model, reached only through
-this Port (NFR-PORT-1). The brute-force use case depends on the Port; the M1
-adapter is the DB-backed implementation, bound at the edge.
+database in two tables (``login_attempt``, one row per attempt, and
+``account_lockout``, one row per username) kept separate from the core entity
+model, reached only through this Port (NFR-PORT-1). The brute-force use case
+depends on the Port; the M1 adapter is the DB-backed implementation, bound at
+the edge.
 
-The Port exposes exactly what the Section 2 algorithm needs: append an attempt,
-count failures over the per-username and per-IP sliding windows, read and write
-the per-account lockout/back-off record, clear it on a successful login, and
-prune attempts older than the longest window (the Section 3 cleanup story).
+The Port exposes exactly what the Section 2 algorithm needs: record an attempt
+and later settle or withdraw it, count failures over the per-username and per-IP
+sliding windows, read and write the per-account lockout/back-off record, clear
+it on a successful login, and prune attempts older than the longest window (the
+Section 3 cleanup story). :meth:`LoginAttemptStore.serialized` runs a check and
+the record it decides on as one step, so concurrent attempts cannot all pass a
+threshold (issue #4534).
 """
 
 from __future__ import annotations
 
 import abc
 import datetime as dt
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
 
@@ -39,6 +44,21 @@ class LoginAttemptStore(abc.ABC):
     """Port: persists and queries brute-force / lockout state (SECURITY.md 3)."""
 
     @abc.abstractmethod
+    def serialized(
+        self, *, username: str | None, ip: str | None
+    ) -> AbstractAsyncContextManager[LoginAttemptStore]:
+        """This store, for calls that must decide and record as one step.
+
+        Every call made through the yielded store runs in one transaction that
+        first waits for the source ``ip``'s turn, then for the ``username``'s
+        (either skipped when ``None``), and commits when the block ends; a block
+        that raises writes nothing. Two blocks that share the IP or the username
+        run one after the other, so what one block counts and reads stays as it
+        is until it has written. The block holds a pooled connection, so nothing
+        slow, such as a password check, may run inside it.
+        """
+
+    @abc.abstractmethod
     async def record_attempt(
         self,
         *,
@@ -47,14 +67,26 @@ class LoginAttemptStore(abc.ABC):
         success: bool,
         failure_reason: str | None,
         at: dt.datetime,
-    ) -> None:
-        """Append one authentication attempt to ``login_attempt``.
+    ) -> int:
+        """Record one authentication attempt in ``login_attempt``; return its id.
 
         ``failure_reason`` records *why* a failed attempt was rejected (one of the
         :data:`~..application.login` reason constants); it is ``None`` for a
         successful attempt. It is stored for audit/forensics only and never
-        surfaced to the caller (the failure response stays uniform).
+        surfaced to the caller (the failure response stays uniform). An attempt
+        recorded before its password is checked is recorded as a failure, and
+        :meth:`settle_attempt` or :meth:`withdraw_attempt` gives it its outcome.
         """
+
+    @abc.abstractmethod
+    async def settle_attempt(
+        self, attempt_id: int, *, success: bool, failure_reason: str | None
+    ) -> None:
+        """Replace the recorded outcome of attempt ``attempt_id`` with this one."""
+
+    @abc.abstractmethod
+    async def withdraw_attempt(self, attempt_id: int) -> None:
+        """Delete attempt ``attempt_id``: its password could not be checked."""
 
     @abc.abstractmethod
     async def count_username_failures(

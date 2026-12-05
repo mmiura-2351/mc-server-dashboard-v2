@@ -118,18 +118,21 @@ class RegisterUser:
         (issue #370). The gate mirrors the login per-IP check (``>=`` the
         threshold), so the Nth attempt within a window is the first rejected.
         Recording covers every accepted attempt, including ones that then fail
-        validation or uniqueness, so the cap still bounds real work per IP.
+        validation or uniqueness, so the cap still bounds real work per IP. The
+        count and the record are one serialized step per IP, so concurrent
+        registrations cannot all pass the count (issue #4534).
         """
 
         if not self.registration.ip_limit_enabled or ip is None:
             return
         assert self.attempts is not None
-        count = await self.attempts.count_ip_registrations(
-            ip, since=now - self.registration.ip_window
-        )
-        if count >= self.registration.ip_threshold:
-            raise RegistrationThrottledError
-        await self.attempts.record_registration(ip=ip, at=now)
+        async with self.attempts.serialized(username=None, ip=ip) as attempts:
+            count = await attempts.count_ip_registrations(
+                ip, since=now - self.registration.ip_window
+            )
+            if count >= self.registration.ip_threshold:
+                raise RegistrationThrottledError
+            await attempts.record_registration(ip=ip, at=now)
 
     async def _users_exist(self) -> bool:
         """Cheap, non-locking "does any user exist?" check for the closed gate.
