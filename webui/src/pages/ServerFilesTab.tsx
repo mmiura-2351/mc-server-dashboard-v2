@@ -616,7 +616,12 @@ export function ServerFilesTab({
   // Close the open file when a delete or rename took it away: when it is one
   // of `paths`, or lies inside one of them. Through guardedNavigate, so an
   // unsaved draft asks first; a change to another file leaves it open (#4490).
-  const closeIfTaken = (paths: string[]) => {
+  // A change finishes renders after it began, and the user may have opened
+  // another file, typed a draft or entered another folder meanwhile. Its
+  // caller holds the closure of the render it began in, so this reads the
+  // latest render's state through a ref (#4492).
+  const closeIfTakenRef = useRef((_paths: string[]) => {});
+  closeIfTakenRef.current = (paths: string[]) => {
     if (
       openFile !== null &&
       paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
@@ -624,6 +629,7 @@ export function ServerFilesTab({
       guardedNavigate({ dir, openFile: null });
     }
   };
+  const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
 
   const serverId = server.id;
 
