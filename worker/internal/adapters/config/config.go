@@ -555,14 +555,13 @@ func (c Config) validate() error {
 	}
 	// The Worker reads each server's console, and the startup-complete line
 	// that marks it ready, through this log. Measured on Docker 29.5.3 (issue
-	// #4201), that read loses lines as the log rotates when the size is small
-	// or the log keeps a single file, so the bound has a floor of 1m and 2
-	// files.
+	// #4201), that read lost lines as the log rotated at a size of 10k or 1k,
+	// and with a single file, so the bound has a floor of 1m and 2 files.
 	if size < 1e6 {
-		return fmt.Errorf("config: driver.container.log_max_size: %q is below 1m: the Worker reads each server's console through this log, and a smaller size loses lines", c.Driver.Container.LogMaxSize)
+		return fmt.Errorf("config: driver.container.log_max_size: %q is below 1m: the Worker reads each server's console through this log, and a smaller size can lose lines", c.Driver.Container.LogMaxSize)
 	}
 	if c.Driver.Container.LogMaxFile < 2 {
-		return fmt.Errorf("config: driver.container.log_max_file: %d is below 2: the Worker reads each server's console through this log, and a single file loses lines", c.Driver.Container.LogMaxFile)
+		return fmt.Errorf("config: driver.container.log_max_file: %d is below 2: the Worker reads each server's console through this log, and a single file can lose lines", c.Driver.Container.LogMaxFile)
 	}
 
 	return nil
