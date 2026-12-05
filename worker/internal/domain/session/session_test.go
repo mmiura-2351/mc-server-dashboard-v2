@@ -524,6 +524,62 @@ func TestAFailedResultIsLoggedAtInfoOnceItsSessionHasEnded(t *testing.T) {
 	}
 }
 
+// gatedStatusTransport parks the serve loop in SendStatusChange until the test
+// releases it, whatever the session's context says by then, as a send already
+// under way when the session ends.
+type gatedStatusTransport struct {
+	*fakeTransport
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (t *gatedStatusTransport) SendStatusChange(ctx context.Context, event StatusEvent) error {
+	close(t.entered)
+	<-t.release
+	return t.fakeTransport.SendStatusChange(ctx, event)
+}
+
+// gatedDialer hands out its one gated transport.
+type gatedDialer struct{ transport *gatedStatusTransport }
+
+func (d gatedDialer) Dial(context.Context) (Transport, error) { return d.transport, nil }
+
+// A result still waiting for the sender when Run is cancelled is never sent
+// (issue #4007). The API failed that command with the rest of the session's
+// in-flight commands, and a final snapshot the shutdown cancelled answers
+// TRANSFER_FAILED, which would release the server the API holds for it. The
+// serve loop picks at random among its ready cases, so each round runs a fresh
+// Runner: a loop that can pick the result does so within a few rounds.
+func TestServeSendsNoResultOnceItsSessionHasEnded(t *testing.T) {
+	for round := range 100 {
+		transport := &gatedStatusTransport{
+			fakeTransport: newFakeTransport(acceptedAck()),
+			entered:       make(chan struct{}),
+			release:       make(chan struct{}),
+		}
+		handler := newFakeHandler(CommandResult{Success: true})
+		r := NewRunner(gatedDialer{transport}, testCaps(), newFakeClock(), discardLogger(), WithCommandHandler(handler))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { _ = r.Run(ctx); close(done) }()
+
+		// The sender is busy, so the quick command's lane queues its result and
+		// exits.
+		handler.events <- StatusEvent{ServerID: "srv-1", State: "running"}
+		<-transport.entered
+		transport.commands <- Command{CommandID: "cmd-1", ServerID: "srv-1", Kind: "ServerCommand"}
+		waitFor(t, func() bool { return len(handler.handledCopy()) == 1 && r.laneCount() == 0 })
+
+		cancel()
+		close(transport.release)
+		<-done
+		if results := transport.resultsCopy(); len(results) != 0 {
+			t.Fatalf("round %d: sent %+v after the session ended, want nothing", round, results)
+		}
+	}
+}
+
 func TestFileCommandDispatchedToHandler(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}

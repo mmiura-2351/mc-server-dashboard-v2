@@ -273,6 +273,14 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 		case err := <-recvErr:
 			return err
 		case o := <-results:
+			// select picks at random among ready cases, so it can take a result
+			// after the session has ended. That result reaches no one, and a final
+			// snapshot cancelled by the session's end would answer TRANSFER_FAILED,
+			// releasing the server the API holds for it (issue #4007). Such a
+			// result exists only once serveCtx is done, so this check catches it.
+			if err := serveCtx.Err(); err != nil {
+				return err
+			}
 			if err := r.sendResult(serveCtx, transport, o); err != nil {
 				return fmt.Errorf("send command result: %w", err)
 			}
