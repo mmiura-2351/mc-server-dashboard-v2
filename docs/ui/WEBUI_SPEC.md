@@ -1133,10 +1133,12 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   reads stay: browsing, opening, the downloads, Copy and the history. A
   draft typed while held is kept for the save once the release frame frees
   it.
-- A context-menu delete or rename, or a Delete-key delete, closes the open
-  file only when it is among the targets or inside a target directory, and
-  asks first when the file has unsaved changes, as other navigation does. A
-  change to another file leaves the open file and its draft alone (#4490).
+- Every delete, rename or move closes the open file only when it is among the
+  targets or inside a target directory, and asks first when the file has
+  unsaved changes, as other navigation does: the context menu's delete,
+  rename and "Move to…", the Delete and F2 keys, a drag move, and the bulk
+  delete and move. A change to another file leaves the open file and its
+  draft alone (#4490, #4492).
 - File-API failure reasons (see `CONTROL_PLANE.md` Section 7.2 for the
   authoritative catalog). The client switches on the `reason` field; the set is
   additive — handle unknown reasons gracefully.
