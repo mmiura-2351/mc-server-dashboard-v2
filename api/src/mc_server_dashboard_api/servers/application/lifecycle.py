@@ -3847,7 +3847,12 @@ class StopServersAssignedToWorker:
                 for server in await self.uow.servers.list_desired_running_assigned()
                 if server.assigned_worker_id == worker_id
             ]
-            for server in assigned:
+            # In id order: each flip holds its row lock until the commit, and every
+            # bulk write of server rows locks them in that order too (the
+            # repository's ``mark_worker_servers_unknown`` and
+            # ``_write_observed_state``), so a drain cannot deadlock with a
+            # disconnect of its Worker (issue #3925). The listing has no order.
+            for server in sorted(assigned, key=lambda server: server.id.value):
                 if await _mark_stopped(self.uow, server, at=self.clock.now()):
                     stopped.append(server)
             # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of these
