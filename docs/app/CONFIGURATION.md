@@ -96,6 +96,19 @@ config file, with one deliberate asymmetry: an unrecognised `MCD_API_*`
 environment variable is silently ignored, because the environment is shared and
 may legitimately carry unrelated prefixed names.
 
+The API's outbound catalog fetches — the Minecraft version manifests and server
+JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
+GeyserMC) — **ignore the standard HTTP client environment variables**:
+`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case) and
+`SSL_CERT_FILE` / `SSL_CERT_DIR`. They always connect directly and verify TLS
+against the system CA store. An outbound proxy is not supported: ignoring the
+variables keeps every fetch on the direct path that the SSRF guard pins to the
+checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
+The path through a proxy is untested, and httpcore2 2.13.1 changed how
+`sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
+the internet only through an egress proxy cannot install versions or catalog
+plugins. The object store client (`storage.*`) is not covered by this rule.
+
 The tables below give the **logical key name**. The environment-variable form
 is the key prefixed per service (`MCD_API_` for `api/`, `MCD_WORKER_` for
 `worker/`, `MCD_RELAY_` for `relay/`) to avoid collisions; the file form nests

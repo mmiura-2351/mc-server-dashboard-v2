@@ -97,7 +97,10 @@ on it as a substitute for keeping heavy build pipelines off the game host.
   The first start of a given Java tier therefore needs outbound network and may
   take minutes while the base image downloads (hundreds of MB); the image is
   cached on the host afterwards. On an offline host the start fails with an
-  `image_missing` error.
+  `image_missing` error. The API's manifest/JAR/plugin-catalog fetches connect
+  directly and ignore `HTTPS_PROXY` and the other proxy variables
+  (`CONFIGURATION.md` Section 2), so an egress proxy is not a way to give them
+  network access.
 
 To warm the cache up front on a production host so the first start of each tier
 is instant, pre-pull the base images (the set comes from the worker's

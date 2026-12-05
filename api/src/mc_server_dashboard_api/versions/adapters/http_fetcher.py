@@ -4,10 +4,15 @@ The single module touching httpx2 at the transport edge (the grpcio/aioboto3
 precedent: the network library is confined to one adapter). A non-2xx response or
 a transport error becomes a :class:`FetchError` so the retry/cache wrapper can
 decide between a retry, a cached fallback, or surfacing catalog-unavailable.
+
+The body is **streamed** and capped at :data:`MAX_MANIFEST_BYTES` of decoded
+bytes, the same pattern as :class:`HttpxJarFetcher`, so a runaway, hostile, or
+highly compressed response is aborted mid-stream instead of buffered whole.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import httpx2
@@ -25,6 +30,13 @@ from mc_server_dashboard_api.versions.domain.fetcher import (
 # A bounded per-request timeout so a hung source cannot stall a request thread.
 _TIMEOUT = httpx2.Timeout(10.0)
 
+# Hard ceiling on a single manifest/catalog document, counted on decoded bytes.
+# The largest document the catalogs fetch is Fabric's per-game loader list
+# (``meta.fabricmc.net/v2/versions/loader/<game>``, ~0.6 MB in late 2026; the
+# vanilla manifest is ~0.3 MB and Forge's maven-metadata.xml ~0.2 MB). 10 MiB
+# leaves over 15x headroom for growth and matches the Modrinth adapter's JSON cap.
+MAX_MANIFEST_BYTES = 10 * 1024 * 1024
+
 
 class HttpxJsonFetcher(JsonFetcher):
     """Fetch a document over HTTP with httpx2, mapping failures to FetchError.
@@ -37,15 +49,16 @@ class HttpxJsonFetcher(JsonFetcher):
     ) -> object:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT) as client:
-                response = await client.get(
+            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+                async with client.stream(
+                    "GET",
                     pinned.url,
                     headers=pinned.headers,
                     extensions=pinned.extensions,
-                )
-                _check_not_found(response)
-                response.raise_for_status()
-                return response.json()
+                ) as response:
+                    _check_not_found(response)
+                    response.raise_for_status()
+                    return json.loads(await _read_capped(response))
         except BlockedHostError as exc:
             raise FetchError(str(exc)) from exc
         except (httpx2.HTTPError, ValueError) as exc:
@@ -56,15 +69,17 @@ class HttpxJsonFetcher(JsonFetcher):
     ) -> str:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT) as client:
-                response = await client.get(
+            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+                async with client.stream(
+                    "GET",
                     pinned.url,
                     headers=pinned.headers,
                     extensions=pinned.extensions,
-                )
-                _check_not_found(response)
-                response.raise_for_status()
-                return response.text
+                ) as response:
+                    _check_not_found(response)
+                    response.raise_for_status()
+                    body = await _read_capped(response)
+                    return body.decode(response.encoding or "utf-8", errors="replace")
         except BlockedHostError as exc:
             raise FetchError(str(exc)) from exc
         except httpx2.HTTPError as exc:
@@ -76,3 +91,16 @@ def _check_not_found(response: httpx2.Response) -> None:
 
     if response.status_code == 404:
         raise FetchNotFoundError(f"404 Not Found: {response.url}")
+
+
+async def _read_capped(response: httpx2.Response) -> bytes:
+    """Buffer the streamed (decoded) body, aborting the moment it crosses the cap."""
+
+    chunks = bytearray()
+    async for chunk in response.aiter_bytes():
+        chunks += chunk
+        if len(chunks) > MAX_MANIFEST_BYTES:
+            raise FetchError(
+                f"document exceeded {MAX_MANIFEST_BYTES} bytes; aborted: {response.url}"
+            )
+    return bytes(chunks)

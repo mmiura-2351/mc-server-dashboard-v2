@@ -151,6 +151,7 @@ class ModrinthCatalog(CatalogProvider):
             async with httpx2.AsyncClient(
                 timeout=_DOWNLOAD_TIMEOUT,
                 headers=self._headers(),
+                trust_env=False,
             ) as client:
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
@@ -238,6 +239,7 @@ class ModrinthCatalog(CatalogProvider):
                 base_url=self._base_url,
                 timeout=_METADATA_TIMEOUT,
                 headers=self._headers(),
+                trust_env=False,
             ) as client:
                 async with client.stream("GET", path, params=params) as response:
                     if response.status_code == 404:
