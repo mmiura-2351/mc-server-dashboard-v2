@@ -701,6 +701,10 @@ async def rollback_file(
         # root server.properties is a 413, matching the sibling routes, rather
         # than an escaped 500.
         raise _too_large() from exc
+    except FileAlreadyExistsError as exc:
+        # A file now occupies a component the version's path needs as a
+        # directory (issue #4318): the same never-clobber 409 a write returns.
+        raise _conflict("destination_exists") from exc
     except ServerNotStoppedError as exc:
         await _record_file_failure(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id

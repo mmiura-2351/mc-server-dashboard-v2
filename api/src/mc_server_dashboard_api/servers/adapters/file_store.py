@@ -682,6 +682,8 @@ class StorageFileStoreAdapter(FileStore):
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
+        except _PATH_CONFLICT as exc:
+            raise FileAlreadyExistsError(rel_path) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
 

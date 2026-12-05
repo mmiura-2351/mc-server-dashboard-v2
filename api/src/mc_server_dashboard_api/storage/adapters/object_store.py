@@ -2316,6 +2316,10 @@ class ObjectStorage(Storage):
                     raise PathTraversalError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
+                # A file at a parent's name is in the way (issue #4318).
+                await _refuse_file_in_the_way(
+                    client, snapshot_prefix, sub.rpartition("/")[0], rel_path
+                )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
                 if await client.head_object(key) is not None:
                     await self._capture_version(
@@ -2485,6 +2489,10 @@ class ObjectStorage(Storage):
                     raise PathOccupiedError(
                         f"rel_path {to_path.value!r} is blocked by an existing entry"
                     )
+                # So is a file at a parent's name (issue #4318).
+                await _refuse_file_in_the_way(
+                    client, snapshot_prefix, to_sub.rpartition("/")[0], to_path
+                )
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
@@ -2521,6 +2529,9 @@ class ObjectStorage(Storage):
                 objs = await client.list_objects(snapshot_prefix + from_suffix)
                 if not objs:
                     raise NotFoundError(f"directory not found: {from_path.value!r}")
+                # A file at the destination's name or a parent's is in the way
+                # (issue #4318).
+                await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
                 # Per-object copy+delete loop — not crash-atomic (#1608).
                 for obj in objs:
                     rest = obj.key[len(snapshot_prefix + from_suffix) :]
@@ -2558,6 +2569,8 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
+                # A file at the name or a parent's is in the way (issue #4324).
+                await _refuse_file_in_the_way(client, snapshot_prefix, sub, rel_path)
                 marker_key = snapshot_prefix + sub + "/" + _DIR_MARKER
                 await client.put_object(marker_key, b"")
                 await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
@@ -2754,6 +2767,26 @@ async def _delete_prefix(client: S3Client, prefix: str) -> None:
 
     for obj in await client.list_objects(prefix):
         await client.delete_object(obj.key)
+
+
+async def _refuse_file_in_the_way(
+    client: S3Client, snapshot_prefix: str, dir_sub: str, rel_path: RelPath
+) -> None:
+    """Refuse a mutation that needs ``dir_sub`` as a directory where a file is.
+
+    A name is a file or a directory, never both. Object storage has no
+    directories, so a key written below a file's key would leave the name as both
+    (issues #4318, #4324), where fs refuses with ENOTDIR or EEXIST. Each prefix of
+    ``dir_sub`` that is an object raises :class:`PathOccupiedError`, as fs does.
+    """
+
+    parts = dir_sub.split("/") if dir_sub else []
+    for depth in range(1, len(parts) + 1):
+        key = snapshot_prefix + "/".join(parts[:depth])
+        if await client.head_object(key) is not None:
+            raise PathOccupiedError(
+                f"rel_path {rel_path.value!r} is blocked by an existing entry"
+            )
 
 
 def _is_poisoned_key_suffix(suffix: str) -> bool:
