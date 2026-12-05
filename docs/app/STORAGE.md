@@ -173,9 +173,12 @@ Notes:
   publish it would have booted and been published. After a failed restore that
   is the progress of a failed final snapshot, in a world the operator was
   replacing with the backup anyway. After a failed commit it is the commit's own
-  world, and only for a Worker that registered again since, or after a first
-  publish: in the same registration the Worker that packed it holds the base the
-  marker names, so its start runs that tree (the marker's line 3, above). A first
+  world, and only for a Worker with no held generation recorded in its current
+  registration: one that registered again since, one that started on the
+  generation it advertised at registration and has neither hydrated nor
+  committed a snapshot since, or any Worker after a first publish. A Worker
+  whose held generation is recorded holds the base the marker names, so its
+  start runs that tree (the marker's line 3, above). A first
   publish whose flip fails leaves generation 1 with no `current`. The snapshot
   upload guard takes its base with
   `settled_generation`, under the per-server lock, so it never observes a restore
