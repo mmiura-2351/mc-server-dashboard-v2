@@ -1349,6 +1349,11 @@ func TestCloseDeclinesToRestoreAnUnconfirmedSaveOff(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return once the stop it joined had finished")
 	}
+	// A held line is recorded only once released, so a save-on Close issued over the
+	// held save-off would come first.
+	if off, on := rec.indexFor(s1, "save-off"), rec.indexFor(s1, "save-on"); on >= 0 && on < off {
+		t.Fatalf("s1 rcon lines = %v: a save-on was issued over a save-off the Worker never saw return", rec.allFor(s1))
+	}
 }
 
 // LEG: THE EDGE IS THE WRITE, not the flush. The hold exists to order the restore
