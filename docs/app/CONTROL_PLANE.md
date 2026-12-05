@@ -942,8 +942,9 @@ Notes:
   stays assigned and so held, and the next refused retry records the refusal
   (issue #4103). Until then the server keeps the refusal it held before, unless
   the write landed. If the failed write was the server's first refusal, it
-  held none, so the release without the snapshot refuses it, and a stop while
-  its Worker is not connected releases it at once. A write whose COMMIT lands
+  held none, so the release without the snapshot refuses it unless the server
+  records `session_ended` (issue #4007), and a stop while its Worker is not
+  connected releases it at once. A write whose COMMIT lands
   with its answer lost has recorded the refusal but published no
   `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
   failed, and the next refused retry, answered in time or late, writes the
