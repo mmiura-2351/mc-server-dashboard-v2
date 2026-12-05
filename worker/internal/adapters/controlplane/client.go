@@ -14,6 +14,7 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -277,6 +278,11 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 	return nil
 }
 
+// SendStatusChange sends a status change. Its detail is made valid UTF-8 first:
+// it can carry text from outside the Worker, such as a Docker error body cut at
+// a byte limit, and gRPC refuses to marshal a proto string that is not valid
+// UTF-8 and ends the stream. The session sends a change whose send failed again
+// first on the next session (issue #3746), so a send must not fail on content.
 func (t *transport) SendStatusChange(_ context.Context, event session.StatusEvent) error {
 	msg := &controlplanev1.WorkerMessage{
 		CorrelationId: uuid.New().String(),
@@ -287,7 +293,7 @@ func (t *transport) SendStatusChange(_ context.Context, event session.StatusEven
 				Event: &controlplanev1.Event_StatusChange{
 					StatusChange: &controlplanev1.StatusChange{
 						State:       mapServerState(event.State),
-						Detail:      event.Detail,
+						Detail:      strings.ToValidUTF8(event.Detail, "�"),
 						CrashReason: mapCrashReason(event.CrashReason),
 					},
 				},
