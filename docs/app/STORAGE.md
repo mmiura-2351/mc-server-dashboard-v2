@@ -138,12 +138,15 @@ Notes:
 - `generation` is a plain-text marker holding **three** values: line 1 is the
   current authoritative working-set generation counter (a monotonically
   increasing integer, starting at 1 after the first publish); line 2 (optional)
-  is the **publishing Worker id** — the id of the Worker whose commit wrote the
-  marker, which produced `current` unless that commit's flip failed after its
-  bump (below), used by the publish-time generation guard (Section 8) to tell a
-  same-Worker re-publish (lost-response self-heal) from a different-Worker stale
-  publish (A→B→A); line 3 (optional) is the **base generation** that Worker
-  declared, the generation its scratch was at when it packed (issue #4005). Only a
+  is the **publisher id** the latest marker write recorded — after a commit,
+  the id of the Worker whose commit wrote the marker, which produced `current`
+  unless that commit's flip failed after its bump (below); after a restore, the
+  API sentinel `api-restore`; after an at-rest edit, the API sentinel
+  `api-edit`; a prune keeps the id or drops it — used by the publish-time
+  generation guard (Section 8) to tell a same-Worker re-publish (lost-response
+  self-heal) from a different-Worker stale publish (A→B→A); line 3 (optional)
+  is the **base generation** the committing Worker declared, the generation its
+  scratch was at when it packed (issue #4005). Only a
   `commit_snapshot` whose publisher declared a base writes line 3; every other
   write (a restore, an at-rest edit, a prune) drops it. The servers context's
   skip-hydrate decision reads it: a Worker that holds that base, as the API
