@@ -563,8 +563,8 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat
     "backend",
     [
         "object",
-        # 71 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
-        pytest.param("fs", marks=pytest.mark.timeout(71 * 10 + 30)),
+        # 77 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+        pytest.param("fs", marks=pytest.mark.timeout(77 * 10 + 30)),
     ],
 )
 async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(

@@ -1857,11 +1857,11 @@ the ring only after the mutation (on object, after the pointer rewrite too).
 An edit that fails before then has captured a version and evicted none. The
 oldest version, which may be the one a rollback restores, is still there, so
 the repeat converges. So the ring may be one over its size after a failed edit,
-and each further failed edit can add one more. A prune that fails after its
-edit landed is logged rather than reported, as the post-publish cleanup is
-(issue #3269): the edit is published, and failing it would invite a repeat
-that captures one more version or, for a delete, answers a miss. That leaves
-the ring over its size too. The next edit of the file that captures a version
+and each further failed edit can add one more. When the prune after a landed
+edit meets a store outage (on fs, any I/O error), it is logged rather than
+reported, as the post-publish cleanup is (issue #3269): the edit is published,
+and failing it would invite a repeat that captures one more version or, for a
+delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
 prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
 
