@@ -1077,10 +1077,14 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   frame clears them all (Section 2.6) (#4057).
 - A server whose last stop was released without its final snapshot
   (`final_snapshot_failure` set to any reason but `session_ended`, Section 2.3)
-  shows a notice in the header to every reader, titled "The final save failed"
-  (#3977). It names the reason
+  shows a notice in the header to every reader, titled "The final save could
+  not be confirmed" (#3977). It names the reason
   (`transfer_failed`, `not_connected` and `not_sent` in words with the code, any
-  other status as the code), says that the Worker, by its short id, still holds
+  other status as the code). Neither the title nor the `transfer_failed` words
+  say the save failed: the Worker's failed answer does not prove it, since the
+  data plane may still have published the upload (#4493,
+  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5.1). It says that the
+  Worker, by its short id, still holds
   the latest files, and what loses the changes since the last snapshot: a start
   on another Worker, an edit or restore of the files first, or a start on that
   same Worker while a player-group change made since the server last started
