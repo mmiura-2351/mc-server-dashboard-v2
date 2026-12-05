@@ -40,9 +40,13 @@ from tests.servers.fakes import FakeVersionValidator
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
-pytestmark = pytest.mark.skipif(
-    _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
-)
+pytestmark = [
+    pytest.mark.skipif(
+        _DB_URL is None, reason="MCD_TEST_DATABASE_URL not set (no real database)"
+    ),
+    # Every publish on the fs backend fsyncs (issue #3651).
+    pytest.mark.timeout(300),
+]
 
 
 class _BarrierUnitOfWork(ServersUnitOfWork):
