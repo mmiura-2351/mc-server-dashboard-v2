@@ -536,9 +536,9 @@ sent beside a `null` `config`, it is refused with `422`
 a `null` there is refused with `422` `config_invalid_shape`. A `null` therefore
 clears nothing. The PATCH replaces the stored config with the one it sends, so
 a caller clears it with `"config": {}`, and removes one key by sending the
-stored config without that key. Clearing removes every operator-set key; the
-system-written `resolved_jar_sha256` and `resolved_jar_source` stay, because
-the update puts back the row's values.
+stored config without that key. Clearing removes every key except the
+system-written `resolved_jar_sha256` and `resolved_jar_source`, which the
+update puts back from the row.
 
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated

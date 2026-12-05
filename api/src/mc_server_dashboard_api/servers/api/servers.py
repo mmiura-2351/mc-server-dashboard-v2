@@ -1203,8 +1203,8 @@ async def update_server(
     ``null`` as left out, so ``"config": null`` leaves the stored config
     unchanged; beside it, ``memory_limit_mb`` is 422
     ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
-    so ``"config": {}`` clears every operator-set key; the system-written
-    ``resolved_jar_*`` keys keep the row's values (DATABASE.md Section 7).
+    so ``"config": {}`` clears every key except the system-written
+    ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
 
     **Error precedence (issue #115).** Validation runs first: config-bounds
     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /
