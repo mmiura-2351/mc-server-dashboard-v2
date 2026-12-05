@@ -16,10 +16,12 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
 )
@@ -35,6 +37,9 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.store_generation import (
+    StorageGenerationReader,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
@@ -102,6 +107,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
@@ -3254,6 +3260,47 @@ async def test_late_failed_snapshot_clears_held_assignment() -> None:
     assert stored.final_snapshot_failure == FinalSnapshotFailure(
         reason="transfer_failed", worker_id=WorkerId(worker)
     )
+
+
+async def test_a_late_failed_final_snapshot_releases_nothing_while_its_upload_is_in_flight(  # noqa: E501 - the name the issue fixes
+    tmp_path: Path,
+) -> None:
+    # Issue #4004: the late TRANSFER_FAILED arrives while the data plane still
+    # commits the snapshot's upload. Released now, the server would be open to
+    # an at-rest edit that the commit then loses to. It stays held, with nothing
+    # recorded, until the stale-stop arm takes the snapshot again.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+            worker_id=worker,
+        )
+    )
+    uploads = SnapshotUploads()
+
+    async with uploads.track(server_id, str(worker)):
+        await StopServer(
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
+            store_generation=StorageGenerationReader(
+                storage=FsStorage(tmp_path), uploads=uploads
+            ),
+        ).clear_assignment_after_late_snapshot(
+            server_id=ServerId(server_id),
+            worker_id=WorkerId(worker),
+            outcome=CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED, message="transfer_failed"
+            ),
+        )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id == WorkerId(worker)
+    assert stored.final_snapshot_failure is None
 
 
 async def test_late_failed_snapshot_logs_the_worker_message(
