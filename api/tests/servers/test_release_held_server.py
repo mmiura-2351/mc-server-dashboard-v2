@@ -5,7 +5,8 @@ Worker refuses the snapshot ``BUSY`` or ``UNAVAILABLE``, the row records the
 refusal (``final_snapshot_refusal``) and stays held. The release is the
 operator's explicit way out: it drops the assignment as the stop would have,
 without the snapshot and without any command to the Worker. It is scoped to that
-hold, so every other row is ``invalid_transition``, and it never lands while a
+hold, and to one whose final snapshot keeps meeting a session end (issue #4007),
+so every other row is ``invalid_transition``, and it never lands while a
 stop convergence or a final snapshot of the server is in flight
 (``transition_conflict``).
 """
@@ -54,6 +55,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -147,6 +149,28 @@ async def test_a_held_server_is_released_without_its_final_snapshot(
     assert released.final_snapshot_refusal is None
     assert released.awaiting_hydrate is False
     assert released.observed_state is observed
+
+
+async def test_a_server_held_by_session_ends_is_released() -> None:
+    # Issue #4007: a hold whose final snapshot keeps meeting the end of the
+    # Worker's session records no refusal, but has no bound either (#3701).
+    server = _held(final_snapshot_refusal=None)
+    assert server.assigned_worker_id is not None
+    server.final_snapshot_failure = FinalSnapshotFailure(
+        reason="session_ended", worker_id=server.assigned_worker_id
+    )
+    repo = _seeded(server)
+    release = _release(repo)
+
+    released = await release(community_id=server.community_id, server_id=server.id)
+
+    assert _commits(release) == 1
+    row = repo.by_id[server.id]
+    assert row.assigned_worker_id is None
+    # The record of the hold ends with it.
+    assert row.final_snapshot_failure is None
+    assert released.assigned_worker_id is None
+    assert released.final_snapshot_failure is None
 
 
 async def test_a_release_is_logged_as_a_warning(
