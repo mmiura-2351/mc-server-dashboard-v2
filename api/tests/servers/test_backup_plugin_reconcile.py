@@ -345,9 +345,10 @@ async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
 ) -> None:
     # A client-only row holds no working-set file, as SetPluginSide leaves it
     # (issue #4570): the server must not load the jar. Its bytes stay in the
-    # cache, so a later side change to server puts the file back. A second
+    # cache, so a later side change to server puts the file back. A jar whose
+    # blob the cache does not hold is the only copy, so it stays. A later
     # restore of the same backup, which finds the row already there, takes the
-    # jar out again.
+    # jar out once the cache holds it.
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -359,16 +360,27 @@ async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
     def mods() -> dict[str, bytes]:
         return {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
 
-    for _ in range(2):
-        # The fake archive store publishes nothing, so the jar is put back here.
+    async def restore() -> ServerPlugin:
+        # The fake archive store publishes nothing, so the jar is put here.
         file_store.files[rel_path] = jar_bytes
         await _make_restore(uow, archive, file_store=file_store, cache=cache)(
             community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
         )
-
         [row] = await plugins.list_for_server(server.id)
         assert row.side == "client"
-        assert mods() == {}
+        return row
+
+    await restore()
+    assert mods() == {}
+
+    blobs = dict(cache.blobs)
+    cache.blobs.clear()
+    await restore()
+    assert mods() == {rel_path: jar_bytes}
+
+    cache.blobs.update(blobs)
+    row = await restore()
+    assert mods() == {}
 
     await SetPluginSide(
         uow=uow, file_store=file_store, cache=cache, clock=FakeClock(_NOW)

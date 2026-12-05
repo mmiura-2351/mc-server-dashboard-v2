@@ -67,10 +67,11 @@ import hashlib
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO
+from typing import IO, BinaryIO, cast
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -148,6 +149,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
+    PluginCacheBlobNotFoundError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     RetentionAlreadySetError,
     ServerBusyError,
@@ -888,10 +891,11 @@ async def _reconcile_plugins(
        Updated with new checksums and re-parsed manifest metadata.
     4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
        no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
-       its jar is removed after the commit, so the server does not load it. The
-       bytes stay in the plugin cache, from which a later side change to server
-       puts the file back; a row with no cached copy (no cache store, the ``fs``
-       backends) keeps its jar, the only copy.
+       its jar is removed after the commit, so the server does not load it. It
+       is removed only when the plugin cache holds the row's blob, from which a
+       later side change to server puts the file back. With no cache store (the
+       ``fs`` backends), or a blob the cache does not hold or cannot serve, the
+       jar is the only copy and stays.
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -1047,18 +1051,31 @@ async def _reconcile_plugins(
             changed = True
 
         # 4. Client-only rows whose jar the restore put in the working set.
-        client_jars = [
-            plugin.rel_path
+        client_rows = [
+            plugin
             for plugin in (*db_plugins, *ghosts)
-            if plugin.side == "client"
-            and plugin.sha256 is not None
-            and plugin.rel_path in disk_jars
+            if plugin.side == "client" and plugin.rel_path in disk_jars
         ]
 
         if changed:
             await lock.ensure_held()
             await uow.commit()
 
+    client_jars: list[str] = []
+    for plugin in client_rows:
+        if (
+            cache is not None
+            and plugin.sha256 is not None
+            and await _holds_blob(cache, plugin.sha256)
+        ):
+            client_jars.append(plugin.rel_path)
+        else:
+            _LOG.info(
+                "plugin reconcile: the plugin cache holds no copy of client-only "
+                "%s; its jar stays in the working set",
+                plugin.rel_path,
+                extra={"server_id": str(server_id.value)},
+            )
     if client_jars:
         await lock.ensure_held()
     for jar_path in client_jars:
@@ -1068,6 +1085,21 @@ async def _reconcile_plugins(
             )
         except ServerFileNotFoundError:
             pass
+
+
+async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
+    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only.
+
+    A blob the cache does not hold, or cannot serve, is not held.
+    """
+
+    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
+    try:
+        async with aclosing(blob):
+            await anext(blob, b"")
+    except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+        return False
+    return True
 
 
 async def _read_listed_jar(
