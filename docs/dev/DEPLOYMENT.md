@@ -1840,10 +1840,12 @@ kills it 10 s after the stop. The stop goes through these steps, in this order
 3. A tick still going when the drain runs out is cancelled, with one WARNING
    line. A backup cancelled before its row's COMMIT leaves no row, and spends up
    to 5 s deleting the archive it wrote; its occurrence runs again on the next
-   boot. The details are in
+   boot. A backup that had already failed for another reason and was deleting
+   its archive stops that delete, and leaves the archive to the row-less
+   archive reclaim. The details are in
    [`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14.
 4. The rest of the teardown runs: the other background tasks, the gRPC server,
-   the engine. It is prompt.
+   the engine. It normally takes milliseconds; its bounds are below.
 
 Docker kills the process when the grace runs out, and a kill runs no cleanup. A
 backup killed mid-run leaves no row, since its archive is written before its

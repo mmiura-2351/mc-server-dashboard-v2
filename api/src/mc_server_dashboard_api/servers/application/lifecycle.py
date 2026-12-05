@@ -2843,7 +2843,12 @@ class StopServer:
         assignment for the reconciler's stale-stop arm. It takes the snapshot once
         the Worker is back, or releases the row a grace after the drop. Releasing
         here would orphan the set in the Worker's scratch while a start placed the
-        server from the older store.
+        server from the older store. A Worker the reconnect left connected, with
+        no drop instant, has nothing of the snapshot in flight, so the stop is
+        also recorded for the reconciler (``unrecorded_stops``), which retries the
+        snapshot on the short grace (issue #4007). A drop the API saw is never
+        recorded: that Worker may be back with the working set, and its row waits
+        a full grace from the drop.
 
         A snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``
         (``_FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER``) raises
@@ -2959,6 +2964,21 @@ class StopServer:
                 )
                 return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
+                # A Worker that reads connected with no drop instant is back on a
+                # new session, which retired this snapshot (issue #4007). Its
+                # upload died with the old session, so nothing of it is in
+                # flight, and the reconciler retries it on the short grace. A
+                # real drop never passes: the teardown fails the snapshot and
+                # marks the Worker disconnected with no await between them. The
+                # instant is taken before the reads, so any later drop is no
+                # earlier than the record.
+                at = self.clock.now()
+                if (
+                    self.control_plane.is_worker_connected(worker_id=worker_id)
+                    and self.control_plane.worker_offline_since(worker_id=worker_id)
+                    is None
+                ):
+                    self.unrecorded_stops.record(server_id, at=at)
                 _LOG.warning(
                     "final snapshot could not reach the Worker for server %s: its "
                     "session ended. Holding the assignment for the "
@@ -3297,10 +3317,13 @@ class StopServer:
         the row assigned: when the Worker reads disconnected after Step A, and when
         Step B's snapshot fails because its session is gone, at dispatch or in
         flight, which also covers a Worker already back on a new session. The
-        reconciler counts that as a failed action, and the next tick measures the
-        row's grace from no earlier than the drop, a finished-stop record made
-        before it included, so the release without a snapshot waits a full grace
-        from it, or longer under the backoff. Both callers pass the connectivity
+        reconciler counts that as a failed action. After a drop, the next tick
+        measures the row's grace from no earlier than the drop, a finished-stop
+        record made before it included, so the release without a snapshot waits a
+        full grace from it, or longer under the backoff. A Worker already back
+        has no drop, and ``_final_snapshot`` recorded the stop for it, so the
+        snapshot is retried on the short grace once the backoff allows (issue
+        #4007). Both callers pass the connectivity
         they read with the row, since a drop before Step A's read would otherwise
         look like a Worker long gone: the reconciler the one it measured the grace
         on, an operator stop the one it read in its own unit of work. A Worker
@@ -3847,7 +3870,12 @@ class StopServersAssignedToWorker:
                 for server in await self.uow.servers.list_desired_running_assigned()
                 if server.assigned_worker_id == worker_id
             ]
-            for server in assigned:
+            # In id order: each flip holds its row lock until the commit, and every
+            # bulk write of server rows locks them in that order too (the
+            # repository's ``mark_worker_servers_unknown`` and
+            # ``_write_observed_state``), so a drain cannot deadlock with a
+            # disconnect of its Worker (issue #3925). The listing has no order.
+            for server in sorted(assigned, key=lambda server: server.id.value):
                 if await _mark_stopped(self.uow, server, at=self.clock.now()):
                     stopped.append(server)
             # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of these

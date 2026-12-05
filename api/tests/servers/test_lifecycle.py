@@ -8732,10 +8732,14 @@ async def test_a_retry_left_unanswered_keeps_the_row_and_the_refusal(
     # whose session ended may be back with the working set. The refusal stays
     # recorded (issue #4111): the retry did not settle the snapshot it holds the
     # row for, so only a release or a new refusal changes it. Nothing records a
-    # refusal for the short grace either.
+    # refusal for the short grace either: the session ends at the snapshot, a
+    # real drop, unlike a reconnect that retires it (issue #4007).
     community, server_id, worker = _ids()
-    unanswered = _timed_out(worker) if answer == "timed-out" else _session_ended(worker)
-    cp = _ScriptedSnapshots([unanswered])
+    cp = (
+        _ScriptedSnapshots([_timed_out(worker)])
+        if answer == "timed-out"
+        else _SessionGoneAtSnapshot(ending="in-flight")
+    )
     uow = FakeUnitOfWork()
     uow.servers.seed(
         _held(community, server_id, worker, refusal=FinalSnapshotRefusal.BUSY)
