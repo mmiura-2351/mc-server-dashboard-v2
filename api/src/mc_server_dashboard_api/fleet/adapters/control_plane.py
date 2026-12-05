@@ -758,6 +758,7 @@ def _to_api_command(command_id: str, server_id: str, command: Command) -> pb.Api
                 memory_limit_bytes=command.memory_limit_bytes,
                 cpu_millis=command.cpu_millis,
                 edits_before_launch=_edits(command.edits_before_launch),
+                server_properties_seed=command.server_properties_seed,
             )
         )
     elif isinstance(command, StopServerCommand):

@@ -327,6 +327,17 @@ message StartServer {
   // EditFile is. A write that fails fails the start, and nothing is launched.
   // Empty means nothing is written.
   repeated EditFile edits_before_launch = 7;
+
+  // server_properties_seed is the server.properties a newly created server is
+  // seeded with, rendered by the API from the server's assigned game port and a
+  // fresh RCON password (issue #2826). The Worker writes it into the working set
+  // before the launch only when nothing is at server.properties, so the server
+  // binds its assigned port with RCON on instead of Minecraft's defaults. A file,
+  // link or anything else at the name is left as it is. The Worker records it
+  // with the start, so a RestartServer's relaunch writes it on the same terms.
+  // Empty means nothing is written: a server with no assigned port. It holds the
+  // RCON password, so neither side logs it.
+  bytes server_properties_seed = 8;
 }
 
 // LaunchMode selects how the Worker launches a server's process (issue #305).
