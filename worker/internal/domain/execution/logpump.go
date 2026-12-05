@@ -26,11 +26,13 @@ var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 
 // LogPump captures a server's stdout/stderr line by line into a bounded, lossy
 // per-instance buffer (FR-MON-2). Logs are best-effort: under backpressure the
-// pump drops the oldest buffered line and, once a slot frees, emits a single
-// marker line reporting how many lines were dropped. This mirrors the status
-// event posture (issue #96) — log volume is the forcing function, so the
-// capture path never blocks the server process. Logs are transient relay-only
-// at M1 (REQUIREMENTS.md Section 6.13): the pump streams, it does not persist.
+// pump drops the oldest buffered line and counts it. Once the consumer frees a
+// slot, or at Close, it queues one marker line reporting every line dropped
+// since the previous marker, and it keeps at most one such marker in the buffer
+// (issue #4536). This mirrors the status event posture (issue #96) — log volume
+// is the forcing function, so the capture path never blocks the server process.
+// Logs are transient relay-only at M1 (REQUIREMENTS.md Section 6.13): the pump
+// streams, it does not persist.
 type LogPump struct {
 	serverID string
 	out      chan LogEvent
@@ -40,10 +42,21 @@ type LogPump struct {
 	ready     chan struct{}
 	readyOnce sync.Once
 
-	mu            sync.Mutex
-	dropped       uint64
-	markerPending bool
-	closed        bool
+	// mu guards the fields below and every send on out, so only one goroutine
+	// sends at a time and a send into a free slot never blocks.
+	mu sync.Mutex
+	// dropped counts the lost lines that no queued marker reports yet.
+	dropped uint64
+	// sent counts every event ever sent on out, so sent-len(out) is how many
+	// have left it (to the consumer or by eviction).
+	sent uint64
+	// marker is the drop marker in out while markerQueued; markerCount is the
+	// count it reports and markerSeq its place in the send order.
+	marker       LogEvent
+	markerCount  uint64
+	markerSeq    uint64
+	markerQueued bool
+	closed       bool
 }
 
 // NewLogPump builds a pump for serverID with an out buffer of bufSize lines.
@@ -180,80 +193,97 @@ func (p *LogPump) Emit(line string, stream LogStream) {
 	p.emit(truncate(line), stream)
 }
 
-// emit queues a line, dropping the oldest buffered line under backpressure. When
-// a drop happens it queues a dropped-count marker in the freed slot (in place of
-// the new line) so the consumer always learns about the loss in order, even
-// under sustained backpressure. It never blocks the caller (the server
-// process's output).
+// emit queues a line, dropping the oldest buffered event under backpressure.
+// Before the line, it queues a marker for the lines dropped so far when a slot
+// is free and no earlier marker is still queued, so the consumer learns about
+// the loss in order. It never blocks the caller (the server process's output).
 func (p *LogPump) emit(line string, stream LogStream) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return
 	}
-	p.mu.Unlock()
 
 	// Detect the readiness marker before queuing, so a Done line still fires Ready
 	// even if backpressure later drops it from the buffer (issue #345).
 	p.markReadyIfDone(line)
 
+	if p.markerQueued && p.removed() > p.markerSeq {
+		p.markerQueued = false // the consumer has received it
+	}
+	if p.dropped > 0 && !p.markerQueued && len(p.out) < cap(p.out) {
+		p.queueMarker()
+	}
+
 	ev := LogEvent{ServerID: p.serverID, Line: line, Stream: stream}
-	select {
-	case p.out <- ev:
-		return
-	default:
+	if len(p.out) == cap(p.out) {
+		p.evictOldest()
 	}
+	p.send(ev)
+}
 
-	// Buffer full: evict the oldest line to make room and count the drop.
-	select {
-	case <-p.out:
-	default:
-	}
-	p.mu.Lock()
-	p.dropped++
-	n := p.dropped
-	pending := p.markerPending
-	if !pending {
-		p.markerPending = true
-	}
-	p.mu.Unlock()
+// removed reports how many events have left out, to the consumer or by
+// eviction. Call it with mu held.
+func (p *LogPump) removed() uint64 { return p.sent - uint64(len(p.out)) }
 
-	// If no marker is already queued, claim the freed slot for one summarising
-	// the drops so far; the new line is itself dropped (counted above). When a
-	// marker is already pending, drop the new line silently — the pending marker
-	// will report the higher count once the consumer drains it.
-	if pending {
-		return
-	}
-	marker := LogEvent{
+// send queues ev on out. Call it with mu held and a slot free: only the consumer
+// acts on out concurrently, and receiving only frees more slots, so the send
+// never blocks.
+func (p *LogPump) send(ev LogEvent) {
+	p.out <- ev
+	p.sent++
+}
+
+// queueMarker queues a marker reporting every line dropped so far and resets
+// the count. Call it with mu held and a slot free.
+func (p *LogPump) queueMarker() {
+	p.marker = LogEvent{
 		ServerID: p.serverID,
-		Line:     fmt.Sprintf("[mcsd] dropped %d log line(s) under backpressure", n),
+		Line:     fmt.Sprintf("[mcsd] dropped %d log line(s) under backpressure", p.dropped),
 		Stream:   LogStreamStderr,
 	}
+	p.markerCount, p.markerSeq, p.markerQueued = p.dropped, p.sent, true
+	p.dropped = 0
+	p.send(p.marker)
+}
+
+// evictOldest drops the oldest event in out to free a slot. A dropped line is
+// counted; a dropped marker hands its count back, so the next marker reports
+// it. Call it with mu held.
+func (p *LogPump) evictOldest() {
+	before := p.removed()
 	select {
-	case p.out <- marker:
-		p.mu.Lock()
-		p.dropped -= n
-		p.markerPending = false
-		p.mu.Unlock()
-	default:
-		p.mu.Lock()
-		p.markerPending = false
-		p.mu.Unlock()
+	case ev := <-p.out:
+		// The marker left out during this receive when its place lies between
+		// the counts before and after. The value check settles which of the two
+		// receivers got it when the consumer received at the same time.
+		if p.markerQueued && before <= p.markerSeq && p.markerSeq < p.removed() && ev == p.marker {
+			p.dropped += p.markerCount
+			p.markerQueued = false
+			return
+		}
+		p.dropped++
+	default: // the consumer emptied out meanwhile
 	}
 }
 
 // Close marks the pump closed and shuts the out channel so the consumer's range
 // ends. It must be called after every Scan goroutine has returned. Further emits
-// after Close are dropped.
+// after Close are dropped. Lines dropped since the last marker get a final
+// marker, which takes the oldest event's slot when out is full.
 func (p *LogPump) Close() {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return
 	}
 	p.closed = true
-	p.mu.Unlock()
+	if p.dropped > 0 {
+		if len(p.out) == cap(p.out) {
+			p.evictOldest()
+		}
+		p.queueMarker()
+	}
 	close(p.out)
 }
 
