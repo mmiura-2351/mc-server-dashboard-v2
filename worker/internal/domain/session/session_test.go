@@ -1367,6 +1367,87 @@ func TestRegisterStatusResyncEmptyEmitsNothing(t *testing.T) {
 	<-done
 }
 
+// A status change whose send fails is sent on the next session (issue #3746).
+// The handler has handed it over, so nothing else would report it again: the
+// next resync covers only what the Worker still holds, and a crashed instance
+// is already forgotten.
+func TestFailedStatusChangeIsSentOnTheNextSession(t *testing.T) {
+	first := newFakeTransport(acceptedAck())
+	first.statusErr = errStreamClosed
+	second := newFakeTransport(acceptedAck())
+	dialer := &fakeDialer{transports: []*fakeTransport{first, second}}
+	clock := newFakeClock()
+	handler := newFakeHandler(CommandResult{})
+	r := NewRunner(dialer, testCaps(), clock, discardLogger(),
+		WithCommandHandler(handler), WithRandFloat(func() float64 { return 0 }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = r.Run(ctx); close(done) }()
+
+	waitFor(t, func() bool { return first.registerCount() == 1 })
+	crashed := StatusEvent{ServerID: "s1", State: "crashed", Detail: "exit code 1"}
+	handler.events <- crashed
+
+	waitFor(t, func() bool {
+		clock.fireNext()
+		return second.registerCount() == 1
+	})
+	waitFor(t, func() bool { return len(second.statusesCopy()) == 1 })
+	if got := second.statusesCopy()[0]; got != crashed {
+		t.Fatalf("status on the next session = %+v, want %+v", got, crashed)
+	}
+
+	cancel()
+	<-done
+}
+
+// The status change held from a failed send goes out ahead of every event the
+// next session queues, so it never lands after a newer state for its server
+// (#3587): the API stamps each report as it reads it.
+func TestResentStatusChangeDoesNotOvertakeANewerOne(t *testing.T) {
+	first := newFakeTransport(acceptedAck())
+	first.statusErr = errStreamClosed
+	second := newFakeTransport(acceptedAck())
+	dialer := &fakeDialer{transports: []*fakeTransport{first, second}}
+	clock := newFakeClock()
+	handler := newFakeHandler(CommandResult{})
+	r := NewRunner(dialer, testCaps(), clock, discardLogger(),
+		WithCommandHandler(handler), WithRandFloat(func() float64 { return 0 }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = r.Run(ctx); close(done) }()
+
+	// The newer state is the next registration's resync report, queued before the
+	// next session sends anything.
+	waitFor(t, func() bool { return handler.resyncCallsCopy() == 1 })
+	handler.mu.Lock()
+	handler.resyncEmit = []StatusEvent{{ServerID: "s1", State: "stopped"}}
+	handler.mu.Unlock()
+	handler.events <- StatusEvent{ServerID: "s1", State: "crashed"}
+
+	waitFor(t, func() bool {
+		clock.fireNext()
+		return second.registerCount() == 1
+	})
+	waitFor(t, func() bool {
+		return slices.ContainsFunc(second.statusesCopy(), func(ev StatusEvent) bool { return ev.State == "stopped" })
+	})
+	var states []string
+	for _, ev := range second.statusesCopy() {
+		states = append(states, ev.State)
+	}
+	if want := []string{"crashed", "stopped"}; !slices.Equal(states, want) {
+		t.Fatalf("statuses on the next session = %v, want %v", states, want)
+	}
+
+	cancel()
+	<-done
+}
+
 // A handled-kind command with an empty ServerID must be rejected with
 // CommandErrorServerNotFound and never reach the handler (issue #1618). Every
 // handled kind is server-scoped by contract; an empty id bypasses the
