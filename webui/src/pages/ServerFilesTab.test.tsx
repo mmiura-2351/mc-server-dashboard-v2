@@ -887,6 +887,51 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
+  it("says a delete the store stopped answering may have landed, and lists again (#3317)", async () => {
+    // The delete removed the file before the store stopped answering.
+    let attempted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        listing(
+          attempted
+            ? [{ name: "keep.txt", kind: "file" }]
+            : [
+                { name: "junk.txt", kind: "file" },
+                { name: "keep.txt", kind: "file" },
+              ],
+        ),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      attempted = true;
+      return Promise.reject(
+        new ApiError(503, { reason: "storage_unavailable" }),
+      );
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.contextMenu(
+      (await screen.findByText(/junk\.txt/)).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/junk\.txt/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/keep\.txt/)).toBeInTheDocument();
+  });
+
   it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
     // The object backend drops a folder with its last file, and a parent that
     // held only that folder with it: their listings then answer 404.

@@ -66,6 +66,7 @@ import {
   isProbablyText,
 } from "./fileText.ts";
 import {
+  fileChangeErrorPresentation,
   fileListErrorPresentation,
   fileOperationErrorPresentation,
   fileReadErrorPresentation,
@@ -596,6 +597,21 @@ export function ServerFilesTab({
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
 
+  // A delete, rename or rollback the store stopped answering during may have
+  // landed in part or in full (#3317): say so, and fetch the listing again,
+  // and whatever else `refetch` names, so the tab shows what stands. Any other
+  // failure is the tab's usual toast.
+  const onChangeError = (error: unknown, refetch?: () => void) => {
+    const presentation = fileChangeErrorPresentation(error);
+    if (presentation === undefined) {
+      onError(error);
+      return;
+    }
+    showToast(t(presentation.key), "error");
+    refetchList();
+    refetch?.();
+  };
+
   const serverId = server.id;
 
   // Upload state lifted so the drop zone and context menu can share it.
@@ -666,7 +682,7 @@ export function ServerFilesTab({
         ) {
           showToast(t("files.error.moveConflict", { name }), "error");
         } else {
-          onError(error);
+          onChangeError(error);
         }
       }
     }
@@ -1039,7 +1055,7 @@ export function ServerFilesTab({
     },
     onError: (error) => {
       setKbDeleteOpen(false);
-      onError(error);
+      onChangeError(error);
       refetchList();
     },
   });
@@ -1304,6 +1320,7 @@ export function ServerFilesTab({
         heldReason={heldReason}
         onChanged={refetchList}
         onError={onError}
+        onChangeError={onChangeError}
         selected={selected}
         dir={dir}
         entries={listing.data?.entries ?? []}
@@ -1401,6 +1418,7 @@ export function ServerFilesTab({
                 navigate({ dir, openFile: null });
               }}
               onError={onError}
+              onChangeError={onChangeError}
               selected={selected}
               onSelectionChange={setSelected}
               lastClickedIdx={lastClickedIdx}
@@ -1479,6 +1497,7 @@ export function ServerFilesTab({
               }
               onClose={() => guardedNavigate({ dir, openFile: null })}
               onError={onError}
+              onChangeError={onChangeError}
               onDraftChange={setHasDraft}
             />
           </div>
@@ -1508,7 +1527,7 @@ export function ServerFilesTab({
             setKbRenameEntry(null);
             refetchList();
           }}
-          onError={onError}
+          onError={onChangeError}
         />
       )}
       <SimpleConfirmDialog
@@ -1756,6 +1775,7 @@ function Listing({
   onEnter,
   onChanged,
   onError,
+  onChangeError,
   selected,
   onSelectionChange,
   lastClickedIdx,
@@ -1780,6 +1800,8 @@ function Listing({
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
   onError: (error: unknown) => void;
+  /** A failed delete or rename: it may have landed (#3317). */
+  onChangeError: (error: unknown) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
   lastClickedIdx: React.MutableRefObject<number | null>;
@@ -1818,7 +1840,7 @@ function Listing({
     },
     onError: (error) => {
       setDeleting(null);
-      onError(error);
+      onChangeError(error);
     },
   });
 
@@ -2042,7 +2064,7 @@ function Listing({
             setRenaming(null);
             onChanged();
           }}
-          onError={onError}
+          onError={onChangeError}
         />
       )}
       <SimpleConfirmDialog
@@ -2369,6 +2391,7 @@ function Viewer({
   fileSize,
   onClose,
   onError,
+  onChangeError,
   onDraftChange,
 }: {
   path: string;
@@ -2385,6 +2408,8 @@ function Viewer({
   fileSize?: number;
   onClose: () => void;
   onError: (error: unknown) => void;
+  /** A failed rollback: it may have landed (#3317). */
+  onChangeError: (error: unknown, refetch?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
   const { showToast } = useToast();
@@ -2567,7 +2592,7 @@ function Viewer({
             queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
-          onError={onError}
+          onChangeError={onChangeError}
         />
       )}
       {isText ? (
@@ -2625,7 +2650,7 @@ function HistoryDrawer({
   heldReason,
   onClose,
   onRolledBack,
-  onError,
+  onChangeError,
 }: {
   path: string;
   communityId: string;
@@ -2640,7 +2665,7 @@ function HistoryDrawer({
   heldReason: TranslationKey;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
-  onError: (error: unknown) => void;
+  onChangeError: (error: unknown, refetch?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -2696,7 +2721,10 @@ function HistoryDrawer({
       setConfirming(null);
       const presentation = fileRollbackErrorPresentation(error);
       if (presentation === undefined) {
-        onError(error);
+        // One that landed retained the file it replaced: fetch the history too.
+        onChangeError(error, () =>
+          queryClient.invalidateQueries({ queryKey: historyKey }),
+        );
         return;
       }
       showToast(t(presentation.key), "error");
@@ -2848,6 +2876,7 @@ function Toolbar({
   heldReason,
   onChanged,
   onError,
+  onChangeError,
   selected,
   dir,
   entries,
@@ -2867,6 +2896,8 @@ function Toolbar({
   heldReason: TranslationKey;
   onChanged: () => void;
   onError: (error: unknown) => void;
+  /** A failed bulk delete or move: it may have landed (#3317). */
+  onChangeError: (error: unknown) => void;
   selected: Set<string>;
   dir: string;
   entries: DirEntry[];
@@ -2889,6 +2920,7 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.delete.progress", { done, total }));
       try {
@@ -2899,6 +2931,9 @@ function Toolbar({
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+        }
       }
     }
     setBulkBusy(false);
@@ -2911,6 +2946,8 @@ function Toolbar({
         "error",
       );
     }
+    // Once, however many failed that way.
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
   };
@@ -3093,6 +3130,7 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
       const name = path.split("/").at(-1) ?? path;
@@ -3109,6 +3147,9 @@ function Toolbar({
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+        }
       }
     }
     setBulkBusy(false);
@@ -3118,6 +3159,7 @@ function Toolbar({
     } else {
       showToast(t("files.bulk.move.partial", { done, total, failed }), "error");
     }
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
   };
