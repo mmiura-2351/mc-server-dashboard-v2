@@ -600,6 +600,10 @@ export interface paths {
          * Create Server
          * @description Create a server in the community.
          *
+         *     **A name is at most 100 characters (issue #3915).** They are counted as code
+         *     points, once the name is trimmed. A longer name is 422
+         *     ``invalid_server_name``, the reason the rest of the server-name rule gives.
+         *
          *     **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
          *     whatever is sent is checked as the blob, so ``"config": null`` is refused
          *     with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
@@ -679,8 +683,8 @@ export interface paths {
          *     created; sending it again shortly is the remedy.
          *
          *     **The name is checked first (issue #3988).** A ``name`` the server-name rule
-         *     refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-         *     is read.
+         *     refuses, one over 100 characters included (issue #3915), is 422
+         *     ``invalid_server_name``, before a slot is taken or the archive is read.
          *
          *     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
          *     whose ``filename`` the plugin upload's rule refuses once sanitized, such as
@@ -734,6 +738,11 @@ export interface paths {
          *     ``backup:schedule`` is gone: the backup cadence moved to the general
          *     scheduler (its own ``schedule:*`` surface), so that config key is retired
          *     (#1840).
+         *
+         *     **A name is at most 100 characters (issue #3915)**, counted as create counts
+         *     them; a longer one is 422 ``invalid_server_name``. The check is on the name
+         *     sent, even when it equals the stored one: a server stored with a longer name
+         *     keeps it, and a PATCH that leaves ``name`` out still edits the rest.
          *
          *     **A null field is not sent (issue #3063).** Every field of this PATCH reads
          *     ``null`` as left out, so ``"config": null`` leaves the stored config
