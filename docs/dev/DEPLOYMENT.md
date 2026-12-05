@@ -1299,8 +1299,9 @@ take Minecraft's 25565 default: the worker first writes the file a new server
 is created with, the server's assigned game port and its RCON settings, which
 the API sends with the start. Only a server with no assigned port takes the
 25565 default. A file that
-exists but cannot be read to the end — a line longer than 64 KiB, a permission
-problem — fails the start with an error naming the file instead: 25565 is the
+exists but cannot be read — a link or another entry that is not a regular file,
+one larger than 4 MiB, a permission problem — fails the start with an error
+naming the file instead: 25565 is the
 relay's port, so a silent fallback turns a correctly tracked server into a
 host-port collision that never starts.
 

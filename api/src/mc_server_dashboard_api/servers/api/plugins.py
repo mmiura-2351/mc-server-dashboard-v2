@@ -1079,10 +1079,11 @@ async def remove_plugin(
     """Remove an installed plugin (plugin:manage).
 
     The jar is deleted before the plugin's record (issue #3317). A store outage
-    on that delete is read back: when the jar is gone the removal finishes and
-    the route answers ``204``; otherwise it answers ``503``
-    ``storage_unavailable`` with the plugin still listed and its jar in place, so
-    the request is safe to send again.
+    on that delete is read back: when the read-back finds the jar gone the
+    removal finishes and the route answers ``204``; otherwise it answers ``503``
+    ``storage_unavailable`` with the plugin still listed and its jar in place, or
+    already gone when the delete landed and the read-back failed too, so the
+    request is safe to send again.
     """
 
     try:

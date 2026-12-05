@@ -1092,9 +1092,13 @@ func TestOrphanExitSettlesItsOutstandingSaveOff(t *testing.T) {
 // returns: a stop that registered only after Close set closed is not joined
 // (#3168), so the process exited under a survivor with auto-save off.
 //
-// The window is reproduced exactly: the operator stop is dispatched after Close has
-// begun, and parks in its flush's dial BEFORE the save-off, with a parked converger
-// holding Close inside its join so the late bracket has somewhere to land.
+// The window is set up, but not pinned: the operator stop is dispatched after Close
+// has begun, and parks in its flush's dial BEFORE the save-off, with a parked
+// converger holding Close inside its join so the late bracket has somewhere to land.
+// The anchor below is the shutdown context, which Close cancels before its first
+// ledger read, so nothing orders that read before the late save-off: when it comes
+// later it takes the entry itself, and the test passes without exercising the
+// second read.
 func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 	rec := &saveOnRecorder{}
 	gate := newGatedDialControl(rec)
@@ -1119,8 +1123,9 @@ func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
-	// Close has now set closed, read the ledger once and is inside its join, held by
-	// the parked converger.
+	// Close has now set closed and cancelled the shutdown context; it reads the ledger
+	// once after that, at no point this test controls, and then waits in its join,
+	// held by the parked converger.
 	select {
 	case <-m.shutdown.Done():
 	case <-time.After(5 * time.Second):
@@ -1140,7 +1145,8 @@ func TestCloseRestoresSaveOnForADebtArmedAfterItsFirstDrain(t *testing.T) {
 	}
 
 	// Only now does the operator flush get its connection and disable auto-save: the
-	// bracket is opened after the first drain.
+	// bracket is opened after the first drain only if Close has read the ledger by
+	// now, which nothing here waits for.
 	gate.releaseDial()
 	awaitEnter(t, operator.stopEntered)
 	if !rec.hasFor(s1, "save-off") {

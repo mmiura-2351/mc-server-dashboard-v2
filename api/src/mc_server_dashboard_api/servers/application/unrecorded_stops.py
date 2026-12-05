@@ -16,10 +16,11 @@ Two floors make up that grace on the stop side, and this record satisfies both:
   or reported the process gone, so the row owes no stop until a newer report, which
   supersedes the record.
 * #847, ``> snapshot_timeout_seconds``: never release an assignment while a final
-  snapshot may still be uploading. The record is made only when no upload can be
-  live: before this flow dispatched its final snapshot, after a final snapshot
-  that settled, on the late result of an abandoned one, or with none dispatched
-  once the Worker's session has ended. Or after a reconnect retired one: the
+  snapshot may still be uploading. The record is made only when the Worker can
+  send no more of one: before this flow dispatched its final snapshot, after a
+  final snapshot that settled, on the late result of an abandoned one, or with
+  none dispatched once the Worker's session has ended. Or after a reconnect
+  retired one: the
   Worker sends nothing more of it, though the data plane may still commit a body
   of it that it holds, and the retry the record allows only takes the snapshot
   again, which waits for that upload if it fails (issue #4004).
