@@ -960,6 +960,116 @@ describe("ServerFilesTab operations", () => {
     expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
   });
 
+  // Open a.txt beside b.txt, tick its checkbox, and return its editor. Every
+  // delete and rename succeeds.
+  async function openAndSelectA() {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("current"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "a.txt", kind: "file" },
+            { name: "b.txt", kind: "file" },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+    return editor;
+  }
+
+  // Type `archive` into the move dialog and confirm it.
+  function moveToArchive() {
+    fireEvent.change(screen.getByLabelText(t("files.bulk.move.destLabel")), {
+      target: { value: "archive" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+    );
+  }
+
+  async function expectViewerClosed() {
+    await waitFor(() =>
+      expect(
+        screen.queryByLabelText(t("files.editorLabel")),
+      ).not.toBeInTheDocument(),
+    );
+  }
+
+  it("asks before it drops the draft of the open file it renamed with F2, then closes it (#4492)", async () => {
+    const editor = await openAndSelectA();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    fireEvent.keyDown(document, { key: "F2" });
+    fireEvent.change(screen.getByLabelText(t("files.newName")), {
+      target: { value: "z.txt" },
+    });
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: t("files.rename") })
+        .at(-1) as HTMLElement,
+    );
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await expectViewerClosed();
+  });
+
+  it("closes the open file it moved with Move to… (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "a.txt" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.moveTo") }),
+    );
+    moveToArchive();
+
+    await expectViewerClosed();
+  });
+
+  it("closes the open file a bulk delete took (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+    );
+
+    await expectViewerClosed();
+  });
+
+  it("closes the open file a bulk move took (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(screen.getByRole("button", { name: t("files.bulk.move") }));
+    moveToArchive();
+
+    await expectViewerClosed();
+  });
+
   it("says a delete the store stopped answering may have landed, and lists again (#3317)", async () => {
     // The delete removed the file before the store stopped answering.
     let attempted = false;
