@@ -2070,8 +2070,8 @@ async def test_a_rebuild_the_database_does_not_answer_refuses_the_registration(
     assert context.status_at_abort is WorkerStatus.OFFLINE
     assert control_plane.outbound_for(WorkerId(_WORKER_ID)) is None
     assert _warnings(caplog) == [
-        "the database did not answer the assignment rebuild within 0.2s; "
-        "refusing the registration"
+        "the database did not answer the registration's database work within "
+        "0.2s; refusing the registration"
     ]
 
 
@@ -2182,7 +2182,9 @@ class _UnansweredMarkSink(_StalledRegistrationSink):
             raise RuntimeError("the rebuild failed")
         return await super().running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         await asyncio.Event().wait()
 
 
@@ -2442,10 +2444,14 @@ class _BlockingUnknownSink(FakeServerStateSink):
         self.rpc_task = asyncio.current_task()
         return await super().running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         self.entered.set()
         await self.release.wait()
-        await super().mark_worker_servers_unknown(worker_id=worker_id)
+        await super().mark_worker_servers_unknown(
+            worker_id=worker_id, observed_at=observed_at
+        )
 
 
 async def _cancel_rpc_mid_teardown(h: _Harness, sink: _BlockingUnknownSink) -> None:
@@ -2605,7 +2611,9 @@ async def test_failed_mark_unknown_is_logged_and_the_teardown_finishes(
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
 
     class _FailingUnknownSink(FakeServerStateSink):
-        async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+        async def mark_worker_servers_unknown(
+            self, *, worker_id: str, observed_at: dt.datetime | None = None
+        ) -> None:
             raise error("observed-state sink unavailable")
 
     h = _Harness(
@@ -2673,9 +2681,13 @@ class _TurnProbeSink(FakeServerStateSink):
             await asyncio.Event().wait()
         return await super().running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         self.loop_ran_before_write.append(self._registry.loop_ran_since_check)
-        await super().mark_worker_servers_unknown(worker_id=worker_id)
+        await super().mark_worker_servers_unknown(
+            worker_id=worker_id, observed_at=observed_at
+        )
 
 
 @pytest.mark.parametrize("ending", ["closed", "refused"])
@@ -2754,7 +2766,9 @@ async def test_drain_cancels_a_stalled_teardown_after_its_budget(
     cancelled = asyncio.Event()
 
     class _StalledSink(FakeServerStateSink):
-        async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+        async def mark_worker_servers_unknown(
+            self, *, worker_id: str, observed_at: dt.datetime | None = None
+        ) -> None:
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
@@ -2803,7 +2817,9 @@ async def test_drain_gives_up_on_a_teardown_that_ignores_its_cancel(
     monkeypatch.setattr(grpc_server, "_TEARDOWN_SETTLE_SECONDS", 0.2)
 
     class _StubbornSink(FakeServerStateSink):
-        async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+        async def mark_worker_servers_unknown(
+            self, *, worker_id: str, observed_at: dt.datetime | None = None
+        ) -> None:
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
@@ -2907,7 +2923,9 @@ class _ShutdownRaceSink(FakeServerStateSink):
                 raise
         return await super().running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         self.events.append(f"mark-start {worker_id}")
         self.mark_entered.set()
         try:

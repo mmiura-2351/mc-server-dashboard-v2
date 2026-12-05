@@ -80,11 +80,11 @@ before dispatch in the sense above, though no start was sent: it proves an insta
 already live on that Worker, one the row did not name, which placement cannot see
 (issue #3865). Both ``__call__`` and ``place_and_start`` keep the assignment and
 record observed=running. In the same transaction they owe the group-managed player
-files again: the start regenerated them into the store and cleared their marks,
-but the instance runs its own working set, and its snapshots publish that set's
-files over the store. ``place_and_start`` then returns, as nothing failed;
-``__call__`` answers ``InvalidLifecycleTransitionError``, since its start launched
-nothing and the instance may run an older working set than the store's.
+files again: the start regenerated them into the store, but the instance runs its
+own working set, and its snapshots publish that set's files over the store.
+``place_and_start`` then returns, as nothing failed; ``__call__`` answers
+``InvalidLifecycleTransitionError``, since its start launched nothing and the
+instance may run an older working set than the store's.
 
 A hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` is not a failure before
 dispatch in that sense either (issue #3890). It proves no instance, but it does not
@@ -772,14 +772,6 @@ class StartServer:
                         # committed count change so the lost race causes no double
                         # placement (FR-SRV-2).
                         raise LifecycleTransitionConflictError(str(server_id.value))
-                    # Clear the owed regenerations made above in the commit that makes
-                    # the start durable (issue #3223), so a start that fails before
-                    # this point leaves them owed. Token-guarded: a group change that
-                    # committed since they were read keeps its mark for the next
-                    # start.
-                    await self.uow.groups.clear_sync_pending(
-                        server_id, owed_group_files
-                    )
                     await self.uow.commit()
                     # Confirm the placement reservation as a committed assignment now
                     # the intent is durable (#778); a no-op if a reconnect rebuild
@@ -904,6 +896,10 @@ class StartServer:
                 )
             raise
         if outcome.success:
+            # The files regenerated above are in the working set the server now
+            # runs, so their marks clear only here (issue #3901). A start that ends
+            # any other way, cancelled or interrupted included, leaves them owed.
+            await _clear_applied_group_files(self.uow, server_id, owed_group_files)
             return server
         if outcome.status is CommandStatus.INVALID_STATE:
             # The Worker refused the START, or its HYDRATE, because an instance for
@@ -1104,9 +1100,6 @@ class StartServer:
                         # committed count change so the lost race causes no double
                         # placement.
                         raise LifecycleTransitionConflictError(str(server_id.value))
-                    await self.uow.groups.clear_sync_pending(
-                        server_id, owed_group_files
-                    )
                     await self.uow.commit()
                     # Confirm the placement reservation as a committed assignment now
                     # the intent is durable (#778); a no-op if a reconnect rebuild
@@ -1206,6 +1199,8 @@ class StartServer:
                         original=failure,
                     )
             raise failure
+        # As in ``__call__`` (issue #3901).
+        await _clear_applied_group_files(self.uow, server_id, owed_group_files)
         return server
 
     async def redispatch_start(
@@ -1763,7 +1758,7 @@ class StartServer:
         Worker sent carries no instant and is stamped now.
 
         ``owe_again`` is passed when the refused step was the hydrate (issue
-        #3865): the marks the start cleared with its intent, for a launch that did
+        #3865): the marks of the files the start regenerated, for a launch that did
         not happen. The instance keeps its own working set, and its snapshots
         publish that set's player files over the store, so the files are owed
         again in this same transaction, as :meth:`_owe_group_files_again` says.
@@ -1822,7 +1817,7 @@ class StartServer:
         round trip has landed already, and the #216 guard keeps that newer fact
         rather than overwrite it, a crash reason included.
 
-        ``owe_again`` is the marks the start cleared with its intent, for a launch
+        ``owe_again`` is the marks of the files the start regenerated, for a launch
         that did not happen. They are owed again in the same transaction, by the
         rule :meth:`_owe_group_files_again` states for an instance adopted on this
         Worker. That is the instance this Worker may turn out to run, and
@@ -1852,13 +1847,12 @@ class StartServer:
         start's Worker that it adopts (:meth:`_record_running`) or may turn out to
         run (:meth:`_record_unknown`, issue #3890). That instance keeps its own
         working set, and its snapshots publish that set's player files over the
-        store. So two sets of files are owed: the marks the start cleared
-        (``owe_again``), and every file a group manages, since an earlier start
-        that never launched on this Worker may have cleared a mark the instance
-        never applied. A file no group manages is left as the game left it. That
-        includes one whose last group was detached or deleted, if an earlier start
-        that never launched cleared the mark that change left: nothing owes it any
-        more, so the instance's copy stays.
+        store. So two sets of files are owed: those of the marks the start read
+        (``owe_again``), and every file a group manages, since the launch of another
+        instance may have cleared a mark this one never applied. A file no group
+        manages is left as the game left it. That includes one whose last group was
+        detached or deleted, if the launch of another instance cleared the mark that
+        change left: nothing owes it any more, so the instance's copy stays.
         """
 
         attached = await self.uow.groups.list_groups_for_server(server_id)

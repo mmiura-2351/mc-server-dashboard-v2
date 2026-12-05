@@ -358,18 +358,27 @@ staying transient so the backoff-reconnect path (Section 4.4) retries it. So the
 operator-visible signal for a Worker that will not register is the terminal
 status code.
 
-Before it acks, the API rebuilds the Worker's assignments from the database, and
-a registration whose database cannot serve that ends with `UNAVAILABLE` instead
-(issue #4050). The Worker treats that code as transient and reconnects under its
-backoff, which grows with each refusal. The rebuild ends the registration when
-it fails, or when it has not answered within 10 s. That deadline is a third of
+Before it acks, the API rebuilds the Worker's assignments from the database.
+When the Worker's previous session with this process has ended, the API then
+repeats that session's teardown write, which marks the Worker's servers
+`unknown` (Section 4.4), stamped with the session's end (issue #3745). That
+write may have failed, and the re-report after the ack covers only the servers
+the Worker still holds, so a server it forgot meanwhile would otherwise keep
+its last report. Its stamp is earlier than every report of the new session, and
+a server the teardown's write already marked is not selected again. A
+registration whose database cannot serve this work ends with `UNAVAILABLE`
+instead (issue #4050). The Worker treats that code as transient and reconnects
+under its backoff, which grows with each refusal. The rebuild or the repeated
+write ends the registration when it fails, or when the two have not answered
+within 10 s. That deadline is a third of
 the 30 s the Worker waits for the ack
 ([`proto/contract/control_plane_limits.json`](../../proto/contract/control_plane_limits.json)).
 The database's own statement bound (`database.statement_timeout_seconds`,
 CONFIGURATION.md Section 5.2) is longer than that wait, so without the deadline
 a stalled database would see each registration abandoned and the same stalled
-rebuild started again. Cancelling a read on a stalled connection takes up to
-2 s more, so the refusal leaves within 12 s. By then the Worker is marked
+work started again. Cancelling a statement on a stalled connection takes up to
+2 s more, so the refusal leaves within 12 s. A cancelled write may still
+commit, and its stamp keeps it behind every later report. By then the Worker is marked
 offline, and no session for commands is open. The held-server lookup shares
 the deadline: a lookup still running at it sends the ack with an empty
 `unknown_held_server_ids`, as a failed one does.
@@ -721,13 +730,14 @@ the teardown stamps the write earlier than that report, and the write then
 leaves that server as the report left it. After a refused registration
 (Section 4.1), whose Worker is alive and retries, the write is held to the
 registration's 10 s deadline and abandoned past it with a warning, so a stalled
-database does not hold a connection for each retry; the Worker's next accepted
-registration re-establishes its state (issue #4091). If the write fails or is
-abandoned and the Worker does not come back, the reconciler's tick makes the same
-write once the session has been over for `control.heartbeat_timeout_seconds`
-with no newer one (issue #4130). It reads the session's end from this process's
-registry, so it assumes a single API process, as the teardown does, and stamps
-the write with that instant: the servers end as the teardown's write would have
+database does not hold a connection for each retry (issue #4091). If the write
+fails or is abandoned, the Worker's next registration repeats it before its ack
+(Section 4.1, issue #3745). If the Worker does not come back, the reconciler's
+tick makes the same write once the session has been over for
+`control.heartbeat_timeout_seconds` with no newer one (issue #4130). Both read
+the session's end from this process's registry, so they assume a single API
+process, as the teardown does, and stamp the write with that instant: the
+servers end as the teardown's write would have
 left them, a newer session's reports survive it, and each server it changes is
 published as a status frame. A server whose stamp a step back of the clock left
 later than the session's end is left by this write too, and each tick then
@@ -1599,7 +1609,9 @@ producers, and the wire value exists for the second:
 The inferred `unknown` lasts until the Worker reports again: after a reconnect it
 re-reports every server it holds, and after a restart it reports `STOPPED` for each
 server whose container its boot sweep removed (Section 4.1). A server the Worker
-neither holds nor swept gets no report and stays `unknown` for the reconciler.
+neither holds nor swept gets no report and stays `unknown` for the reconciler,
+even when the write at the drop failed: the registration repeats it before its
+ack (Section 4.1).
 
 The ingest maps every value in this enum onto the persisted state; only
 `SERVER_STATE_UNSPECIFIED` (the proto zero value) is dropped.
