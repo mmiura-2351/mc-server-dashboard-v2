@@ -243,9 +243,10 @@ class RequestBodyLimitRoute(APIRoute):
         super().__init__(path, endpoint, **kwargs)
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        # A body within the anonymous limit is walked on the loop: 64 KiB of
-        # tiny items holds it about 5 ms, where 1 MiB holds it about 100 ms. So
-        # a login never waits for the thread a larger body is walked on.
+        # A body within the anonymous limit is parsed and walked on the loop:
+        # 64 KiB of tiny items holds it about 7 ms, where 1 MiB holds it about
+        # 120 ms. So a login never waits for the thread a larger body is parsed
+        # and walked on.
         handler = refusing_unstorable_text(
             super().get_route_handler(),
             on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES,

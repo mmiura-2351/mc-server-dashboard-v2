@@ -447,6 +447,49 @@ async def test_restore_matches_a_client_only_row_to_its_disabled_jar(
     assert mods == ({"mods/x.jar.disabled": restored} if kept else {})
 
 
+async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() -> None:
+    # A disabled mod set to client keeps its clean path, where a backup may hold
+    # a jar for both sides. The server loads that jar, so the row takes its
+    # enabled state from the jar's name, as a row matched to its disabled jar
+    # does (issue #4583): left disabled, it showed off a jar the server loaded.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("xmod", environment="client")
+    row = _plugin(
+        server_id=server.id,
+        rel_path="mods/x.jar",
+        filename="x.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=hashlib.sha256(jar_bytes).hexdigest(),
+    )
+    row.side = "client"
+    row.enabled = False
+    plugins.seed(row)
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar_bytes).hexdigest()] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+    restored = _fabric_jar("xmod", environment="*")
+
+    for _ in range(2):
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/x.jar"] = restored
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+
+        [after] = await plugins.list_for_server(server.id)
+        assert (after.id, after.side, after.rel_path, after.enabled) == (
+            row.id,
+            "both",
+            "mods/x.jar",
+            True,
+        )
+        mods = {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+        assert mods == {"mods/x.jar": restored}
+
+
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.
 # The user typed neither, so a name the display-name rule refuses is made to fit
 # it rather than refused (issue #3988): each character the rule refuses is
