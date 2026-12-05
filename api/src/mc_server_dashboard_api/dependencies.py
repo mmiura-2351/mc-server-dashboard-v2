@@ -2224,6 +2224,8 @@ def get_stop_server(
         stop_convergence=request.app.state.stop_convergence,
         stop_intents=request.app.state.stop_intents,
         nothing_held=request.app.state.nothing_held,
+        listener_started_at=request.app.state.listener_started_at,
+        grace_seconds=get_settings(request).reconciler.grace_seconds,
     )
 
 

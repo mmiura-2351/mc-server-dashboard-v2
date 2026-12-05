@@ -50,6 +50,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tarfile
 import threading
 import time
@@ -88,6 +89,10 @@ from mc_server_dashboard_api.storage.adapters.fs import (
     _run_spool_writer,
     _translating_io_faults,
     _writing_off_loop,
+)
+from mc_server_dashboard_api.storage.adapters.object_key import (
+    escape_key_name,
+    unescape_key_name,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
@@ -197,6 +202,10 @@ _REPROBE_BACKOFF_S = 1.0
 # pointer write failed (issue #3564), and the first pause between them (doubled).
 _FLIP_CONFIRM_ATTEMPTS = 3
 _FLIP_CONFIRM_BACKOFF_S = 0.05
+# The tag of a snapshot prefix minted since issue #4503: the names below it, and
+# below every staging prefix, are escaped (:mod:`.object_key`). A snapshot prefix
+# without it holds its names as they are.
+_ESCAPED_SNAPSHOT_TAG = "e1-"
 
 if TYPE_CHECKING:
     from mc_server_dashboard_api.storage.adapters.ownership import (
@@ -549,7 +558,9 @@ class ObjectStorage(Storage):
     def _versions_prefix(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> str:
-        sub = "/".join(rel_path.parts)
+        # Escaped always (issue #4503): a ``RelPath`` holds no DEL, so a key
+        # written before the escaping reads the same either way.
+        sub = escape_key_name("/".join(rel_path.parts))
         return self._server_prefix(community_id, server_id) + f"versions/{sub}/"
 
     def _backup_key(
@@ -711,7 +722,7 @@ class ObjectStorage(Storage):
     # --- path-traversal containment (Section 6) ----------------------------
 
     def _safe_subkey(self, rel_path: RelPath) -> str:
-        """Derive the key suffix from ``rel_path``, confined to the server prefix.
+        """Derive the name below a snapshot prefix from ``rel_path``, confined to it.
 
         ``RelPath`` already rejected absolute paths and ``..`` at the string level
         (the only vector on object storage — there are no symlinks). Re-checking the
@@ -927,27 +938,29 @@ class ObjectStorage(Storage):
                     )
                     self._release_lease(snapshot_prefix)
                     snapshot_prefix = new_prefix
-                members = sorted(
-                    await client.list_objects(snapshot_prefix), key=lambda o: o.key
+                members = _named(
+                    sorted(
+                        await client.list_objects(snapshot_prefix), key=lambda o: o.key
+                    ),
+                    snapshot_prefix,
+                    "hydrate",
                 )
                 # Scrub the #1944 poisoned keys: the worker's ``safeJoin`` rejects
                 # their absolute member, which would block hydrate forever.
                 members = [
-                    m
-                    for m in members
-                    if not _is_poisoned_key_suffix(m.key[len(snapshot_prefix) :])
+                    (name, m)
+                    for name, m in members
+                    if not _is_poisoned_key_suffix(name)
                 ]
                 # Filter out excluded top-level members (issue #1942): the
-                # relative key's first path segment is checked against the set.
+                # relative name's first path segment is checked against the set.
                 if exclude:
                     members = [
-                        m
-                        for m in members
-                        if m.key[len(snapshot_prefix) :].split("/", 1)[0] not in exclude
+                        (name, m)
+                        for name, m in members
+                        if name.split("/", 1)[0] not in exclude
                     ]
-                async with aclosing(
-                    _tar_stream_from_objects(client, snapshot_prefix, members)
-                ) as tar:
+                async with aclosing(_tar_stream_from_objects(client, members)) as tar:
                     async for chunk in tar:
                         yield chunk
         finally:
@@ -989,7 +1002,7 @@ class ObjectStorage(Storage):
             try:
                 async with aclosing(_snapshot_file_members(spool)) as members:
                     async for name, parts in members:
-                        await client.upload_multipart(incoming + name, parts)
+                        await client.upload_multipart(_key(incoming, name), parts)
             finally:
                 await _discard_spool(spool, raise_fault=False)
 
@@ -1386,8 +1399,7 @@ class ObjectStorage(Storage):
 
         scanned = 0
         corrupt: list[RegionFinding] = []
-        for obj in staged:
-            name = obj.key[len(staged_prefix) :]
+        for name, obj in _named(staged, staged_prefix, "region check"):
             if not name.endswith(".mca"):
                 continue
             scanned += 1
@@ -1410,7 +1422,7 @@ class ObjectStorage(Storage):
         """
 
         new_prefix = self._snapshot_prefix(
-            community_id, server_id, SnapshotId.new().value
+            community_id, server_id, _ESCAPED_SNAPSHOT_TAG + SnapshotId.new().value
         )
         self._register_publish(new_prefix)
         try:
@@ -1443,6 +1455,8 @@ class ObjectStorage(Storage):
         self._seam.reach(PublishPhase.AFTER_STAGE)
 
         try:
+            # Staging and the new prefix both escape (issue #4503), so the key
+            # below one is the key below the other.
             for obj in staged:
                 rest = obj.key[len(staged_prefix) :]
                 await client.copy_object(obj.key, new_prefix + rest)
@@ -1767,7 +1781,7 @@ class ObjectStorage(Storage):
                         _archive_file_member_streams(spool, budget, dropped=dropped)
                     ) as members:
                         async for name, parts in members:
-                            await client.upload_multipart(incoming + name, parts)
+                            await client.upload_multipart(_key(incoming, name), parts)
                     if dropped:
                         _LOG.warning(
                             "restore of backup %s dropped %d archive member(s) at "
@@ -2134,7 +2148,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 return await _read_all(client, key)
@@ -2169,7 +2183,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._lease_live_snapshot(
                     client, community_id, server_id
                 )
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 async with aclosing(await client.get_object(key)) as body:
@@ -2198,7 +2212,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                objs = await client.list_objects(snapshot_prefix + dir_suffix)
+                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
             finally:
                 self._release_lease(snapshot_prefix)
         if not objs and sub:
@@ -2231,7 +2245,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._lease_live_snapshot(
                     client, community_id, server_id
                 )
-                prefix = snapshot_prefix + dir_suffix
+                prefix = _key(snapshot_prefix, dir_suffix)
                 try:
                     objs = await client.list_objects(prefix)
                 finally:
@@ -2239,8 +2253,7 @@ class ObjectStorage(Storage):
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         depth = longest = 0
-        for obj in objs:
-            below = obj.key[len(prefix) :]
+        for below, _obj in _named(objs, prefix, "listing"):
             if below == _DIR_MARKER:
                 continue
             depth = max(depth, min(below.count("/"), max_depth))
@@ -2271,9 +2284,10 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                if await client.head_object(snapshot_prefix + sub) is not None:
+                key = _key(snapshot_prefix, sub)
+                if await client.head_object(key) is not None:
                     return True
-                return bool(await client.list_objects(snapshot_prefix + sub + "/"))
+                return bool(await client.list_objects(key + "/"))
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2317,7 +2331,7 @@ class ObjectStorage(Storage):
                         client, community_id, server_id, sub, data
                     )
                     return
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 # Refuse to overwrite a directory with file bytes (issue #542): a
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
@@ -2385,7 +2399,7 @@ class ObjectStorage(Storage):
         self._register_staging(incoming)
         try:
             async with self._publishing_snapshot(community_id, server_id) as new_prefix:
-                await _put_file(client, incoming + sub, data)
+                await _put_file(client, _key(incoming, sub), data)
                 staged = await client.list_objects(incoming)
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
                 # The first published version of a never-snapshotted server is still an
@@ -2421,7 +2435,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
@@ -2464,7 +2478,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                objs = await client.list_objects(snapshot_prefix + dir_suffix)
+                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
                 if not objs:
                     raise NotFoundError(f"directory not found: {rel_path.value!r}")
                 # Authoritative edit -> bump the generation (issue #889), before the
@@ -2499,8 +2513,8 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                src_key = snapshot_prefix + from_sub
-                dst_key = snapshot_prefix + to_sub
+                src_key = _key(snapshot_prefix, from_sub)
+                dst_key = _key(snapshot_prefix, to_sub)
                 if await client.head_object(src_key) is None:
                     raise NotFoundError(f"file not found: {from_path.value!r}")
                 # A directory already at the destination is in the way (issue
@@ -2548,7 +2562,9 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                objs = await client.list_objects(snapshot_prefix + from_suffix)
+                src_dir = _key(snapshot_prefix, from_suffix)
+                dst_dir = _key(snapshot_prefix, to_suffix)
+                objs = await client.list_objects(src_dir)
                 if not objs:
                     raise NotFoundError(f"directory not found: {from_path.value!r}")
                 # A file at the destination's name or a parent's is in the way
@@ -2563,10 +2579,7 @@ class ObjectStorage(Storage):
                 )
                 # Per-object copy+delete loop — not crash-atomic (#1608).
                 for obj in objs:
-                    rest = obj.key[len(snapshot_prefix + from_suffix) :]
-                    await client.copy_object(
-                        obj.key, snapshot_prefix + to_suffix + rest
-                    )
+                    await client.copy_object(obj.key, dst_dir + obj.key[len(src_dir) :])
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
@@ -2596,7 +2609,7 @@ class ObjectStorage(Storage):
                 await _refuse_file_in_the_way(client, snapshot_prefix, sub, rel_path)
                 # Bumped before the marker lands (issue #3279).
                 await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
-                marker_key = snapshot_prefix + sub + "/" + _DIR_MARKER
+                marker_key = _key(snapshot_prefix, sub) + "/" + _DIR_MARKER
                 await client.put_object(marker_key, b"")
 
     # --- file version retention / rollback (Section 3.5, Section 5) ---------
@@ -2681,7 +2694,7 @@ class ObjectStorage(Storage):
                 )
                 if snapshot_prefix is None:
                     return  # never-published server: nothing authoritative to retain
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     return  # no authoritative copy yet: nothing to retain
                 versions = self._versions_prefix(community_id, server_id, rel_path)
@@ -2793,10 +2806,10 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
     :func:`compare_region_name_sets` diffs. Non-``.mca`` keys are ignored.
     """
     by_dir: dict[Path, set[str]] = {}
-    for obj in objs:
-        if not obj.key.endswith(".mca"):
+    for name, _obj in _named(objs, prefix, "region check"):
+        if not name.endswith(".mca"):
             continue
-        rel = PurePosixPath(obj.key[len(prefix) :])
+        rel = PurePosixPath(name)
         by_dir.setdefault(Path(rel.parent), set()).add(rel.name)
     return by_dir
 
@@ -2834,7 +2847,7 @@ async def _refuse_file_in_the_way(
 
     parts = dir_sub.split("/") if dir_sub else []
     for depth in range(1, len(parts) + 1):
-        key = snapshot_prefix + "/".join(parts[:depth])
+        key = _key(snapshot_prefix, "/".join(parts[:depth]))
         if await client.head_object(key) is not None:
             raise PathOccupiedError(
                 f"rel_path {rel_path.value!r} is blocked by an existing entry"
@@ -2869,25 +2882,76 @@ def _warn_non_canonical_key(key: str, where: str) -> None:
     )
 
 
+# A key at or below a staging prefix, or a snapshot prefix minted with the tag.
+_ESCAPED_KEY = re.compile(
+    re.escape(KeyNamespace.COMMUNITIES)
+    + r"[^/]+/servers/[^/]+/(?:incoming/|snapshots/"
+    + re.escape(_ESCAPED_SNAPSHOT_TAG)
+    + ")"
+)
+
+
+def _escapes(key: str) -> bool:
+    """Whether the names in ``key`` are escaped (issue #4503, :mod:`.object_key`).
+
+    ``key`` is a key or a prefix at or below a snapshot or staging prefix. Every
+    staging prefix escapes, and a snapshot prefix does when it carries the tag. A
+    snapshot prefix from before the tag holds its names as they are, DEL included,
+    and no name that is not UTF-8.
+    """
+
+    return _ESCAPED_KEY.match(key) is not None
+
+
+def _key(prefix: str, name: str) -> str:
+    """The key of ``name`` below ``prefix``, a snapshot or staging prefix or a key
+    below one (issue #4503)."""
+
+    return prefix + (escape_key_name(name) if _escapes(prefix) else name)
+
+
+def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3Object]]:
+    """Each object below ``prefix`` with the name its key holds (issue #4503).
+
+    A key whose escapes are not canonical names nothing the adapter wrote, so it
+    is left out of the ``where`` with a warning, as a non-canonical name is
+    (issue #3574).
+    """
+
+    named: list[tuple[str, S3Object]] = []
+    for obj in objs:
+        rest = obj.key[len(prefix) :]
+        name = unescape_key_name(rest) if _escapes(obj.key) else rest
+        if name is None:
+            _LOG.warning(
+                "snapshot key %r is not a canonical escaped name (issue #4503); "
+                "leaving it out of the %s",
+                obj.key,
+                where,
+            )
+            continue
+        named.append((name, obj))
+    return named
+
+
 def _entries_at_level(
     objs: list[S3Object], snapshot_prefix: str, dir_suffix: str
 ) -> list[DirEntry]:
     """Collapse a prefix scan into one directory level's entries (Section 3.4).
 
-    Keys directly under ``snapshot_prefix + dir_suffix`` are files; keys with a
+    ``dir_suffix`` is a name. Keys directly under its key are files; keys with a
     further ``/`` are a subdirectory, reported once with size 0 (object stores have
     no directory size). A key whose entry at this level would have an empty or
     ``.`` name is left out with a warning (issue #3574): a walk into that entry
     would list this level again, forever.
     """
 
-    dir_prefix = snapshot_prefix + dir_suffix
+    dir_prefix = _key(snapshot_prefix, dir_suffix)
     files: dict[str, int] = {}
     dirs: set[str] = set()
-    for obj in objs:
+    for rest, obj in _named(objs, dir_prefix, "listing"):
         if _is_poisoned_key_suffix(obj.key[len(snapshot_prefix) :]):
             continue
-        rest = obj.key[len(dir_prefix) :]
         if rest == _DIR_MARKER:
             # Marker placed by make_dir (issue #1125) — hide it from listings.
             continue
@@ -2939,9 +3003,10 @@ async def _spool_object(client: S3Client, key: str, prefix: str, suffix: str) ->
 
 
 async def _tar_stream_from_objects(
-    client: S3Client, snapshot_prefix: str, members: list[S3Object]
+    client: S3Client, members: list[tuple[str, S3Object]]
 ) -> AsyncGenerator[bytes, None]:
-    """Yield a tar of the snapshot objects, streaming each body chunk-by-chunk.
+    """Yield a tar of the snapshot objects, each at its name, streaming each body
+    chunk-by-chunk.
 
     A custom streaming writer (header + padded body per member, then the two-block
     end marker) is used instead of holding any whole object: peak memory is one
@@ -2949,8 +3014,7 @@ async def _tar_stream_from_objects(
     """
 
     blocksize = tarfile.BLOCKSIZE
-    for obj in members:
-        name = obj.key[len(snapshot_prefix) :]
+    for name, obj in members:
         info = tarfile.TarInfo(name=name)
         info.size = obj.size
         yield info.tobuf(format=tarfile.GNU_FORMAT)
@@ -3390,8 +3454,7 @@ async def _write_backup_targz(
     )
     jobs = _HandleJobs()
     try:
-        for obj in objs:
-            name = obj.key[len(snapshot_prefix) :]
+        for name, obj in _named(objs, snapshot_prefix, "archive"):
             if _is_poisoned_key_suffix(name):
                 continue
             if not is_canonical_name(name):
@@ -3471,7 +3534,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         sub = self._storage._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with shielded_exit(self._storage._client_factory()) as client:
-            objs = await client.list_objects(self._snapshot_prefix + dir_suffix)
+            objs = await client.list_objects(_key(self._snapshot_prefix, dir_suffix))
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         return _entries_at_level(objs, self._snapshot_prefix, dir_suffix)
@@ -3499,7 +3562,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         self._storage._acquire_lease(prefix)
         try:
             async with shielded_exit(self._storage._client_factory()) as client:
-                key = prefix + sub
+                key = _key(prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 async with aclosing(await client.get_object(key)) as body:

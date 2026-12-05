@@ -4600,6 +4600,8 @@ async def test_stop_desired_stopped_stopped_assigned_takes_the_release_leg() -> 
 
 async def test_stop_desired_stopped_unknown_disconnected_releases_offline() -> None:
     # The Worker is gone: nobody to command, so the reconciler's DB-only release.
+    # A full grace after the listener started, a Worker that has not registered
+    # since is released too (issue #3966).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -4617,6 +4619,8 @@ async def test_stop_desired_stopped_unknown_disconnected_releases_offline() -> N
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
+        listener_started_at=_NOW - dt.timedelta(seconds=660),
+        grace_seconds=660,
     )
 
     result = await use_case(

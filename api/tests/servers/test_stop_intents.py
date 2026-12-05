@@ -46,6 +46,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.requests import Request
 
+from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
     get_set_worker_drain,
     get_snapshot_uploads,
@@ -2799,6 +2800,8 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
+    app.state.settings = Settings(database=DatabaseSettings(url="postgresql://x/y"))
+    app.state.listener_started_at = _NOW
     request = Request(scope={"type": "http", "app": app})
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
@@ -2826,6 +2829,11 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     assert stop.stop_intents is app.state.stop_intents
     # Shared with every release, which forgets it (issue #4152).
     assert stop.unannounced_refusals is app.state.unannounced_refusals
+    # The operator stop's reconnect window (issue #3966).
+    assert (stop.listener_started_at, stop.grace_seconds) == (
+        _NOW,
+        app.state.settings.reconciler.grace_seconds,
+    )
     assert isinstance(drain.stopper, ServersAssignedServerStopper)
     assert drain.stopper.stop_servers.stop_intents is app.state.stop_intents
     # The drain holds the starts' lock through its commit (issue #3854).

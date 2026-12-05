@@ -580,6 +580,9 @@ def test_stop_force_true_forwards_to_use_case() -> None:
 # --- stop of a row already desired=stopped (issue #3491) ---------------------
 
 
+_GRACE_SECONDS = 660
+
+
 def _desired_stopped(
     community: uuid.UUID, observed: ObservedState, *, assigned: bool
 ) -> Server:
@@ -597,6 +600,7 @@ def _post_real_stop(
     *,
     recorder: RecordingAuditRecorder | None = None,
     servers: FakeServerRepository | None = None,
+    listener_started_at: dt.datetime | None = None,
 ) -> httpx2.Response:
     uow = FakeUnitOfWork(servers=servers)
     uow.servers.seed(server)
@@ -605,6 +609,8 @@ def _post_real_stop(
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
+        listener_started_at=listener_started_at,
+        grace_seconds=_GRACE_SECONDS,
     )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_stop_server] = lambda: use_case
@@ -731,6 +737,31 @@ def test_a_stop_of_a_held_server_whose_worker_is_gone_is_503_and_names_the_exits
     [event] = recorder.events
     assert event.operation == ops.SERVER_STOP
     assert event.outcome is Outcome.ERROR
+
+
+def test_a_second_stop_before_the_worker_re_registers_is_503_and_keeps_it() -> None:
+    # Issue #3966: right after an API start, the first stop of a server whose
+    # Worker has not registered with this process yet answers 503 and leaves it
+    # (stopped, unknown, assigned). The second stop does not release it without
+    # the final snapshot while the Worker may still be on its way back.
+    server = _desired_stopped(uuid.uuid4(), ObservedState.UNKNOWN, assigned=True)
+    worker = server.assigned_worker_id
+    assert worker is not None
+    cp = FakeControlPlane(connected={worker: False})
+    servers = FakeServerRepository()
+
+    resp = _post_real_stop(
+        server,
+        cp,
+        servers=servers,
+        listener_started_at=_NOW - dt.timedelta(seconds=_GRACE_SECONDS - 90),
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "worker_not_yet_reconnected"
+    assert resp.headers["Retry-After"] == "90"
+    assert cp.dispatched == []
+    assert servers.by_id[server.id].assigned_worker_id == worker
 
 
 def test_stop_on_an_unassigned_desired_stopped_server_is_still_409() -> None:
