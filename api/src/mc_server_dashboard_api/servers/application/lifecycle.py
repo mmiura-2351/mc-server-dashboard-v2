@@ -2355,6 +2355,14 @@ class StopServer:
     # the snapshot scheduler and every StartServer; the private default records
     # the failure as before, as does the late-snapshot sink's, which never reads it.
     nothing_held: NothingHeld = field(default_factory=NothingHeld)
+    # When this process's control-plane listener started, and the reconciler's
+    # ``grace_seconds`` (issue #3966). Until a grace has passed since the start,
+    # a Worker that has not registered with this process may only not have yet,
+    # so an operator stop does not release its server without the final
+    # snapshot. ``None`` (no listener, and the sites that never take an
+    # operator's second stop) releases at once.
+    listener_started_at: dt.datetime | None = None
+    grace_seconds: int = 0
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
