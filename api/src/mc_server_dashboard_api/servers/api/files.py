@@ -675,6 +675,10 @@ async def rollback_file(
     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
     file still there rolls back in place whatever its name.
 
+    The content directory's own name, or a managed jar in it -- a ``.jar`` or
+    ``.jar.disabled`` at its top level -- is 409 ``content_dir_protected``
+    (issue #4542), as a write of it is: the Plugin API alone manages it.
+
     **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
     may already hold the restored bytes. A failed edit evicts no version (issue
     #4475), so the same rollback again restores it.
@@ -705,6 +709,8 @@ async def rollback_file(
         # root server.properties is a 413, matching the sibling routes, rather
         # than an escaped 500.
         raise _too_large() from exc
+    except ContentDirProtectedError as exc:
+        raise _conflict("content_dir_protected") from exc
     except FileAlreadyExistsError as exc:
         # A file now occupies a component the version's path needs as a
         # directory (issue #4318): the same never-clobber 409 a write returns.
