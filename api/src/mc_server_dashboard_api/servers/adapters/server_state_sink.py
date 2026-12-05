@@ -212,11 +212,15 @@ class ServersServerStateSink(ServerStateSink):
                 )
             return applied
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         # Stamped before any await (issue #4092): the caller has just found the
-        # Worker's session current, so every report of a newer session is
-        # stamped after this, and the write leaves it however late it lands.
-        observed_at = self._clock.now()
+        # Worker's session current, or passes that session's end, so every
+        # report of a newer session is stamped after this, and the write leaves
+        # it however late it lands.
+        if observed_at is None:
+            observed_at = self._clock.now()
         parsed = _parse_id(worker_id, kind="worker_id")
         if parsed is None:
             return

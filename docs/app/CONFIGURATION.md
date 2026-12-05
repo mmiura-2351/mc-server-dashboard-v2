@@ -503,7 +503,14 @@ disconnected leaves the Worker back at once, and the reconciler retries the
 snapshot once `refused_stop_grace_seconds` has passed since the server's last
 report or intent commit (issue #4007). A second `stop` takes the snapshot at
 once from a connected Worker, and releases a still-away Worker's server at once
-without it. A snapshot
+without it. The hold has no bound (issue #3701), so once three final snapshots
+in a row of one hold meet a session end, the API records that on the server
+it still holds (`final_snapshot_failure` set to `session_ended`, with the
+Worker; issue #4007), and the server's page shows a notice that names the
+Worker to check. Any other outcome of a final snapshot in between starts the
+count again, and so does an API restart, since the count is kept in memory.
+Every release of the server ends that record: a release that records a
+failure replaces it, and any other release clears it. A snapshot
 the API could not send, or one the Worker failed, still releases the server,
 unless the Worker refused it as below. That release records the failure and the
 Worker on the server, and so does the release of a server whose Worker stayed
@@ -548,9 +555,11 @@ servers `observed=unknown`, except a crashed one, which stays `crashed`, and kee
 their assignment
 (`WorkerSessionServicer._teardown` in `fleet/adapters/grpc_server.py`, through
 `mark_worker_servers_unknown`). If that write fails, or is skipped after a
-refused registration, the reconciler makes it once the Worker's session has
-been over for `control.heartbeat_timeout_seconds`, stamped with the session's
-end (`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). The
+refused registration, the Worker's next registration makes it before its ack
+(issue #3745), and while the Worker stays away the reconciler makes it once
+the Worker's session has been over for `control.heartbeat_timeout_seconds`
+(`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). Both stamp it
+with the session's end. The
 reconciler skips a `desired=running` server
 whose assigned Worker is not connected (`RunReconcilerTick._action_for`), so the
 server waits for that Worker to reconnect. After an API restart the server waits

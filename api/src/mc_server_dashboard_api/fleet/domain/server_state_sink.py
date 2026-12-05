@@ -70,7 +70,9 @@ class ServerStateSink(abc.ABC):
         """
 
     @abc.abstractmethod
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         """Set observed=unknown for every server assigned to ``worker_id``.
 
         Invoked when the worker disconnects: its servers' observed state is no
@@ -80,11 +82,14 @@ class ServerStateSink(abc.ABC):
         anew. Each server whose state this changes is relayed to subscribed
         clients as a live status event, once committed.
 
-        The write is stamped when called, before its first await, and leaves
-        a server observed later than that stamp (issue #4092). The caller
-        calls it right after finding the worker's session current, so a newer
+        The write is stamped with ``observed_at``, or when called if that is
+        ``None``, before its first await, and leaves a server observed later
+        than that stamp (issue #4092). The teardown calls it with no stamp
+        right after finding the worker's session current, so a newer
         session's report is stamped later and survives the write however late
-        it lands.
+        it lands. The worker's next registration repeats a write that session
+        owed with the session's end as the stamp, which comes before every
+        report of the registering session (issue #3745).
         """
 
     @abc.abstractmethod
