@@ -836,9 +836,10 @@ class StartServer:
                 raise
 
         # Generation-gated skip-hydrate (#1007): the placed Worker may already
-        # hold a working set at least as fresh as the store (a same-worker
-        # stop→start where the final snapshot published before this start ran),
-        # or the lineage of the store's generation when it published that
+        # hold a working set at least as fresh as the store (the scratch a
+        # same-worker stop left behind when its final snapshot failed or never
+        # arrived; one that publishes removes the scratch, issue #841), or the
+        # lineage of the store's generation when it published that
         # generation itself and lost the answer, in the registration the API
         # recorded its held generation in (issue #4005). Hydrating would
         # unpack the snapshot OVER the Worker's newer scratch, rolling back region
