@@ -338,8 +338,6 @@ class RefreshTokenRepository(abc.ABC):
         """Revoke ``user_id``'s active tokens except the kept one (issue #387, #606).
 
         Takes the user's session lock first, like :meth:`revoke_all_for_user`.
-        Only the kept row is spared: a successor that a rotation of it minted is
-        another row, and is revoked.
 
         Also re-stamps any already-revoked ``'rotated'`` predecessors to
         ``reason``, preserving their original ``revoked_at`` via COALESCE, so
@@ -349,10 +347,15 @@ class RefreshTokenRepository(abc.ABC):
         The session to keep can be identified two ways (at most one should be set):
 
         - ``keep_token_hash`` — the hash of the refresh token the caller presented
-          (original mechanism).
-        - ``keep_session_id`` — the row id of the session to spare (issue #606),
-          usable by clients that know their session id but cannot present the
-          refresh token (e.g. the SPA whose cookie is ``/api/auth``-confined).
+          (original mechanism). Only that row is spared: a successor that a
+          rotation of it minted is another row, and is revoked.
+        - ``keep_session_id`` — the id of a token of the session to spare (issue
+          #606), usable by clients that know their session id but cannot present
+          the refresh token (e.g. the SPA whose cookie is ``/api/auth``-confined).
+          The token's whole rotation chain is spared, as :meth:`revoke_by_id`
+          finds it: the id may belong to a token a rotation has replaced since
+          it was listed (issue #4534). An id the user does not own spares
+          nothing.
 
         With both ``None`` no row is spared (the caller could not identify its
         current session).

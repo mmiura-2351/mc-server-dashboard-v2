@@ -36,7 +36,8 @@ The entire HTTP API is namespaced under `/api`, so the auth endpoints are
 `/api/auth/*`. The reason codes and `/users` / `/admin/users`
 paths referenced below carry the same prefix.
 
-All three endpoints accept and return JSON. Success and failure status codes:
+Request and response bodies, where an endpoint has one, are JSON. Success and
+failure status codes of the four endpoints:
 
 | Endpoint | Success | Body | Failure |
 |---|---|---|---|
@@ -97,9 +98,9 @@ non-negative integer count of seconds — the `delta-seconds` form of
 
 Every other login `401` omits the header: a plain credential failure (unknown
 user, wrong password, deactivated account) has no throttle to report, and neither
-does the attempt that *crosses* a threshold and triggers the lock — the lock is
-applied after that response, so only the subsequent blocked attempts carry
-`Retry-After`. The header is likewise absent when brute-force protection is
+does the attempt that *crosses* a threshold and triggers the lock — that attempt
+is still verified and answered like any other, and only the attempts after it are
+blocked and carry `Retry-After`. The header is likewise absent when brute-force protection is
 disabled. `Retry-After` is unique to login: the `401`s from `/auth/refresh` and
 `/auth/session` never carry it.
 
@@ -200,7 +201,7 @@ Reason codes the `/auth/*` endpoints emit:
 |---|---|---|
 | `401` | `invalid_credentials` | login failure, every refresh failure (missing / unknown / expired / revoked / reused token), **and** every session-restore failure (missing / unknown / expired / revoked cookie) — the router raises one uniform `401` for all of them, so the reason does not distinguish login from refresh from restore |
 | `422` | `validation_error` | a malformed request body (e.g. login with a blank `username`/`password` or one past 1024 characters, or a present-but-empty `refresh_token` or one past 256 characters) |
-| `503` | `password_verification_unavailable` | the password hashing service is unavailable: the hasher itself failed (e.g. argon2 out of memory or threads). Among the `/auth/*` endpoints, login only: the password could not be checked, which is not a credential failure, so no attempt is recorded and no lockout progresses ([`SECURITY.md`](SECURITY.md) Section 2). Retrying is the remedy. Outside `/auth/*`, the endpoints that check or hash a password answer the same `503`: password change `PUT /users/me/password` and account deletion `DELETE /users/me` when their password re-check fails this way, and registration `POST /users`, password change and admin user creation `POST /admin/users` when hashing the new password does. A registration answered `503` has already used a slot of the per-IP registration cap, which records the attempt before hashing ([`CONFIGURATION.md`](CONFIGURATION.md) Section 7.4), so repeated retries from one IP can reach its `429 registration_throttled` |
+| `503` | `password_verification_unavailable` | the password hashing service is unavailable: the hasher itself failed (e.g. argon2 out of memory or threads). Among the `/auth/*` endpoints, login only: the password could not be checked, which is not a credential failure, so the attempt leaves no record and no lockout of its own, though it counted toward the thresholds while it was being checked ([`SECURITY.md`](SECURITY.md) Section 2). Retrying is the remedy. Outside `/auth/*`, the endpoints that check or hash a password answer the same `503`: password change `PUT /users/me/password` and account deletion `DELETE /users/me` when their password re-check fails this way, and registration `POST /users`, password change and admin user creation `POST /admin/users` when hashing the new password does. A registration answered `503` has already used a slot of the per-IP registration cap, which records the attempt before hashing ([`CONFIGURATION.md`](CONFIGURATION.md) Section 7.4), so repeated retries from one IP can reach its `429 registration_throttled` |
 
 Note the refresh failure path deliberately reuses the `invalid_credentials`
 reason rather than a token-specific code: the contract leaks no signal that would
@@ -587,7 +588,7 @@ status code returned to the client:
 | revoke all other sessions | `auth:session_revoke` | `SUCCESS` | the caller (target: user) |
 
 A login answered `503 password_verification_unavailable` (Section 2) records
-**no** row, and no `login_attempt` row either: the password was never judged, so
+**no** row, and leaves no `login_attempt` row either: the password was never judged, so
 it is neither a success nor a failure. Its trace is the ERROR line the API logs
 for the failure.
 
@@ -625,8 +626,12 @@ Which of these three responses declares `Cache-Control: no-store` is stated with
 the rest of this document's caching contract in Section 3.
 
 **List** returns only **active** (non-revoked, non-expired) sessions of the
-caller, newest-first. Each item is safe metadata only — the row id (an opaque
-session id that addresses a revoke) plus `created_at` and `expires_at`. Both
+caller, newest-first. Each item is safe metadata only — an opaque `id` that
+addresses a revoke, plus `created_at` and `expires_at`. All three are the values
+of the session's current refresh token, so every refresh of the session
+(Section 4) changes them: `id` becomes the new token's id, `created_at` the time
+of that refresh, and `expires_at` that time plus the refresh-token lifetime. An
+`id` listed before a refresh still addresses the whole session (below). Both
 timestamps — like every UTC datetime field on the HTTP surface — serialize as
 canonical RFC 3339 with the `Z` suffix and are pinned `format: date-time` in the
 OpenAPI schema:
@@ -655,21 +660,25 @@ Section 4).
 
 **Revoke all others** (`DELETE /users/me/sessions`) is everywhere-else logout. It
 keeps the caller's **current** session alive and revokes the rest, also stamping
-`revoked_reason = 'user_revoked'`. The current session is identified by the
-refresh token the caller presents in an optional JSON body
-(`{ "refresh_token": "<secret>" }`): the row whose hash matches is spared. Because
-these endpoints authenticate by access token and the refresh cookie is confined to
-`/api/auth` (Section 3), a browser request reaches this endpoint with **no**
-refresh token; in that case the current session cannot be identified, so **all**
-the caller's active sessions are revoked. This is the safe choice — it never
-revokes another user's sessions, and a presented token is the only trustworthy way
-to know which row is "current". A Web UI calling this should send its current
-refresh token in the body to stay logged in on the device it is using. Only that
-row is spared, and a concurrent refresh of the current session serializes with
-the revocation (Section 4). If the refresh rotates first, its new token is a
-different row and is revoked too. If the revocation runs first, the spared token
-is still active, so the refresh that waited rotates it and its new token stays
-valid.
+`revoked_reason = 'user_revoked'`. The caller names the session to keep in an
+optional JSON body, in one of two ways:
+
+- `{ "refresh_token": "<secret>" }` — the session's refresh token. Only the row
+  whose hash matches is spared, and a concurrent refresh of the session
+  serializes with the revocation (Section 4). If the refresh rotates first, its
+  new token is a different row and is revoked too. If the revocation runs first,
+  the spared token is still active, so the refresh that waited rotates it and its
+  new token stays valid.
+- `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
+  session is kept, as **Revoke one** finds it: an `id` listed before a refresh of
+  the session still keeps it, the refreshed token included. An `id` that is
+  unknown, malformed, or owned by another user keeps nothing.
+
+With neither, the current session cannot be identified, so **all** the caller's
+active sessions are revoked. This is the safe choice — it never revokes another
+user's sessions. A browser request carries no refresh token here: these endpoints
+authenticate by access token, and the refresh cookie is confined to `/api/auth`
+(Section 3).
 
 ## 8. Related documents
 

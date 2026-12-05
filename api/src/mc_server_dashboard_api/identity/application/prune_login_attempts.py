@@ -2,7 +2,7 @@
 
 The on-success prune in the login use case keeps the table bounded for accounts
 that eventually log in. A *failures-only* attack against an account that never
-succeeds never triggers that path, so the append-only ``login_attempt`` table
+succeeds never triggers that path, so the ``login_attempt`` table
 would grow without bound. This use case is the time-based prune that closes that
 gap: the edge runs :meth:`PruneLoginAttempts.tick` on a fixed cadence as a
 lifespan task (the established loop pattern), deleting rows older than the longest

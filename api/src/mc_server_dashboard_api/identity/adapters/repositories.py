@@ -469,7 +469,18 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
         if keep_token_hash is not None:
             stmt = stmt.where(RefreshTokenModel.token_hash != keep_token_hash)
         if keep_session_id is not None:
-            stmt = stmt.where(RefreshTokenModel.id != keep_session_id.value)
+            # The session is the id's whole chain, read under the lock as
+            # revoke_by_id reads it. An unknown or foreign id spares nothing.
+            kept_chain = (
+                await self._session.execute(
+                    select(RefreshTokenModel.chain_id).where(
+                        RefreshTokenModel.id == keep_session_id.value,
+                        RefreshTokenModel.user_id == user_id.value,
+                    )
+                )
+            ).scalar_one_or_none()
+            if kept_chain is not None:
+                stmt = stmt.where(RefreshTokenModel.chain_id != kept_chain)
         stmt = stmt.values(
             revoked_at=func.coalesce(RefreshTokenModel.revoked_at, revoked_at),
             revoked_reason=reason,
