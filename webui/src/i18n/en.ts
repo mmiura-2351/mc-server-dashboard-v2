@@ -566,9 +566,10 @@ export const en = {
   "serverDetail.release.dialogBody":
     "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A start on the same host loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
   "serverDetail.release.confirm": "Release without saving",
-  // 409 invalid_transition: no refusal holds the server any more.
+  // 409 invalid_transition: neither a refusal nor session ends hold the
+  // server any more (#4007).
   "serverDetail.release.error.notHeld":
-    "The server is no longer held for a refused final save, so nothing was released. Its final save may have succeeded in the meantime.",
+    "The server is no longer held for a final save that was refused or keeps failing, so nothing was released. Its final save may have succeeded in the meantime.",
   // 409 transition_conflict: a stop or a final snapshot of it is in flight.
   "serverDetail.release.error.inFlight":
     "A stop or a final save of this server is still in progress, so nothing was released. Wait a moment and try again.",
