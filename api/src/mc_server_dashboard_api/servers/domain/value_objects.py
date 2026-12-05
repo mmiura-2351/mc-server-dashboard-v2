@@ -197,10 +197,18 @@ class FinalSnapshotFailure:
     (the Worker was gone when the server was released). It is an open set, as the
     control plane's statuses are. ``worker_id`` is the Worker whose working set
     was not captured.
+
+    One reason is recorded on a row still held instead:
+    ``FINAL_SNAPSHOT_SESSION_ENDED``, once several final snapshots in a row of
+    that hold met the end of ``worker_id``'s session (issue #4007). Every release
+    replaces or clears it.
     """
 
     reason: str
     worker_id: WorkerId
+
+
+FINAL_SNAPSHOT_SESSION_ENDED = "session_ended"
 
 
 # The crash reasons the reconciler does not restart (issue #3281): the ones the

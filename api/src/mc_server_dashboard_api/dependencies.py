@@ -2185,6 +2185,7 @@ def get_stop_server(
         stop_refusals=request.app.state.stop_dispatch_refusals,
         unrecorded_stops=request.app.state.unrecorded_stops,
         unannounced_refusals=request.app.state.unannounced_refusals,
+        final_snapshot_session_ends=request.app.state.final_snapshot_session_ends,
         stop_convergence=request.app.state.stop_convergence,
         stop_intents=request.app.state.stop_intents,
         nothing_held=request.app.state.nothing_held,

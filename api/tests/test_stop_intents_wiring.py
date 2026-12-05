@@ -17,7 +17,10 @@ And for the in-memory records of a stop's outcome (issues #2478, #3441, #4152):
 the composition root's ``StopServer`` s, the late-snapshot sink and the
 reconciler share the app's one ``stop_dispatch_refusals``, ``unrecorded_stops``
 and ``unannounced_refusals`` (issue #4179). One left on a private default
-records what the one that reads the record never sees.
+records what the one that reads the record never sees. The ``StopServer`` s
+also share the count of a hold's final snapshots that met a session end
+(``final_snapshot_session_ends``, issue #4007): the reconciler builds one per
+retry, so on a private one the count never passes one.
 
 And for the record of which Worker holds nothing for a server (issue #4312): a
 ``StartServer`` on a private one leaves the app's mark in place after its start,
@@ -54,6 +57,7 @@ _RECORD_HOLDERS: dict[str, dict[str, str]] = {
         "stop_refusals": "stop_dispatch_refusals",
         "unrecorded_stops": "unrecorded_stops",
         "unannounced_refusals": "unannounced_refusals",
+        "final_snapshot_session_ends": "final_snapshot_session_ends",
     },
     "ServersLateSnapshotResultSink": {
         "unrecorded_stops": "unrecorded_stops",

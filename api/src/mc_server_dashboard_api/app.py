@@ -205,6 +205,9 @@ from mc_server_dashboard_api.servers.application.backups import (
 from mc_server_dashboard_api.servers.application.bedrock_sweep import (
     SweepBedrockPorts,
 )
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
+)
 from mc_server_dashboard_api.servers.application.game_sessions import PruneGameSessions
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
@@ -941,6 +944,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # the next refused attempt, whichever flow makes it, announces the
         # refusal, and a release by any of them forgets it.
         app.state.unannounced_refusals = UnannouncedRefusals()
+        # Process-wide count of a hold's final snapshots that met a session end
+        # (issue #4007), shared by every StopServer that takes a final snapshot:
+        # the reconciler builds one per retry, so a private count never passes 1.
+        app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
         # Shared control-plane command-routing state: the servicer registers
         # sessions and resolves results on it; the GrpcControlPlane adapter
         # dispatches through it. The lifecycle use cases reach it via the adapter.
@@ -1251,6 +1258,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         stop_refusals=app.state.stop_dispatch_refusals,
                         unrecorded_stops=app.state.unrecorded_stops,
                         unannounced_refusals=app.state.unannounced_refusals,
+                        final_snapshot_session_ends=(
+                            app.state.final_snapshot_session_ends
+                        ),
                         stop_convergence=app.state.stop_convergence,
                         stop_intents=app.state.stop_intents,
                         nothing_held=app.state.nothing_held,
@@ -1389,6 +1399,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     stop_refusals=app.state.stop_dispatch_refusals,
                     unrecorded_stops=app.state.unrecorded_stops,
                     unannounced_refusals=app.state.unannounced_refusals,
+                    final_snapshot_session_ends=app.state.final_snapshot_session_ends,
                     stop_convergence=app.state.stop_convergence,
                     stop_intents=app.state.stop_intents,
                     nothing_held=app.state.nothing_held,
