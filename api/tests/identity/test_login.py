@@ -20,6 +20,7 @@ from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
     PasswordVerificationUnavailableError,
 )
+from mc_server_dashboard_api.identity.domain.login_attempt_store import Lockout
 from tests.identity.fakes import (
     FakeClock,
     FakeLoginAttemptStore,
@@ -214,23 +215,40 @@ class _FailingHasher(StubHasher):
         raise PasswordVerificationUnavailableError
 
 
+@pytest.mark.parametrize(
+    "prior",
+    [None, Lockout(locked_until=_NOW - dt.timedelta(seconds=1), lockout_count=2)],
+)
 @pytest.mark.parametrize("username", ["alice", "ghost"])
-async def test_verifier_failure_is_no_failed_attempt(username: str) -> None:
+async def test_verifier_failure_is_no_failed_attempt(
+    username: str, prior: Lockout | None
+) -> None:
     # The password was never judged, so the attempt is not a credential failure:
     # nothing is recorded, no lockout advances, and no failure delay runs; the
     # error propagates for the edge to answer 503 (issue #3749). "ghost" is the
-    # unknown-user path, which verifies against the dummy hash.
+    # unknown-user path, which verifies against the dummy hash. One failure
+    # short of the threshold, recording the attempt locked the account before
+    # the check (#4534); the failed check puts the prior lockout state back.
     uow = FakeUnitOfWork()
     uow.users.seed(make_user(password=_PASSWORD))
     attempts = FakeLoginAttemptStore()
+    earlier = [(username, "203.0.113.7", False, "wrong_password", _NOW)] * (
+        make_brute_force_config().username_threshold - 1
+    )
+    for name, ip, success, reason, at in earlier:
+        await attempts.record_attempt(
+            username=name, ip=ip, success=success, failure_reason=reason, at=at
+        )
+    if prior is not None:
+        attempts.lockouts[username] = prior
     delay = RecordingFailureDelay()
     login = _login(uow, delay, attempts, hasher=_FailingHasher())
 
     with pytest.raises(PasswordVerificationUnavailableError):
         await login(username=username, password=_PASSWORD, ip="203.0.113.7")
 
-    assert attempts.attempts == []
-    assert attempts.lockouts == {}
+    assert attempts.attempts == earlier
+    assert attempts.lockouts == ({} if prior is None else {username: prior})
     assert delay.calls == 0
     assert uow.refresh_tokens.by_hash == {}
 
