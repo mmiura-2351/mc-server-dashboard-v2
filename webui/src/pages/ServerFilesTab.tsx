@@ -616,7 +616,12 @@ export function ServerFilesTab({
   // Close the open file when a delete or rename took it away: when it is one
   // of `paths`, or lies inside one of them. Through guardedNavigate, so an
   // unsaved draft asks first; a change to another file leaves it open (#4490).
-  const closeIfTaken = (paths: string[]) => {
+  // A change finishes renders after it began, and the user may have opened
+  // another file, typed a draft or entered another folder meanwhile. Its
+  // caller holds the closure of the render it began in, so this reads the
+  // latest render's state through a ref (#4492).
+  const closeIfTakenRef = useRef((_paths: string[]) => {});
+  closeIfTakenRef.current = (paths: string[]) => {
     if (
       openFile !== null &&
       paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
@@ -624,6 +629,7 @@ export function ServerFilesTab({
       guardedNavigate({ dir, openFile: null });
     }
   };
+  const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
 
   const serverId = server.id;
 
@@ -671,6 +677,8 @@ export function ServerFilesTab({
   /** Move files via POST /files/rename. Handles multi-select. */
   const moveFiles = async (paths: string[], destDir: string) => {
     let movedAny = false;
+    // Moved, or may have been (#3317): the open file closes if among them.
+    const taken: string[] = [];
     for (const from of paths) {
       const name = from.split("/").at(-1) ?? from;
       const to = destDir === "" ? name : `${destDir}/${name}`;
@@ -687,6 +695,7 @@ export function ServerFilesTab({
           { body: JSON.stringify({ from, to }) },
         );
         movedAny = true;
+        taken.push(from);
       } catch (error) {
         if (
           error instanceof ApiError &&
@@ -696,6 +705,9 @@ export function ServerFilesTab({
           showToast(t("files.error.moveConflict", { name }), "error");
         } else {
           onChangeError(error);
+          if (fileChangeErrorPresentation(error) !== undefined) {
+            taken.push(from);
+          }
         }
       }
     }
@@ -704,6 +716,7 @@ export function ServerFilesTab({
       refetchList();
       setSelected(new Set());
     }
+    closeIfTaken(taken);
   };
 
   // Stable refs for callbacks used in onDrop to avoid re-creating the handler
@@ -1331,6 +1344,7 @@ export function ServerFilesTab({
         held={held}
         heldReason={heldReason}
         onChanged={refetchList}
+        onTaken={closeIfTaken}
         onError={onError}
         onChangeError={onChangeError}
         selected={selected}
@@ -1536,8 +1550,13 @@ export function ServerFilesTab({
           onRenamed={() => {
             setKbRenameEntry(null);
             refetchList();
+            closeIfTaken([joinPath(dir, kbRenameEntry.name)]);
           }}
-          onError={onChangeError}
+          onError={(error) =>
+            onChangeError(error, () =>
+              closeIfTaken([joinPath(dir, kbRenameEntry.name)]),
+            )
+          }
         />
       )}
       <SimpleConfirmDialog
@@ -2899,6 +2918,7 @@ function Toolbar({
   held,
   heldReason,
   onChanged,
+  onTaken,
   onError,
   onChangeError,
   selected,
@@ -2919,6 +2939,8 @@ function Toolbar({
   /** Why it is held, the held bulk edits' tooltip. */
   heldReason: TranslationKey;
   onChanged: () => void;
+  /** These paths were deleted or moved: close the open file if among them. */
+  onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed bulk delete or move: it may have landed (#3317). */
   onChangeError: (error: unknown) => void;
@@ -2945,6 +2967,8 @@ function Toolbar({
     let done = 0;
     let failed = 0;
     let mayHaveLanded: unknown;
+    // Deleted, or may have been: the open file closes if among them.
+    const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.delete.progress", { done, total }));
       try {
@@ -2952,11 +2976,13 @@ function Toolbar({
           `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         );
         done += 1;
+        taken.push(path);
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
         if (fileChangeErrorPresentation(error) !== undefined) {
           mayHaveLanded ??= error;
+          taken.push(path);
         }
       }
     }
@@ -2974,6 +3000,7 @@ function Toolbar({
     if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
+    onTaken(taken);
   };
 
   const bulkDownload = async () => {
@@ -3155,6 +3182,8 @@ function Toolbar({
     let done = 0;
     let failed = 0;
     let mayHaveLanded: unknown;
+    // Moved, or may have been: the open file closes if among them.
+    const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
       const name = path.split("/").at(-1) ?? path;
@@ -3168,11 +3197,13 @@ function Toolbar({
           { body: JSON.stringify({ from: path, to }) },
         );
         done += 1;
+        taken.push(path);
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
         if (fileChangeErrorPresentation(error) !== undefined) {
           mayHaveLanded ??= error;
+          taken.push(path);
         }
       }
     }
@@ -3186,6 +3217,7 @@ function Toolbar({
     if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
+    onTaken(taken);
   };
 
   /** Check if error is a 403 and route through onForbidden; returns true if so. */
