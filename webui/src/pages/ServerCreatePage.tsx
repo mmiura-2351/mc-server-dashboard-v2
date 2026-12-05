@@ -962,6 +962,7 @@ function handleCreateError(
   }
   const { target, key } = serverCreateErrorPresentation(
     err instanceof ApiError ? err.reason : undefined,
+    err instanceof ApiError ? err.body : undefined,
   );
   if (target === "name") {
     setNameError(t(key));

@@ -130,6 +130,13 @@ branches on exactly one contract:
   list) and uses `reason: "validation_error"`. A malformed (non-UUID) path id
   (e.g. `server_id`, `community_id`) is a standard FastAPI path-param validation
   error and likewise yields a `422`, reported once.
+- A request string carrying a NUL (U+0000) or a lone surrogate, which
+  PostgreSQL cannot store and UTF-8 cannot encode, is a `422`
+  `validation_error` on every route, before the route's own checks (issue
+  #4520). That covers every query and path parameter value, and every key and
+  string value of a JSON body; a multipart or binary body is not inspected.
+  The entry's `type` is `string_contains_nul` or `string_unicode`, and its
+  `loc` names the place (a bad object key is named by its object).
 - A `403` permission denial (the membership permission gate) keeps the stable
   `reason: "forbidden"` and adds a `permission` extension member naming the
   required permission code (e.g. `"permission": "server:start"`), so the Web UI
