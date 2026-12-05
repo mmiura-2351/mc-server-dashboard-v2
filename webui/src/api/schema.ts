@@ -854,9 +854,11 @@ export interface paths {
          *     `backup:set_retention` with the acting user, so the causal actor behind
          *     those actor-less prune rows stays recoverable. The policy is readable as
          *     `backup_retention` on the server read. An invalid shape is 422
-         *     `invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy
-         *     is set only while the server has none: a server that has one by then
-         *     answers 409 `retention_already_set`, and nothing is written or pruned.
+         *     `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`
+         *     (issue #4519), and nothing is written or pruned. With `only_if_unset`
+         *     (issue #4168) the policy is set only while the server has none: a server
+         *     that has one by then answers 409 `retention_already_set`, and nothing is
+         *     written or pruned.
          */
         put: operations["set_backup_retention_api_communities__community_id__servers__server_id__backups_retention_put"];
         post?: never;
@@ -4449,8 +4451,9 @@ export interface components {
          *     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered
          *     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,
          *     ``keep_last`` omitted). The use case validates; a violation is 422
-         *     ``invalid_retention_policy``. The same shape is the response of a
-         *     successful PUT.
+         *     ``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a
+         *     sanity bound the schema checks: a larger one is 422 ``validation_error``.
+         *     The same shape is the response of a successful PUT.
          */
         RetentionPolicyBody: {
             /** Daily */

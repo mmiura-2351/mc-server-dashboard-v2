@@ -3079,11 +3079,12 @@
         "type": "object"
       },
       "RetentionPolicyBody": {
-        "description": "The scheduled-backup retention policy (issue #1841).\n\nExactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered\n(``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,\n``keep_last`` omitted). The use case validates; a violation is 422\n``invalid_retention_policy``. The same shape is the response of a\nsuccessful PUT.",
+        "description": "The scheduled-backup retention policy (issue #1841).\n\nExactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered\n(``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,\n``keep_last`` omitted). The use case validates; a violation is 422\n``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a\nsanity bound the schema checks: a larger one is 422 ``validation_error``.\nThe same shape is the response of a successful PUT.",
         "properties": {
           "daily": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3095,6 +3096,7 @@
           "keep_last": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3106,6 +3108,7 @@
           "monthly": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3117,6 +3120,7 @@
           "weekly": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3849,6 +3853,7 @@
           "daily": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3860,6 +3865,7 @@
           "keep_last": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3871,6 +3877,7 @@
           "monthly": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -3887,6 +3894,7 @@
           "weekly": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "type": "integer"
               },
               {
@@ -8313,7 +8321,7 @@
         "summary": "Clear Backup Retention"
       },
       "put": {
-        "description": "Set the scheduled-backup retention policy (backup:schedule, issue #1841).\n\nThe policy is `{keep_last}` XOR `{daily, weekly, monthly}`; it applies only\nto `source=scheduled` backups \u2014 manual/uploaded rows are never auto-deleted.\nBackups are chosen as keepers in three ranks: first those whose\n`size_bytes` is recorded and whose `health` is `healthy`, `unknown` or\n`unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then\none whose `size_bytes` is null, whatever its `health`. A backup keeps a\nkeep-N slot only when too few backups of the ranks above it are left to\nfill the N, and a tier bucket only when the bucket holds none of them.\nEvery scheduled backup no slot or bucket keeps is deleted.\nSetting it starts a prune at once (best-effort), and every successful\nscheduled backup run prunes thereafter. The prune runs in the background:\nthe answer comes once the policy is committed, before the prune ends, so a\nbackup listing read right after it can still hold backups the prune has yet\nto delete. Each pruned backup is audited as\n`backup:delete` with no actor. The write itself is audited as\n`backup:set_retention` with the acting user, so the causal actor behind\nthose actor-less prune rows stays recoverable. The policy is readable as\n`backup_retention` on the server read. An invalid shape is 422\n`invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy\nis set only while the server has none: a server that has one by then\nanswers 409 `retention_already_set`, and nothing is written or pruned.",
+        "description": "Set the scheduled-backup retention policy (backup:schedule, issue #1841).\n\nThe policy is `{keep_last}` XOR `{daily, weekly, monthly}`; it applies only\nto `source=scheduled` backups \u2014 manual/uploaded rows are never auto-deleted.\nBackups are chosen as keepers in three ranks: first those whose\n`size_bytes` is recorded and whose `health` is `healthy`, `unknown` or\n`unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then\none whose `size_bytes` is null, whatever its `health`. A backup keeps a\nkeep-N slot only when too few backups of the ranks above it are left to\nfill the N, and a tier bucket only when the bucket holds none of them.\nEvery scheduled backup no slot or bucket keeps is deleted.\nSetting it starts a prune at once (best-effort), and every successful\nscheduled backup run prunes thereafter. The prune runs in the background:\nthe answer comes once the policy is committed, before the prune ends, so a\nbackup listing read right after it can still hold backups the prune has yet\nto delete. Each pruned backup is audited as\n`backup:delete` with no actor. The write itself is audited as\n`backup:set_retention` with the acting user, so the causal actor behind\nthose actor-less prune rows stays recoverable. The policy is readable as\n`backup_retention` on the server read. An invalid shape is 422\n`invalid_retention_policy`. A count above 10,000 is 422 `validation_error`\n(issue #4519), and nothing is written or pruned. With `only_if_unset`\n(issue #4168) the policy is set only while the server has none: a server\nthat has one by then answers 409 `retention_already_set`, and nothing is\nwritten or pruned.",
         "operationId": "set_backup_retention_api_communities__community_id__servers__server_id__backups_retention_put",
         "parameters": [
           {

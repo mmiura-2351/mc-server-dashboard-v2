@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -150,6 +150,11 @@ _BACKUP_MEDIA_TYPE = "application/gzip"
 _DOWNLOAD_PATH = (
     "/communities/{community_id}/servers/{server_id}/backups/{backup_id}/download"
 )
+
+# The largest retention count a policy write takes (issue #4519). It is a sanity
+# bound, not a product limit: no real policy comes near it (10,000 days is about
+# 27 years), and at it the day and week windows stay inside the ``date`` range.
+_MAX_RETENTION_COUNT = 10_000
 
 
 def _grant_resource(request: Request) -> str:
@@ -461,14 +466,15 @@ class RetentionPolicyBody(BaseModel):
     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered
     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,
     ``keep_last`` omitted). The use case validates; a violation is 422
-    ``invalid_retention_policy``. The same shape is the response of a
-    successful PUT.
+    ``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a
+    sanity bound the schema checks: a larger one is 422 ``validation_error``.
+    The same shape is the response of a successful PUT.
     """
 
-    keep_last: int | None = None
-    daily: int | None = None
-    weekly: int | None = None
-    monthly: int | None = None
+    keep_last: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    daily: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    weekly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    monthly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
 
     @classmethod
     def from_policy(cls, policy: RetentionPolicy) -> "RetentionPolicyBody":
@@ -531,9 +537,11 @@ async def set_backup_retention(
     `backup:set_retention` with the acting user, so the causal actor behind
     those actor-less prune rows stays recoverable. The policy is readable as
     `backup_retention` on the server read. An invalid shape is 422
-    `invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy
-    is set only while the server has none: a server that has one by then
-    answers 409 `retention_already_set`, and nothing is written or pruned.
+    `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`
+    (issue #4519), and nothing is written or pruned. With `only_if_unset`
+    (issue #4168) the policy is set only while the server has none: a server
+    that has one by then answers 409 `retention_already_set`, and nothing is
+    written or pruned.
     """
 
     try:
