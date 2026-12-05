@@ -53,7 +53,7 @@ from mc_server_dashboard_api.versions.adapters.vanilla import (
 from mc_server_dashboard_api.versions.application.ensure_jar import EnsureJar
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 from tests.identity.fakes import make_user
-from tests.versions.fakes import FakeJarPool, FakeJsonFetcher
+from tests.versions.fakes import FakeDocumentFetcher, FakeJarPool, FakeJsonFetcher
 
 
 async def _no_sleep(_: float) -> None:
@@ -79,6 +79,28 @@ def _listing_not_found_catalog() -> CompositeCatalog:
     inner = FakeJsonFetcher(
         {},
         not_found_urls={_MANIFEST_URL, f"{_BASE}/versions", _GAME_URL, _METADATA_URL},
+    )
+    fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
+    return CompositeCatalog(
+        by_type={
+            ServerType.VANILLA: VanillaCatalog(fetcher=fetcher),
+            ServerType.PAPER: PaperCatalog(fetcher=fetcher),
+            ServerType.FABRIC: FabricCatalog(fetcher=fetcher),
+            ServerType.FORGE: ForgeCatalog(fetcher=fetcher),
+        }
+    )
+
+
+def _malformed_listing_catalog() -> CompositeCatalog:
+    """Real catalogs whose real wrapper gets a wrong-shape 200 on every listing URL."""
+
+    inner = FakeDocumentFetcher(
+        texts={_METADATA_URL: "not a listing"},
+        payloads={
+            _MANIFEST_URL: "not a listing",
+            f"{_BASE}/versions": "not a listing",
+            _GAME_URL: "not a listing",
+        },
     )
     fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
     return CompositeCatalog(
@@ -125,6 +147,18 @@ def test_versions_endpoint_is_503_when_listing_404s_cold_cache(
     server_type: ServerType,
 ) -> None:
     client = _client(_listing_not_found_catalog)
+    with client:
+        resp = client.get(f"/api/versions/{server_type.value}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "catalog_unavailable"
+
+
+@pytest.mark.parametrize("server_type", list(ServerType))
+def test_versions_endpoint_is_503_when_listing_is_malformed_cold_cache(
+    server_type: ServerType,
+) -> None:
+    # The create validator answers the same case with 503 (issue #4509).
+    client = _client(_malformed_listing_catalog)
     with client:
         resp = client.get(f"/api/versions/{server_type.value}")
     assert resp.status_code == 503

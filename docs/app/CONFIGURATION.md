@@ -1095,7 +1095,11 @@ The `container` driver names each container deterministically (`mcsd-<server_id>
 and labels it with this Worker's id (`mcsd.worker.id`), the server id
 (`mcsd.server.id`) and the server's Minecraft version (`mcsd.mc.version`, which
 the sweep below reads to decode the container's `server.properties` the way that
-version's server does). At startup it sweeps and force-removes every container
+version's server does). A launch container also carries the RCON port it was
+created with (`mcsd.rcon.port`): the sweep's best-effort RCON `save-on` to a
+running container dials that port, not the `rcon.port` the server's own code may
+since have written to its `server.properties`, and is skipped for a container
+without the label (issue #4513). At startup it sweeps and force-removes every container
 carrying its own worker-id label before launching any server, then removes a
 container after the server exits, and a Forge install container once the install
 is over. Each removal waits at most 10 s for the daemon; a container it leaves

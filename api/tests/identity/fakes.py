@@ -8,7 +8,8 @@ TESTING.md Section 4. The fake UnitOfWork shares its repositories across nested
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 from mc_server_dashboard_api.identity.application.authenticate_request import (
@@ -334,12 +335,20 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
+        kept_chain = next(
+            (
+                token.chain_id
+                for token in self.by_hash.values()
+                if token.id == keep_session_id and token.user_id == user_id
+            ),
+            None,
+        )
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if keep_token_hash is not None and token_hash == keep_token_hash:
                 continue
-            if keep_session_id is not None and token.id == keep_session_id:
+            if kept_chain is not None and token.chain_id == kept_chain:
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)
@@ -539,12 +548,27 @@ _REGISTRATION_REASON = "registration"
 
 
 class FakeLoginAttemptStore(LoginAttemptStore):
-    """In-memory :class:`LoginAttemptStore`: a list of attempts + lockout map."""
+    """In-memory :class:`LoginAttemptStore`: attempts by id + lockout map.
+
+    A single event loop runs one call at a time, so :meth:`serialized` yields
+    the store itself.
+    """
 
     def __init__(self) -> None:
-        # (username, ip, success, failure_reason, created_at)
-        self.attempts: list[tuple[str, str | None, bool, str | None, dt.datetime]] = []
+        # id -> (username, ip, success, failure_reason, created_at)
+        self.rows: dict[int, tuple[str, str | None, bool, str | None, dt.datetime]] = {}
         self.lockouts: dict[str, Lockout] = {}
+        self._next_id = 1
+
+    @property
+    def attempts(self) -> list[tuple[str, str | None, bool, str | None, dt.datetime]]:
+        return list(self.rows.values())
+
+    @asynccontextmanager
+    async def serialized(
+        self, *, username: str | None, ip: str | None
+    ) -> AsyncIterator[LoginAttemptStore]:
+        yield self
 
     async def record_attempt(
         self,
@@ -554,8 +578,20 @@ class FakeLoginAttemptStore(LoginAttemptStore):
         success: bool,
         failure_reason: str | None,
         at: dt.datetime,
+    ) -> int:
+        attempt_id = self._next_id
+        self._next_id += 1
+        self.rows[attempt_id] = (username, ip, success, failure_reason, at)
+        return attempt_id
+
+    async def settle_attempt(
+        self, attempt_id: int, *, success: bool, failure_reason: str | None
     ) -> None:
-        self.attempts.append((username, ip, success, failure_reason, at))
+        username, ip, _success, _reason, at = self.rows[attempt_id]
+        self.rows[attempt_id] = (username, ip, success, failure_reason, at)
+
+    async def withdraw_attempt(self, attempt_id: int) -> None:
+        del self.rows[attempt_id]
 
     async def count_username_failures(
         self, username: str, *, since: dt.datetime
@@ -576,7 +612,9 @@ class FakeLoginAttemptStore(LoginAttemptStore):
     async def record_registration(self, *, ip: str, at: dt.datetime) -> None:
         # Registration rows reuse the table with the "registration" marker so they
         # are isolated from the login failure counts (issue #362).
-        self.attempts.append(("", ip, True, _REGISTRATION_REASON, at))
+        await self.record_attempt(
+            username="", ip=ip, success=True, failure_reason=_REGISTRATION_REASON, at=at
+        )
 
     async def count_ip_registrations(self, ip: str, *, since: dt.datetime) -> int:
         return sum(
@@ -599,7 +637,11 @@ class FakeLoginAttemptStore(LoginAttemptStore):
         self.lockouts.pop(username, None)
 
     async def prune_attempts(self, *, older_than: dt.datetime) -> None:
-        self.attempts = [a for a in self.attempts if a[4] >= older_than]
+        self.rows = {
+            attempt_id: row
+            for attempt_id, row in self.rows.items()
+            if row[4] >= older_than
+        }
 
 
 class FakeCommunityOwnership(CommunityOwnership):

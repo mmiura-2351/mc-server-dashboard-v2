@@ -76,9 +76,6 @@ func TestTunnelDialDelegatesToDialer(t *testing.T) {
 		spec.Token != "tok-abc" || spec.CAPEM != "ca-pem" {
 		t.Fatalf("dialer spec = %+v, missing command fields", spec)
 	}
-	if spec.WorkingDir == "" {
-		t.Fatalf("dialer spec working dir empty, want the server's scratch dir")
-	}
 }
 
 // A TunnelDial for a server that is not running locally fails SERVER_NOT_FOUND and

@@ -49,15 +49,18 @@ from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.errors import (
     EmailAlreadyExistsError,
     InvalidCredentialsError,
+    RegistrationThrottledError,
     UsernameAlreadyExistsError,
 )
 from mc_server_dashboard_api.identity.domain.password_policy import PasswordPolicy
+from mc_server_dashboard_api.identity.domain.registration import RegistrationConfig
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
     UserId,
     Username,
 )
 from tests.argon2_diagnostics import log_in_seeded
+from tests.identity.fakes import StubHasher
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 _VALID_PASSWORD = "Wm7!qz#Lp2vT"
@@ -214,6 +217,44 @@ async def test_concurrent_first_registrations_produce_exactly_one_admin(
     async with SqlAlchemyUnitOfWork(factory) as uow:
         assert await uow.users.count_active_platform_admins() == 1
         assert await uow.users.count_all() == 2
+
+
+async def test_concurrent_registrations_from_one_ip_stop_at_the_cap(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #4534: registrations from one IP that all arrive before any is
+    # recorded. The per-IP cap bounds how many go through; the rest are
+    # throttled.
+    factory = create_session_factory(engine)
+    registration = RegistrationConfig(
+        open=True,
+        ip_limit_enabled=True,
+        ip_threshold=3,
+        ip_window=dt.timedelta(hours=1),
+    )
+
+    async def register(username: str) -> bool:
+        try:
+            await RegisterUser(
+                uow=SqlAlchemyUnitOfWork(factory),
+                hasher=StubHasher(),
+                clock=SystemClock(),
+                policy=_policy(),
+                attempts=SqlAlchemyLoginAttemptStore(factory),
+                registration=registration,
+            )(
+                username=username,
+                email=f"{username}@example.com",
+                password=_VALID_PASSWORD,
+                ip="203.0.113.7",
+            )
+        except RegistrationThrottledError:
+            return False
+        return True
+
+    outcomes = await asyncio.gather(*(register(f"friend{i}") for i in range(8)))
+
+    assert outcomes.count(True) == registration.ip_threshold
 
 
 async def test_admin_created_account_can_log_in(engine: AsyncEngine) -> None:
