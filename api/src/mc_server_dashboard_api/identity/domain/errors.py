@@ -83,8 +83,10 @@ class PasswordVerificationUnavailableError(IdentityError):
     Raised when checking a password (#3749) or hashing a new one (#3762) fails on
     the server's side, such as the KDF running out of memory or threads; it is
     not a verdict on the password. It is never a credential failure: a login that
-    hits it records no failed attempt and makes no lockout progress, and the
-    edge maps it to a transient 503 instead of the uniform 401.
+    hits it leaves no record and no lockout of its own, and the edge maps it to a
+    transient 503 instead of the uniform 401. While it was being checked, though,
+    it counted like any other login in flight, so a lockout another login set on
+    that count stays (SECURITY.md Section 2, issue #4534).
     """
 
 

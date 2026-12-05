@@ -585,7 +585,9 @@ async def create_server(
         # An explicit game_port outside the configured range (issue #243).
         raise _unprocessable("port_out_of_range") from exc
     except PortAlreadyTakenError as exc:
-        # An explicit game_port already held by another server (issue #243).
+        # An explicit game_port already held by another server (issue #243), or
+        # an auto-assigned one lost to a racer's commit on both tries (issue
+        # #4544).
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         # Auto-assign found no free port; a transient capacity condition that a
