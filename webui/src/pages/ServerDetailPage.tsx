@@ -405,6 +405,9 @@ function Header({
   // wait Start would show (#4057).
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const heldNoticeId = useId();
+  // The stop is still held, and its final snapshot keeps meeting the end of
+  // the host's session (#4007): the save-failed notice says so instead.
+  const sessionEnded = server.final_snapshot_failure === "session_ended";
   // The server's create seed or import has not finished (#4068): say so, to
   // every reader, and Start names the notice as its reason.
   const creationNoticeId = useId();
@@ -493,22 +496,33 @@ function Header({
             {t(heldNoticeKey(refusal))}
           </div>
         )}
-        {/* The last stop was released without its final snapshot (#3977). The
-            API clears it on the next published snapshot or run, so there is
-            nothing to dismiss. */}
+        {/* The last stop was released without its final snapshot (#3977),
+            or, with session_ended, is still held because its final snapshot
+            keeps meeting the end of the host's session (#4007). The API
+            clears it on the next published snapshot or run, or with the
+            hold, so there is nothing to dismiss. */}
         {server.final_snapshot_failure && (
           <div
             className="snapshot-failed-notice"
             title={server.final_snapshot_failed_worker_id ?? undefined}
           >
             <div className="snapshot-failed-notice-title">
-              {t("serverDetail.snapshotFailed.title")}
+              {t(
+                sessionEnded
+                  ? "serverDetail.snapshotFailed.sessionEnded.title"
+                  : "serverDetail.snapshotFailed.title",
+              )}
             </div>
             <div>
-              {t("serverDetail.snapshotFailed.body", {
-                reason: snapshotFailureReason(server.final_snapshot_failure),
-                worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
-              })}
+              {t(
+                sessionEnded
+                  ? "serverDetail.snapshotFailed.sessionEnded.body"
+                  : "serverDetail.snapshotFailed.body",
+                {
+                  reason: snapshotFailureReason(server.final_snapshot_failure),
+                  worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
+                },
+              )}
             </div>
           </div>
         )}
