@@ -4339,6 +4339,41 @@ async def test_warning_skipped_when_server_offline_does_not_affect_the_run() -> 
     assert env.uow.schedules.by_id[schedule.id].next_run_at == occurrence
 
 
+async def test_a_warning_due_mid_restart_goes_out_once_the_server_runs_again() -> None:
+    # Another schedule's restart of the same server is in flight when the warn
+    # instant arrives: the step stays pending through each state the Worker
+    # reports for the restart, and goes out once the server runs again, within
+    # the grace (issue #4551).
+    env = _env()
+    server = _running_server()
+    occurrence = _NOW + dt.timedelta(minutes=5)
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.STOP,
+        next_run_at=occurrence,
+        warning_steps=(WarningStep(offset_minutes=5, message="stop in 5 min"),),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+    row = env.uow.servers.by_id[server.id]
+
+    for seconds, state in (
+        (0, ObservedState.STOPPING),
+        (15, ObservedState.STOPPED),
+        (30, ObservedState.STARTING),
+    ):
+        row.observed_state = state
+        env.clock.set(_NOW + dt.timedelta(seconds=seconds))
+        await env.runner.send_warnings()
+    assert _warned_lines(env) == []
+
+    row.observed_state = ObservedState.RUNNING
+    env.clock.set(_NOW + dt.timedelta(seconds=45))
+    await env.runner.send_warnings()
+
+    assert _warned_lines(env) == ["say stop in 5 min"]
+
+
 async def test_warning_dispatch_failure_is_swallowed() -> None:
     refuse = FakeControlPlane(
         outcomes={"command": CommandOutcome(status=CommandStatus.INTERNAL)}
