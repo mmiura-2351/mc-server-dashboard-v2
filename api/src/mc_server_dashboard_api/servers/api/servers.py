@@ -1021,8 +1021,10 @@ async def export_server(
     it reuses the file-read permission (and the per-resource grant) rather than a
     dedicated code -- the same permission the directory download uses. At rest only
     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-    copy is only well-defined at rest). The zip carries the working set plus an
-    ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+    copy is only well-defined at rest). A server whose create seed or import did
+    not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+    import as a whole server that can start. The zip carries the working set plus
+    an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
 
     The zip is built incrementally, so it carries no ``Content-Length`` and a
     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1059,6 +1061,13 @@ async def export_server(
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
+    except ServerCreationIncompleteError as exc:
+        # Its working set is only what was written (issue #4069).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("creation_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         if not probing:
             await _record_denied(
@@ -1178,6 +1187,12 @@ async def issue_export_download_grant(
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
+    except ServerCreationIncompleteError as exc:
+        # The pre-flight answers what the export would (issue #4069).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("creation_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id

@@ -33,9 +33,9 @@ while re-creating the plugin set (issue #1551), can leave a committed row
 behind; all reuse the #243/#252 seed-failure posture
 -- :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) -- rather than an
 unmapped 500. It is now the ONLY post-commit failure class. A failed write pass
-leaves a row that cannot start, as its working set is only what was written
-(issue #4065): delete it and create or import it again. A failed plugin set
-leaves a startable row, as its working set is whole.
+leaves a row that cannot start or be exported, as its working set is only what
+was written (issues #4065, #4069): delete it and create or import it again. A
+failed plugin set leaves a startable row, as its working set is whole.
 
 Legacy incompatibility: legacy exports carry a different metadata shape. This
 slice does NOT implement compatibility; the format is documented (DEPLOYMENT.md)
@@ -89,6 +89,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
+    ServerCreationIncompleteError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnknownServerTypeError,
@@ -318,10 +319,11 @@ class ResolveServerExport:
     """Pre-flight the export a download grant is about to be minted for (#2352).
 
     Runs the checks :class:`ExportServer` runs before it streams anything, so the
-    mint returns the same 404 (unknown / cross-community server) and the same 409
-    ``server_unsettled`` the download would. A running server is the *common*
-    export failure, not a race: without this the browser would save the mint's
-    problem+json under the export's filename instead of showing the error.
+    mint returns the same 404 (unknown / cross-community server) and the same 409s
+    (``creation_incomplete``, ``server_unsettled``) the download would. A running
+    server is the *common* export failure, not a race: without this the browser
+    would save the mint's problem+json under the export's filename instead of
+    showing the error.
     """
 
     uow: UnitOfWork
@@ -329,6 +331,8 @@ class ResolveServerExport:
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
+        if server.creation_incomplete:
+            raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -358,6 +362,12 @@ class ExportServer:
     incrementally over the #262 streaming sink) plus a single
     ``export_metadata.json`` descriptor whose ``exported_at`` is read from the
     :class:`Clock` seam.
+
+    A server whose create seed or import did not finish is
+    :class:`ServerCreationIncompleteError` (issue #4069): its working set is only
+    what was written, and its archive would import as a whole server that can
+    start. The flag is only ever cleared, so a read without the lifecycle lock is
+    enough.
     """
 
     uow: UnitOfWork
@@ -370,6 +380,8 @@ class ExportServer:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
             plugins = await self.uow.plugins.list_for_server(server_id)
+        if server.creation_incomplete:
+            raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
 
