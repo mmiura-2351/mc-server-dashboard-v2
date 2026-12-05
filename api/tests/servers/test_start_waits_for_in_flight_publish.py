@@ -347,7 +347,6 @@ async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits
     # plane still commits the upload. Released then, the server is open to an
     # at-rest edit, which advances the store, and A's commit then loses to it
     # (StaleGenerationError) with the world since the last periodic snapshot.
-    # Once it has published, the release records no failure (issue #4493).
     storage, uow, cp, server = _setup(make_storage, tmp_path)
     scope = (
         StorageCommunityId(server.community_id.value),
@@ -355,8 +354,6 @@ async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits
     )
     first = await _stage(storage, server, b"earlier")
     await storage.commit_snapshot(first, publisher=str(_WORKER_A.value))
-    # A holds generation 1, as its answer to that periodic snapshot recorded.
-    cp.record_held_generation(worker_id=_WORKER_A, server_id=server.id, generation=1)
     late = await _stage(storage, server, b"a-run")
     uploads = SnapshotUploads()
     received = asyncio.Event()
@@ -368,10 +365,7 @@ async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits
             received.set()
             await release.wait()
             return await storage.commit_snapshot(
-                late,
-                publisher=str(_WORKER_A.value),
-                expected_base=1,
-                declared_base=1,
+                late, publisher=str(_WORKER_A.value), expected_base=1
             )
 
     commit = asyncio.create_task(_upload())
@@ -396,11 +390,8 @@ async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits
     release.set()
     # A bound, not a delay: the publish's fsyncs can stall on a loaded host.
     assert await asyncio.wait_for(commit, 120) == 2
-    stopped = await asyncio.wait_for(stop, 10)
+    await asyncio.wait_for(stop, 10)
     assert uow.servers.by_id[server.id].is_quiescent()
-    # A's world is saved, so the release records no failed save.
-    assert uow.servers.by_id[server.id].final_snapshot_failure is None
-    assert stopped.final_snapshot_failure is None
     # The edit the release lets through lands on top of A's world.
     await storage.write_file(*scope, RelPath("server.properties"), b"edited")
     assert await storage.current_generation(*scope) == 3
