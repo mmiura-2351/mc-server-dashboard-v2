@@ -1354,6 +1354,38 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     },
   );
 
+  // A failed answer does not prove the save failed: the data plane may still
+  // have published the upload (#4493). The title and the reason say only that
+  // the save could not be confirmed.
+  it.each([
+    [
+      "en",
+      "The final save could not be confirmed",
+      /Reason: the host could not confirm that the save reached storage \(transfer_failed\)\./,
+    ],
+    [
+      "ja",
+      "最終スナップショットの保存を確認できませんでした",
+      /理由: ホストは、スナップショットがストレージに届いたことを確認できませんでした \(transfer_failed\)。/,
+    ],
+  ] as const)(
+    "says a transfer_failed save could not be confirmed, not that it failed (%s)",
+    async (language, title, reason) => {
+      mockApi.get.mockResolvedValue(failed("transfer_failed"));
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(screen.getByText(title)).toBeInTheDocument();
+        expect(screen.getByText(reason)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
   // A stop still held whose final snapshot keeps meeting a session end has
   // its own notice, which names the host to check (#4007). Any other reason
   // keeps the notice above.
