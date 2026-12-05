@@ -823,6 +823,14 @@ class FileStore(abc.ABC):
     checks for itself what fs gets from the kernel: a file key at a component the
     mutation needs as a directory (issues #4318, #4324), and a prefix at a
     :meth:`rename_file` destination (issue #4351).
+
+    **Every mutation bumps the generation first** (issue #3279): once its
+    refusals have passed, and before it changes ``current/``. A refusal leaves the
+    store as it was. A failure after the bump may have applied the mutation, in
+    part or in whole, and whatever it left live is live at the advanced
+    generation, so a Worker holding the old one hydrates instead of booting a
+    stale copy. A failure that changed nothing may still have advanced it: holders
+    then hydrate the same world again.
     """
 
     @abc.abstractmethod
@@ -1036,7 +1044,7 @@ class FileStore(abc.ABC):
         **Crash-atomicity (issue #1608):** the deletion is not crash-atomic
         across the subtree. fs uses ``shutil.rmtree`` (per-member unlinks);
         object uses a per-object delete loop. A crash mid-op leaves a
-        partially deleted subtree at a stale generation. Recovery: re-run the
+        partially deleted subtree at the advanced generation. Recovery: re-run the
         same delete (converges) or restore a backup (STORAGE.md Section 3.3).
         """
 

@@ -56,6 +56,7 @@ from mc_server_dashboard_api.servers.application.files import (
 )
 from mc_server_dashboard_api.servers.application.groups import AttachGroup, DetachGroup
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
+from mc_server_dashboard_api.servers.application.manage_server import UpdateServer
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     RemovePlugin,
@@ -71,6 +72,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
+    WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.groups import (
     GroupId,
@@ -79,6 +81,7 @@ from mc_server_dashboard_api.servers.domain.groups import (
     Player,
     PlayerGroup,
 )
+from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.resource_pack import (
     ResourcePack,
     ResourcePackAssignment,
@@ -108,10 +111,11 @@ _COMMUNITY = CommunityId(uuid.uuid4())
 _PROPERTIES = b"motd=hi\nresource-pack=url\nresource-pack-sha1=sha\n"
 
 
-def _generation_bump(op: str, key: str) -> bool:
-    """The last step of every authoritative edit: rewriting the generation marker."""
+def _pointer_rewrite(op: str, key: str) -> bool:
+    """The last step of an in-place edit, after its mutation has landed: the
+    pointer rewrite. The generation was bumped before the mutation (#3279)."""
 
-    return op == "put_object" and key.endswith("/generation")
+    return op == "put_object" and key.endswith("/current.json")
 
 
 def _working_set_put(name: str) -> Any:
@@ -222,14 +226,14 @@ async def test_delete_interrupted_after_its_mutation_answers_a_repeat_not_found(
     None
 ):
     """Why DELETE keeps its 500: the file is gone when the outage is reported, so
-    the repeat is a 404, and the generation the interrupted delete never bumped
-    stays unbumped."""
+    the repeat is a 404, and the generation stays where the interrupted delete
+    bumped it before deleting."""
 
     rig = _Rig()
     await rig.seed({"notes.txt": b"x"})
     before = await rig.generation()
     delete = DeleteFile(uow=rig.uow, file_store=rig.files)
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await delete(**rig.scope, rel_path="notes.txt")
@@ -237,7 +241,7 @@ async def test_delete_interrupted_after_its_mutation_answers_a_repeat_not_found(
     rig.faults.clear()
     with pytest.raises(ServerFileNotFoundError):
         await delete(**rig.scope, rel_path="notes.txt")
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
 
 async def test_rename_interrupted_after_its_copy_answers_a_repeat_conflict() -> None:
@@ -299,7 +303,7 @@ async def test_start_whose_eula_write_hits_an_outage_is_finished_by_a_repeat() -
     await rig.seed({"server.properties": b"motd=hi\n"})
     worker = WorkerId(uuid.uuid4())
     control_plane = FakeControlPlane(place_to=worker)
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _start(rig, control_plane)(**rig.scope, accept_eula=True)
@@ -396,7 +400,7 @@ async def test_unassign_whose_write_hits_an_outage_is_finished_by_a_repeat() -> 
     await rig.seed({"server.properties": _PROPERTIES})
     await _seed_assignment(rig)
     unassign = UnassignResourcePack(uow=rig.uow, file_store=rig.files)
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await unassign(**rig.scope)
@@ -543,6 +547,100 @@ async def test_group_change_whose_file_write_hits_an_outage_stands_and_starts_sy
     assert await _op_uuids(rig) == ([str(alice.uuid)] if attached else [])
 
 
+# --- a write a repeat finds already done (issue #3279) ----------------------
+#
+# These callers write a file only when it does not already say what they need,
+# so after a write that failed late nothing writes the file again. Only the
+# generation that write bumped before it landed tells the Worker still holding
+# the previous run's working set that it is stale.
+
+
+def _holding_worker(rig: _Rig, generation: int) -> tuple[WorkerId, FakeControlPlane]:
+    worker = WorkerId(uuid.uuid4())
+    held = {(worker, rig.server.id): generation}
+    return worker, FakeControlPlane(place_to=worker, held=held)
+
+
+@pytest.mark.parametrize("late", ["attach", "start"])
+async def test_a_player_file_left_by_a_late_failure_is_hydrated_at_start(
+    late: str,
+) -> None:
+    """The owed ``ops.json`` lands, and then its write reports the outage: the
+    attach's best-effort write, or the start's own. The start that follows finds
+    the file current and writes nothing."""
+
+    rig = _Rig()
+    await rig.seed({"eula.txt": b"eula=true\n"})
+    worker, control_plane = _holding_worker(rig, await rig.generation())
+    alice = Player(uuid.uuid4(), "alice")
+    group = PlayerGroup(
+        id=GroupId.new(),
+        community_id=_COMMUNITY,
+        name=GroupName("admins"),
+        kind=GroupKind.OP,
+        players=[alice],
+    )
+    rig.uow.groups.seed(group)
+    attach = AttachGroup(uow=rig.uow, file_store=rig.files)
+    ids: dict[str, Any] = {
+        "community_id": _COMMUNITY,
+        "group_id": group.id,
+        "server_id": rig.server.id,
+    }
+    if late == "attach":
+        rig.faults.when = _pointer_rewrite
+        await attach(**ids)
+    else:
+        rig.faults.always()
+        await attach(**ids)
+        rig.faults.when = _pointer_rewrite
+        with pytest.raises(WorkingSetSeedFailedError):
+            await _start(rig, control_plane)(**rig.scope)
+        await _assert_not_started(rig, control_plane)
+    rig.faults.clear()
+    landed = await rig.generation()
+
+    await _start(rig, control_plane)(**rig.scope)
+
+    assert await _op_uuids(rig) == [str(alice.uuid)]
+    assert await rig.generation() == landed
+    assert ("hydrate", worker, rig.server.id) in control_plane.dispatched
+
+
+async def test_a_port_change_left_by_a_late_failure_is_hydrated_at_start() -> None:
+    """The port change commits its row, and then its ``server.properties``
+    rewrite lands and reports the outage. Its repeat finds the file already on
+    the new port and writes nothing."""
+
+    rig = _Rig()
+    await rig.seed(
+        {"server.properties": b"server-port=25565\n", "eula.txt": b"eula=true\n"}
+    )
+    worker, control_plane = _holding_worker(rig, await rig.generation())
+    update = UpdateServer(
+        uow=rig.uow,
+        clock=FakeClock(_NOW),
+        file_store=rig.files,
+        port_range=PortRange(start=25565, end=25664),
+    )
+
+    async def _allow(_: str) -> bool:
+        return True
+
+    rig.faults.when = _pointer_rewrite
+    with pytest.raises(WorkingSetSeedFailedError):
+        await update(**rig.scope, game_port=25570, authorize=_allow)
+    rig.faults.clear()
+    landed = await rig.generation()
+
+    await update(**rig.scope, game_port=25570, authorize=_allow)
+    await _start(rig, control_plane)(**rig.scope)
+
+    assert await rig.read("server.properties") == b"server-port=25570\n"
+    assert await rig.generation() == landed
+    assert ("hydrate", worker, rig.server.id) in control_plane.dispatched
+
+
 # --- the same writes with the file's version ring full ----------------------
 
 # The adapter's default retention. A full ring evicts its oldest entry on every
@@ -579,18 +677,18 @@ async def test_archive_extract_over_full_rings_is_still_finished_by_a_repeat() -
             extract=True,
         )
 
-    # The first member lands whole; the second is replaced but its generation
-    # bump is not made.
-    bumps = 0
+    # The first member lands whole; the second is replaced but its pointer
+    # rewrite fails.
+    rewrites = 0
 
-    def _second_bump(op: str, key: str) -> bool:
-        nonlocal bumps
-        if _generation_bump(op, key):
-            bumps += 1
-            return bumps == 2
+    def _second_rewrite(op: str, key: str) -> bool:
+        nonlocal rewrites
+        if _pointer_rewrite(op, key):
+            rewrites += 1
+            return rewrites == 2
         return False
 
-    rig.faults.when = _second_bump
+    rig.faults.when = _second_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _extract()
@@ -600,8 +698,8 @@ async def test_archive_extract_over_full_rings_is_still_finished_by_a_repeat() -
 
     assert await rig.read("config/a.txt") == b"first"
     assert await rig.read("config/b.txt") == b"second"
-    # One bump from the interrupted attempt's first member, two from the repeat.
-    assert await rig.generation() == before + 3
+    # Two bumps from the interrupted attempt's members, two from the repeat.
+    assert await rig.generation() == before + 4
 
 
 async def test_start_eula_write_over_a_full_ring_is_still_finished_by_a_repeat() -> (
@@ -612,7 +710,7 @@ async def test_start_eula_write_over_a_full_ring_is_still_finished_by_a_repeat()
     await _fill_ring(rig, "eula.txt")
     worker = WorkerId(uuid.uuid4())
     control_plane = FakeControlPlane(place_to=worker)
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _start(rig, control_plane)(**rig.scope, accept_eula=True)

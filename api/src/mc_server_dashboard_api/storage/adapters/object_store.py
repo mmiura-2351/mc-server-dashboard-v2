@@ -2326,6 +2326,15 @@ class ObjectStorage(Storage):
                         client, community_id, server_id, rel_path, key
                     )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
+                # Bump the generation on this authoritative edit (issue #889): an
+                # in-place write replaces the published world just like a
+                # snapshot/restore, so it advances the store generation and stamps the
+                # API_EDIT_PUBLISHER sentinel — otherwise a same-worker scratch with
+                # held == store skips the post-edit hydrate (#767) and its stale
+                # snapshot clobbers the edit. Bumped BEFORE the PUT (issue #3279): a
+                # failure after the PUT may leave the new bytes live, and they must
+                # never be live at the old generation.
+                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
@@ -2335,13 +2344,6 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
-                # Bump the generation on this authoritative edit (issue #889): an
-                # in-place write replaces the published world just like a
-                # snapshot/restore, so it advances the store generation and stamps the
-                # API_EDIT_PUBLISHER sentinel — otherwise a same-worker scratch with
-                # held == store skips the post-edit hydrate (#767) and its stale
-                # snapshot clobbers the edit.
-                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
 
     async def _publish_initial(
         self,
@@ -2371,16 +2373,17 @@ class ObjectStorage(Storage):
                 await _put_file(client, incoming + sub, data)
                 staged = await client.list_objects(incoming)
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
-                old_prefix = await self._flip_pointer(
-                    client, community_id, server_id, new_prefix
-                )
                 # The first published version of a never-snapshotted server is still an
                 # authoritative edit (issue #889): bump past generation 0 and stamp the
                 # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
+                # Bumped BEFORE the flip, as every edit is (issue #3279).
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
+                )
+                old_prefix = await self._flip_pointer(
+                    client, community_id, server_id, new_prefix
                 )
                 await self._gc_after_flip(client, incoming, old_prefix, new_prefix)
         except BaseException:
@@ -2412,18 +2415,19 @@ class ObjectStorage(Storage):
                     client, community_id, server_id, rel_path, key
                 )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 await client.delete_object(key)
                 # Re-write the pointer so the published state stays named explicitly,
                 # mirroring write_file's post-mutation pointer rewrite (Section 4.4).
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def delete_dir(
@@ -2447,18 +2451,19 @@ class ObjectStorage(Storage):
                 objs = await client.list_objects(snapshot_prefix + dir_suffix)
                 if not objs:
                     raise NotFoundError(f"directory not found: {rel_path.value!r}")
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 # Per-object delete loop — not crash-atomic (#1608).
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def rename_file(
@@ -2493,17 +2498,18 @@ class ObjectStorage(Storage):
                 await _refuse_file_in_the_way(
                     client, snapshot_prefix, to_sub.rpartition("/")[0], to_path
                 )
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def rename_dir(
@@ -2532,6 +2538,13 @@ class ObjectStorage(Storage):
                 # A file at the destination's name or a parent's is in the way
                 # (issue #4318).
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 # Per-object copy+delete loop — not crash-atomic (#1608).
                 for obj in objs:
                     rest = obj.key[len(snapshot_prefix + from_suffix) :]
@@ -2543,12 +2556,6 @@ class ObjectStorage(Storage):
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def make_dir(
@@ -2571,9 +2578,10 @@ class ObjectStorage(Storage):
                 )
                 # A file at the name or a parent's is in the way (issue #4324).
                 await _refuse_file_in_the_way(client, snapshot_prefix, sub, rel_path)
+                # Bumped before the marker lands (issue #3279).
+                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
                 marker_key = snapshot_prefix + sub + "/" + _DIR_MARKER
                 await client.put_object(marker_key, b"")
-                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
 
     # --- file version retention / rollback (Section 3.5, Section 5) ---------
 
