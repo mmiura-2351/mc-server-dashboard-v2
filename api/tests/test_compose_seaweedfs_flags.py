@@ -27,6 +27,12 @@ and each asks for 7 volumes at once, so the first to ask took 7 and the other
 got 1: the live store sat at 8/8 with no slot left to grow. DEPLOYMENT.md
 Section 5, "Disk headroom", gives the reason for the number.
 
+The store keeps a ``\\`` in an object key (issues #4499, #4500). Without
+``-s3.allowBackslashInKey``, SeaweedFS rewrites it to ``/``, while the API
+reads it as an ordinary name character. The live-s3 job proves the flag's
+effect, but on its own copy of this line in ``api.yml``; this test pins the
+deployed copy.
+
 Static text parsing, like the other ``compose.yaml`` guards in this suite: the
 api has no YAML dependency. Only the entrypoint's ``exec`` line is read, as the
 argv the shell passes, with a ``#`` comment dropped as the shell drops it. A
@@ -69,6 +75,12 @@ def test_seaweedfs_does_not_bind_the_lance_namespace_listener() -> None:
 def test_seaweedfs_sets_its_volume_budget() -> None:
     budgets = [arg for arg in _weed_server_argv() if arg.startswith("-volume.max=")]
     assert budgets == ["-volume.max=70"]
+
+
+def test_seaweedfs_keeps_a_backslash_in_a_key() -> None:
+    argv = _weed_server_argv()
+    # An option of ``weed server``, so it goes after ``server``.
+    assert "-s3.allowBackslashInKey" in argv[argv.index("server") + 1 :]
 
 
 def test_seaweedfs_logs_to_stderr_only() -> None:

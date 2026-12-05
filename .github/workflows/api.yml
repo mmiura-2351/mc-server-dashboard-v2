@@ -239,7 +239,8 @@ jobs:
             --entrypoint weed \
             chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9 \
             -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \
-            -master.garbageThreshold=0.1 -s3.port.iceberg=0 -s3.port.lance=0 -volume.max=70
+            -master.garbageThreshold=0.1 -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey \
+            -volume.max=70
 
           # /status returns 200 once the S3 gateway is serving (no auth needed) —
           # the same readiness signal compose.yaml's healthcheck uses.

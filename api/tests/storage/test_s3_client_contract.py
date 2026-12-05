@@ -216,3 +216,21 @@ async def test_put_if_absent_admits_one_of_many_concurrent_writers(
 
     assert created.count(True) == 1
     assert await _read(client, key) == bodies[created.index(True)]
+
+
+async def test_a_backslash_is_an_ordinary_key_character(
+    s3: tuple[S3Client, str, StoreClock, bool],
+) -> None:
+    # Storage reads `\` in a name as an ordinary character, so the store must
+    # keep it in the key (issues #4499, #4500). SeaweedFS rewrites it to `/`
+    # unless it runs with -s3.allowBackslashInKey: `dir\b` then landed on
+    # `dir/b`, and `\b` on `b`, overwriting each.
+    client, prefix, _, _ = s3
+    bodies = {"b": b"1", "\\b": b"2", "dir/b": b"3", "dir\\b": b"4"}
+    for name, body in bodies.items():
+        await client.put_object(prefix + name, body)
+
+    for name, body in bodies.items():
+        assert await _read(client, prefix + name) == body
+    listed = sorted(obj.key for obj in await client.list_objects(prefix))
+    assert listed == sorted(prefix + name for name in bodies)
