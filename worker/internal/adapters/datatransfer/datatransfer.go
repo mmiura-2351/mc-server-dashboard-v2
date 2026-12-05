@@ -104,7 +104,8 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 }
 
 // Hydrate downloads the working-set tar from url into destDir, naming workerID as
-// the Worker it is for (issue #4005), REPLACING destDir's contents wholesale: the tar is unpacked into a fresh temp sibling that is then
+// the Worker it is for (issue #4005), REPLACING destDir's contents wholesale: the
+// tar is unpacked into a fresh temp sibling that is then
 // atomically swapped into destDir, so a retained stale working set is replaced
 // (not merged) and any symlink a previous run planted in destDir is never
 // traversed (issue #772). The generation marker — marker(gen), the caller's signed
