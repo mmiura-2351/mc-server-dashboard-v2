@@ -2208,6 +2208,7 @@ async def test_a_stopping_release_leaves_a_row_the_worker_reported_on_since_its_
     uow.on_next_exit = reconnect_and_report_running
 
     await StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=world.cp,
         clock=FakeClock(reported + dt.timedelta(seconds=1)),
