@@ -865,6 +865,8 @@ export const en = {
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
   "backups.error.generic": "Something went wrong. Please try again.",
+  // A row action the API answers 404 not_found: the list is read again (#4530).
+  "backups.error.gone": "This backup no longer exists.",
 
   // Schedules tab (WEBUI_SPEC.md 6.13, issue #1842). One contiguous block to
   // keep merge conflicts with sibling tab PRs minimal.
@@ -990,6 +992,8 @@ export const en = {
   "schedules.error.invalidWarnings":
     "Warnings need distinct offsets of 1–120 minutes (shorter than the interval) with a message.",
   "schedules.error.generic": "Something went wrong. Please try again.",
+  // A row action the API answers 404 not_found: the list is read again (#4530).
+  "schedules.error.gone": "This schedule no longer exists.",
   "schedules.error.retentionNotSet":
     "The schedule was created, but its retention policy could not be set, so scheduled backups are still kept without limit. Set one on the Backups tab.",
   "schedules.deleteDialog.title": "Delete schedule",

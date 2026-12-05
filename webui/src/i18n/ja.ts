@@ -748,6 +748,7 @@ export const ja: Record<TranslationKey, string> = {
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
+  "backups.error.gone": "このバックアップはもう存在しません。",
 
   // Schedules tab (WEBUI_SPEC.md 6.13, issue #1842).
   "schedules.noRead": "スケジュールを表示する権限がありません。",
@@ -870,6 +871,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.error.invalidWarnings":
     "警告は1〜120分（間隔より短い）の重複しないオフセットとメッセージが必要です。",
   "schedules.error.generic": "問題が発生しました。もう一度お試しください。",
+  "schedules.error.gone": "このスケジュールはもう存在しません。",
   "schedules.error.retentionNotSet":
     "スケジュールは作成されましたが、保持ポリシーを設定できませんでした。定期バックアップは引き続き無制限に保持されます。「バックアップ」タブで設定してください。",
   "schedules.deleteDialog.title": "スケジュールを削除",

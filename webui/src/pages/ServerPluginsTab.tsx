@@ -168,8 +168,12 @@ export function ServerPluginsTab({
   const showError = (error: unknown, jarSource: PluginJarSource) => {
     if (onForbidden(error)) return;
     // An enable / disable / side change is committed before the jar miss
-    // (#3437): refetch so the row shows the state that stands.
-    if (error instanceof ApiError && error.reason === "plugin_jar_missing") {
+    // (#3437): refetch so the row shows the state that stands. A plugin the
+    // API no longer has leaves the list the same way (#4530).
+    if (
+      error instanceof ApiError &&
+      (error.reason === "plugin_jar_missing" || error.reason === "not_found")
+    ) {
       refresh();
     }
     showToast(tn(pluginErrorPresentation(error, jarSource)), "error");
