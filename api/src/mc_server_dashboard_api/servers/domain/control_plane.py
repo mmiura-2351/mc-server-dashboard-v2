@@ -23,6 +23,7 @@ from mc_server_dashboard_api.servers.domain.committed_resources import (
 )
 from mc_server_dashboard_api.servers.domain.errors import ServerError
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -394,6 +395,20 @@ class ControlPlane(abc.ABC):
         """
 
     @abc.abstractmethod
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        """Drop ``worker_id``'s entry for ``server_id`` (issue #4005).
+
+        Called on a successful snapshot that declared nothing: the Worker deleted
+        the scratch (the stopped-id branch), or could not stamp its marker over the
+        tree it packed. The entry recorded earlier in the session is that publish's
+        base, which the store's stamp records, so if kept it would let a start skip
+        the hydrate over a scratch that is gone or not the stamp's lineage. A failed
+        snapshot forgets nothing: the Worker still holds the tree it packed.
+        """
+
+    @abc.abstractmethod
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -405,7 +420,8 @@ class ControlPlane(abc.ABC):
         a same-worker restart (``redispatch_start``): it skips the destructive hydrate
         only when the held generation is at least the authoritative store generation
         (the Worker's scratch is at least as fresh as the store, so hydrating would
-        clobber the newer scratch with the last snapshot). ``None`` for a
+        clobber the newer scratch with the last snapshot), or is the base the store's
+        stamp records for that Worker's own publish (issue #4005). ``None`` for a
         disconnected/unknown Worker, and ``None`` once the Worker re-registers
         without that id (e.g. its scratch was wiped or GC'd) — so the start hydrates
         rather than booting an empty/absent working set. A held generation older than
@@ -415,16 +431,17 @@ class ControlPlane(abc.ABC):
 
     @abc.abstractmethod
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
         """Return whether ``worker_id`` holds a working set a start may skip-hydrate.
 
-        ``True`` exactly when the SAME ``held_generation >= store_generation`` test
-        the lifecycle layer uses to skip the destructive hydrate on a same-worker
-        restart (issue #763) holds — i.e. the Worker reports holding a generation at
-        least as fresh as the authoritative store, so the start is command-only (no
-        hydrate). ``False`` when nothing is held (``held_generation`` is ``None``) or
-        the held generation is stale.
+        ``True`` exactly when :func:`may_skip_hydrate`, the test the lifecycle layer
+        uses to skip the destructive hydrate on a same-worker restart (issues #763,
+        #4005), holds for the held generation — i.e. the Worker reports holding a
+        generation at least as fresh as the authoritative store, or the one the
+        store's stamp names as the base of its own publish, so the start is
+        command-only (no hydrate). ``False`` when nothing is held
+        (``held_generation`` is ``None``) or the held generation is stale.
 
         The reconciler consults this to pick the SHORT held-start grace for a
         ``redispatch_start`` that will skip hydrate, versus the full grace for one

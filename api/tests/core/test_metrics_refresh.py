@@ -52,6 +52,9 @@ class _Registry(WorkerRegistry):
     ):
         raise NotImplementedError
 
+    def forget_held_generation(self, worker_id, server_id):  # type: ignore[no-untyped-def]
+        raise NotImplementedError
+
     def held_generation(self, worker_id, server_id):  # type: ignore[no-untyped-def]
         raise NotImplementedError
 

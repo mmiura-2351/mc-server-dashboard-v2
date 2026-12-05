@@ -189,7 +189,7 @@ class _Rig:
         reader = StorageGenerationReader(
             storage=self.storage, uploads=SnapshotUploads()
         )
-        return await reader.current_generation(**self.scope)
+        return (await reader.current_stamp(**self.scope)).generation
 
 
 def _zip(members: dict[str, bytes]) -> bytes:

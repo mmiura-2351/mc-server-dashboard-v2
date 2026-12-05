@@ -143,6 +143,11 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         if held is not None:
             held[server_id] = generation
 
+    def forget_held_generation(self, worker_id: WorkerId, server_id: str) -> None:
+        held = self._held.get(worker_id)
+        if held is not None:
+            held.pop(server_id, None)
+
     def held_generation(self, worker_id: WorkerId, server_id: str) -> int | None:
         return self._held.get(worker_id, {}).get(server_id)
 

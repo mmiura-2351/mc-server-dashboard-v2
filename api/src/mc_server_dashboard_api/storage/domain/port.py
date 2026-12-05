@@ -32,6 +32,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -320,6 +321,7 @@ class WorkingSetStore(abc.ABC):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         """Atomically publish the staged snapshot, returning the new generation.
 
@@ -352,6 +354,14 @@ class WorkingSetStore(abc.ABC):
         does not declare its id, or an older Worker) records no publisher, so the
         guard cannot prove a foreign publisher and stays permissive — the structural
         #847 fix already prevents the genuine stale cross-worker publish.
+
+        ``declared_base`` is the base generation the publisher declared, the
+        generation its scratch was at when it packed (issue #4005). It is recorded
+        in the same marker, read back via :meth:`settled_stamp`, so a start can
+        tell that the Worker it places holds the lineage ``current`` was published
+        from even when that Worker never learnt the generation it minted. ``None``
+        records no base. Every other write of the marker (a restore, an at-rest
+        edit, a prune) drops it.
 
         ``expected_base`` closes the upload-window clobber the pre-stream guard
         cannot (issue #899). The data-plane publish guard evaluates the
@@ -424,6 +434,17 @@ class WorkingSetStore(abc.ABC):
         generation this way, and so does the snapshot upload guard (issue
         #3564): every mutation of the published working set runs whole under
         this lock, so the read never observes one half done.
+        """
+
+    @abc.abstractmethod
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        """Return the whole generation marker, read as :meth:`settled_generation`.
+
+        The generation, the publisher and the base the publisher declared (issue
+        #4005), from one read of the marker under the per-server lock. A server
+        with no published snapshot reads generation 0 with neither.
         """
 
     @abc.abstractmethod

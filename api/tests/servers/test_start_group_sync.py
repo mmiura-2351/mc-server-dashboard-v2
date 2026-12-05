@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.jar_provisioner import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -111,10 +112,10 @@ class _VersionedFileStore(FakeFileStore, StoreGenerationReader):
         )
         self.generation += 1
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return self.generation
+    ) -> StoreStamp:
+        return StoreStamp(self.generation)
 
     async def uploads_settled(
         self,

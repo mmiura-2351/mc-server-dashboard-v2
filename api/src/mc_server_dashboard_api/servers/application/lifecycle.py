@@ -208,6 +208,8 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
+    may_skip_hydrate,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -537,6 +539,31 @@ async def _load(
     return server
 
 
+def _skips_hydrate(
+    held: int | None, store: StoreStamp, worker_id: WorkerId, server_id: ServerId
+) -> bool:
+    """:func:`may_skip_hydrate`, logging a skip below the store's generation.
+
+    That skip is the Worker's own publish whose answer it never got (issue
+    #4005): the store's stamp names it as the publisher, from the generation it
+    holds.
+    """
+
+    skip = may_skip_hydrate(held, store, worker_id)
+    if skip and held is not None and held < store.generation:
+        _LOG.info(
+            "server %s: worker %s holds generation %s, behind the store's %s, which "
+            "it published from base %s; the start keeps its working set instead of "
+            "hydrating (issue #4005)",
+            server_id.value,
+            worker_id.value,
+            held,
+            store.generation,
+            store.base,
+        )
+    return skip
+
+
 async def _clear_applied_group_files(
     uow: UnitOfWork, server_id: ServerId, marks: list[PendingGroupSync]
 ) -> None:
@@ -796,10 +823,12 @@ class StartServer:
 
         # Generation-gated skip-hydrate (#1007): the placed Worker may already
         # hold a working set at least as fresh as the store (a same-worker
-        # stop→start where the final snapshot published before this start ran).
-        # Hydrating would unpack the snapshot OVER the Worker's newer scratch,
-        # rolling back region data while playerdata survives. Check the held
-        # generation exactly as redispatch_start does (#763).
+        # stop→start where the final snapshot published before this start ran),
+        # or the lineage of the store's generation when it published that
+        # generation itself and lost the answer (issue #4005). Hydrating would
+        # unpack the snapshot OVER the Worker's newer scratch, rolling back region
+        # data while playerdata survives. Check the held generation exactly as
+        # redispatch_start does (#763).
         # The store read waits for a publish already past its assignment fence
         # (issue #3552). A final snapshot that failed at the Worker's deadline
         # released the hold, but its upload can still be committing, and its fence
@@ -808,7 +837,7 @@ class StartServer:
         # that publish replaces. The assignment committed above, so the fence
         # refuses any publish that reaches it after this read.
         # A failure of these reads (a transient Storage error on
-        # ``current_generation``) is a PRE-dispatch failure: no start command has
+        # ``current_stamp``) is a PRE-dispatch failure: no start command has
         # been sent, so the committed intent compensates back exactly as a failed
         # hydrate does (issue #2001). Without it the caller sees "start failed"
         # while desired=running survives and the reconciler starts the server a
@@ -817,7 +846,7 @@ class StartServer:
             held_generation = self.control_plane.held_generation(
                 worker_id=worker_id, server_id=server_id
             )
-            store_generation = await self.store_generation.current_generation(
+            store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
         except Exception as exc:
@@ -830,9 +859,7 @@ class StartServer:
             )
             raise
         jar_changed = provisioned.key != previous_key and previous_key is not None
-        skip_hydrate = (
-            held_generation is not None and held_generation >= store_generation
-        )
+        skip_hydrate = _skips_hydrate(held_generation, store, worker_id, server_id)
         if skip_hydrate and jar_changed:
             # The JAR updated but the Worker holds a fresh working set (issue
             # #1676).  World safety wins: skipping hydrate avoids rolling back
@@ -841,16 +868,20 @@ class StartServer:
             # snapshot removes it), on another Worker, or after a store write moves
             # the store past the held set before a start.  A publish from the
             # running set does not do it: the Worker declares the generation it
-            # published, so held still equals store (issue #4046).
+            # published, so held still equals store (issue #4046), and one whose
+            # answer was lost leaves the store's stamp naming the Worker's own
+            # publish from what it holds (issue #4005).
             _LOG.warning(
                 "server %s JAR updated (%s -> %s) but skip-hydrate is active "
-                "(held generation %s >= store %s); the new JAR will not be "
-                "delivered until the next full hydrate",
+                "(held generation %s, store %s published by %s from base %s); the "
+                "new JAR will not be delivered until the next full hydrate",
                 server_id.value,
                 previous_key,
                 provisioned.key,
                 held_generation,
-                store_generation,
+                store.generation,
+                store.publisher,
+                store.base,
             )
 
         dispatch = _Dispatch()
@@ -1210,7 +1241,7 @@ class StartServer:
         *,
         community_id: CommunityId,
         server_id: ServerId,
-        store_generation: int | None = None,
+        store: StoreStamp | None = None,
     ) -> Server:
         """Re-send the start to an assigned, desired-running server.
 
@@ -1285,22 +1316,24 @@ class StartServer:
         # Generation-gated skip-hydrate (issue #763, generalizing #698): a
         # same-worker restart must NOT hydrate-clobber a live, newer working set, but
         # MUST hydrate a stale one. Compare the generation the assigned Worker reports
-        # holding against the authoritative store generation: skip the destructive
+        # holding against the authoritative store stamp: skip the destructive
         # hydrate only when the Worker holds a generation at least as fresh as the
-        # store (its scratch is at least as new as the last snapshot). Hydrate when
+        # store (its scratch is at least as new as the last snapshot), or the one
+        # the store's stamp names as the base of the Worker's own publish of the
+        # store's generation, whose answer it lost (issue #4005). Hydrate when
         # the Worker reports NOTHING held (None — a fresh/wiped/GC'd scratch, or a
         # Worker too old to report) OR holds a STALE generation (presence at an older
         # generation, e.g. an A->B->A leftover scratch B has since advanced past) —
         # never silently boot an empty/absent/stale working set.
         #
-        # The threshold is Storage's authoritative current_generation, read straight
-        # from Storage (the single source of truth). The generation advances
+        # The threshold is Storage's authoritative stamp, read straight from
+        # Storage (the single source of truth). The generation advances
         # atomically with the working set it names, so there is no lag window in which
         # a Worker holding the prior generation could satisfy held >= store and
         # WRONGLY skip a hydrate it needs — a #696-class world rollback.
         #
-        # ``store_generation`` may be supplied by the reconciler, which already read
-        # it to pick this redispatch's grace (issue #999). Reusing that exact value —
+        # ``store`` may be supplied by the reconciler, which already read it to
+        # pick this redispatch's grace (issue #999). Reusing that exact stamp —
         # rather than reading a second time — keeps the grace decision and this
         # skip-hydrate decision from being made from different generations, which a
         # store bump between two reads could otherwise cause: hydrating under the
@@ -1309,13 +1342,11 @@ class StartServer:
         held_generation = self.control_plane.held_generation(
             worker_id=worker_id, server_id=server_id
         )
-        if store_generation is None:
-            store_generation = await self.store_generation.current_generation(
+        if store is None:
+            store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
-        skip_hydrate = (
-            held_generation is not None and held_generation >= store_generation
-        )
+        skip_hydrate = _skips_hydrate(held_generation, store, worker_id, server_id)
         # The row as this start read it when its own mark changed it, so that a
         # hydrate that leaves the Worker's tree as it was can put the mark back.
         marked: Server | None = None
@@ -1456,8 +1487,10 @@ class StartServer:
         ``skip_hydrate`` SKIPS the hydrate and goes straight to start (issue #696).
         Both ``__call__`` and ``redispatch_start`` perform a generation-gated check
         (#763/#1007): when the placed Worker reports holding a generation at least as
-        fresh as the store, hydrating would unpack the last authoritative snapshot
-        over the Worker's newer scratch and roll the world back. Only
+        fresh as the store, or the one the store's stamp names as the base of the
+        Worker's own publish of the store's generation (issue #4005), hydrating would
+        unpack the last authoritative snapshot over the Worker's newer scratch and
+        roll the world back. Only
         ``place_and_start`` (orphan re-placement) always hydrates — the Worker was
         freshly placed and may have an empty/absent scratch.
 
@@ -1616,8 +1649,9 @@ class StartServer:
         #
         # The same unit of work clears the row's ``awaiting_hydrate`` (issue
         # #3890): the Worker now holds the store's working set, because the hydrate
-        # above landed or its held generation is at least the store's, so its
-        # snapshots may publish again. That is true of this start's placement
+        # above landed, or its held generation is at least the store's or the base
+        # of its own publish of the store's (issue #4005), so its snapshots may
+        # publish again. That is true of this start's placement
         # only. A stop may have released the row meanwhile and a newer start
         # placed it on this same Worker, whose hydrate has not landed (r2 review).
         # So the clear runs only once the re-read passes the compare, and its write
@@ -1877,7 +1911,7 @@ class StartServer:
         """
 
         try:
-            return await self.store_generation.current_generation(
+            stamp = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
         except Exception:
@@ -1888,6 +1922,7 @@ class StartServer:
                 exc_info=True,
             )
             return None
+        return stamp.generation
 
     async def _place(self, server: Server) -> WorkerId | None:
         """Place ``server`` with commit-based resource awareness (#710).
@@ -4032,6 +4067,15 @@ class StopServer:
             return
         self.unannounced_refusals.forget(server_id)
         if outcome.success:
+            # The publish removed the Worker's scratch (issue #4005), so the held
+            # entry from before it names a tree that is gone, as on time (the
+            # control-plane adapter's ``snapshot``). Not on a row found released:
+            # the server may have been placed on this Worker again since the
+            # earlier attempt (issue #4081), whose entry this would drop.
+            if not found_released:
+                self.control_plane.forget_held_generation(
+                    worker_id=worker_id, server_id=server_id
+                )
             _LOG.info(
                 "released worker %s for server %s on a LATE successful final "
                 "snapshot: the publish landed but its result arrived after the "

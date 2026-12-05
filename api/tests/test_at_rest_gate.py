@@ -290,6 +290,7 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "abort_snapshot",
                 "current_generation",
                 "settled_generation",
+                "settled_stamp",
                 "current_publisher",
                 "check_current_health",
                 "put_jar",

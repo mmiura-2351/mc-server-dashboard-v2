@@ -144,6 +144,8 @@ from mc_server_dashboard_api.servers.domain.schedule_repository import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
+    may_skip_hydrate,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -206,16 +208,16 @@ class FakeStoreGenerationReader(StoreGenerationReader):
     Returns a fixed generation for every server (default 0, the "no snapshot
     published" case). Pass ``generation`` to pin a non-zero authoritative store
     generation (issue #763) so a test can drive the reconciler's
-    ``held >= store`` comparison.
+    ``held >= store`` comparison. The stamp names no publisher.
     """
 
     def __init__(self, *, generation: int = 0) -> None:
         self._generation = generation
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return self._generation
+    ) -> StoreStamp:
+        return StoreStamp(self._generation)
 
     async def uploads_settled(
         self,
@@ -2463,16 +2465,22 @@ class FakeControlPlane(ControlPlane):
         self._held[(worker_id, server_id)] = generation
         self.recorded_held.append((worker_id, server_id, generation))
 
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        self._held.pop((worker_id, server_id), None)
+
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
         return self._held.get((worker_id, server_id))
 
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        held = self._held.get((worker_id, server_id))
-        return held is not None and held >= store_generation
+        return may_skip_hydrate(
+            self._held.get((worker_id, server_id)), store, worker_id
+        )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:
         self.incremented.append(worker_id)

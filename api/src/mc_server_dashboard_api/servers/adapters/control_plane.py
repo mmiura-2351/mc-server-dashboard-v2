@@ -79,6 +79,10 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     TransferFailureReason as OutcomeTransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreStamp,
+    may_skip_hydrate,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -338,6 +342,13 @@ class FleetControlPlaneAdapter(ControlPlane):
             _fleet_worker(worker_id), str(server_id.value), generation
         )
 
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        self._registry.forget_held_generation(
+            _fleet_worker(worker_id), str(server_id.value)
+        )
+
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -350,14 +361,17 @@ class FleetControlPlaneAdapter(ControlPlane):
         )
 
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        # Reuse the SAME held >= store predicate the lifecycle skip-hydrate decision
-        # uses (issue #763), so the reconciler's short-grace choice (issue #999) and
-        # the actual hydrate-skip can never diverge. None (nothing held) or a stale
+        # Reuse the SAME predicate the lifecycle skip-hydrate decision uses (issues
+        # #763, #4005), so the reconciler's short-grace choice (issue #999) and the
+        # actual hydrate-skip can never diverge. None (nothing held) or a stale
         # held generation -> hydrate runs -> full grace.
-        held_generation = self.held_generation(worker_id=worker_id, server_id=server_id)
-        return held_generation is not None and held_generation >= store_generation
+        return may_skip_hydrate(
+            self.held_generation(worker_id=worker_id, server_id=server_id),
+            store,
+            worker_id,
+        )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:
         self._registry.increment_assignment(
@@ -499,23 +513,27 @@ class FleetControlPlaneAdapter(ControlPlane):
         # declaration (dropped stream, dispatch timeout — both raise before this line)
         # is likewise safe: the inventory stays stale and the next start hydrates.
         #
-        # Recording nothing leaves an entry from earlier in the session in place, so
-        # after a stopped-id publish the inventory names a scratch that is gone, until
-        # the next registration replaces the map (issue #3350). That entry cannot skip
-        # a hydrate or earn the short held-start grace: it was at most the store
-        # generation when recorded, the publish before the deletion minted a greater
-        # one, and the store's counter never goes back, so ``held >= store`` — the
-        # only test either reader applies — stays false for it. A registration value
-        # cannot exceed the store either, since the Worker advertises only a marker
-        # it signed (issue #3349); should one ever do so, the Worker's launch guard
-        # refuses the hydrate-less start over the missing scratch and the API replays
-        # it with a hydrate.
+        # A success that declares nothing also forgets the entry from earlier in the
+        # session (issue #4005), which named the scratch it packed. That publish
+        # declared the entry as its base, and the store's stamp records it, so the
+        # same-Worker skip would take the entry for the lineage of the store's
+        # generation. Its scratch is gone (the stopped-id branch), or the Worker
+        # could not stamp its marker over it (#2284, #3999), so the next start
+        # hydrates. Before #4005 the entry stayed until the next registration
+        # (issue #3350). A failure forgets nothing: the Worker still holds the tree
+        # it packed, and a lost publish response is the case the stamp exists for.
+        # A registration value cannot exceed the store, since the Worker advertises
+        # only a marker it signed (issue #3349); should one ever do so, the Worker's
+        # launch guard refuses the hydrate-less start over the missing scratch and
+        # the API replays it with a hydrate.
         if outcome.held_generation is not None:
             self.record_held_generation(
                 worker_id=worker_id,
                 server_id=server_id,
                 generation=outcome.held_generation,
             )
+        elif outcome.success:
+            self.forget_held_generation(worker_id=worker_id, server_id=server_id)
         return outcome
 
     async def read_file(

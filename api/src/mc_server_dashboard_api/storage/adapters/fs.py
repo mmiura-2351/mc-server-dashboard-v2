@@ -113,6 +113,7 @@ from mc_server_dashboard_api.storage.domain.port import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -1662,6 +1663,7 @@ class FsStorage(Storage):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         fs_handle = _as_fs_handle(handle)
         if fs_handle.consumed:
@@ -1721,6 +1723,7 @@ class FsStorage(Storage):
                     publisher,
                     expected_base,
                     fence=fence,
+                    declared_base=declared_base,
                 )
         except (StaleGenerationError, MissingRegionsError, PublisherFencedError):
             # StaleGenerationError: the store advanced past the guard's base during
@@ -1812,6 +1815,7 @@ class FsStorage(Storage):
         expected_base: int | None = None,
         *,
         fence: Callable[[], bool] | None = None,
+        declared_base: int | None = None,
     ) -> int:
         """Publish the snapshot, then bump and return the generation (issue #763).
 
@@ -1827,7 +1831,8 @@ class FsStorage(Storage):
         make the publish-time guard wrongly allow that publisher's stale republish
         and wrongly refuse the real producer's lost-response retry. A single
         temp-sibling + atomic rename makes the (generation, publisher) pair
-        all-or-nothing.
+        all-or-nothing. The base the publisher declared (issue #4005) rides in the
+        same marker.
 
         ``expected_base`` is the commit-time stale re-check (issue #899): under the
         server lock — the same lock an in-place edit takes for its bump — re-read the
@@ -1885,7 +1890,7 @@ class FsStorage(Storage):
                 raise PublisherFencedError("the publisher fence refused the publish")
             old_snapshot = self._publish(community_id, server_id, staging)
             generation = self._read_generation(server_root) + 1
-            self._write_marker(server_root, generation, publisher)
+            self._write_marker(server_root, generation, publisher, declared_base)
             return generation, old_snapshot
 
         generation, old_snapshot = await self._under_server_lock(
@@ -2076,42 +2081,41 @@ class FsStorage(Storage):
         # the pair consistent: a crash between two separate writes could attribute the
         # PREVIOUS publisher to the NEW generation, which would make the publish-time
         # guard wrongly allow that publisher's stale republish and wrongly refuse the
-        # real producer's lost-response retry.
+        # real producer's lost-response retry. Line 3 (optional) is the base that
+        # publisher declared (issue #4005), in the same write for the same reason.
         return server_root / "generation"
 
-    def _read_marker(self, server_root: Path) -> tuple[int, str | None]:
+    def _read_marker(self, server_root: Path) -> GenerationStamp:
         try:
             raw = self._marker_path(server_root).read_text()
         except FileNotFoundError:
             # No marker yet (never published): generation 0, no publisher — matching
             # the Worker's "nothing held" default so the reconciler's worker-gen <
             # store-gen comparison treats both consistently.
-            return 0, None
-        lines = raw.splitlines()
-        try:
-            generation = int(lines[0]) if lines else 0
-        except ValueError:
-            return 0, None
-        publisher = lines[1].strip() if len(lines) > 1 else ""
-        return generation, (publisher or None)
+            return GenerationStamp(0)
+        return _parse_generation_marker(raw)
 
     def _read_generation(self, server_root: Path) -> int:
-        return self._read_marker(server_root)[0]
+        return self._read_marker(server_root).generation
 
     def _read_publisher(self, server_root: Path) -> str | None:
         # The Worker id recorded for the latest publish (issue #847). Absent (never
         # published, an older Worker, or a None publisher) -> no claim, so the guard
         # cannot prove a foreign publisher and stays permissive.
-        return self._read_marker(server_root)[1]
+        return self._read_marker(server_root).publisher
 
     def _write_marker(
-        self, server_root: Path, generation: int, publisher: str | None
+        self,
+        server_root: Path,
+        generation: int,
+        publisher: str | None,
+        base: int | None = None,
     ) -> None:
         # Generation on line 1, publisher on line 2 (omitted when None — the last
         # publish declared no id, so a stale read can never wrongly attribute current
-        # to a foreign Worker). Temp-sibling + fsync + atomic rename makes the pair
-        # all-or-nothing.
-        body = str(generation) if publisher is None else f"{generation}\n{publisher}"
+        # to a foreign Worker), the declared base on line 3 (issue #4005).
+        # Temp-sibling + fsync + atomic rename makes the marker all-or-nothing.
+        body = _format_generation_marker(generation, publisher, base)
         path = self._marker_path(server_root)
         fd, tmp_name = tempfile.mkstemp(
             dir=str(server_root), prefix=".generation.", suffix=".tmp"
@@ -2443,6 +2447,16 @@ class FsStorage(Storage):
             functools.partial(self._read_generation, server_root),
         )
 
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        server_root = self._server_root(community_id, server_id)
+        return await self._under_server_lock(
+            community_id,
+            server_id,
+            functools.partial(self._read_marker, server_root),
+        )
+
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
@@ -2612,9 +2626,9 @@ class FsStorage(Storage):
         unchanged, never lowered (issue #3434). A no-op when no claim is recorded.
         """
 
-        generation, publisher = self._read_marker(server_root)
-        if publisher is not None:
-            self._write_marker(server_root, generation, None)
+        stamp = self._read_marker(server_root)
+        if stamp.publisher is not None:
+            self._write_marker(server_root, stamp.generation, None)
 
     async def delete_backup(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
@@ -3552,6 +3566,38 @@ def _file_sha256(path: Path) -> str:
         while chunk := handle.read(_CHUNK):
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _parse_generation_marker(raw: str) -> GenerationStamp:
+    """Read the ``generation`` marker's body; both backends share the format.
+
+    An unreadable generation reads as an absent marker. An unreadable base reads
+    as none, so it never moves the generation.
+    """
+
+    lines = raw.splitlines()
+    try:
+        generation = int(lines[0]) if lines else 0
+    except ValueError:
+        return GenerationStamp(0)
+    publisher = (lines[1].strip() if len(lines) > 1 else "") or None
+    try:
+        base = int(lines[2]) if len(lines) > 2 else None
+    except ValueError:
+        base = None
+    return GenerationStamp(generation, publisher, base)
+
+
+def _format_generation_marker(
+    generation: int, publisher: str | None, base: int | None
+) -> str:
+    """The ``generation`` marker's body: a base is written only with a publisher."""
+
+    if publisher is None:
+        return str(generation)
+    if base is None:
+        return f"{generation}\n{publisher}"
+    return f"{generation}\n{publisher}\n{base}"
 
 
 def _dir_has_entries(path: Path) -> bool:

@@ -83,6 +83,8 @@ from mc_server_dashboard_api.storage.adapters.fs import (
     _close_off_loop,
     _create_spool,
     _discard_spool,
+    _format_generation_marker,
+    _parse_generation_marker,
     _run_spool_writer,
     _translating_io_faults,
     _writing_off_loop,
@@ -124,6 +126,7 @@ from mc_server_dashboard_api.storage.domain.port import (
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -173,7 +176,8 @@ _POINTER = "current.json"
 # refusing a different-Worker stale publish (A->B->A). Both live in ONE object so a
 # single atomic PUT keeps the (generation, publisher) pair consistent — a crash
 # between two separate writes could attribute the previous publisher to the new
-# generation and invert the guard.
+# generation and invert the guard. Line 3 (optional) is the base that publisher
+# declared (issue #4005), in the same object for the same reason.
 _GENERATION = "generation"
 # Zero-byte marker object placed inside a directory prefix by ``make_dir`` so the
 # otherwise-empty prefix is visible in listings (issue #1125).
@@ -618,31 +622,24 @@ class ObjectStorage(Storage):
 
     async def _read_marker(
         self, client: S3Client, server_prefix: str
-    ) -> tuple[int, str | None]:
-        """Return the (generation, publisher) marker, or (0, None) when absent.
+    ) -> GenerationStamp:
+        """Return the marker, or generation 0 with no publisher when absent.
 
-        Line 1 is the generation; line 2 (optional) is the publishing Worker id.
-        An unreadable body (never published, an older single-line marker, or a
-        corrupt value) falls back to a generation of 0 / no publisher.
+        Line 1 is the generation; line 2 (optional) is the publishing Worker id;
+        line 3 (optional) the base it declared. An unreadable generation (never
+        published, or a corrupt value) falls back to a generation of 0 / no
+        publisher.
         """
 
         key = server_prefix + _GENERATION
         if await client.head_object(key) is None:
-            return 0, None
-        raw = (await _read_all(client, key)).decode()
-        lines = raw.splitlines()
-        try:
-            generation = int(lines[0]) if lines else 0
-        except ValueError:
-            return 0, None
-        publisher = lines[1].strip() if len(lines) > 1 else ""
-        return generation, (publisher or None)
+            return GenerationStamp(0)
+        return _parse_generation_marker((await _read_all(client, key)).decode())
 
     async def _read_generation(self, client: S3Client, server_prefix: str) -> int:
         """Return the working-set generation marker, or 0 when absent/unreadable."""
 
-        generation, _ = await self._read_marker(client, server_prefix)
-        return generation
+        return (await self._read_marker(client, server_prefix)).generation
 
     async def _read_publisher(self, client: S3Client, server_prefix: str) -> str | None:
         """Return the Worker id recorded for the latest publish (issue #847).
@@ -651,17 +648,21 @@ class ObjectStorage(Storage):
         so the guard cannot prove a foreign publisher and stays permissive.
         """
 
-        _, publisher = await self._read_marker(client, server_prefix)
-        return publisher
+        return (await self._read_marker(client, server_prefix)).publisher
 
     async def _bump_generation(
-        self, client: S3Client, server_prefix: str, publisher: str | None
+        self,
+        client: S3Client,
+        server_prefix: str,
+        publisher: str | None,
+        base: int | None = None,
     ) -> int:
         """Bump the generation and record the publisher in ONE marker object.
 
         A read-modify-write of the single combined marker (issues #763, #847): line 1
-        the bumped generation, line 2 the publishing Worker id (omitted when None).
-        Writing both as one atomic PUT keeps the pair consistent — a crash between two
+        the bumped generation, line 2 the publishing Worker id (omitted when None),
+        line 3 the base it declared (issue #4005; only a snapshot commit passes one).
+        Writing them as one atomic PUT keeps the pair consistent — a crash between two
         separate writes could attribute the previous publisher to the new generation
         and invert the publish-time guard. Snapshots for one server are serialized by
         the scheduler (one in-flight transfer), so the marker is not contended,
@@ -670,11 +671,7 @@ class ObjectStorage(Storage):
         """
 
         new_generation = await self._read_generation(client, server_prefix) + 1
-        body = (
-            str(new_generation)
-            if publisher is None
-            else f"{new_generation}\n{publisher}"
-        )
+        body = _format_generation_marker(new_generation, publisher, base)
         await client.put_object(server_prefix + _GENERATION, body.encode())
         return new_generation
 
@@ -1003,6 +1000,7 @@ class ObjectStorage(Storage):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         h = _as_object_handle(handle)
         if h.consumed:
@@ -1124,12 +1122,13 @@ class ObjectStorage(Storage):
                 )
                 # Bump the working-set generation now that the pointer references the
                 # new snapshot (issue #763) and record the publishing Worker (issue
-                # #847) in ONE atomic marker. Every authoritative publish that
-                # replaces ``current/`` bumps it — a snapshot commit here and a backup
-                # restore (issue #873) — so a same-worker scratch never wrongly skips
-                # the post-publish hydrate.
+                # #847) in ONE atomic marker, with the base it declared (issue
+                # #4005). Every authoritative publish that replaces ``current/``
+                # bumps it — a snapshot commit here and a backup restore (issue
+                # #873) — so a same-worker scratch never wrongly skips the
+                # post-publish hydrate.
                 generation = await self._bump_generation(
-                    client, server_prefix, publisher
+                    client, server_prefix, publisher, declared_base
                 )
             # Reclaim the staging prefix and the superseded snapshot prefix AFTER the
             # lock (issue #920): no edit can observe the old prefix once the flip is
@@ -1220,6 +1219,14 @@ class ObjectStorage(Storage):
     ) -> int:
         async with self._server_lock(community_id, server_id):
             return await self.current_generation(community_id, server_id)
+
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        server_prefix = self._server_prefix(community_id, server_id)
+        async with self._server_lock(community_id, server_id):
+            async with self._client_factory() as client:
+                return await self._read_marker(client, server_prefix)
 
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
@@ -1351,10 +1358,10 @@ class ObjectStorage(Storage):
                 # different-publisher stale publish. The generation is rewritten
                 # unchanged, never lowered (#3434); nothing is written when no claim
                 # is recorded.
-                generation, publisher = await self._read_marker(client, server_prefix)
-                if publisher is not None:
+                stamp = await self._read_marker(client, server_prefix)
+                if stamp.publisher is not None:
                     await client.put_object(
-                        server_prefix + _GENERATION, str(generation).encode()
+                        server_prefix + _GENERATION, str(stamp.generation).encode()
                     )
 
     async def _check_staged_regions(

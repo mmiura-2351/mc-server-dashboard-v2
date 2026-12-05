@@ -52,6 +52,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -312,10 +313,10 @@ class _SpyReader(StoreGenerationReader):
         self._reader = reader
         self.waiting = asyncio.Event()
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return await self._reader.current_generation(
+    ) -> StoreStamp:
+        return await self._reader.current_stamp(
             community_id=community_id, server_id=server_id
         )
 
