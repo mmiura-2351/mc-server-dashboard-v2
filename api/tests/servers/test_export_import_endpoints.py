@@ -76,7 +76,9 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 from mc_server_dashboard_api.servers.application.export_import import (
     EXPORT_FORMAT_VERSION,
     EXPORT_METADATA_FILENAME,
+    ExportServer,
     ImportServer,
+    ResolveServerExport,
     ServerExport,
     export_download_grant_resource,
 )
@@ -270,8 +272,8 @@ def _app(
     member: bool,
     allow: bool,
     subject: User | None = None,
-    export: _FakeExport | None = None,
-    resolve_export: _FakeResolveExport | None = None,
+    export: _FakeExport | ExportServer | None = None,
+    resolve_export: _FakeResolveExport | ResolveServerExport | None = None,
     import_: _FakeImport | ImportServer | None = None,
     recorder: RecordingAuditRecorder | None = None,
 ) -> object:
@@ -451,6 +453,41 @@ def test_export_of_a_server_a_worker_still_holds_is_409_and_audits_denied(
     assert resp.json()["reason"] == "server_assigned"
     assert [e.operation for e in recorder.events] == [ops.SERVER_EXPORT]
     assert recorder.events[0].outcome is Outcome.DENIED
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_nothing(
+    route: str,
+) -> None:
+    # The working set of a server whose create seed or import did not finish is
+    # only what was written (issue #4065). Its archive would import as a whole
+    # server that can start, so the export is refused as the start is, and the
+    # grant's pre-flight answers what the export would (issue #4069).
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.creation_incomplete = True
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    store = FakeFileStore()
+    store.files["world/level.dat"] = b"partial"
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(uow=uow)
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == "creation_incomplete"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
 
 
 def test_export_without_any_credential_is_401() -> None:
