@@ -887,6 +887,79 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
+  // Open a.txt, type a draft into it, then delete `name` from its context menu
+  // with the API answering `answer`.
+  async function deleteBesideADraft(name: string, answer: () => Promise<void>) {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("current"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "a.txt", kind: "file" },
+            { name: "b.txt", kind: "file" },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.delete.mockImplementation(answer);
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name }).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+  }
+
+  it("keeps the open file and its draft when the store stops answering a delete of another file (#3317)", async () => {
+    await deleteBesideADraft("b.txt", () =>
+      Promise.reject(new ApiError(503, { reason: "storage_unavailable" })),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the open file and its draft when another file is deleted (#4490)", async () => {
+    await deleteBesideADraft("b.txt", () => Promise.resolve());
+
+    expect(await screen.findByText(t("files.deleted"))).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks before it drops the draft of the open file it deleted (#4490)", async () => {
+    await deleteBesideADraft("a.txt", () => Promise.resolve());
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+  });
+
   it("says a delete the store stopped answering may have landed, and lists again (#3317)", async () => {
     // The delete removed the file before the store stopped answering.
     let attempted = false;

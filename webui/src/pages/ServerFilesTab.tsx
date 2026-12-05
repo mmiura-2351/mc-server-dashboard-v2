@@ -613,6 +613,18 @@ export function ServerFilesTab({
     refresh?.();
   };
 
+  // Close the open file when a delete or rename took it away: when it is one
+  // of `paths`, or lies inside one of them. Through guardedNavigate, so an
+  // unsaved draft asks first; a change to another file leaves it open (#4490).
+  const closeIfTaken = (paths: string[]) => {
+    if (
+      openFile !== null &&
+      paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
+    ) {
+      guardedNavigate({ dir, openFile: null });
+    }
+  };
+
   const serverId = server.id;
 
   // Upload state lifted so the drop zone and context menu can share it.
@@ -1039,24 +1051,23 @@ export function ServerFilesTab({
   const [kbRenameEntry, setKbRenameEntry] = useState<DirEntry | null>(null);
 
   const kbDelete = useMutation({
-    mutationFn: async () => {
-      const paths = Array.from(selected);
+    mutationFn: async (paths: string[]) => {
       for (const path of paths) {
         await api.delete(
           `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         );
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, paths) => {
       showToast(t("files.deleted"), "success");
       setKbDeleteOpen(false);
       setSelected(new Set());
       refetchList();
-      navigate({ dir, openFile: null });
+      closeIfTaken(paths);
     },
-    onError: (error) => {
+    onError: (error, paths) => {
       setKbDeleteOpen(false);
-      onChangeError(error, () => navigate({ dir, openFile: null }));
+      onChangeError(error, () => closeIfTaken(paths));
       refetchList();
     },
   });
@@ -1414,10 +1425,8 @@ export function ServerFilesTab({
               held={held}
               openFile={openFile}
               onEnter={enter}
-              onChanged={() => {
-                refetchList();
-                navigate({ dir, openFile: null });
-              }}
+              onChanged={refetchList}
+              onTaken={closeIfTaken}
               onError={onError}
               onChangeError={onChangeError}
               selected={selected}
@@ -1514,7 +1523,7 @@ export function ServerFilesTab({
         }
         confirmLabel={t("files.delete.confirm")}
         busy={kbDelete.isPending}
-        onConfirm={() => kbDelete.mutate()}
+        onConfirm={() => kbDelete.mutate(Array.from(selected))}
         onClose={() => setKbDeleteOpen(false)}
       />
       {kbRenameEntry !== null && (
@@ -1775,6 +1784,7 @@ function Listing({
   openFile,
   onEnter,
   onChanged,
+  onTaken,
   onError,
   onChangeError,
   selected,
@@ -1800,6 +1810,8 @@ function Listing({
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
+  /** These paths were deleted or renamed: close the open file if among them. */
+  onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
   /** A failed delete or rename: it may have landed (#3317). */
   onChangeError: (error: unknown, refresh?: () => void) => void;
@@ -1834,14 +1846,15 @@ function Listing({
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(joinPath(dir, entry.name))}` as never,
       ),
-    onSuccess: () => {
+    onSuccess: (_data, entry) => {
       showToast(t("files.deleted"), "success");
       setDeleting(null);
       onChanged();
+      onTaken([joinPath(dir, entry.name)]);
     },
-    onError: (error) => {
+    onError: (error, entry) => {
       setDeleting(null);
-      onChangeError(error, onChanged);
+      onChangeError(error, () => onTaken([joinPath(dir, entry.name)]));
     },
   });
 
@@ -2064,8 +2077,11 @@ function Listing({
           onRenamed={() => {
             setRenaming(null);
             onChanged();
+            onTaken([joinPath(dir, renaming.name)]);
           }}
-          onError={(error) => onChangeError(error, onChanged)}
+          onError={(error) =>
+            onChangeError(error, () => onTaken([joinPath(dir, renaming.name)]))
+          }
         />
       )}
       <SimpleConfirmDialog
