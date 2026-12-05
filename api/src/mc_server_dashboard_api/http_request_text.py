@@ -29,6 +29,7 @@ encoded into it either.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Sequence
 from typing import Any
@@ -115,7 +116,9 @@ def _refuse_in_params(request: Request) -> None:
 class _TextCheckedRequest(Request):
     async def json(self) -> Any:
         value = await super().json()
-        _refuse_in_json(value)
+        # Off the event loop: a body of millions of tiny items, at the edit
+        # route's 11 MB, takes about a second to walk.
+        await asyncio.to_thread(_refuse_in_json, value)
         return value
 
 
