@@ -1649,8 +1649,18 @@ type StartServer struct {
 	// EditFile is. A write that fails fails the start, and nothing is launched.
 	// Empty means nothing is written.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// server_properties_seed is the server.properties a newly created server is
+	// seeded with, rendered by the API from the server's assigned game port and a
+	// fresh RCON password (issue #2826). The Worker writes it into the working set
+	// before the launch only when nothing is at server.properties, so the server
+	// binds its assigned port with RCON on instead of Minecraft's defaults. A file,
+	// link or anything else at the name is left as it is. The Worker records it
+	// with the start, so a RestartServer's relaunch writes it on the same terms.
+	// Empty means nothing is written: a server with no assigned port. It holds the
+	// RCON password, so neither side logs it.
+	ServerPropertiesSeed []byte `protobuf:"bytes,8,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *StartServer) Reset() {
@@ -1728,6 +1738,13 @@ func (x *StartServer) GetCpuMillis() uint32 {
 func (x *StartServer) GetEditsBeforeLaunch() []*EditFile {
 	if x != nil {
 		return x.EditsBeforeLaunch
+	}
+	return nil
+}
+
+func (x *StartServer) GetServerPropertiesSeed() []byte {
+	if x != nil {
+		return x.ServerPropertiesSeed
 	}
 	return nil
 }
@@ -3237,7 +3254,7 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14close_bedrock_tunnel\x18\x0e \x01(\v2(.mcsd.controlplane.v1.CloseBedrockTunnelH\x00R\x12closeBedrockTunnel\x12b\n" +
 	"\x16reclaim_deleted_server\x18\x10 \x01(\v2*.mcsd.controlplane.v1.ReclaimDeletedServerH\x00R\x14reclaimDeletedServer\x12>\n" +
 	"\rexpires_after\x18\x0f \x01(\v2\x19.google.protobuf.DurationR\fexpiresAfterB\t\n" +
-	"\acommand\"\xfe\x02\n" +
+	"\acommand\"\xb4\x03\n" +
 	"\vStartServer\x12A\n" +
 	"\x06driver\x18\x01 \x01(\x0e2).mcsd.controlplane.v1.ExecutionDriverKindR\x06driver\x12\x1f\n" +
 	"\vjar_relpath\x18\x02 \x01(\tR\n" +
@@ -3248,7 +3265,8 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x12memory_limit_bytes\x18\x05 \x01(\x04R\x10memoryLimitBytes\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\x06 \x01(\rR\tcpuMillis\x12N\n" +
-	"\x13edits_before_launch\x18\a \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\"\"\n" +
+	"\x13edits_before_launch\x18\a \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\x124\n" +
+	"\x16server_properties_seed\x18\b \x01(\fR\x14serverPropertiesSeed\"\"\n" +
 	"\n" +
 	"StopServer\x12\x14\n" +
 	"\x05force\x18\x01 \x01(\bR\x05force\"_\n" +
