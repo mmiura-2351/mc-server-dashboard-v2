@@ -101,7 +101,7 @@ from tests.integration.test_observed_state_status_events import (  # noqa: F401
     _World,
     world,
 )
-from tests.servers.fakes import FakeControlPlane
+from tests.servers.fakes import FakeControlPlane, FakeStoreGenerationReader
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -416,6 +416,7 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
         state = ControlPlaneState(
             late_snapshot_sink=ServersLateSnapshotResultSink(
                 create_session_factory(engine),
+                store_generation=FakeStoreGenerationReader(),
                 control_plane=FakeControlPlane(),
                 clock=world.clock,
                 stop_convergence=StopConvergenceGuard(),
@@ -501,6 +502,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
     assert held is not None
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -539,6 +541,7 @@ async def test_a_retry_leaves_a_row_another_worker_holds(
     server = await _wedged_stop(world, holder, "stopped")
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -572,6 +575,7 @@ _BUSY_REFUSAL = {"final_snapshot_refusal": "busy"}
 def _late_sink(world: _World) -> ServersLateSnapshotResultSink:  # noqa: F811
     return ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -616,6 +620,7 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
         state = ControlPlaneState(
             late_snapshot_sink=ServersLateSnapshotResultSink(
                 create_session_factory(engine),
+                store_generation=FakeStoreGenerationReader(),
                 control_plane=FakeControlPlane(),
                 clock=world.clock,
                 stop_convergence=StopConvergenceGuard(),
@@ -717,6 +722,7 @@ async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once
     frames: list[list[object]] = []
     async with _first_commit_answer_lost() as (proxy, engine):
         stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=SqlAlchemyUnitOfWork(create_session_factory(engine), world.bus),
             control_plane=FakeControlPlane(
                 outcomes={"snapshot": CommandOutcome(status=CommandStatus.BUSY)}

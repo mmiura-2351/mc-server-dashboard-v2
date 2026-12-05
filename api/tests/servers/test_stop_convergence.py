@@ -153,6 +153,7 @@ def _stop_server(
     repo: FakeServerRepository, cp: ControlPlane, guard: StopConvergenceGuard
 ) -> StopServer:
     return StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=cp,
         clock=FakeClock(_NOW),

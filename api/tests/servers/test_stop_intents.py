@@ -568,6 +568,7 @@ class _World:
 
     def stop_server(self) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=self.repo),
             control_plane=self.cp,
             clock=FakeClock(_NOW),
@@ -714,6 +715,7 @@ async def test_a_stop_during_a_re_sent_starts_wait_takes_its_final_snapshot() ->
     world.cp.hold_stop_answer = asyncio.Event()
     stops: list[asyncio.Task[Server]] = []
     later = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=world.repo),
         control_plane=world.cp,
         clock=FakeClock(_NOW + dt.timedelta(seconds=1)),
@@ -921,6 +923,7 @@ async def test_a_stop_whose_commit_landed_but_raised_keeps_the_start_unsent(
 
     async def ambiguous_stop() -> None:
         stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=_CommitLandsThenRaises(servers=world.repo, error=error),
             control_plane=world.cp,
             clock=FakeClock(_NOW),
@@ -995,6 +998,7 @@ async def test_a_stop_whose_commit_returned_drops_the_load_though_the_exit_fails
 
     uow.on_next_exit = arm
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=world.cp,
         clock=FakeClock(_NOW),
@@ -2083,6 +2087,7 @@ async def _withdraw_raising(
             await world.drain(uow)
         else:
             await StopServer(
+                store_generation=FakeStoreGenerationReader(),
                 uow=uow,
                 control_plane=world.cp,
                 clock=FakeClock(_NOW),
@@ -2915,6 +2920,7 @@ async def test_an_older_start_after_a_stale_clear_leaves_a_newer_placements_mark
 
     def stop_at(at: dt.datetime) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=world.repo),
             control_plane=world.cp,
             clock=FakeClock(at),

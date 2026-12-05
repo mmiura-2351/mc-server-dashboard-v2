@@ -2231,6 +2231,10 @@ class StopServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # Where a failed final snapshot waits for the Worker's uploads of the server
+    # that the data plane still commits (issue #4004). Required, so no site can
+    # release over such an upload by leaving it out.
+    store_generation: StoreGenerationReader
     bedrock_tunnel_sync: BedrockTunnelSync = NullBedrockTunnelSync()
     # Where a settled stop refusal is recorded for the reconciler to read (issue
     # #2478): it is the only thing that tells a stop the Worker REFUSED apart from

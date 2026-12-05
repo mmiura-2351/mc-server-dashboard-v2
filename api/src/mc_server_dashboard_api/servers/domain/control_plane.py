@@ -548,6 +548,15 @@ class ControlPlane(abc.ABC):
         """
 
     @abc.abstractmethod
+    def snapshot_timeout_seconds(self) -> float:
+        """The budget of a stop's final snapshot (issue #847).
+
+        A final snapshot that fails then waits for the Worker's uploads of the
+        server out of what the dispatch left of it (issue #4004), so the stop
+        takes no longer than the budget.
+        """
+
+    @abc.abstractmethod
     def command_expiry_margin_seconds(self) -> float:
         """How much of an awaited command's budget the Worker never gets (#3305).
 

@@ -67,6 +67,7 @@ from tests.servers.fakes import (
     FakeControlPlane,
     FakeFileStore,
     FakeJarProvisioner,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -170,9 +171,12 @@ async def _release_a_with_its_publish_past_the_fence(
     # A's final snapshot has finished uploading; its commit is still to come.
     late = await _stage(storage, server, b"a-run")
     # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot).
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=server.community_id, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=server.community_id, server_id=server.id)
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
     async def _assigned(_c: uuid.UUID, s: uuid.UUID) -> WorkerAssignment | None:

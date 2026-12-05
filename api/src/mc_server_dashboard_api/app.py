@@ -1041,7 +1041,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # SUCCESS — releases the held assignment immediately instead of waiting out
         # the reconciler grace (issue #891). The sink runs the same guarded
         # clear the final-snapshot path uses; its control-plane dependency is only
-        # the StopServer constructor's (the clear dispatches no command). Injected
+        # the StopServer constructor's (the clear dispatches no command). A late
+        # failure releases nothing while the data plane still commits an upload
+        # of the server from that Worker (issue #4004), which the sink reads in the
+        # count the data plane keeps. Injected
         # after construction because the state, the GrpcControlPlane adapter, and
         # this sink form a construction chain.
         control_plane_state.set_late_snapshot_sink(
@@ -1052,6 +1055,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     control_plane=app.state.control_plane,
                 ),
                 clock=ServersSystemClock(),
+                store_generation=StorageGenerationReader(
+                    storage=storage, uploads=app.state.snapshot_uploads
+                ),
                 real_time_events=real_time_events,
                 stop_convergence=app.state.stop_convergence,
                 unrecorded_stops=app.state.unrecorded_stops,
@@ -1254,6 +1260,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         control_plane=schedule_control_plane,
                         clock=ServersSystemClock(),
+                        store_generation=StorageGenerationReader(
+                            storage=storage,
+                            uploads=app.state.snapshot_uploads,
+                        ),
                         bedrock_tunnel_sync=bedrock_tunnel_syncer,
                         stop_refusals=app.state.stop_dispatch_refusals,
                         unrecorded_stops=app.state.unrecorded_stops,
@@ -1395,6 +1405,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     control_plane=reconciler_control_plane,
                     clock=ServersSystemClock(),
+                    store_generation=StorageGenerationReader(
+                        storage=storage,
+                        uploads=app.state.snapshot_uploads,
+                    ),
                     bedrock_tunnel_sync=bedrock_tunnel_syncer,
                     stop_refusals=app.state.stop_dispatch_refusals,
                     unrecorded_stops=app.state.unrecorded_stops,

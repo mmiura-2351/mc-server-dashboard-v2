@@ -48,6 +48,9 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     ControlPlane,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
 
 _LOG = logging.getLogger(__name__)
@@ -83,6 +86,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         *,
         control_plane: ControlPlane,
         clock: Clock,
+        store_generation: StoreGenerationReader,
         stop_convergence: StopConvergenceGuard,
         unrecorded_stops: UnrecordedStops,
         unannounced_refusals: UnannouncedRefusals,
@@ -96,6 +100,10 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         self._session_factory = session_factory
         self._control_plane = control_plane
         self._clock = clock
+        # Where a late failure finds whether the data plane still commits an
+        # upload of the server from the reporting Worker (issue #4004): it then
+        # releases nothing.
+        self._store_generation = store_generation
         # Handed to the StopServer's unit of work like every other one built for
         # that use case (issue #3212), so the release this sink runs is
         # published (issue #3818).
@@ -130,6 +138,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
             uow=SqlAlchemyUnitOfWork(self._session_factory, self._real_time_events),
             control_plane=self._control_plane,
             clock=self._clock,
+            store_generation=self._store_generation,
             stop_convergence=self._stop_convergence,
             unrecorded_stops=self._unrecorded_stops,
             unannounced_refusals=self._unannounced_refusals,
