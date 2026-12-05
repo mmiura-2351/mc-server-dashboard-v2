@@ -124,10 +124,24 @@ export const en = {
   "common.resizeColumn": "Drag to resize, double-click to reset",
   "common.chooseFile": "Choose file",
   "common.noFileChosen": "No file chosen",
+  // A field error from a 422 validation_error, keyed by the validator's
+  // `type` (issue #4517). The API drops `ctx`, so no limit is named.
+  "common.fieldError.required": "Enter a value.",
+  "common.fieldError.tooShort": "This is empty or too short.",
+  "common.fieldError.tooLong": "This is too long.",
+  "common.fieldError.tooSmall": "This value is too small.",
+  "common.fieldError.tooLarge": "This value is too large.",
+  "common.fieldError.badFormat": "This is not in the expected format.",
+  "common.fieldError.invalid": "This value is not valid.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down (issue #4010).
   "common.databaseUnavailable":
     "The dashboard's database is unavailable right now. Please try again shortly.",
+  // A 503 `lifecycle_lock_lost`: the operation lost the server's lifecycle
+  // lock and stopped before its next write, so retrying is the remedy. Neither
+  // the server's Worker nor its host is at fault (issue #4498).
+  "common.lifecycleLockLost":
+    "The operation was interrupted before it finished. Please try again.",
   // A write the stop's Worker still holds the server for (409
   // server_assigned, #3998), and the reason beside a control held for it
   // (#4003). One key on every surface, so a hold can be worded by its cause.

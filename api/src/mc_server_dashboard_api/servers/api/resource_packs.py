@@ -673,6 +673,7 @@ async def assign_resource_pack(
             operation=ops.RESOURCE_PACK_ASSIGN,
             outcome=Outcome.SUCCESS,
             actor_id=auth_user.user_id.value,
+            community_id=community_id,
             target_type=ops.TARGET_SERVER,
             target_id=server_id,
         )
@@ -743,6 +744,7 @@ async def unassign_resource_pack(
             operation=ops.RESOURCE_PACK_UNASSIGN,
             outcome=Outcome.SUCCESS,
             actor_id=auth_user.user_id.value,
+            community_id=community_id,
             target_type=ops.TARGET_SERVER,
             target_id=server_id,
         )

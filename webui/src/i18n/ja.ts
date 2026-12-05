@@ -132,8 +132,17 @@ export const ja: Record<TranslationKey, string> = {
   "common.resizeColumn": "ドラッグで幅を変更、ダブルクリックでリセット",
   "common.chooseFile": "ファイルを選択",
   "common.noFileChosen": "ファイルが選択されていません",
+  "common.fieldError.required": "値を入力してください。",
+  "common.fieldError.tooShort": "未入力か、短すぎます。",
+  "common.fieldError.tooLong": "長すぎます。",
+  "common.fieldError.tooSmall": "値が小さすぎます。",
+  "common.fieldError.tooLarge": "値が大きすぎます。",
+  "common.fieldError.badFormat": "形式が正しくありません。",
+  "common.fieldError.invalid": "値が正しくありません。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
+  "common.lifecycleLockLost":
+    "操作が完了する前に中断されました。もう一度お試しください。",
   "common.serverAssigned":
     "サーバーはまだWorkerに割り当てられています。切り離されるまで待ってから、もう一度お試しください。",
   "common.serverHeld.busy":

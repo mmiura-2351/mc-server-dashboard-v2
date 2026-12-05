@@ -251,6 +251,11 @@ describe("fileOperationErrorPresentation", () => {
       { key: "common.databaseUnavailable" },
     ],
     [
+      "names an interrupted operation for a 503 lifecycle_lock_lost apart from the worker (#4498)",
+      new ApiError(503, { reason: "lifecycle_lock_lost" }),
+      { key: "common.lifecycleLockLost" },
+    ],
+    [
       "falls back for an unknown API status",
       new ApiError(500, { reason: "internal_error" }),
       { key: "files.error.generic" },

@@ -4,7 +4,8 @@ Every route whose use case takes the server's lifecycle lock checks the server's
 community before it takes the lock (issue #4220). Checked after it, another
 community's id answered 409 ``server_busy`` and a DENIED audit row while another
 operation held the lock, and 404 when the lock was free: the 409 said that the id
-exists and is busy. ``test_lifecycle_endpoints.py`` pins the start.
+exists and is busy. ``test_lifecycle_endpoints.py`` pins the start. A PATCH
+checks ``server:update`` before the lock too (issue #4510).
 """
 
 from __future__ import annotations
@@ -128,6 +129,13 @@ class _Allow(PermissionChecker):
         self, *, user: AuthUser, operation: Permission, resource: ResourceRef
     ) -> bool:
         return True
+
+
+class _Deny(PermissionChecker):
+    async def can(
+        self, *, user: AuthUser, operation: Permission, resource: ResourceRef
+    ) -> bool:
+        return False
 
 
 class _HeldLifecycleLock(LifecycleLock):
@@ -381,3 +389,34 @@ def test_another_communitys_server_is_404_unaudited_while_its_lock_is_held(
     assert resp.status_code == 404
     assert resp.json()["reason"] == "not_found"
     assert recorder.events == []
+
+
+def test_a_patch_without_server_update_is_403_while_the_lock_is_held(
+    shared_app: FastAPI,
+) -> None:
+    """A PATCH checks ``server:update`` before it takes the lock (issue #4510).
+
+    Checked inside it, a member without the permission waited out the acquire
+    budget and got 409 ``server_busy`` while another operation held the lock,
+    and 403 when the lock was free: the 409 said that the server is busy.
+    """
+    community_id = uuid.uuid4()
+    server = _server(community_id)
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    use_case = _ROUTES["server-update"].use_case(uow, _HeldLifecycleLock())
+    overrides = shared_app.dependency_overrides
+    overrides[get_current_user] = lambda: make_user()
+    overrides[get_membership_visibility] = lambda: _Member()
+    overrides[get_permission_checker] = lambda: _Deny()
+    overrides[get_audit_recorder] = lambda: RecordingAuditRecorder()
+    overrides[get_update_server] = lambda: use_case
+    client = enter_client(TestClient(shared_app))
+
+    resp = client.patch(
+        f"/api/communities/{community_id}/servers/{server.id.value}",
+        json={"name": "renamed"},
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["permission"] == "server:update"
