@@ -1422,6 +1422,12 @@ export const en = {
   // finish, so the server exists and cannot start.
   "serverCreate.error.seed_failed":
     "The server was created, but its creation did not finish, so it cannot be started. Delete it and create it again.",
+  "serverCreate.error.port_range_exhausted":
+    "Every game port in the allowed range is in use. Delete a server you no longer need, or ask a platform administrator to widen the port range.",
+  "serverCreate.error.retired_config_key":
+    "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
+  "serverCreate.error.catalog_unavailable":
+    "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
