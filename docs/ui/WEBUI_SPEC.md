@@ -395,7 +395,9 @@ DATABASE.md Section 7),
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start is `409 creation_incomplete`; DATABASE.md Section 7),
 `backup_retention` (the scheduled-backup retention policy; null while
-unconfigured).
+unconfigured),
+`has_enabled_backup_schedule` (whether the server has an enabled `backup`
+schedule, read from its schedules at the time of the read; #4167).
 
 Server state model: `desired_state` ∈ {running, stopped};
 `observed_state` ∈ {starting, running, stopping, stopped, restarting, crashed,
@@ -439,8 +441,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), or `{creation_incomplete: false}` for the end of the server's creation, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -458,7 +460,9 @@ them): the persisted observed and desired states, the assigned Worker
 none), the backup retention policy
 (`backup_retention`, `null` when none) and whether the creation has yet to
 finish (`creation_incomplete`) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
-subscribed streams), every server of the community for the community stream.
+subscribed streams), every server of the community for the community stream —
+and whether each has an enabled backup schedule
+(`has_enabled_backup_schedule`), read from their schedules right after.
 Its `ts` is the time the snapshot was read. Its `crash_reason` and `crash_detail`
 are the stored `reason` and `detail` of the crashed `status` frame. The live
 `detail` of any other state is not stored, so the snapshot has no counterpart
@@ -551,6 +555,18 @@ list on that frame can find the flag set, and this frame clears it. A creation
 that fails or is interrupted publishes nothing and leaves the flag set until
 the server is deleted.
 
+Every create, update or delete of a server's `backup` schedule publishes a
+`status` frame `{has_enabled_backup_schedule}` too, after the write commits
+(#4167): whether the server has an enabled backup schedule once it has. The
+write holds the server's row until it commits, so two such writes of one
+server publish in the order they commit. A write that leaves the value as it
+was publishes it again, which is harmless. A write whose transaction rolls
+back publishes nothing. A schedule of another action publishes no such frame.
+A server is created or imported with no schedule, and its deletion deletes
+them. The schedule runner's quarantine of a backup schedule it cannot load
+disables it without a frame, so a client keeps the old value until its next
+read or snapshot.
+
 Every change of a community's server set publishes a `servers` frame on the
 community stream, after the write that made it commits (#3308): `{change:
 "created"}` for a server created or imported, `{change: "deleted"}` for one
@@ -568,11 +584,12 @@ reload (#3428), gates Start and Stop on the current assignment (#3818) and
 shows a held server's notice and release by the current refusal (#4057), and
 the server's page shows its failed final snapshot (#3977), and
 an open Backups or Schedules tab shows the current retention policy and its
-keep-all warning (#4169), and the dashboard and the server's page show an
+keep-all warning (#4169), also as backup schedules are enabled or disabled
+elsewhere (#4167), and the dashboard and the server's page show an
 unfinished creation, with Start held, until its end (#4068). A frame that
 carries only `final_snapshot_refusal`, only the failed final snapshot, only
-`backup_retention` or only `creation_incomplete` is one of these, not a malformed
-frame.
+`backup_retention`, only `creation_incomplete` or only
+`has_enabled_backup_schedule` is one of these, not a malformed frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
 status transition published from then on reaches the subscriber's buffer.
@@ -1226,12 +1243,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   keeps it only when its day, week or month has no backup ranked ahead of it.
   The keep-all hint mentions neither, since nothing is pruned.
 - Keep-all warning (#4084): while the server has no retention policy
-  (`backup_retention` null) and at least one enabled `backup` schedule (from
-  the `…/{sid}/schedules` list), a warning above the retention editor says
-  scheduled backups accumulate without bound; for `backup:schedule` holders it
-  points at the editor below. A disabled backup schedule takes no backups and
-  any policy bounds them, so neither warns. The schedule list needs
-  `schedule:read`, so a member without it gets no warning on this tab.
+  (`backup_retention` null) and at least one enabled `backup` schedule
+  (`has_enabled_backup_schedule` on the server read, #4167), a warning above
+  the retention editor says scheduled backups accumulate without bound; for
+  `backup:schedule` holders it points at the editor below. A disabled backup
+  schedule takes no backups and any policy bounds them, so neither warns. The
+  tab reads no schedule list for it, so every member who sees the tab
+  (`backup:read`) gets the warning, with or without `schedule:read`.
 
 ### 6.8 Server detail — Players
 - Attached groups (`GET …/{sid}/groups`) with kind badges; attach/detach
@@ -1414,7 +1432,10 @@ numbers): the UI for the general scheduler.
 - Keep-all warning: the Backups tab's warning (6.7) also shows above this
   table, under the same condition; for a member with `backup:read` and
   `backup:schedule` it links to the Backups tab, where the retention editor
-  is.
+  is. A member with `backup:read` but without `schedule:read` gets it above
+  the message that schedules cannot be viewed (#4167). Every schedule write
+  from this tab reads the server again, so the warning follows it without
+  waiting on the status frame.
 - Delete: confirm dialog (run history cascades away with the schedule).
 - Run history: per-schedule dialog, newest first — outcome badge
   (`success`/`failure`/`skipped`/`unknown`), sanitized detail, started/finished

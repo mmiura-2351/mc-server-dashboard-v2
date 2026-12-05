@@ -1398,7 +1398,7 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
 });
 
 describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
-  // The fields the warning reads, plus those the Schedules tab's row renders.
+  // The fields the Schedules tab's row renders.
   function schedule(overrides: Record<string, unknown> = {}) {
     return {
       id: "sch1",
@@ -1418,7 +1418,11 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     screen.queryByText(t("backups.retention.unboundedWarning"));
   const setBelow = () =>
     screen.queryByText(t("backups.retention.unboundedSetBelow"));
-  const KEEP_ALL = { backup_retention: null };
+  // No retention policy, and an enabled backup schedule (#4167).
+  const KEEP_ALL = {
+    backup_retention: null,
+    has_enabled_backup_schedule: true,
+  };
 
   // Re-route the reads and refetch every query, as a later visit would.
   async function reload(
@@ -1430,38 +1434,25 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
   }
 
   it("warns only while an enabled backup schedule runs with no retention", async () => {
-    routeGet({ srv: KEEP_ALL, schedules: [schedule()] });
+    routeGet({ srv: KEEP_ALL });
     const { queryClient } = await openBackups();
     expect(
       await screen.findByText(t("backups.retention.unboundedWarning")),
     ).toBeInTheDocument();
 
-    // A disabled backup schedule takes no backups.
+    // No enabled backup schedule takes backups.
     await reload(queryClient, {
-      srv: KEEP_ALL,
-      schedules: [schedule({ enabled: false })],
+      srv: { ...KEEP_ALL, has_enabled_backup_schedule: false },
     });
     await waitFor(() => expect(warning()).not.toBeInTheDocument());
 
     // A retention policy bounds what an enabled one keeps.
-    await reload(queryClient, { srv: KEEP_ALL, schedules: [schedule()] });
+    await reload(queryClient, { srv: KEEP_ALL });
     expect(
       await screen.findByText(t("backups.retention.unboundedWarning")),
     ).toBeInTheDocument();
     await reload(queryClient, {
-      srv: { backup_retention: { keep_last: 7 } },
-      schedules: [schedule()],
-    });
-    await waitFor(() => expect(warning()).not.toBeInTheDocument());
-
-    // An enabled schedule of another action takes no backups.
-    await reload(queryClient, { srv: KEEP_ALL, schedules: [schedule()] });
-    expect(
-      await screen.findByText(t("backups.retention.unboundedWarning")),
-    ).toBeInTheDocument();
-    await reload(queryClient, {
-      srv: KEEP_ALL,
-      schedules: [schedule({ action: "restart" })],
+      srv: { ...KEEP_ALL, backup_retention: { keep_last: 7 } },
     });
     await waitFor(() => expect(warning()).not.toBeInTheDocument());
   });
@@ -1553,18 +1544,19 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     ).toBeInTheDocument();
   });
 
-  it("reads no schedules and shows no warning without schedule:read", async () => {
+  it("warns a member without schedule:read, from the server read (#4167)", async () => {
     mockCan = (code) => code !== "schedule:read";
     routeGet({ srv: KEEP_ALL, schedules: [schedule()] });
     await openBackups();
 
-    expect((await screen.findAllByText("1.5 GiB")).length).toBe(2);
+    expect(
+      await screen.findByText(t("backups.retention.unboundedWarning")),
+    ).toBeInTheDocument();
     expect(
       mockApi.get.mock.calls.some((call) =>
         (call[0] as string).endsWith("/schedules"),
       ),
     ).toBe(false);
-    expect(warning()).not.toBeInTheDocument();
   });
 
   // The Schedules tab's create dialog sets the policy; the server read that
@@ -1581,7 +1573,7 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     );
     mockApi.put.mockImplementation(() => {
       routeGet({
-        srv: { backup_retention: { keep_last: 7 } },
+        srv: { ...KEEP_ALL, backup_retention: { keep_last: 7 } },
         schedules: [
           schedule(),
           schedule({ id: "sch2", name: "hourly backup" }),

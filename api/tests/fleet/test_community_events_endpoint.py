@@ -66,6 +66,9 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     Authentication,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.application.manage_server import (
+    EnabledBackupSchedules,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CrashReason,
     DesiredState,
@@ -78,6 +81,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from tests.client_utils import enter_client
 from tests.fleet.conftest import publish_burst_on_app_loop, publish_on_app_loop
 from tests.identity.fakes import make_authentication, make_user
+from tests.servers.fakes import FakeUnitOfWork
 
 
 class _FakeVisibility(MembershipVisibility):
@@ -528,6 +532,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "final_snapshot_failed_worker_id": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
+                "has_enabled_backup_schedule": False,
             },
             {
                 "server_id": str(server_b),
@@ -542,6 +547,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "final_snapshot_failed_worker_id": str(worker),
                 "backup_retention": {"keep_last": 7},
                 "creation_incomplete": True,
+                "has_enabled_backup_schedule": False,
             },
         ]
     }
@@ -566,7 +572,7 @@ def test_snapshot_wire_text_is_the_compact_community_frame_shape() -> None:
         '"crash_reason":null,"crash_detail":null,"crash_not_restarted":false,'
         '"final_snapshot_refusal":null,"final_snapshot_failure":null,'
         '"final_snapshot_failed_worker_id":null,"backup_retention":null,'
-        '"creation_incomplete":false}]},'
+        '"creation_incomplete":false,"has_enabled_backup_schedule":false}]},'
         '"server_id":null}'
     )
 
@@ -621,6 +627,7 @@ def test_gap_is_followed_by_a_fresh_snapshot() -> None:
                 "final_snapshot_failed_worker_id": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
+                "has_enabled_backup_schedule": False,
             }
         ]
     }
@@ -870,6 +877,7 @@ async def test_client_gone_during_the_membership_lookup_ends_the_relay_quietly()
             checker=_FakeChecker(allow=True),
             lookup=_lookup,
             list_servers=_FakeListServers([]),  # type: ignore[arg-type]
+            backup_schedules=EnabledBackupSchedules(uow=FakeUnitOfWork()),
             bus=bus,
         )
     )

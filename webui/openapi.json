@@ -3663,6 +3663,10 @@
             ],
             "title": "Game Port"
           },
+          "has_enabled_backup_schedule": {
+            "title": "Has Enabled Backup Schedule",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -3751,7 +3755,8 @@
           "final_snapshot_refusal",
           "final_snapshot_failure",
           "final_snapshot_failed_worker_id",
-          "creation_incomplete"
+          "creation_incomplete",
+          "has_enabled_backup_schedule"
         ],
         "title": "ServerResponse",
         "type": "object"

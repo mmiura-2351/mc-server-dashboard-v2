@@ -318,6 +318,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ListServers,
     LookupServerCommunity,
     ReadServer,
@@ -1836,6 +1837,18 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
     return BedrockJoinability(uow=ServersUnitOfWork(session_factory))
 
 
+def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSchedules:
+    """Assemble the :class:`EnabledBackupSchedules` read (issue #4167).
+
+    Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
+    routes: the server responses carry ``has_enabled_backup_schedule``, and so
+    does the events endpoints' status snapshot.
+    """
+
+    session_factory = create_session_factory(get_engine(connection))
+    return EnabledBackupSchedules(uow=ServersUnitOfWork(session_factory))
+
+
 def get_update_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
@@ -1987,12 +2000,14 @@ def get_create_schedule(request: Request) -> CreateSchedule:
     """Assemble the :class:`CreateSchedule` use case (schedule:manage, #1837).
 
     Binds the clock (``next_run_at`` anchor) and the cronsim next-run calculator
-    (cron syntax validation + next-occurrence math).
+    (cron syntax validation + next-occurrence math). The unit of work publishes
+    whether the server has an enabled backup schedule in its status frame
+    (issue #4167).
     """
 
     session_factory = create_session_factory(get_engine(request))
     return CreateSchedule(
-        uow=ServersUnitOfWork(session_factory),
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         clock=ServersSystemClock(),
         calculator=CronsimNextRunCalculator(),
     )
@@ -2013,21 +2028,31 @@ def get_read_schedule(request: Request) -> ReadSchedule:
 
 
 def get_update_schedule(request: Request) -> UpdateSchedule:
-    """Assemble the :class:`UpdateSchedule` use case (schedule:manage)."""
+    """Assemble the :class:`UpdateSchedule` use case (schedule:manage).
+
+    The unit of work publishes whether the server has an enabled backup
+    schedule in its status frame (issue #4167).
+    """
 
     session_factory = create_session_factory(get_engine(request))
     return UpdateSchedule(
-        uow=ServersUnitOfWork(session_factory),
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         clock=ServersSystemClock(),
         calculator=CronsimNextRunCalculator(),
     )
 
 
 def get_delete_schedule(request: Request) -> DeleteSchedule:
-    """Assemble the :class:`DeleteSchedule` use case (schedule:manage)."""
+    """Assemble the :class:`DeleteSchedule` use case (schedule:manage).
+
+    The unit of work publishes whether the server has an enabled backup
+    schedule in its status frame (issue #4167).
+    """
 
     session_factory = create_session_factory(get_engine(request))
-    return DeleteSchedule(uow=ServersUnitOfWork(session_factory))
+    return DeleteSchedule(
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events)
+    )
 
 
 def get_list_schedule_runs(request: Request) -> ListScheduleRuns:

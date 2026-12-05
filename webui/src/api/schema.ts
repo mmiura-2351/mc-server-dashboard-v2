@@ -4673,6 +4673,8 @@ export interface components {
             final_snapshot_refusal: string | null;
             /** Game Port */
             game_port: number | null;
+            /** Has Enabled Backup Schedule */
+            has_enabled_backup_schedule: boolean;
             /** Id */
             id: string;
             /** Join Hostname */

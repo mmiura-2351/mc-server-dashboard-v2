@@ -105,6 +105,7 @@ from mc_server_dashboard_api.dependencies import (
     WsHandshakeDeadline,
     WsReauthentication,
     get_current_user_ws,
+    get_enabled_backup_schedules,
     get_list_servers,
     get_membership_visibility,
     get_permission_checker,
@@ -129,6 +130,7 @@ from mc_server_dashboard_api.identity.application.authenticate_request import (
     Authentication,
 )
 from mc_server_dashboard_api.servers.application.manage_server import (
+    EnabledBackupSchedules,
     ListServers,
     ReadServer,
 )
@@ -214,6 +216,9 @@ async def server_events(
     visibility: Annotated[MembershipVisibility, Depends(get_membership_visibility)],
     checker: Annotated[PermissionChecker, Depends(get_permission_checker)],
     read_server: Annotated[ReadServer, Depends(get_read_server)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     bus: Annotated[RealTimeEvents, Depends(get_real_time_events)],
 ) -> None:
     if authentication is None:
@@ -263,6 +268,7 @@ async def server_events(
         functools.partial(
             _server_snapshot,
             read_server=read_server,
+            backup_schedules=backup_schedules,
             community_id=community_id,
             server_id=server_id,
         )
@@ -295,6 +301,9 @@ async def community_events(
     checker: Annotated[PermissionChecker, Depends(get_permission_checker)],
     lookup: Annotated[ServerCommunityLookup, Depends(get_server_community_lookup)],
     list_servers: Annotated[ListServers, Depends(get_list_servers)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     bus: Annotated[RealTimeEvents, Depends(get_real_time_events)],
 ) -> None:
     """Stream operator events for every server of one community (#288, #1836).
@@ -373,6 +382,7 @@ async def community_events(
             snapshot=functools.partial(
                 _community_snapshot,
                 list_servers=list_servers,
+                backup_schedules=backup_schedules,
                 community_id=community_id,
             ),
             expires_at=authentication.expires_at,
@@ -803,22 +813,28 @@ def _frame(event: RealTimeEvent) -> dict[str, object]:
 
 
 async def _server_snapshot(
-    *, read_server: ReadServer, community_id: uuid.UUID, server_id: uuid.UUID
+    *,
+    read_server: ReadServer,
+    backup_schedules: EnabledBackupSchedules,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
 ) -> str | None:
     """Encode the per-server status snapshot frame, or ``None`` if the server is gone.
 
     ``{stream: "snapshot", ts, payload: {state, desired_state,
     assigned_worker_id, crash_reason, crash_detail, crash_not_restarted,
     final_snapshot_refusal, final_snapshot_failure,
-    final_snapshot_failed_worker_id, backup_retention, creation_incomplete}}``
-    — the persisted observed and desired states, the assigned Worker (or
-    ``null``), the last crash (``null`` unless crashed, and whether the
-    reconciler leaves it alone), the final-snapshot refusal (or ``null``), the
-    failed final snapshot and its Worker (or ``null``), the backup retention
-    policy (or ``null``) and whether the creation has yet to finish, as the
-    REST server read reports them, read from the one row (#3428, #3818, #3281,
-    #4054, #3977, #4169, #4068). The live ``detail`` of a state other than
-    ``crashed`` is not persisted, so it has no counterpart here.
+    final_snapshot_failed_worker_id, backup_retention, creation_incomplete,
+    has_enabled_backup_schedule}}`` — the persisted observed and desired
+    states, the assigned Worker (or ``null``), the last crash (``null`` unless
+    crashed, and whether the reconciler leaves it alone), the final-snapshot
+    refusal (or ``null``), the failed final snapshot and its Worker (or
+    ``null``), the backup retention policy (or ``null``) and whether the
+    creation has yet to finish, as the REST server read reports them, read from
+    the one row (#3428, #3818, #3281, #4054, #3977, #4169, #4068), and whether
+    the server has an enabled backup schedule, read from its schedules after
+    the row (#4167). The live ``detail`` of a state other than ``crashed`` is
+    not persisted, so it has no counterpart here.
     """
 
     try:
@@ -828,23 +844,34 @@ async def _server_snapshot(
         )
     except ServerNotFoundError:
         return None
-    return _snapshot_text(_snapshot_states(server))
+    return _snapshot_text(
+        _snapshot_states(
+            server,
+            has_enabled_backup_schedule=await backup_schedules.for_server(
+                ServerId(server_id)
+            ),
+        )
+    )
 
 
 async def _community_snapshot(
-    *, list_servers: ListServers, community_id: uuid.UUID
+    *,
+    list_servers: ListServers,
+    backup_schedules: EnabledBackupSchedules,
+    community_id: uuid.UUID,
 ) -> str:
     """Encode the community status snapshot frame: every server's states and Worker.
 
     ``{stream: "snapshot", ts, payload: {servers: [{server_id, state,
     desired_state, assigned_worker_id, crash_reason, crash_detail,
     crash_not_restarted, final_snapshot_refusal, final_snapshot_failure,
-    final_snapshot_failed_worker_id, backup_retention, creation_incomplete}]},
-    server_id: null}`` — each server's observed and desired states, assigned
-    Worker, last crash, final-snapshot refusal, failed final snapshot and its
-    Worker, backup retention policy and whether its creation has yet to finish,
-    read by the one list query (#3428, #3818, #3281, #4054, #3977, #4169,
-    #4068) — the community frame shape,
+    final_snapshot_failed_worker_id, backup_retention, creation_incomplete,
+    has_enabled_backup_schedule}]}, server_id: null}`` — each server's observed
+    and desired states, assigned Worker, last crash, final-snapshot refusal,
+    failed final snapshot and its Worker, backup retention policy and whether
+    its creation has yet to finish, read by the one list query (#3428, #3818,
+    #3281, #4054, #3977, #4169, #4068), and whether it has an enabled backup
+    schedule, read by one more (#4167) — the community frame shape,
     server-agnostic like the GAP marker. The
     list is the community's whole server set, exactly what the stream's
     community-level ``server:read`` gate already lets the subscriber see (the
@@ -853,18 +880,27 @@ async def _community_snapshot(
     """
 
     servers = await list_servers(community_id=ServersCommunityId(community_id))
+    backup_ids = await backup_schedules.for_servers([server.id for server in servers])
     payload: dict[str, object] = {
         "servers": [
-            {"server_id": str(server.id.value), **_snapshot_states(server)}
+            {
+                "server_id": str(server.id.value),
+                **_snapshot_states(
+                    server, has_enabled_backup_schedule=server.id in backup_ids
+                ),
+            }
             for server in servers
         ]
     }
     return _snapshot_text(payload, server_agnostic=True)
 
 
-def _snapshot_states(server: Server) -> dict[str, object]:
+def _snapshot_states(
+    server: Server, *, has_enabled_backup_schedule: bool
+) -> dict[str, object]:
     """One server's snapshot fields: states, Worker, crash, refusal, failed final
-    snapshot, retention, and whether its creation has yet to finish."""
+    snapshot, retention, whether its creation has yet to finish, and whether it
+    has an enabled backup schedule."""
 
     return {
         "state": server.observed_state.value,
@@ -896,6 +932,7 @@ def _snapshot_states(server: Server) -> dict[str, object]:
         ),
         "backup_retention": server.backup_retention,
         "creation_incomplete": server.creation_incomplete,
+        "has_enabled_backup_schedule": has_enabled_backup_schedule,
     }
 
 
