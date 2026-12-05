@@ -1582,6 +1582,10 @@ The inferred `unknown` lasts until the Worker reports again: after a reconnect i
 re-reports every server it holds, and after a restart it reports `STOPPED` for each
 server whose container its boot sweep removed (Section 4.1). A server the Worker
 neither holds nor swept gets no report and stays `unknown` for the reconciler.
+After a reconnect, a `StatusChange` whose send failed as the previous session
+ended goes out first, before the re-report and anything newer for its server, so
+even a crash of an instance the Worker has since forgotten reaches the API, with
+its `detail` and reason (issue #3746).
 
 The ingest maps every value in this enum onto the persisted state; only
 `SERVER_STATE_UNSPECIFIED` (the proto zero value) is dropped.
