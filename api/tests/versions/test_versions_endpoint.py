@@ -121,11 +121,11 @@ def test_source_down_is_503() -> None:
     assert resp.json()["reason"] == "catalog_unavailable"
 
 
-def test_unknown_version_is_404() -> None:
-    """UnknownVersionError from a catalog adapter surfaces as 404 (#1539)."""
+def test_malformed_listing_is_503() -> None:
+    """UnknownVersionError from a listing is an unusable source: 503 (#4509)."""
 
     client = _client(_FakeCatalog(unknown_version=True))
     with client:
         resp = client.get("/api/versions/vanilla")
-    assert resp.status_code == 404
-    assert resp.json()["reason"] == "unknown_version"
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "catalog_unavailable"

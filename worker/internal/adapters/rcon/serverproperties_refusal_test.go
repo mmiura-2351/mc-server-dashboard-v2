@@ -66,7 +66,7 @@ func assertRefusedWithoutDialing(t *testing.T, l *rconListener, workingDir, secr
 	}
 	done := make(chan result, 1)
 	go func() {
-		client, err := OpenFromWorkingDir(ctx, workingDir, "", "")
+		client, err := OpenFromWorkingDir(ctx, workingDir, l.ln.Addr().String(), "")
 		done <- result{client, err}
 	}()
 	var r result
@@ -141,7 +141,7 @@ func TestOpenFromWorkingDirDoesNotReuseAnEarlierPasswordAfterARefusal(t *testing
 	writeRCONProps(t, dir, port, "pw")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	client, err := OpenFromWorkingDir(ctx, dir, "", "")
+	client, err := OpenFromWorkingDir(ctx, dir, first.addr(), "")
 	if err != nil {
 		t.Fatalf("OpenFromWorkingDir on a regular file: %v", err)
 	}
