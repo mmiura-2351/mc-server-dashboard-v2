@@ -65,9 +65,11 @@ from mc_server_dashboard_api.servers.application.unrecorded_stops import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.errors import FinalSnapshotRefusedError
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
 )
@@ -102,6 +104,7 @@ from tests.integration.test_observed_state_status_events import (  # noqa: F401
     world,
 )
 from tests.servers.fakes import FakeControlPlane, FakeStoreGenerationReader
+from tests.servers.test_lifecycle import _ScriptedSnapshots, _session_ended
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -749,3 +752,51 @@ async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once
     row = await _load(world.engine, server.id)
     assert row is not None and row.assigned_worker_id is not None
     assert row.assigned_worker_id.value == uuid.UUID(_WORKER_ID)
+
+
+# --- A session-end record after a lost COMMIT answer (issue #4507) ------------
+
+
+async def test_a_session_end_record_whose_commit_answer_was_lost_is_announced_once(
+    world: _World,  # noqa: F811
+) -> None:
+    # The stale-stop arm's final snapshot meets a session end every time, and
+    # the third records it on the row (issue #4007). The COMMIT of that record
+    # lands with its answer lost: nothing is published. The next session end
+    # finds the record on the row and announces it all the same, and the one
+    # after it publishes nothing.
+    worker = uuid.UUID(_WORKER_ID)
+    server = await _wedged_stop(world, worker, "stopped")
+    frames: list[list[object]] = []
+    async with _first_commit_answer_lost() as (proxy, engine):
+        stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=SqlAlchemyUnitOfWork(create_session_factory(engine), world.bus),
+            control_plane=_ScriptedSnapshots(
+                [_session_ended(worker) for _ in range(5)]
+            ),
+            clock=world.clock,
+        )
+        for attempt in range(5):
+            watching = world.watch(server)
+            with pytest.raises(WorkerUnavailableError):
+                await stop.clear_stale_assignment(
+                    community_id=world.community,
+                    server_id=server.id,
+                    worker_connected=True,
+                )
+            frames.append([event.payload for event in await _received(watching)])
+            if attempt == 2:
+                # The cut answer was the record's COMMIT, which landed.
+                assert proxy.cuts == 1
+                row = await _load(world.engine, server.id)
+                assert row is not None
+                assert row.final_snapshot_failure == FinalSnapshotFailure(
+                    reason="session_ended", worker_id=ServerWorkerId(worker)
+                )
+
+    session_ended = {
+        "final_snapshot_failure": "session_ended",
+        "final_snapshot_failed_worker_id": _WORKER_ID,
+    }
+    assert frames == [[], [], [], [session_ended], []]

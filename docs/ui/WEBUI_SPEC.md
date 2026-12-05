@@ -544,8 +544,11 @@ A stop released without its final snapshot publishes a `status` frame
 release's frame (#3977). A stop still held publishes it once with
 `session_ended`, when the API records that its final snapshot keeps meeting a
 session end, and its release publishes it again with what the release records,
-or with both `null` (#4007). A snapshot of the server that publishes later
-clears the record and publishes the frame with both `null`. The next `running`
+or with both `null` (#4007). A write of `session_ended` whose commit failed
+may have landed unpublished, so the next session end that records it
+publishes it even when it finds it recorded. An API restart in between loses
+that, and a reload shows the record (#4507). A snapshot of the server that
+publishes later clears the record and publishes the frame with both `null`. The next `running`
 clears it as well, in the frame of that observed transition. The held retries
 publish it even when nothing changes, since the attempt they repeat may have
 committed unpublished (#4314): a retried `running` carries both `null`, and the
