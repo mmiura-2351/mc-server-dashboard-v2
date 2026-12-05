@@ -1099,53 +1099,27 @@ async def test_start_failure_after_successful_hydrate_compensates() -> None:
     assert cp.decremented == [WorkerId(worker)]
 
 
-async def test_expired_start_compensates() -> None:
-    # Issue #3305: the start outwaited its budget on the Worker and was answered
-    # EXPIRED without being applied. Unlike a timeout, that is a definite "not
-    # started", so the committed intent compensates as for any refused start.
-    community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
-    uow.servers.seed(_server(community_id=community, server_id=server_id))
-    expired = CommandOutcome(
-        status=worker_status("StartServer", "command_expired"), message="expired"
-    )
-    cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": expired})
-    use_case = StartServer(
-        uow=uow,
-        control_plane=cp,
-        clock=FakeClock(_NOW),
-        jar_provisioner=FakeJarProvisioner(),
-        store_generation=FakeStoreGenerationReader(),
-        file_store=FakeFileStore(seed_eula=True),
-    )
-
-    with pytest.raises(CommandDispatchError) as excinfo:
-        await use_case(
-            community_id=CommunityId(community), server_id=ServerId(server_id)
-        )
-
-    assert excinfo.value.status is CommandStatus.EXPIRED
-    # Its own reason at the edge: not run, unlike command_failed's "may have".
-    assert excinfo.value.reason == "command_expired"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
-
-
-async def test_unavailable_start_compensates_and_renders_worker_unavailable() -> None:
-    # The driver's create/start timed out, or it could not remove a leftover
-    # container of the server (issue #3673): the start itself was refused, so the
-    # committed intent compensates as for any refused start. The reason is the
-    # transient ``worker_unavailable``, not the catch-all ``command_failed`` nor
-    # the contention ``worker_busy``. A hydrate refused the same way keeps the
-    # server on its Worker instead (issue #3890), pinned below.
+@pytest.mark.parametrize(
+    ("precondition", "reason"),
+    [
+        ("command_expired", "command_expired"),
+        ("backend_unavailable", "worker_unavailable"),
+    ],
+)
+async def test_a_start_refused_expired_or_unavailable_keeps_its_worker(
+    precondition: str, reason: str
+) -> None:
+    # Issue #3923: neither answer proves that nothing of the server runs on the
+    # Worker. An EXPIRED start may have waited behind a restart of the server, and
+    # an UNAVAILABLE one may have left a container the driver could not end
+    # (issue #3673). So the start keeps desired=running and the assignment, as
+    # place_and_start does, and the reconciler retries it on that Worker. Each
+    # keeps its own reason at the edge (issue #3305).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     refused = CommandOutcome(
-        status=worker_status("StartServer", "backend_unavailable"),
-        message="backend unavailable",
+        status=worker_status("StartServer", precondition), message="refused"
     )
     cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": refused})
     use_case = StartServer(
@@ -1162,11 +1136,13 @@ async def test_unavailable_start_compensates_and_renders_worker_unavailable() ->
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
 
-    assert excinfo.value.reason == "worker_unavailable"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
+    assert excinfo.value.reason == reason
+    kept = uow.servers.by_id[ServerId(server_id)]
+    assert (kept.desired_state, kept.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
 
 
 async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
