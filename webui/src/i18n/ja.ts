@@ -141,6 +141,8 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.invalid": "値が正しくありません。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
+  "common.lifecycleLockLost":
+    "操作が完了する前に中断されました。もう一度お試しください。",
   "common.serverAssigned":
     "サーバーはまだWorkerに割り当てられています。切り離されるまで待ってから、もう一度お試しください。",
   "common.serverHeld.busy":

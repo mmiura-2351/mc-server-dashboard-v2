@@ -137,6 +137,11 @@ export const en = {
   // database is down (issue #4010).
   "common.databaseUnavailable":
     "The dashboard's database is unavailable right now. Please try again shortly.",
+  // A 503 `lifecycle_lock_lost`: the operation lost the server's lifecycle
+  // lock and stopped before its next write, so retrying is the remedy. Neither
+  // the server's Worker nor its host is at fault (issue #4498).
+  "common.lifecycleLockLost":
+    "The operation was interrupted before it finished. Please try again.",
   // A write the stop's Worker still holds the server for (409
   // server_assigned, #3998), and the reason beside a control held for it
   // (#4003). One key on every surface, so a hold can be worded by its cause.
