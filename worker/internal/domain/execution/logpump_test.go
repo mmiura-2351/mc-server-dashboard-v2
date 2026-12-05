@@ -166,7 +166,8 @@ func TestLogPumpDropsOldestWithMarker(t *testing.T) {
 	// One line overflows, then the consumer keeps exact pace: it receives one
 	// event per emitted line, so each emit finds exactly one free slot. Queueing
 	// the marker there would cost a real line, so after the first overflow no
-	// further line may be lost.
+	// further line may be lost. The consumer then empties the full buffer before
+	// Close, so the final marker takes no line's slot.
 	p = NewLogPump("s1", bufSize)
 	var got []LogEvent
 	for i := 0; i <= bufSize; i++ {
@@ -175,6 +176,9 @@ func TestLogPumpDropsOldestWithMarker(t *testing.T) {
 	for i := bufSize + 1; i < produced; i++ {
 		got = append(got, <-p.Logs())
 		p.Emit(fmt.Sprintf("line-%d", i), LogStreamStdout)
+	}
+	for i := 0; i < bufSize; i++ {
+		got = append(got, <-p.Logs())
 	}
 	p.Close()
 	lines, markers, reported = countDelivered(t, append(got, drainLogs(p.Logs())...))

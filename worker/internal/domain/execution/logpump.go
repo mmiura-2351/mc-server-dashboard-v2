@@ -26,9 +26,9 @@ var readyMarker = regexp.MustCompile(`Done \([0-9.]+s\)! For help`)
 
 // LogPump captures a server's stdout/stderr line by line into a bounded, lossy
 // per-instance buffer (FR-MON-2). Logs are best-effort: under backpressure the
-// pump drops the oldest buffered line and counts it. When a later line finds a
-// free slot, or at Close, it first queues one marker line reporting every line
-// dropped since the previous marker; until Close it keeps at most one such
+// pump drops the oldest buffered line and counts it. When a later line finds
+// room for both, or at Close, it first queues one marker line reporting every
+// line dropped since the previous marker; until Close it keeps at most one such
 // marker in the buffer (issue #4536). This mirrors the status event posture
 // (issue #96) — log volume is the forcing function, so the capture path never
 // blocks the server process. Logs are transient relay-only at M1
@@ -194,9 +194,10 @@ func (p *LogPump) Emit(line string, stream LogStream) {
 }
 
 // emit queues a line, dropping the oldest buffered event under backpressure.
-// Before the line, it queues a marker for the lines dropped so far when a slot
-// is free and no earlier marker is still queued, so the consumer learns about
-// the loss in order. It never blocks the caller (the server process's output).
+// Before the line, it queues a marker for the lines dropped so far when no
+// earlier marker is still queued and two slots are free: taking the line's own
+// slot would evict a real line and cost another drop. It never blocks the
+// caller (the server process's output).
 func (p *LogPump) emit(line string, stream LogStream) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -211,7 +212,7 @@ func (p *LogPump) emit(line string, stream LogStream) {
 	if p.markerQueued && p.removed() > p.markerSeq {
 		p.markerQueued = false // the consumer has received it
 	}
-	if p.dropped > 0 && !p.markerQueued && len(p.out) < cap(p.out) {
+	if p.dropped > 0 && !p.markerQueued && cap(p.out)-len(p.out) >= 2 {
 		p.queueMarker()
 	}
 
