@@ -218,7 +218,12 @@ def _env(
                 # An accepted EULA, so a scheduled start reaches its dispatch.
                 file_store=FakeFileStore(seed_eula=True),
             ),
-            stop_server=StopServer(uow=uow, control_plane=cp, clock=the_clock),
+            stop_server=StopServer(
+                store_generation=FakeStoreGenerationReader(),
+                uow=uow,
+                control_plane=cp,
+                clock=the_clock,
+            ),
             restart_server=RestartServer(uow=uow, control_plane=cp, clock=the_clock),
             create_backup=CreateBackup(
                 uow=uow,

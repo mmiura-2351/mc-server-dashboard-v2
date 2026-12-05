@@ -2555,6 +2555,9 @@ class FakeControlPlane(ControlPlane):
     def hydrate_timeout_seconds(self) -> float:
         return self._hydrate_timeout_seconds
 
+    def snapshot_timeout_seconds(self) -> float:
+        return 600.0
+
     def command_expiry_margin_seconds(self) -> float:
         return EXPIRY_MARGIN_SECONDS
 

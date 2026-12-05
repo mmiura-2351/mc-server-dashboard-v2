@@ -458,6 +458,13 @@ class FleetControlPlaneAdapter(ControlPlane):
             raise RuntimeError("this control plane was built without a hydrate budget")
         return self._hydrate_timeout_seconds
 
+    def snapshot_timeout_seconds(self) -> float:
+        # A failed final snapshot waits for the Worker's uploads out of this
+        # budget (issue #4004), so an adapter that dispatches one needs it.
+        if self._snapshot_timeout_seconds is None:
+            raise RuntimeError("this control plane was built without a snapshot budget")
+        return self._snapshot_timeout_seconds
+
     def command_expiry_margin_seconds(self) -> float:
         return EXPIRY_MARGIN_SECONDS
 

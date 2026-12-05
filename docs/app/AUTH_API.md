@@ -140,7 +140,9 @@ branches on exactly one contract:
   or `restart` adds a `worker_state` extension member when the API knows why
   the assigned Worker gave no answer: `"not_connected"` when it was not
   connected or its session ended while the command waited, `"no_answer"` when
-  it is connected but the command was not answered in time. The member is
+  it is connected but the command was not answered in time, or when the final
+  snapshot a stop of a held server took again failed with its upload still
+  being committed at the end of the snapshot budget (issue #4004). The member is
   absent when the Worker itself answered that its container backend did not
   cooperate, and when a data-plane setting the API needs is missing. The two
   states need different recovery: a Worker that is not connected gets none on

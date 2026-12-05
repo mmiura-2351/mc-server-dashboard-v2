@@ -50,7 +50,12 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
-from tests.servers.fakes import FakeClock, FakeControlPlane, FakeUnitOfWork
+from tests.servers.fakes import (
+    FakeClock,
+    FakeControlPlane,
+    FakeStoreGenerationReader,
+    FakeUnitOfWork,
+)
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 # The instant the late result was read, before the sink's clock reads ``_NOW``
@@ -70,6 +75,7 @@ def _sink(
     factory = cast(async_sessionmaker[AsyncSession], _exploding_factory)
     return ServersLateSnapshotResultSink(
         factory,
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=FakeClock(_NOW),
         stop_convergence=StopConvergenceGuard(),

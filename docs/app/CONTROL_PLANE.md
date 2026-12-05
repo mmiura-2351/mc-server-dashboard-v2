@@ -781,7 +781,7 @@ directories named this way.
 | `StopServer` | Stop the server; graceful stop triggers an event-driven snapshot. `force` skips graceful. The API also re-sends it, unchanged, to converge a server whose stop intent already stands but which is still assigned to this Worker: the reconciler does so once its grace window lapses, and an operator stop of such a server does so at once, through the same per-server action (CONFIGURATION.md Section 5.6). It is not sent for a server no Worker holds yet (Notes below). | none | FR-SRV-2, FR-DATA-7 |
 | `RestartServer` | Stop then start in place. The relaunch takes the same working-set guard as `StartServer`, so a restart over a scratch destroyed or emptied out of band is refused `SERVER_NOT_FOUND` once the stop has confirmed; the server is left down and the reconciler re-launches it with a hydrate (Section 7). Optional `edits_before_launch` are written as `StartServer`'s are, after the stop has confirmed and before the relaunch; one that fails leaves the server down in the same way, and one that could never be written is refused before the server is stopped. A session that ends once the stop has begun does not cut the restart short: the relaunch still runs (Section 4.4). | none | FR-SRV-2 |
 | `ServerCommand` | Forward an RCON/console line. | `command_output` | FR-SRV-5 |
-| `HydrateTrigger` | Pull the working set from the data plane before launch; carries the transfer URL + one-time token. | none | FR-DATA-4 |
+| `HydrateTrigger` | Pull the working set from the data plane before launch; carries the transfer URL + one-time token. The Worker names itself in the GET (`X-Worker-Id`), and the data plane serves the working set only to the Worker the server is assigned to (`409 worker_not_assigned` otherwise, issue #4005; [`STORAGE.md`](STORAGE.md) Section 8). | none | FR-DATA-4 |
 | `SnapshotTrigger` | Push the working set back to the data plane (a running server's copy is bracketed save-off → async save-all → settle-wait → copy → save-on so the world is fully on disk and a region file is not captured torn; after the upload the spool is removed and the tree synced before the generation marker is stamped, so the marker never names a tree a power loss could roll back (STORAGE.md Section 8) — NOT `save-all flush`, whose synchronous main-thread flush can trip the server watchdog and crash a live server; a running snapshot that cannot quiesce — RCON down, save-off/save-all failing, a settle scan that fails, which ends the wait at once rather than polling out the 180 s (other than one that met an entry changed under it, which is retried), or the save not settling within 180 s — is refused `quiesce_unavailable` rather than packing a live world, and the refusal's message names the cause, such as a working set nested deeper than 128 directories (#3977); a stopped-id snapshot whose scratch holds no working set — already GC'd after a published final snapshot, emptied out of band, never hydrated, or holding only the generation marker — is refused `SERVER_NOT_FOUND` rather than packing an empty tar with the base-generation guard disabled). `final` is set only on a stop's final snapshot: a stopped-id snapshot that carries it first ends the containers the Worker's failed starts left running for the server, as a hydrate does, before the working-set check, the fsck and the pack, so what it packs includes their shutdown save; one without it, periodic or on-demand, ends nothing and is refused `UNAVAILABLE` while such a container may run (Section 7). A running-id snapshot ignores it (issue #4053). | none | FR-DATA-4, FR-DATA-7, REQUIREMENTS.md Section 6.9 |
 | `ReadFile` | Read a path from a running server's live working set. | `file_content` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `EditFile` | Write a path in a running server's live working set. | none | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
@@ -960,7 +960,8 @@ Notes:
   out or meets a session end keeps the server and the refusal (issue #4111):
   the snapshot the server is held for is still owed, so only a release clears
   the refusal, and a later refusal rewrites it. Every other answer to a final
-  snapshot releases the server as before. While the server is held, a start is
+  snapshot releases the server as before, a failure once the data plane commits
+  no upload of it (Section 5.1). While the server is held, a start is
   `409 transition_conflict`, and a delete and every at-rest write are
   `409 server_assigned` (WEBUI_SPEC.md Section 2.3), so the store generation
   does not move. The hold is the server's row, so it outlasts an API restart;
@@ -989,8 +990,9 @@ Notes:
   only a server still `desired=stopped`, at rest, assigned and holding a
   refusal or `session_ended`, and answers any other `409 invalid_transition`.
   A server held for another reason, with neither recorded (a snapshot not
-  answered yet, a session end not yet recorded, a disconnected Worker's
-  grace), may still get its snapshot. A refusal held through its Worker's
+  answered yet, a failed one whose upload the data plane still commits, a
+  session end not yet recorded, a disconnected Worker's grace), may still get
+  its snapshot. A refusal held through its Worker's
   disconnect reads `unknown` and stays releasable, as does one whose retry was
   left unanswered, which keeps the refusal (issue #4111). The
   write is the stale-assignment release, guarded on the Worker and on the
@@ -1217,7 +1219,8 @@ Notes:
   would lose everything since the last periodic snapshot. It therefore runs
   however long it waits for a slot of the cap. The held assignment keeps the
   server from being placed elsewhere in the meantime, and its late result
-  releases the hold, unless it is such a refusal (Section 5.1). Periodic and
+  releases the hold, unless it is such a refusal or a failure whose upload the
+  data plane still commits (Section 5.1). Periodic and
   on-demand
   snapshots carry an expiry like any other command.
   Without the expiry, a command the API had already given up on ran once its
@@ -1313,6 +1316,25 @@ re-placement may lose progression since the last periodic snapshot (#845/#847), 
 a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
 stays held for the retry (Section 5, issue #3697).
+
+A failure releases the held assignment only once the data plane has no upload
+of the server from that Worker in flight, being received or committed (issue
+#4004). A failed result does not say the upload has ended: the Worker's transfer
+deadline (Section 5.2) or a cut connection can end the command while the API
+holds the whole body and goes on committing it. Released then, the server would
+be open to an at-rest edit, a restore or a start on another Worker, and the
+commit would lose to it, with everything since the last periodic snapshot. So a
+failure answered in time first waits for those uploads, out of what the
+dispatch left of `snapshot_timeout_seconds` (CONFIGURATION.md Section 5.1), and
+the stop takes no longer than that budget. An upload still in flight after the
+wait keeps the server held as a snapshot timeout does. So does one a late
+failure finds: the late result arrives on the Worker's stream, which it must
+not hold up, so it does not wait. Such a hold records nothing on the server
+and counts as no session end. While it lasts, a start answers
+`409 transition_conflict`, an at-rest write `409 server_assigned`, and the
+reconciler's stale-stop arm takes the snapshot again once its grace lapses,
+about 11 minutes at stock values. The data plane counts only an upload that
+names its Worker, as for a start's wait (Section 5).
 
 Before attempting recovery, an operator can inspect authoritative Storage's current
 snapshot to establish what progression it contains. The combined generation/publisher

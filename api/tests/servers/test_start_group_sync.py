@@ -73,6 +73,7 @@ from tests.servers.fakes import (
     FakeControlPlane,
     FakeFileStore,
     FakeJarProvisioner,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 
@@ -709,9 +710,12 @@ async def test_an_adopted_instance_leaves_the_owed_player_files_owed(
 
     await _adopt(entry, _start(uow, store, cp, clock=later), server.id)
     owed_once_adopted = [p.kind for p in await uow.groups.list_sync_pending(server.id)]
-    await StopServer(uow=uow, control_plane=cp, clock=later)(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=later,
+    )(community_id=_COMMUNITY, server_id=server.id)
     assert json.loads(store.files["ops.json"]) != []
     await _start(uow, store, cp, clock=later)(
         community_id=_COMMUNITY, server_id=server.id
@@ -824,9 +828,12 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_owed_player_files_owed(
     owed_once_kept = [p.kind for p in await uow.groups.list_sync_pending(server.id)]
     clock.set(_NOW + dt.timedelta(minutes=20))
     await use_case.redispatch_start(community_id=_COMMUNITY, server_id=server.id)
-    await StopServer(uow=uow, control_plane=cp, clock=clock)(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=clock,
+    )(community_id=_COMMUNITY, server_id=server.id)
     await _start(uow, store, cp, clock=clock)(
         community_id=_COMMUNITY, server_id=server.id
     )
@@ -937,9 +944,12 @@ async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> No
         await use_case(community_id=_COMMUNITY, server_id=server.id)
     clock.set(_NOW + dt.timedelta(minutes=20))
     await use_case.redispatch_start(community_id=_COMMUNITY, server_id=server.id)
-    await StopServer(uow=uow, control_plane=cp, clock=clock)(
-        community_id=_COMMUNITY, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=clock,
+    )(community_id=_COMMUNITY, server_id=server.id)
     assert json.loads(store.files["ops.json"]) != []
     await _start(uow, store, cp, clock=clock)(
         community_id=_COMMUNITY, server_id=server.id

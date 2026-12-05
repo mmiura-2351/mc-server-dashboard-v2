@@ -12,9 +12,15 @@ If the start reads the generation without the publish lock, it reads that
 previous generation and skips the hydrate. A's commit then publishes the next
 generation, and B runs on the older world. The read has to wait for the publish.
 
-Each test holds A's commit just past the fence, waits until the start is
+Each start test holds A's commit just past the fence, waits until the start is
 waiting for the publish lock A holds, and only then lets A publish. A start that
 finishes without waiting for that lock fails the test.
+
+Since issue #4004 the failed result releases A's hold only once the data plane
+counts no upload of the server from A, so the start tests release A through a
+reader that sees none, as for an upload that names no Worker. The last test pins
+that wait: with A's upload counted, the stop holds the server until A's commit
+has published.
 """
 
 from __future__ import annotations
@@ -44,6 +50,9 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -60,6 +69,9 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
+    RelPath,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from tests.servers.fakes import (
@@ -67,6 +79,7 @@ from tests.servers.fakes import (
     FakeControlPlane,
     FakeFileStore,
     FakeJarProvisioner,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -169,10 +182,14 @@ async def _release_a_with_its_publish_past_the_fence(
     await storage.commit_snapshot(first, publisher=str(_WORKER_B.value))
     # A's final snapshot has finished uploading; its commit is still to come.
     late = await _stage(storage, server, b"a-run")
-    # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot).
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=server.community_id, server_id=server.id
-    )
+    # The failed final snapshot releases A's hold (lifecycle.py, _final_snapshot):
+    # the reader sees no upload of A's in flight.
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=server.community_id, server_id=server.id)
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
     async def _assigned(_c: uuid.UUID, s: uuid.UUID) -> WorkerAssignment | None:
@@ -286,3 +303,95 @@ async def test_redispatch_start_hydrates_over_a_publish_past_its_fence(
         "hydrate",
         "start",
     ]
+
+
+class _SpyReader(StoreGenerationReader):
+    """The real reader, marking when a stop waits for the Worker's uploads."""
+
+    def __init__(self, reader: StoreGenerationReader) -> None:
+        self._reader = reader
+        self.waiting = asyncio.Event()
+
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        return await self._reader.current_generation(
+            community_id=community_id, server_id=server_id
+        )
+
+    async def uploads_settled(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        timeout: float,
+    ) -> bool:
+        self.waiting.set()
+        return await self._reader.uploads_settled(
+            community_id=community_id,
+            server_id=server_id,
+            worker_id=worker_id,
+            timeout=timeout,
+        )
+
+
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(18 * 10 + 30)
+@_BACKENDS
+async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits(
+    tmp_path: Path, make_storage: Callable[[Path], Storage]
+) -> None:
+    # Issue #4004: A answers its final snapshot TRANSFER_FAILED while the data
+    # plane still commits the upload. Released then, the server is open to an
+    # at-rest edit, which advances the store, and A's commit then loses to it
+    # (StaleGenerationError) with the world since the last periodic snapshot.
+    storage, uow, cp, server = _setup(make_storage, tmp_path)
+    scope = (
+        StorageCommunityId(server.community_id.value),
+        StorageServerId(server.id.value),
+    )
+    first = await _stage(storage, server, b"earlier")
+    await storage.commit_snapshot(first, publisher=str(_WORKER_A.value))
+    late = await _stage(storage, server, b"a-run")
+    uploads = SnapshotUploads()
+    received = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _upload() -> int:
+        # Counted as the data plane counts it, from its request to its commit.
+        async with uploads.track(server.id.value, str(_WORKER_A.value)):
+            received.set()
+            await release.wait()
+            return await storage.commit_snapshot(
+                late, publisher=str(_WORKER_A.value), expected_base=1
+            )
+
+    commit = asyncio.create_task(_upload())
+    await received.wait()
+    reader = _SpyReader(StorageGenerationReader(storage=storage, uploads=uploads))
+    stop = asyncio.create_task(
+        StopServer(
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW + dt.timedelta(minutes=1)),
+            store_generation=reader,
+        )(community_id=server.community_id, server_id=server.id)
+    )
+    waiting = asyncio.ensure_future(reader.waiting.wait())
+    await asyncio.wait({stop, waiting}, return_when=asyncio.FIRST_COMPLETED)
+    waiting.cancel()
+
+    held = uow.servers.by_id[server.id]
+    assert held.assigned_worker_id == _WORKER_A
+    assert not held.is_quiescent()
+
+    release.set()
+    # A bound, not a delay: the publish's fsyncs can stall on a loaded host.
+    assert await asyncio.wait_for(commit, 120) == 2
+    await asyncio.wait_for(stop, 10)
+    assert uow.servers.by_id[server.id].is_quiescent()
+    # The edit the release lets through lands on top of A's world.
+    await storage.write_file(*scope, RelPath("server.properties"), b"edited")
+    assert await storage.current_generation(*scope) == 3
+    assert await storage.read_file(*scope, RelPath("world/level.dat")) == b"a-run"
