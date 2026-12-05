@@ -1568,6 +1568,49 @@ class ServerRepositoryContract:
         assert row.final_snapshot_failure == (failure if applies else None)
 
     @pytest.mark.parametrize(
+        ("row", "applies"),
+        [
+            ("held", True),
+            ("released", False),
+            ("another-worker", False),
+            ("running", False),
+        ],
+    )
+    async def test_a_held_final_snapshot_failure_lands_only_on_its_workers_hold(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        row: str,
+        applies: bool,
+    ) -> None:
+        # Issue #4007: written on a stop still held by the Worker it names.
+        item = server(contract_community_id)
+        item.desired_state = (
+            DesiredState.RUNNING if row == "running" else DesiredState.STOPPED
+        )
+        worker = item.assigned_worker_id
+        assert worker is not None
+        if row == "released":
+            item.assigned_worker_id = None
+        elif row == "another-worker":
+            item.assigned_worker_id = WorkerId(uuid.uuid4())
+        failure = FinalSnapshotFailure(reason="session_ended", worker_id=worker)
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            recorded = await tx.repository.record_held_final_snapshot_failure(
+                item.id, failure
+            )
+            await tx.commit()
+        assert recorded is applies
+        async with server_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.id)
+        assert stored is not None
+        assert stored.final_snapshot_failure == (failure if applies else None)
+        assert stored.assigned_worker_id == item.assigned_worker_id
+
+    @pytest.mark.parametrize(
         ("write", "kept"),
         [
             ("running-report", False),

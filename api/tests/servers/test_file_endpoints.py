@@ -103,6 +103,7 @@ from mc_server_dashboard_api.servers.application.files import (
     DownloadFile,
     ReadFile,
     RenameFile,
+    RollbackFile,
     SearchResult,
     UploadFile,
     WriteFile,
@@ -1067,6 +1068,71 @@ def test_rollback_forwards_the_path_refusal_reason() -> None:
     assert resp.json()["reason"] == "reserved_name"
 
 
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_a_rollback_below_a_file_is_409_destination_exists(
+    backend: str, tmp_path: Path
+) -> None:
+    # A rollback writes the version back at its path. Once ``a`` is a file, that
+    # path needs ``a`` as a directory (issue #4318): fs refused it and the route
+    # answered 500; the object backend wrote below the file and listed ``a``
+    # twice. Through the real route, RollbackFile and Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id,
+        server_id=server_id,
+        rel_path="a/b.txt",
+        content=b"v1",
+    )
+    await file_store.write_file(
+        community_id=community_id,
+        server_id=server_id,
+        rel_path="a/b.txt",
+        content=b"v2",
+    )
+    [version_id] = await file_store.list_versions(
+        community_id=community_id, server_id=server_id, rel_path="a/b.txt"
+    )
+    await file_store.delete_dir(
+        community_id=community_id, server_id=server_id, rel_path="a"
+    )
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a", content=b"file"
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/rollback"),
+        params={"path": "a/b.txt"},
+        json={"version_id": version_id},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert (
+        await file_store.read_file(
+            community_id=community_id, server_id=server_id, rel_path="a"
+        )
+        == b"file"
+    )
+    root = await file_store.list_dir(
+        community_id=community_id, server_id=server_id, rel_path="."
+    )
+    assert [(e.name, e.kind) for e in root] == [("a", FileEntryKind.FILE)]
+
+
 # --- upload ----------------------------------------------------------------
 
 
@@ -1274,6 +1340,61 @@ async def test_upload_extract_of_a_member_below_a_file_is_409_and_writes_nothing
     assert not await file_store.path_exists(
         community_id=community_id, server_id=server_id, rel_path="first.txt"
     )
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize("extract", [False, True])
+async def test_an_upload_below_a_file_is_409_destination_exists(
+    backend: str, extract: bool, tmp_path: Path
+) -> None:
+    # An upload into a path that is a file needs that name as a directory (issue
+    # #4318). fs refused it and the route answered 500; the object backend wrote
+    # below the file and listed the name twice. Through the real route,
+    # UploadFile and Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a.txt", content=b"a"
+    )
+    if extract:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            info = tarfile.TarInfo("x.txt")
+            info.size = 1
+            tf.addfile(info, io.BytesIO(b"x"))
+        upload = ("pack.tar.gz", buf.getvalue(), "application/gzip")
+    else:
+        upload = ("x.txt", b"x", "text/plain")
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": "a.txt", "extract": str(extract).lower()},
+        files={"file": upload},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert (
+        await file_store.read_file(
+            community_id=community_id, server_id=server_id, rel_path="a.txt"
+        )
+        == b"a"
+    )
+    root = await file_store.list_dir(
+        community_id=community_id, server_id=server_id, rel_path="."
+    )
+    assert [(e.name, e.kind) for e in root] == [("a.txt", FileEntryKind.FILE)]
 
 
 # --- download --------------------------------------------------------------

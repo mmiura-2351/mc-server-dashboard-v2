@@ -749,6 +749,16 @@ drops empty directories on the object backend: only the tar's file members
 become keys, so an empty directory in the Worker's working directory is gone
 after the next snapshot, where fs keeps it.
 
+**A name is a file or a directory, never both.** `write_file`, `make_dir` and
+the destination of either rename raise `PathOccupiedError` when a file stands
+where the mutation needs a directory: at the `make_dir` or `rename_dir`
+destination itself, or at any parent. Nothing is written. fs gets this from
+the kernel (`EEXIST`, `ENOTDIR`). The object backend checks for itself, with
+one `HEAD` per directory component under the per-server lock, before it
+writes. Without the check, a key below a file's key would list the name as
+both (issues #4318, #4324). `rollback_file` writes through `write_file`, so it
+raises the same. The servers seam answers `409 destination_exists`.
+
 **The names a door may create.** Above this Port, every door that creates a
 name refuses one the member-name rule refuses (Section 6.2, issue #3973): more
 than 128 directory levels, a component past 255 bytes or a path past 4,095

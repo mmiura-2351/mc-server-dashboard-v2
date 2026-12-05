@@ -1354,6 +1354,55 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     },
   );
 
+  // A stop still held whose final snapshot keeps meeting a session end has
+  // its own notice, which names the host to check (#4007). Any other reason
+  // keeps the notice above.
+  it.each([
+    [
+      "en",
+      "session_ended",
+      "serverDetail.snapshotFailed.sessionEnded.title",
+      /^Host 9d4adc8c lost its connection.*Check host 9d4adc8c/,
+    ],
+    [
+      "ja",
+      "session_ended",
+      "serverDetail.snapshotFailed.sessionEnded.title",
+      /^ホスト 9d4adc8c は.*ホスト 9d4adc8c を確認してください/,
+    ],
+    [
+      "en",
+      "transfer_failed",
+      "serverDetail.snapshotFailed.title",
+      /transfer_failed.*Host 9d4adc8c still holds/,
+    ],
+  ] as const)(
+    "shows the notice of a held server's reason (%s, %s)",
+    async (language, reason, title, body) => {
+      mockApi.get.mockResolvedValue(
+        server({
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+          final_snapshot_failure: reason,
+          final_snapshot_failed_worker_id:
+            "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+        }),
+      );
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(screen.getByText(t(title))).toBeInTheDocument();
+        expect(screen.getByText(body)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
   it("shows no notice for a server with no failure recorded", async () => {
     mockApi.get.mockResolvedValue(failed(null));
     renderPage();

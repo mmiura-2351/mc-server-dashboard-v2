@@ -131,6 +131,9 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     dispatch_failure as _dispatch_failure,
 )
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
+)
 from mc_server_dashboard_api.servers.application.groups import (
     regenerate_pending_group_files,
     render_pending_group_files,
@@ -208,6 +211,7 @@ from mc_server_dashboard_api.servers.domain.store_generation import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    FINAL_SNAPSHOT_SESSION_ENDED,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -309,6 +313,11 @@ _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER = {
 # #3977); every other one is the ``CommandStatus`` the Worker did.
 _FINAL_SNAPSHOT_NOT_SENT = "not_sent"
 _FINAL_SNAPSHOT_NOT_CONNECTED = UnavailableWorkerState.NOT_CONNECTED.value
+
+# How many final snapshots in a row of one hold meet a session end before the
+# row records it (``FINAL_SNAPSHOT_SESSION_ENDED``, issue #4007). The first is
+# usually the operator's stop, so the next two are the reconciler's retries.
+_SESSION_ENDS_RECORDED_AT = 3
 
 
 def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
@@ -434,7 +443,8 @@ class _FinalSnapshot:
 
     All of it unset is a snapshot that was not owed or found nothing to take (the
     ``awaiting_hydrate`` skip, working_set_absent): the release then leaves a
-    recorded failure as it is.
+    recorded failure as it is, but for the record of the hold it ends (issue
+    #4007).
     """
 
     # The dispatch TIMED OUT and the Worker may still be uploading: the caller
@@ -455,15 +465,24 @@ async def _record_final_snapshot(
 
     Called in the release's transaction once it landed, so a release that fails
     records nothing: the row stays held, and the reconciler takes the snapshot
-    again. ``server`` is the row as read before the snapshot.
+    again. ``server`` is the row as read before the snapshot. A release that
+    records nothing still clears a record of the hold it ends (issue #4007).
     """
 
     if snapshot.failure is not None:
         await uow.servers.record_final_snapshot_failure(server.id, snapshot.failure)
-    elif snapshot.published and server.final_snapshot_failure is not None:
+    elif server.final_snapshot_failure is not None and (
+        snapshot.published or _of_the_hold(server.final_snapshot_failure)
+    ):
         await uow.servers.clear_final_snapshot_failure(
             server.id, server.final_snapshot_failure
         )
+
+
+def _of_the_hold(failure: FinalSnapshotFailure | None) -> bool:
+    """Whether ``failure`` is the record of a held row, which its release ends."""
+
+    return failure is not None and failure.reason == FINAL_SNAPSHOT_SESSION_ENDED
 
 
 async def _mark_stopped(uow: UnitOfWork, server: Server, *, at: dt.datetime) -> bool:
@@ -493,13 +512,18 @@ def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
 
     A release clears the hydrate mark and the recorded refusal with the
     assignment, so the response does not show either on a server no Worker holds.
-    It shows what the release recorded of the final snapshot (issue #3977).
+    It shows what the release recorded of the final snapshot (issue #3977), or
+    cleared of the hold (issue #4007).
     """
 
     server.assigned_worker_id = None
     server.awaiting_hydrate = False
     server.final_snapshot_refusal = None
-    if snapshot.failure is not None or snapshot.published:
+    if (
+        snapshot.failure is not None
+        or snapshot.published
+        or _of_the_hold(server.final_snapshot_failure)
+    ):
         server.final_snapshot_failure = snapshot.failure
 
 
@@ -2230,6 +2254,14 @@ class StopServer:
     unannounced_refusals: UnannouncedRefusals = field(
         default_factory=UnannouncedRefusals
     )
+    # How many final snapshots in a row of a hold met a session end (issue #4007,
+    # ``final_snapshot_session_ends.py``). Process-wide in production, since the
+    # reconciler builds a StopServer per retry; defaulted for the same reason as
+    # ``stop_refusals``, and kept so by the late-snapshot sink, which takes no
+    # final snapshot.
+    final_snapshot_session_ends: FinalSnapshotSessionEnds = field(
+        default_factory=FinalSnapshotSessionEnds
+    )
     # The per-server exclusion every snapshot-then-release flow holds (issue #3491,
     # ``stop_convergence.py``). Process-wide in production — every construction
     # site wires the one app-state instance; the private default only serves the
@@ -2850,6 +2882,14 @@ class StopServer:
         recorded: that Worker may be back with the working set, and its row waits
         a full grace from the drop.
 
+        The hold has no bound (#3701), so a Worker that comes back but loses its
+        session at every final snapshot would keep the row held with only logs to
+        say so. The session ends in a row of one hold are counted
+        (``final_snapshot_session_ends``), and any other end of the snapshot
+        forgets the count. At ``_SESSION_ENDS_RECORDED_AT`` the row records it
+        (``final_snapshot_failure`` = ``session_ended``, issue #4007), once per
+        hold, and stays held. Its release replaces or clears that record.
+
         A snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``
         (``_FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER``) raises
         :class:`FinalSnapshotRefusedError` instead, after one WARNING and no ERROR
@@ -2892,6 +2932,10 @@ class StopServer:
         async with self.uow:
             current = await self.uow.servers.get_by_id(server_id)
         recorded = None if current is None else current.final_snapshot_refusal
+        # The hold this snapshot settles: for a held retry of its late result
+        # (issue #4081), and for the count of its session ends (issue #4007).
+        hold = None if current is None else current.updated_at
+        session_ends = self.final_snapshot_session_ends
         if (
             current is not None
             and current.assigned_worker_id == worker_id
@@ -2905,6 +2949,7 @@ class StopServer:
                 server_id.value,
                 worker_id.value,
             )
+            session_ends.forget(server_id)
             return _FinalSnapshot()
         try:
             snapshot = await self.control_plane.snapshot(
@@ -2912,10 +2957,9 @@ class StopServer:
                 community_id=server.community_id,
                 server_id=server_id,
                 final=True,
-                # The hold this snapshot settles, for a held retry of its late
-                # result (issue #4081).
-                hold=None if current is None else current.updated_at,
+                hold=hold,
             )
+            session_ends.forget(server_id)
             refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(snapshot.status)
             if refusal is not None:
                 detail = snapshot.message or snapshot.status.value
@@ -2962,6 +3006,7 @@ class StopServer:
                     "assignment for the stale-stop arm to clear once grace lapses",
                     server_id.value,
                 )
+                session_ends.forget(server_id)
                 return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
                 # A Worker that reads connected with no drop instant is back on a
@@ -2986,6 +3031,17 @@ class StopServer:
                     "takes the snapshot (issues #3963, #3981)",
                     server_id.value,
                 )
+                if (
+                    session_ends.record(server_id, worker_id=worker_id, hold=hold)
+                    >= _SESSION_ENDS_RECORDED_AT
+                ):
+                    await self._record_held_session_ends(
+                        server,
+                        worker_id,
+                        recorded=None
+                        if current is None
+                        else current.final_snapshot_failure,
+                    )
                 raise
             _LOG.error(
                 "final snapshot could not reach the Worker for server %s; the "
@@ -2993,11 +3049,54 @@ class StopServer:
                 "and progression since the last periodic snapshot is lost",
                 server_id.value,
             )
+        session_ends.forget(server_id)
         return _FinalSnapshot(
             failure=FinalSnapshotFailure(
                 reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
             )
         )
+
+    async def _record_held_session_ends(
+        self,
+        server: Server,
+        worker_id: WorkerId,
+        *,
+        recorded: FinalSnapshotFailure | None,
+    ) -> None:
+        """Record on the held row that its final snapshot keeps meeting a session
+        end (issue #4007).
+
+        ``recorded`` is the row's record as read before the dispatch. The same
+        record is not written again, so a hold writes it, and publishes its
+        frame, once. A write that fails is logged, not raised, as a refusal's is
+        (issue #4103): the session end decides what the caller does, and the next
+        one in the hold writes it again. The entity takes the record once the
+        row holds it.
+        """
+
+        failure = FinalSnapshotFailure(
+            reason=FINAL_SNAPSHOT_SESSION_ENDED, worker_id=worker_id
+        )
+        if recorded != failure:
+            try:
+                async with self.uow:
+                    written = await self.uow.servers.record_held_final_snapshot_failure(
+                        server.id, failure
+                    )
+                    await self.uow.commit()
+            except Exception:
+                _LOG.warning(
+                    "could not record on server %s that its final snapshot keeps "
+                    "meeting the end of worker %s's session: the next session end "
+                    "records it (issue #4007)",
+                    server.id.value,
+                    worker_id.value,
+                    exc_info=True,
+                )
+                return
+            if not written:
+                return
+        server.final_snapshot_failure = failure
 
     async def _record_final_snapshot_refusal(
         self,
@@ -3870,7 +3969,12 @@ class StopServersAssignedToWorker:
                 for server in await self.uow.servers.list_desired_running_assigned()
                 if server.assigned_worker_id == worker_id
             ]
-            for server in assigned:
+            # In id order: each flip holds its row lock until the commit, and every
+            # bulk write of server rows locks them in that order too (the
+            # repository's ``mark_worker_servers_unknown`` and
+            # ``_write_observed_state``), so a drain cannot deadlock with a
+            # disconnect of its Worker (issue #3925). The listing has no order.
+            for server in sorted(assigned, key=lambda server: server.id.value):
                 if await _mark_stopped(self.uow, server, at=self.clock.now()):
                     stopped.append(server)
             # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of these

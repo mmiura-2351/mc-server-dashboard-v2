@@ -63,9 +63,9 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   answers it, a running write included; reads, deletes and a rename away stay
   open, so an entry planted before the guard can still be cleared.
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
-  component the mutation needs as a directory (make_dir / write / upload / rename,
-  issues #2433, #4317); the same never-clobber conflict a rename onto an existing
-  destination returns.
+  component the mutation needs as a directory (make_dir / write / upload / rename /
+  rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
+  never-clobber conflict a rename onto an existing destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
@@ -701,6 +701,10 @@ async def rollback_file(
         # root server.properties is a 413, matching the sibling routes, rather
         # than an escaped 500.
         raise _too_large() from exc
+    except FileAlreadyExistsError as exc:
+        # A file now occupies a component the version's path needs as a
+        # directory (issue #4318): the same never-clobber 409 a write returns.
+        raise _conflict("destination_exists") from exc
     except ServerNotStoppedError as exc:
         await _record_file_failure(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
