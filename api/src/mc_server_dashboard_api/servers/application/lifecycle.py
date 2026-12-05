@@ -447,7 +447,8 @@ class _FinalSnapshot:
     #4007).
     """
 
-    # The dispatch TIMED OUT and the Worker may still be uploading: the caller
+    # The dispatch TIMED OUT and the Worker may still be uploading, or it failed
+    # while the data plane still commits its upload (issue #4004): the caller
     # holds the assignment (issue #847).
     upload_may_be_live: bool = False
     # The instant the API read the answer (issue #4117), ``None`` with no answer.
@@ -2231,6 +2232,10 @@ class StopServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # Where a failed final snapshot waits for the Worker's uploads of the server
+    # that the data plane still commits (issue #4004). Required, so no site can
+    # release over such an upload by leaving it out.
+    store_generation: StoreGenerationReader
     bedrock_tunnel_sync: BedrockTunnelSync = NullBedrockTunnelSync()
     # Where a settled stop refusal is recorded for the reconciler to read (issue
     # #2478): it is the only thing that tells a stop the Worker REFUSED apart from
@@ -2548,6 +2553,11 @@ class StopServer:
           margin lands while the row is STILL HELD (base == current, assignment
           intact) → the late publish succeeds, then the stale-stop arm clears and the
           next start hydrates the captured generation; the race never opens.
+        * FAILED while the data plane still commits its upload (issue #4004,
+          ``upload_may_be_live`` True): the clear is SKIPPED, as on a timeout.
+          ``_final_snapshot`` waits for that upload out of the snapshot budget
+          first, so this is a commit that outlasted it. The Worker has answered,
+          so no late result follows: the stale-stop arm takes the snapshot again.
         * REFUSED ``BUSY`` or ``UNAVAILABLE`` (issue #3697): the clear is SKIPPED,
           and ``_final_snapshot`` raises :class:`FinalSnapshotRefusedError`. The
           Worker packed nothing and still holds the working set the snapshot owes,
@@ -2603,10 +2613,12 @@ class StopServer:
         #
         # ``_final_snapshot`` returns normally on success, on a failed snapshot, and
         # on a dispatch TIMEOUT (``WorkerUnavailableError`` is caught and logged
-        # inside it), reporting ``upload_may_be_live`` only for the timeout. The clear
-        # runs for success and failure — the worker is done uploading, so releasing
-        # the assignment is correct — but is SKIPPED on a timeout, because the worker
-        # is still uploading; holding the row lets the stale-stop arm recover it
+        # inside it), reporting ``upload_may_be_live`` for the timeout, and for a
+        # failure whose upload the data plane still commits (issue #4004). The clear
+        # runs for success and any other failure — nothing of the upload is in
+        # flight, so releasing the assignment is correct — but is SKIPPED on those
+        # two, because the upload may still publish; holding the row lets the
+        # stale-stop arm recover it
         # (issue #847), the same as the cancellation path, which propagates OUT of
         # ``_final_snapshot`` and skips the clear too. So does a session end, which
         # ``_final_snapshot`` re-raises (issue #3981), and a refusal that keeps the
@@ -2712,7 +2724,8 @@ class StopServer:
         the snapshot then, or releases the row a grace after the drop. So does a
         snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``, which it raises
         too (issue #3697): the row records the refusal and the stale-stop arm
-        retries the snapshot. Any other
+        retries the snapshot. So does a snapshot that FAILED while the data plane
+        still commits its upload (``upload_may_be_live``, issue #4004). Any other
         snapshot FAILURE still releases: the server is down and the operator's stop
         succeeded; ``_final_snapshot`` logs publication as unconfirmed and names the
         cross-worker exposure, and the release records it on the row (issue #3977).
@@ -2861,13 +2874,16 @@ class StopServer:
         because only it knows the (community, server) scope.)
 
         Returns what became of it. ``upload_may_be_live`` (issue #847) is ``True``
-        only when the snapshot dispatch TIMED OUT — the worker session is healthy and
+        when the snapshot dispatch TIMED OUT — the worker session is healthy and
         the transfer is still uploading, so the caller must HOLD the assignment
-        rather than release it while the upload is in flight. It is ``False`` for
-        success and for a failed snapshot, including one the API could not send at
-        all (no data-plane URL), which says nothing about the Worker — clearing is
-        safe. With it comes the instant the API read the snapshot's answer (issue
-        #4117), for the caller's release to record if its write fails, and whether
+        rather than release it while the upload is in flight. It is ``True`` too
+        for a failed snapshot whose upload the data plane still commits once the
+        rest of the snapshot budget has run out (``_unless_upload_in_flight``,
+        issue #4004). It is ``False`` for success and for any other failed
+        snapshot, including one the API could not send at all (no data-plane URL),
+        which says nothing about the Worker — clearing is safe. With it comes the
+        instant the API read the snapshot's answer (issue #4117), for the caller's
+        release to record if its write fails, and whether
         the snapshot published or how it failed, for that release to write on the
         row (issue #3977). A failed one is on the row with its release or not at
         all: if the release fails, the row stays held, and the snapshot is taken
@@ -2957,6 +2973,8 @@ class StopServer:
             )
             session_ends.forget(server_id)
             return _FinalSnapshot()
+        # The snapshot budget runs from here, for a failure's wait for the upload.
+        began = self.clock.monotonic()
         try:
             snapshot = await self.control_plane.snapshot(
                 worker_id=worker_id,
@@ -2995,10 +3013,15 @@ class StopServer:
                 raise FinalSnapshotRefusedError(detail, status=snapshot.status)
             if not snapshot.success:
                 _log_failed_final_snapshot(server_id, snapshot)
-            return _FinalSnapshot(
-                answered_at=snapshot.answered_at,
-                published=snapshot.success,
-                failure=_final_snapshot_failure(worker_id, snapshot),
+            return await self._unless_upload_in_flight(
+                _FinalSnapshot(
+                    answered_at=snapshot.answered_at,
+                    published=snapshot.success,
+                    failure=_final_snapshot_failure(worker_id, snapshot),
+                ),
+                server=server,
+                worker_id=worker_id,
+                began=began,
             )
         except WorkerUnavailableError as exc:
             if exc.upload_may_be_live:
@@ -3056,11 +3079,67 @@ class StopServer:
                 server_id.value,
             )
         session_ends.forget(server_id)
-        return _FinalSnapshot(
-            failure=FinalSnapshotFailure(
-                reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
-            )
+        return await self._unless_upload_in_flight(
+            _FinalSnapshot(
+                failure=FinalSnapshotFailure(
+                    reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
+                )
+            ),
+            server=server,
+            worker_id=worker_id,
+            began=began,
         )
+
+    async def _unless_upload_in_flight(
+        self,
+        snapshot: _FinalSnapshot,
+        *,
+        server: Server,
+        worker_id: WorkerId,
+        began: float,
+    ) -> _FinalSnapshot:
+        """``snapshot``, or a hold while the data plane commits its upload (#4004).
+
+        A failed final snapshot does not mean its upload has ended. The Worker's
+        command can end at its deadline, or its connection to the data plane can
+        be cut, while the API holds the whole body and goes on committing it.
+        Released then, the server is open to an at-rest edit or a restore, which
+        advances the store, and the commit then loses to it (``stale_generation``)
+        with the world since the last periodic snapshot. So a failure first waits
+        for the server's uploads from ``worker_id`` that the data plane still has
+        in flight, out of what the dispatch left of the snapshot budget, measured
+        from ``began`` on the monotonic clock. The stop then takes no longer than
+        the budget. An upload still in flight after that holds the server, as a
+        timeout does (``upload_may_be_live``), and the stale-stop arm takes the
+        snapshot again once its grace lapses. Like a timeout's, the hold is no
+        session end: the count of those is forgotten before it (issue #4007).
+
+        The wait runs outside any unit of work and holds nothing the commit
+        needs. A snapshot that published, or that found no working set, does
+        not wait: nothing of it is still committed.
+        """
+
+        if snapshot.failure is None:
+            return snapshot
+        left = self.control_plane.snapshot_timeout_seconds() - (
+            self.clock.monotonic() - began
+        )
+        if await self.store_generation.uploads_settled(
+            community_id=server.community_id,
+            server_id=server.id,
+            worker_id=worker_id,
+            timeout=max(left, 0.0),
+        ):
+            return snapshot
+        _LOG.warning(
+            "final snapshot for server %s failed while the data plane still "
+            "commits an upload of it from worker %s; holding the assignment, so "
+            "nothing is written over that upload, for the stale-stop arm to take "
+            "the snapshot again once grace lapses (issue #4004)",
+            server.id.value,
+            worker_id.value,
+        )
+        return _FinalSnapshot(upload_may_be_live=True)
 
     async def _record_held_session_ends(
         self,
@@ -3368,7 +3447,9 @@ class StopServer:
         missing snapshot on the row as ``not_connected`` (issue #3977), unless this
         process knows that Worker holds nothing for the server as of the row's last
         report (issue #4312, ``nothing_held.py``). A snapshot
-        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off. A
+        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off, and
+        so does a failure whose upload the data plane still commits once the wait
+        for it runs out (issue #4004). A
         snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
         its recorded refusal for the next retry (issue #3697). Any other snapshot
@@ -3509,7 +3590,8 @@ class StopServer:
         ):
             snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
             if snapshot.upload_may_be_live:
-                # The connected Worker has not answered the snapshot yet.
+                # The connected Worker has not answered the snapshot yet, or the
+                # data plane still commits its upload (issue #4004).
                 raise WorkerUnavailableError(
                     str(worker_id.value),
                     upload_may_be_live=True,
@@ -3733,6 +3815,13 @@ class StopServer:
         upload is settled and there is no reason to wait out grace: this releases
         the assignment minutes earlier, exactly what #874's issue text anticipated.
 
+        A late failure does not prove that, though: the Worker's deadline can end
+        its command while the data plane still commits the upload (issue #4004).
+        While the data plane still has an upload of the server from ``worker_id``
+        in flight, a failure releases nothing and records nothing. This runs on the
+        Worker's inbound stream, so it does not wait for that upload: the row stays
+        held for the stale-stop arm, whose final snapshot waits for it.
+
         The held row reads ``(stopped, stopped, assigned)`` OR
         ``(stopped, crashed, assigned)``: since issue #2448 both release paths for a
         crashed server hold on the same snapshot timeout, for the same reason, and
@@ -3854,6 +3943,32 @@ class StopServer:
                         "the snapshot was dispatched (placed on the worker again "
                         "and stopped, or edited), so its own convergence decides "
                         "the release (issue #4081)",
+                        server_id.value,
+                        worker_id.value,
+                    )
+                    return
+                if (
+                    refusal is None
+                    and server.assigned_worker_id == worker_id
+                    and _final_snapshot_failure(worker_id, outcome) is not None
+                    and not await self.store_generation.uploads_settled(
+                        community_id=server.community_id,
+                        server_id=server_id,
+                        worker_id=worker_id,
+                        timeout=0,
+                    )
+                ):
+                    # The data plane still commits the snapshot's upload (issue
+                    # #4004). Released now, the server is open to a write that the
+                    # commit then loses to. This runs on the Worker's inbound
+                    # stream, so it does not wait: the row stays held, with
+                    # nothing recorded, for the stale-stop arm.
+                    _LOG.info(
+                        "late failed final snapshot for server %s from worker %s "
+                        "left unapplied: the data plane still commits an upload of "
+                        "the server from that worker, so the server stays assigned "
+                        "to it for the stale-stop arm to take the snapshot again "
+                        "once grace lapses (issue #4004)",
                         server_id.value,
                         worker_id.value,
                     )

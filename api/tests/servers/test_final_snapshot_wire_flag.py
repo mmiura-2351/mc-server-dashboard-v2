@@ -41,7 +41,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.fleet.fakes import make_worker
-from tests.servers.fakes import FakeClock, FakeUnitOfWork
+from tests.servers.fakes import FakeClock, FakeStoreGenerationReader, FakeUnitOfWork
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -112,7 +112,12 @@ async def test_a_stops_final_snapshot_is_marked_final() -> None:
     uow = FakeUnitOfWork()
     uow.servers.seed(server)
     worker = _Worker(server)
-    stop = StopServer(uow=uow, control_plane=worker.cp, clock=FakeClock(_NOW))
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=worker.cp,
+        clock=FakeClock(_NOW),
+    )
 
     sent = await worker.answer(
         stop(community_id=server.community_id, server_id=server.id), commands=2

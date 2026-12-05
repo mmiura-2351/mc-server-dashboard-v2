@@ -186,7 +186,12 @@ class _World:
         )
 
     def stop_server(self, control_plane: FakeControlPlane) -> StopServer:
-        return StopServer(uow=self.uow(), control_plane=control_plane, clock=self.clock)
+        return StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=self.uow(),
+            control_plane=control_plane,
+            clock=self.clock,
+        )
 
     async def server(
         self,
@@ -1161,6 +1166,7 @@ async def test_late_final_snapshot_release_publishes_the_release(
     server = await _wedged_stop(world, worker, "stopped")
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),

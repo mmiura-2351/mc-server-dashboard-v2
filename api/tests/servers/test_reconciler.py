@@ -210,6 +210,7 @@ def _reconciler(
             file_store=FakeFileStore(seed_eula=True),
         ),
         make_stop_server=lambda: StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=stop_uow or uow,
             control_plane=cp,
             clock=clock,
@@ -966,7 +967,11 @@ async def test_operator_stop_refused_by_the_worker_converges_on_the_short_grace(
     )
     with pytest.raises(CommandDispatchError):
         await StopServer(
-            uow=uow, control_plane=refusing, clock=clock, stop_refusals=refusals
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=refusing,
+            clock=clock,
+            stop_refusals=refusals,
         )(community_id=server.community_id, server_id=server.id)
     # The stop intent stands and is not compensated (#2435): the row is now the
     # ambiguous (stopped, running, assigned) shape the reconciler owns.
@@ -1199,7 +1204,11 @@ async def test_operator_stop_answered_expired_converges_on_the_short_grace() -> 
     )
     with pytest.raises(CommandDispatchError):
         await StopServer(
-            uow=uow, control_plane=expiring, clock=clock, stop_refusals=refusals
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=expiring,
+            clock=clock,
+            stop_refusals=refusals,
         )(community_id=server.community_id, server_id=server.id)
 
     report = _NOW + dt.timedelta(seconds=1)
@@ -1269,7 +1278,11 @@ async def _stop_times_out(
     lane = _BlockedLane(refusals)
     with pytest.raises(WorkerUnavailableError):
         await StopServer(
-            uow=uow, control_plane=lane.cp, clock=clock, stop_refusals=refusals
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=lane.cp,
+            clock=clock,
+            stop_refusals=refusals,
         )(community_id=server.community_id, server_id=server.id)
     return lane
 
@@ -1467,6 +1480,7 @@ async def test_confirmed_stop_whose_write_failed_converges_on_the_short_grace(
     repo.down = {failing_write}
     with pytest.raises(ConnectionRefusedError):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=FakeControlPlane(
                 outcomes={"stop": CommandOutcome(status=stop_status)}
@@ -1509,6 +1523,7 @@ async def test_failed_late_snapshot_release_converges_on_the_short_grace() -> No
     repo.down = {"get_by_id"}
     with pytest.raises(ConnectionRefusedError):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=FakeControlPlane(),
             clock=clock,
@@ -1596,6 +1611,7 @@ async def test_disconnected_recovery_records_a_failed_release_only_when_finished
     repo.down = {failing_write}
     with pytest.raises(ConnectionRefusedError):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=cp,
             clock=FakeClock(_NOW),
@@ -1739,6 +1755,7 @@ async def _held_by_a_refused_stop(
     unrecorded = UnrecordedStops()
     clock = FakeClock(_NOW)
     await StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_RefusedSnapshots([code]),
         clock=clock,
@@ -1964,6 +1981,7 @@ async def test_a_final_snapshot_lost_to_a_session_end_waits_by_how_it_ended(
     unrecorded = UnrecordedStops()
     clock = FakeClock(_NOW)
     await StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_SessionGoneAtSnapshot(ending),
         clock=clock,
@@ -3564,7 +3582,10 @@ def _concurrent_reconciler(
             file_store=FakeFileStore(seed_eula=True),
         ),
         make_stop_server=lambda: StopServer(
-            uow=fresh_uow(), control_plane=cp, clock=clock
+            store_generation=FakeStoreGenerationReader(),
+            uow=fresh_uow(),
+            control_plane=cp,
+            clock=clock,
         ),
         control_plane=cp,
         store_generation=FakeStoreGenerationReader(),
@@ -3685,7 +3706,10 @@ async def test_failure_in_one_action_does_not_poison_others() -> None:
         uow=FakeUnitOfWork(servers=repo),
         make_start_server=make_start,
         make_stop_server=lambda: StopServer(
-            uow=FakeUnitOfWork(servers=repo), control_plane=cp, clock=clock
+            store_generation=FakeStoreGenerationReader(),
+            uow=FakeUnitOfWork(servers=repo),
+            control_plane=cp,
+            clock=clock,
         ),
         control_plane=cp,
         store_generation=FakeStoreGenerationReader(),
@@ -4472,7 +4496,11 @@ async def test_a_drop_while_a_finished_stops_write_fails_waits_the_full_grace(
     unrecorded = UnrecordedStops()
     with pytest.raises(ConnectionRefusedError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=clock, unrecorded_stops=unrecorded
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=clock,
+            unrecorded_stops=unrecorded,
         )(community_id=server.community_id, server_id=server.id)
     dropped = _NOW + dt.timedelta(seconds=1)
     assert cp.worker_offline_since(worker_id=_WORKER) == dropped
@@ -4598,7 +4626,11 @@ async def test_a_drop_after_the_answer_a_failed_write_follows_waits_the_full_gra
     unrecorded = UnrecordedStops()
     with pytest.raises(ConnectionRefusedError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=clock, unrecorded_stops=unrecorded
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=clock,
+            unrecorded_stops=unrecorded,
         )(community_id=server.community_id, server_id=server.id)
     dropped = cp.worker_offline_since(worker_id=_WORKER)
     assert dropped is not None
@@ -5161,6 +5193,7 @@ async def test_a_record_carries_the_instant_its_answer_was_read(entry: str) -> N
     refusals = StopDispatchRefusals()
     unrecorded = UnrecordedStops()
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=_LateResult(dict(answers)),
         clock=FakeClock(_NOW),
@@ -5260,7 +5293,11 @@ async def test_a_report_read_after_a_refusal_supersedes_it_however_late_it_is_ha
     )
     with pytest.raises(CommandDispatchError):
         await StopServer(
-            uow=uow, control_plane=refusing, clock=clock, stop_refusals=refusals
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=refusing,
+            clock=clock,
+            stop_refusals=refusals,
         )(community_id=server.community_id, server_id=server.id)
     stored = uow.servers.by_id[server.id]
     assert (stored.updated_at, stored.observed_at) == (committed, reported)

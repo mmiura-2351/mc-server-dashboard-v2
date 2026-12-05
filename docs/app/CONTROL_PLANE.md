@@ -960,7 +960,8 @@ Notes:
   out or meets a session end keeps the server and the refusal (issue #4111):
   the snapshot the server is held for is still owed, so only a release clears
   the refusal, and a later refusal rewrites it. Every other answer to a final
-  snapshot releases the server as before. While the server is held, a start is
+  snapshot releases the server as before, a failure once the data plane commits
+  no upload of it (Section 5.1). While the server is held, a start is
   `409 transition_conflict`, and a delete and every at-rest write are
   `409 server_assigned` (WEBUI_SPEC.md Section 2.3), so the store generation
   does not move. The hold is the server's row, so it outlasts an API restart;
@@ -989,8 +990,9 @@ Notes:
   only a server still `desired=stopped`, at rest, assigned and holding a
   refusal or `session_ended`, and answers any other `409 invalid_transition`.
   A server held for another reason, with neither recorded (a snapshot not
-  answered yet, a session end not yet recorded, a disconnected Worker's
-  grace), may still get its snapshot. A refusal held through its Worker's
+  answered yet, a failed one whose upload the data plane still commits, a
+  session end not yet recorded, a disconnected Worker's grace), may still get
+  its snapshot. A refusal held through its Worker's
   disconnect reads `unknown` and stays releasable, as does one whose retry was
   left unanswered, which keeps the refusal (issue #4111). The
   write is the stale-assignment release, guarded on the Worker and on the
@@ -1217,7 +1219,8 @@ Notes:
   would lose everything since the last periodic snapshot. It therefore runs
   however long it waits for a slot of the cap. The held assignment keeps the
   server from being placed elsewhere in the meantime, and its late result
-  releases the hold, unless it is such a refusal (Section 5.1). Periodic and
+  releases the hold, unless it is such a refusal or a failure whose upload the
+  data plane still commits (Section 5.1). Periodic and
   on-demand
   snapshots carry an expiry like any other command.
   Without the expiry, a command the API had already given up on ran once its
@@ -1313,6 +1316,25 @@ re-placement may lose progression since the last periodic snapshot (#845/#847), 
 a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
 stays held for the retry (Section 5, issue #3697).
+
+A failure releases the held assignment only once the data plane has no upload
+of the server from that Worker in flight, being received or committed (issue
+#4004). A failed result does not say the upload has ended: the Worker's transfer
+deadline (Section 5.2) or a cut connection can end the command while the API
+holds the whole body and goes on committing it. Released then, the server would
+be open to an at-rest edit, a restore or a start on another Worker, and the
+commit would lose to it, with everything since the last periodic snapshot. So a
+failure answered in time first waits for those uploads, out of what the
+dispatch left of `snapshot_timeout_seconds` (CONFIGURATION.md Section 5.1), and
+the stop takes no longer than that budget. An upload still in flight after the
+wait keeps the server held as a snapshot timeout does. So does one a late
+failure finds: the late result arrives on the Worker's stream, which it must
+not hold up, so it does not wait. Such a hold records nothing on the server
+and counts as no session end. While it lasts, a start answers
+`409 transition_conflict`, an at-rest write `409 server_assigned`, and the
+reconciler's stale-stop arm takes the snapshot again once its grace lapses,
+about 11 minutes at stock values. The data plane counts only an upload that
+names its Worker, as for a start's wait (Section 5).
 
 Before attempting recovery, an operator can inspect authoritative Storage's current
 snapshot to establish what progression it contains. The combined generation/publisher

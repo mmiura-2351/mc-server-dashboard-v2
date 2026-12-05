@@ -153,7 +153,10 @@ class _Stack:
             file_store=FakeFileStore(seed_eula=True),
         )
         self.stop_server = StopServer(
-            uow=world.uow(), control_plane=control_plane, clock=world.clock
+            store_generation=FakeStoreGenerationReader(),
+            uow=world.uow(),
+            control_plane=control_plane,
+            clock=world.clock,
         )
 
     async def register(
