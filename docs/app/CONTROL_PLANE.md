@@ -412,8 +412,8 @@ grace and any backoff have passed, the reconciler's re-sent start is refused
 `BUSY` on every tick until the hydrate releases the reservation, since `BUSY`
 adds no backoff (CONFIGURATION.md Section 5.6). This is an accepted residual
 (issue #3588): the reservation keeps the start out, so it costs refused
-re-sends and a row that reads `unknown` meanwhile, not a wrong state. Each server is reported once: a live instance and a reservation never
-share an id, and a failed-stop orphan whose retry stop holds the reservation is
+re-sends and a row that reads `unknown` meanwhile, not a wrong state. Each
+server is reported once: a live instance and a reservation never share an id, and a failed-stop orphan whose retry stop holds the reservation is
 reported `SERVER_STATE_UNKNOWN`, since whether that process is gone is exactly what
 the Worker cannot say. The first such resync
 after a Worker **boot** also reports `STOPPED` for each server whose container the
@@ -605,10 +605,10 @@ The bound counts messages, not bytes (issue #3363). A message can be as large
 as the limit in Section 3.1, so 1024 of the largest command results, such as
 `ReadFile` contents, hold about 4 GiB for one session. An honest Worker sends a
 result that large only in answer to a command the API sent, so only a Worker
-that holds the credential and floods the stream while the API's handling of its
-messages is stalled can come near it. The API's queue of commands to each Worker and the Worker's
-queue of commands for each server have no bound of either kind; each holds only
-what the API itself sent.
+that holds the credential and floods the stream while the API's handling of
+its messages is stalled can come near it. The API's queue of commands to each
+Worker and the Worker's queue of commands for each server have no bound of
+either kind; each holds only what the API itself sent.
 
 The delivery guarantee: a report is applied at least once across transient
 database errors within a session; a report held when the session ends is lost;
@@ -888,10 +888,10 @@ Notes:
   previous process queued is not in it, and the convergence releases the
   server, with only the `observed_at` check to cover that start, and only if
   that start's first report lands before the release. A restart's relaunch is
-  not noted either; in one process, the entry the server's own start left
-  still covers it, but not after an API restart, although the Worker reports
-  `stopped` between a restart's two legs. Both are accepted residuals (issue
-  #3854). The count also tells a
+  not noted either: in one process, the entry the server's own start left
+  still covers it, but after an API restart nothing does, and the `stopped`
+  the Worker reports between a restart's two legs reads as a stopped server.
+  Both are accepted residuals (issue #3854). The count also tells a
   failed start's revert whether the intent is still its own (issue #3741).
   The revert undoes the intent only if the count is still the one the start
   read and the server is still `desired=running` on the start's Worker.
