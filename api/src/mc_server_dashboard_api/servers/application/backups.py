@@ -888,7 +888,11 @@ async def _reconcile_plugins(
     2. **Ghosts** -- ``.jar`` files on disk with no matching DB row. Ingested
        with manifest parsing.
     3. **Shifted** -- DB rows where the file exists but its checksum changed.
-       Updated with new checksums and re-parsed manifest metadata.
+       Updated with new checksums and re-parsed manifest metadata. A jar the
+       plugin cache cannot store leaves its row as it was, less the ``sha256``
+       that named the old jar (issue #4576). A later restore stores the jar
+       it finds: as a shift, or, for the jar the row's checksum names, as a
+       row with no blob.
     4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
        no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
        its jar is removed after the commit, so the server does not load it. It
@@ -1042,16 +1046,40 @@ async def _reconcile_plugins(
             new_checksum = (
                 await asyncio.to_thread(hashlib.sha512, jar_bytes)
             ).hexdigest()
-            if new_checksum == plugin.checksum_sha512:
+            unchanged = new_checksum == plugin.checksum_sha512
+            # An unchanged jar is stored only for a row that names no blob, as a
+            # failed put below leaves it (issue #4576).
+            if unchanged and (cache is None or plugin.sha256 is not None):
                 continue
-            # Content changed: update checksums and re-parse manifest.
-            plugin.checksum_sha512 = new_checksum
-            plugin.size_bytes = len(jar_bytes)
             if cache is not None:
                 try:
                     plugin.sha256 = await ingest_into_cache(cache, jar_bytes)
                 except Exception:  # noqa: BLE001
-                    pass
+                    # The row's blob is the old jar's, which a later write from
+                    # the cache would put over the restored one (issue #4576).
+                    # The row names no blob instead, and keeps its old checksum,
+                    # so a later restore stores whichever jar it finds.
+                    _LOG.warning(
+                        "plugin reconcile: could not store %s in the plugin "
+                        "cache; its row is left for the next restore",
+                        plugin.rel_path,
+                        extra={"server_id": str(server_id.value)},
+                    )
+                    plugin.sha256 = None
+                    if clock is not None:
+                        plugin.updated_at = clock.now()
+                    await uow.plugins.update(plugin)
+                    changed = True
+                    continue
+            if unchanged:
+                if clock is not None:
+                    plugin.updated_at = clock.now()
+                await uow.plugins.update(plugin)
+                changed = True
+                continue
+            # Content changed: update checksums and re-parse manifest.
+            plugin.checksum_sha512 = new_checksum
+            plugin.size_bytes = len(jar_bytes)
             try:
                 loader = modrinth_loader_for_server_type(server.server_type)
                 manifest = await run_archive_validation(
