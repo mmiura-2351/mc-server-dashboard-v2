@@ -2178,6 +2178,46 @@ async def test_a_release_leaves_a_row_the_worker_reported_on_since_its_read() ->
     assert world.stored() == (DesiredState.STOPPED, world.worker)
 
 
+async def test_a_stopping_release_leaves_a_row_the_worker_reported_on_since_its_read() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #3850: the same compare on the release of a row read stopping, with
+    # the Worker gone. It reconnects once the convergence has read the row, and
+    # reports running before the release, which used to win on its later stamp
+    # and release the row under the running instance as unknown.
+    world = _World(assigned=True, observed=ObservedState.STOPPING)
+    world.repo.by_id[world.server_id].observed_at = _NOW
+    world.cp._connected[world.worker] = False
+    reported = _NOW + dt.timedelta(seconds=1)
+    uow = _ExitRunsHook(servers=world.repo)
+
+    async def reconnect_and_report_running() -> None:
+        world.cp._connected[world.worker] = True
+        assert await world.repo.record_observed_state(
+            world.server_id,
+            ObservedState.RUNNING,
+            reported,
+            expected_worker=world.worker,
+        )
+
+    uow.on_next_exit = reconnect_and_report_running
+
+    await StopServer(
+        uow=uow,
+        control_plane=world.cp,
+        clock=FakeClock(reported + dt.timedelta(seconds=1)),
+        stop_intents=world.intents,
+    ).clear_stale_assignment(
+        community_id=world.community,
+        server_id=world.server_id,
+        worker_connected=False,
+    )
+
+    assert world.kinds() == []
+    assert world.stored() == (DesiredState.STOPPED, world.worker)
+    assert world.repo.by_id[world.server_id].observed_state is ObservedState.RUNNING
+
+
 async def _withdrawal_not_yet_visible(world: _World, withdrawal: str) -> Hook:
     """Cancel a write's commit before its flip lands; return what lands it.
 
