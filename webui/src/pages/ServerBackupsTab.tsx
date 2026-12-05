@@ -892,7 +892,10 @@ function RetentionEditor({
 // A quarantined backup (health === "quarantined") is known-damaged: the restore
 // is gated behind an extra explicit acknowledgement and sent with force=true,
 // the operator override the API requires for a corrupt backup (#745). A healthy
-// (or unknown) backup keeps the existing typed-confirm path with no force.
+// (or unknown) backup keeps the existing typed-confirm path with no force, until
+// the API refuses it as corrupt (500 working_set_corrupt) and quarantines it:
+// the dialog then turns to the forced restore, and the list is read again so
+// the row shows Damaged (#4547).
 function RestoreDialog({
   backup,
   server,
@@ -918,8 +921,9 @@ function RestoreDialog({
   const queryClient = useQueryClient();
   const [typed, setTyped] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  const [refusedCorrupt, setRefusedCorrupt] = useState(false);
   const phrase = t("backups.restoreDialog.phrase");
-  const quarantined = backup.health === "quarantined";
+  const quarantined = backup.health === "quarantined" || refusedCorrupt;
   const heldId = useId();
 
   const invalidateServer = () => {
@@ -965,6 +969,10 @@ function RestoreDialog({
         onDone();
         onClose();
         return;
+      }
+      if (problem?.reason === "working_set_corrupt") {
+        setRefusedCorrupt(true);
+        onDone();
       }
       showToast(
         t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
