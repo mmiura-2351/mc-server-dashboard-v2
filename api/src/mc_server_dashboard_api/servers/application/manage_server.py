@@ -260,7 +260,9 @@ class CreateServer:
     validated against the range (422 out of range) and the taken set (409 taken).
     The deployment-wide ``UNIQUE(game_port)`` constraint is the ultimate guard; the
     pre-read is the friendly check that turns the common case into a typed error
-    rather than an IntegrityError. The assigned port is persisted on the row.
+    rather than an IntegrityError. The assigned port is persisted on the row. A
+    create that chose no port and loses its picked port to a racer's commit picks
+    again once (issue #4544).
 
     After the row commits, an **initial working-set seeding** step writes any seed
     files into the server's first published version through the Storage write path
@@ -386,62 +388,77 @@ class CreateServer:
         # half-written. Nothing else knows the id yet, so the lock is free.
         server_id = ServerId.new()
         async with self.lifecycle_lock.hold(server_id) as lock:
-            async with self.uow:
-                # Resolve the game port inside the transaction that adds the row,
-                # so the taken-set read and the insert are consistent; the UNIQUE
-                # constraint backstops a concurrent racer (raises on commit). An
-                # explicit port is validated (range -> 422, taken -> 409);
-                # otherwise pick the lowest free.
-                taken = await self.uow.servers.list_game_ports()
-                if game_port is None:
-                    assigned_port = pick_lowest_free_port(self.port_range, taken=taken)
+            # Two creates that both chose no port can read the same lowest free
+            # port, and the second commit then loses it to UNIQUE(game_port). That
+            # request chose no port, so it picks again from a fresh read, once
+            # (issue #4544). A second loss is the 409 an explicit port gets.
+            for attempt in (1, 2):
+                try:
+                    async with self.uow:
+                        # Resolve the game port inside the transaction that adds the
+                        # row, so the taken-set read and the insert are consistent; the
+                        # UNIQUE constraint backstops a concurrent racer (raises on
+                        # commit). An explicit port is validated (range -> 422, taken
+                        # -> 409); otherwise pick the lowest free.
+                        taken = await self.uow.servers.list_game_ports()
+                        if game_port is None:
+                            assigned_port = pick_lowest_free_port(
+                                self.port_range, taken=taken
+                            )
+                        else:
+                            assigned_port = validate_explicit_port(
+                                game_port, self.port_range, taken=taken
+                            )
+                        # Assign the relay slug (issue #955, #981): if the caller
+                        # supplied an explicit non-blank slug, validate it (422 invalid,
+                        # 409 taken) and use it; otherwise auto-generate a 6-char random
+                        # slug. Both paths run inside the same transaction that inserts
+                        # the row so the taken-set read and insert are consistent; the
+                        # UNIQUE constraint backstops a racer.
+                        taken_slugs = await self.uow.servers.list_slugs()
+                        explicit_slug = (
+                            slug.strip() if slug is not None and slug.strip() else None
+                        )
+                        if explicit_slug is not None:
+                            validate_slug(explicit_slug)
+                            if explicit_slug in taken_slugs:
+                                raise SlugAlreadyTakenError(explicit_slug)
+                            assigned_slug = explicit_slug
+                        else:
+                            assigned_slug = generate_slug(taken=taken_slugs)
+                        server = Server(
+                            id=server_id,
+                            community_id=community_id,
+                            name=server_name,
+                            mc_edition=mc_edition,
+                            mc_version=mc_version,
+                            server_type=parsed_type,
+                            config=config,
+                            game_port=assigned_port,
+                            slug=assigned_slug,
+                            # A new server is at rest: the operator has not asked it to
+                            # run, and no Worker has reported on it (DATABASE.md
+                            # Section 7).
+                            desired_state=DesiredState.STOPPED,
+                            observed_state=ObservedState.STOPPED,
+                            observed_at=None,
+                            assigned_worker_id=None,
+                            created_at=now,
+                            updated_at=now,
+                            # Unstartable until its working set is whole (issue #4065).
+                            creation_incomplete=True,
+                        )
+                        await self.uow.servers.add(server)
+                        # A start may take the lock once it is lost, so the row is not
+                        # made visible without it (issues #3927, #4045): a loss here
+                        # refuses with no row.
+                        await lock.ensure_held()
+                        await self.uow.commit()
+                except PortAlreadyTakenError:
+                    if game_port is not None or attempt == 2:
+                        raise
                 else:
-                    assigned_port = validate_explicit_port(
-                        game_port, self.port_range, taken=taken
-                    )
-                # Assign the relay slug (issue #955, #981): if the caller supplied an
-                # explicit non-blank slug, validate it (422 invalid, 409 taken) and use
-                # it; otherwise auto-generate a 6-char random slug. Both paths run
-                # inside the same transaction that inserts the row so the taken-set read
-                # and insert are consistent; the UNIQUE constraint backstops a racer.
-                taken_slugs = await self.uow.servers.list_slugs()
-                explicit_slug = (
-                    slug.strip() if slug is not None and slug.strip() else None
-                )
-                if explicit_slug is not None:
-                    validate_slug(explicit_slug)
-                    if explicit_slug in taken_slugs:
-                        raise SlugAlreadyTakenError(explicit_slug)
-                    assigned_slug = explicit_slug
-                else:
-                    assigned_slug = generate_slug(taken=taken_slugs)
-                server = Server(
-                    id=server_id,
-                    community_id=community_id,
-                    name=server_name,
-                    mc_edition=mc_edition,
-                    mc_version=mc_version,
-                    server_type=parsed_type,
-                    config=config,
-                    game_port=assigned_port,
-                    slug=assigned_slug,
-                    # A new server is at rest: the operator has not asked it to run, and
-                    # no Worker has reported on it (DATABASE.md Section 7).
-                    desired_state=DesiredState.STOPPED,
-                    observed_state=ObservedState.STOPPED,
-                    observed_at=None,
-                    assigned_worker_id=None,
-                    created_at=now,
-                    updated_at=now,
-                    # Unstartable until its working set is whole (issue #4065).
-                    creation_incomplete=True,
-                )
-                await self.uow.servers.add(server)
-                # A start may take the lock once it is lost, so the row is not
-                # made visible without it (issues #3927, #4045): a loss here
-                # refuses with no row.
-                await lock.ensure_held()
-                await self.uow.commit()
+                    break
             await self._seed_initial_working_set(
                 community_id=community_id,
                 server_id=server.id,
