@@ -22,6 +22,7 @@ import base64
 import datetime as dt
 import errno
 import io
+import json
 import os
 import random
 import tarfile
@@ -104,6 +105,7 @@ from mc_server_dashboard_api.servers.application.files import (
     ReadFile,
     RenameFile,
     RollbackFile,
+    SearchFiles,
     SearchResult,
     UploadFile,
     WriteFile,
@@ -2360,6 +2362,27 @@ def test_search_success_records_audit() -> None:
     assert resp.status_code == 200
     assert [e.operation for e in recorder.events] == [ops.FILE_SEARCH]
     assert recorder.events[0].outcome is Outcome.SUCCESS
+
+
+def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
+    # A lone surrogate has no UTF-8 encoding, so the real use case, which
+    # encodes the query, would fail on it (issue #4520).
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: SearchFiles(
+        uow=uow, file_store=FakeFileStore()
+    )
+    resp = _client(app).post(
+        _url(community, server, "/search"),
+        content=json.dumps({"query": "a\ud800b", "by": "content"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["reason"] == "validation_error"
+    assert [error["loc"] for error in body["errors"]] == [["body", "query"]]
 
 
 # --- per-resource grant (real checker) -------------------------------------
