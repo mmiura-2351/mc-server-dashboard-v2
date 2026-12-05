@@ -97,8 +97,8 @@ class SqlAlchemyResourcePackRepository(ResourcePackRepository):
         stmt = delete(ResourcePackModel).where(
             ResourcePackModel.id == pack_id.value,
         )
-        # fk_srv_rp_assignments_resource_pack_id_resource_packs is the schema's
-        # only non-``ON DELETE CASCADE`` FK and is not DEFERRABLE, so PostgreSQL
+        # fk_srv_rp_assignments_resource_pack_id_resource_packs is ``ON DELETE NO
+        # ACTION``, not CASCADE, and is not DEFERRABLE, so PostgreSQL
         # refuses this DELETE at *statement* end -- here, never at the unit of
         # work's commit. The map entry alone therefore never fires and a
         # concurrent assign 500s (issue #2612); the translation has to sit on the
