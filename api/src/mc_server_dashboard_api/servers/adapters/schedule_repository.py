@@ -261,6 +261,24 @@ class SqlAlchemyScheduleRepository(ScheduleRepository):
         schedules, _ = _safe_hydrate(rows)
         return schedules
 
+    async def enabled_backup_server_ids(
+        self, server_ids: Iterable[ServerId]
+    ) -> set[ServerId]:
+        ids = [server_id.value for server_id in server_ids]
+        if not ids:
+            return set()
+        stmt = (
+            select(ScheduleModel.server_id)
+            .where(
+                ScheduleModel.server_id.in_(ids),
+                ScheduleModel.action == ScheduleAction.BACKUP.value,
+                ScheduleModel.enabled,
+            )
+            .distinct()
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return {ServerId(row) for row in rows}
+
     async def update(self, schedule: Schedule) -> None:
         # A staged UPDATE of the mutable fields; commit is the unit of work's
         # job. A missing id matches no row — a harmless no-op.

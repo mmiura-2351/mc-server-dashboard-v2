@@ -75,8 +75,9 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         # unit of work that writes ``observed_state``, changes
         # ``desired_state`` (issue #3428), places or releases a server
         # (issue #3818), adds or deletes one (issue #3308), writes its backup
-        # retention policy (issue #4169), or ends its creation (issue #4068):
-        # without it such a commit raises ``StatusEventsNotWiredError``.
+        # retention policy (issue #4169), ends its creation (issue #4068), or
+        # writes one of its backup schedules (issue #4167): without it such a
+        # commit raises ``StatusEventsNotWiredError``.
         # ``None`` suits only a unit of work that does none of these.
         self._real_time_events = real_time_events
 

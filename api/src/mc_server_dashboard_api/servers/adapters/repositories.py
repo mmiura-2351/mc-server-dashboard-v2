@@ -130,8 +130,9 @@ class StatusEventsNotWiredError(RuntimeError):
 
     An observed-state write, a ``desired_state`` change (issue #3428), a
     change of the assignment (issue #3818), a server's creation or deletion
-    (issue #3308), a write of its backup retention policy (issue #4169), or
-    the end of its creation (issue #4068).
+    (issue #3308), a write of its backup retention policy (issue #4169), the
+    end of its creation (issue #4068), or a write of one of its backup
+    schedules (issue #4167).
 
     A programming error at the composition root, not a runtime condition: the
     owner of the commit was built without the real-time event bus, so the
@@ -206,8 +207,9 @@ class SqlAlchemyServerRepository(ServerRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         # The status events of the observed-state writes, the desired-state
-        # and assignment changes, the retention writes (issue #4169) and the
-        # ends of creations (issue #4068) this repository has executed and its
+        # and assignment changes, the retention writes (issue #4169), the
+        # ends of creations (issue #4068) and the backup schedule writes
+        # (issue #4167) this repository has executed and its
         # session has not committed yet, and the server-set events of its
         # creations and deletions (issue #3308), as (server id, event).
         # Whoever commits the session publishes them through
@@ -400,6 +402,28 @@ class SqlAlchemyServerRepository(ServerRepository):
                     ),
                 )
             )
+
+    async def lock(self, server_id: ServerId) -> None:
+        # FOR NO KEY UPDATE: the lock a row UPDATE takes, so the inserts that
+        # reference the row (whose foreign keys take KEY SHARE) do not wait.
+        await self._session.execute(
+            select(ServerModel.id)
+            .where(ServerModel.id == server_id.value)
+            .with_for_update(key_share=True)
+        )
+
+    async def announce_backup_schedule(
+        self, server_id: ServerId, enabled: bool
+    ) -> None:
+        self._staged_status_events.append(
+            (
+                str(server_id.value),
+                RealTimeEvent(
+                    stream=EventStream.STATUS,
+                    payload={"has_enabled_backup_schedule": enabled},
+                ),
+            )
+        )
 
     async def list_slugs(self) -> set[str]:
         stmt = select(ServerModel.slug).where(ServerModel.slug != "")

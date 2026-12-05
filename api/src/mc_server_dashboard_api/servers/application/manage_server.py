@@ -666,6 +666,30 @@ class BedrockJoinability:
 
 
 @dataclass(frozen=True)
+class EnabledBackupSchedules:
+    """Whether a server has an enabled ``backup`` schedule (issue #4167).
+
+    The server read's ``has_enabled_backup_schedule`` and the status snapshot's:
+    with no retention policy, such a server keeps every scheduled backup, so
+    the WebUI warns any ``backup:read`` holder from it without reading the
+    schedules, which need ``schedule:read``. Derived from the schedule rows at
+    read time, so it never goes stale. :meth:`for_servers` is the batched form
+    for the servers list and the community snapshot.
+    """
+
+    uow: UnitOfWork
+
+    async def for_server(self, server_id: ServerId) -> bool:
+        return server_id in await self.for_servers([server_id])
+
+    async def for_servers(
+        self, server_ids: Sequence[ServerId]
+    ) -> AbstractSet[ServerId]:
+        async with self.uow:
+            return await self.uow.schedules.enabled_backup_server_ids(server_ids)
+
+
+@dataclass(frozen=True)
 class UpdateServer:
     """Edit a server's name/config/game port (server:update).
 

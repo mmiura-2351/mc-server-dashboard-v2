@@ -994,6 +994,16 @@ class FakeServerRepository(ServerRepository):
         if server is not None:
             server.creation_incomplete = False
 
+    async def lock(self, server_id: ServerId) -> None:
+        # No concurrency in memory: the row lock is the real adapter's concern.
+        return None
+
+    async def announce_backup_schedule(
+        self, server_id: ServerId, enabled: bool
+    ) -> None:
+        # Writes nothing, and this fake stages no status events.
+        return None
+
     def lifecycle_matches(
         self,
         server_id: ServerId,
@@ -2020,6 +2030,16 @@ class FakeScheduleRepository(ScheduleRepository):
             (self._copy(s) for s in self.by_id.values() if s.server_id == server_id),
             key=lambda s: s.name,
         )
+
+    async def enabled_backup_server_ids(
+        self, server_ids: Iterable[ServerId]
+    ) -> set[ServerId]:
+        wanted = set(server_ids)
+        return {
+            s.server_id
+            for s in self.by_id.values()
+            if s.server_id in wanted and s.action is ScheduleAction.BACKUP and s.enabled
+        }
 
     async def update(self, schedule: Schedule) -> None:
         # Mirror the adapter's staged UPDATE: a missing id matches no row.

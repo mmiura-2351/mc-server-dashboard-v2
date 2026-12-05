@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import abc
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.domain.schedule import (
@@ -124,6 +125,17 @@ class ScheduleRepository(abc.ABC):
         rather than failing the whole listing — one corrupt row must not 500 the
         page an operator is told to go fix it on. Unlike the runner's polls this
         is a pure read: it never quarantines.
+        """
+
+    @abc.abstractmethod
+    async def enabled_backup_server_ids(
+        self, server_ids: Iterable[ServerId]
+    ) -> set[ServerId]:
+        """Return the subset of ``server_ids`` with an enabled ``backup`` schedule.
+
+        One query for any number of servers (issue #4167), so the servers list
+        stays a fixed number of queries. A row that fails domain validation
+        counts as it is stored: the runner fires it until it quarantines it.
         """
 
     @abc.abstractmethod
