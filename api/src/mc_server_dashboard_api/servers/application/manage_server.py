@@ -709,10 +709,11 @@ class UpdateServer:
     override on a running server is a 422, not a 409 (the precedence ruling).
 
     A **game port** change (issue #311) is at-rest only and validated like create:
-    the new port must be in the configured range (422 out of range) and free
-    deployment-wide (409 taken), the deployment-wide ``UNIQUE(game_port)`` the
-    ultimate backstop (#261). It rewrites ``server-port=<port>`` in the at-rest
-    ``server.properties`` through the file write seam so the DB ``game_port`` and
+    the new port must be in the configured range (422 out of range), free
+    deployment-wide and not reserved (409 taken), the deployment-wide
+    ``UNIQUE(game_port)`` the ultimate backstop (#261). It rewrites
+    ``server-port=<port>`` in the at-rest ``server.properties`` through the file
+    write seam so the DB ``game_port`` and
     the real bind port stay in sync; a server with no properties file is refused
     (#2623) rather than handed a file holding only the port line. The range check
     runs before the state gate (the same 422-before-409 precedence); the file
@@ -884,11 +885,13 @@ class UpdateServer:
                 port_changed = False
                 if game_port is not None and game_port != server.game_port:
                     # Uniqueness check excluding the server's own current port;
-                    # the file rewrite is deferred to after commit (#1705).
+                    # the file rewrite is deferred to after commit (#1705). A
+                    # reserved port (the relay binds, #1002, and the RCON port,
+                    # #4543) is refused like a taken one, as create refuses it.
                     taken = await self.uow.servers.list_game_ports()
                     if server.game_port is not None:
                         taken.discard(server.game_port)
-                    if game_port in taken:
+                    if game_port in taken or game_port in self.port_range.reserved:
                         raise PortAlreadyTakenError(str(game_port))
                     # The deferred rewrite preserves the file's other keys, so
                     # it needs a file to preserve. Refuse here -- before the

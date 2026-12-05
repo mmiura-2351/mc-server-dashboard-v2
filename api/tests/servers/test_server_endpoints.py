@@ -20,11 +20,13 @@ import json
 import logging
 import pathlib
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy.exc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -43,6 +45,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     ResourceRef,
     UserId,
 )
+from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_bedrock_joinability,
@@ -55,6 +58,9 @@ from mc_server_dashboard_api.dependencies import (
     get_permission_checker,
     get_read_server,
     get_update_server,
+)
+from mc_server_dashboard_api.fleet.adapters.real_time_events import (
+    InProcessRealTimeEvents,
 )
 from mc_server_dashboard_api.servers.api.servers import (
     JoinHostnameConfig,
@@ -108,13 +114,17 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
-from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.ports import (
+    PortRange,
+    pick_lowest_free_port,
+)
 from mc_server_dashboard_api.servers.domain.schedule import (
     Cadence,
     Schedule,
     ScheduleAction,
     ScheduleId,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
 from mc_server_dashboard_api.servers.domain.value_objects import (
     MAX_SERVER_NAME_LENGTH,
     CrashReason,
@@ -679,6 +689,82 @@ def test_create_port_range_exhausted_is_503() -> None:
     resp = client.post(f"/api/communities/{uuid.uuid4()}/servers", json=_create_body())
     assert resp.status_code == 503
     assert resp.json()["reason"] == "port_range_exhausted"
+
+
+def _wired_game_port_range() -> PortRange:
+    # The game-port range the composition root gives create and update, from the
+    # shipped defaults (25565..25664, relay off).
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                engine=create_async_engine("postgresql+asyncpg://u:p@localhost/db"),
+                settings=Settings(database=DatabaseSettings(url="postgresql://x/y")),
+                real_time_events=InProcessRealTimeEvents(),
+            )
+        )
+    )
+    create = get_create_server(
+        request,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        FakeFileStore(),
+    )
+    return create.port_range
+
+
+def test_auto_assign_skips_the_rcon_port() -> None:
+    # Every server's in-container RCON port is 25575 (issue #4543): with the
+    # ports below it held, the next server gets the one above it.
+    taken = set(range(25565, RCON_PORT))
+    assert pick_lowest_free_port(_wired_game_port_range(), taken=taken) == 25576
+
+
+def test_create_with_the_rcon_port_is_409() -> None:
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=FakeUnitOfWork(),
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=_wired_game_port_range(),
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), "game_port": RCON_PORT},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "port_taken"
+
+
+def test_update_to_the_rcon_port_is_409_and_changes_nothing() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.game_port = 25566
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"server-port=25566\n"
+    app = _app(
+        member=True,
+        allow=True,
+        update=UpdateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            file_store=file_store,
+            port_range=_wired_game_port_range(),
+        ),
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"game_port": RCON_PORT},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "port_taken"
+    assert uow.servers.by_id[server.id].game_port == 25566
+    assert uow.commits == 0
+    assert file_store.writes == []
 
 
 def test_create_in_a_concurrently_deleted_community_is_404() -> None:
