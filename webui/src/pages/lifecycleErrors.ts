@@ -32,8 +32,10 @@
  * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092),
  * and so do a start's `storage_unavailable` and `seed_failed` (issue #3317).
  * `worker_unavailable` — the API's rendering of a dispatch to a Worker that is
- * not connected or did not answer in time, and of a Worker that answered that
- * its container backend did not cooperate (issue #3673) — is verb-specific on
+ * not connected or did not answer in time, of a stop's final snapshot that a
+ * connected Worker answered as failed while its upload was still being
+ * committed (issue #4004), and of a Worker that answered that its container
+ * backend did not cooperate (issue #3673) — is verb-specific on
  * stop and restart for the same reason some 409s are: the intent was already
  * committed, so "try again" is wrong (issue #2440). On those two verbs a Worker
  * the API names `not_connected` gets a message of its own (issue #3820). All
@@ -337,7 +339,9 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // The 503 counterpart of VERB_SPECIFIC_409_MESSAGE, consulted the same way and
 // falling through to SPECIFIC_503_MESSAGE (issue #2440). `worker_unavailable` is
 // the API's rendering of a dispatch to a Worker that is NOT CONNECTED or lost
-// its session, of one that TIMED OUT, and of a Worker that answered UNAVAILABLE
+// its session, of one that TIMED OUT, of a stop's final snapshot that one
+// answered as FAILED while its upload was still being committed (issue #4004),
+// and of a Worker that answered UNAVAILABLE
 // because its container backend did not cooperate (issue #3673;
 // servers/api/servers.py `_SERVICE_UNAVAILABLE_REASONS`, command_dispatch.py
 // `_SANITIZED_REASONS`); the generic message asks for a retry, which is wrong
@@ -348,8 +352,10 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 //             and nothing is compensated (lifecycle.py StopServer): the
 //             `control_plane.stop` call, or, converging a server already
 //             desired-stopped (`_clear_stale_assignment`), the final snapshot
-//             whose timeout raises WorkerUnavailableError. So the stop intent is
-//             pending on every worker-unavailable stop, with no ambiguity.
+//             whose timeout, or whose failure while its upload is still being
+//             committed (issue #4004), raises WorkerUnavailableError. So the
+//             stop intent is pending on every worker-unavailable stop, with no
+//             ambiguity.
 // - restart — desired stays running (restart commits no state change), so a
 //             Worker that stopped the server and failed to relaunch it (its
 //             relaunch answered UNAVAILABLE among the rest) leaves the server
@@ -412,11 +418,13 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 // - stop    — the intent stands, as above, but nothing is re-sent while the
 //             Worker is gone. The reconciler releases the server from it once
 //             its grace lapses, or a second stop does at once, and a start then
-//             places it on another Worker. A Worker back before the release
-//             gets the stop and the final snapshot, which a retried stop takes
-//             at once, including for a server whose process is already gone
-//             and is owed only that snapshot (issue #3983); one back after it
-//             keeps its instance, and nothing stops it.
+//             places it on another Worker. While an upload of the server from
+//             that Worker is still being committed, neither releases it, and
+//             that second stop answers 409 (issue #4483). A Worker back before
+//             the release gets the stop and the final snapshot, which a retried
+//             stop takes at once, including for a server whose process is
+//             already gone and is owed only that snapshot (issue #3983); one
+//             back after it keeps its instance, and nothing stops it.
 // - restart — desired stays running, but an undelivered restart is never
 //             re-sent, so the operator restarts it once the Worker is back, or
 //             moves it (stop, stop again, start).

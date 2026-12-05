@@ -780,7 +780,7 @@ export interface paths {
          *     after that check, the deferred write answers the same 409 over a committed
          *     port change, which is audited as a success (issue #3448). A storage failure
          *     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-         *     after the commit (#1705), so the row carries the new port while the file does
+         *     after the commit (#1705), so the row carries the new port while the file may
          *     not.
          *
          *     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
@@ -2131,10 +2131,11 @@ export interface paths {
          * @description Remove an installed plugin (plugin:manage).
          *
          *     The jar is deleted before the plugin's record (issue #3317). A store outage
-         *     on that delete is read back: when the jar is gone the removal finishes and
-         *     the route answers ``204``; otherwise it answers ``503``
-         *     ``storage_unavailable`` with the plugin still listed and its jar in place, so
-         *     the request is safe to send again.
+         *     on that delete is read back: when the read-back finds the jar gone the
+         *     removal finishes and the route answers ``204``; otherwise it answers ``503``
+         *     ``storage_unavailable`` with the plugin still listed and its jar in place, or
+         *     already gone when the delete landed and the read-back failed too, so the
+         *     request is safe to send again.
          */
         delete: operations["remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete"];
         options?: never;

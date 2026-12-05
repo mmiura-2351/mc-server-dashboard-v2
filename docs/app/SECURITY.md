@@ -306,6 +306,13 @@ They are **deliberately unauthenticated** so a probe needs no credential, and
 **safe-by-content**: both return only component booleans — never per-user or
 per-server identifying data.
 
+One more route takes no credential:
+`GET|HEAD /api/public/resource-packs/{id}/{filename}`, the URL a Minecraft
+client downloads a server's resource pack from, since the client cannot send one
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.5). It serves one stored
+pack to any caller that names the pack's id and stored file name, and nothing
+else.
+
 The Prometheus exposition is **not** one of them. It is served on a separate
 listener, described below. The OpenAPI schema and docs pages are not probes
 either; they are off by default (below).
@@ -333,6 +340,7 @@ Each unauthenticated endpoint has a deliberate posture under the tunnel topology
 | `/api/healthz` | **Yes, deliberately.** | The compose healthcheck probes it, and its content is two booleans. |
 | `/api/readyz` | **Yes, deliberately.** | Component-level readiness (`database`, `control_plane`) is operationally useful and pairs with `/api/healthz`. Accepted cost: during an incident an outside observer can tell *which* dependency is down. |
 | `/api/openapi.json`, `/api/docs`, `/api/redoc` (and their `/api/docs-assets/*`) | **Only when `docs.enabled`**, which defaults to `false` (CONFIGURATION.md Section 5.10). | The schema is the complete route inventory: every admin route, every data-plane route, every request and response shape. It leaks no credential, but it is a free map for choosing where to probe. That is useful in development and of little use in production. With the key unset these paths are not mounted and return the ordinary `/api` 404. |
+| `/api/public/resource-packs/{id}/{filename}` | **Yes, deliberately.** | A Minecraft client fetches the pack from it with no credential. The URL is no secret: any signed-in user can list every pack's (`GET /api/resource-packs`), and a server sends its pack's to every player who joins. |
 | `/metrics` | **No.** It is on a separate listener. | See the next subsection. |
 
 Turning `docs.enabled` on puts the schema and docs pages on the internet like
@@ -703,7 +711,7 @@ container, first attempt or retry — with these restrictions (issues #2600,
   the host's pids under the worker and the other servers. A modded server runs
   a few hundred threads. The limit is fixed, with no setting.
 - **A read-only root filesystem** (`ReadonlyRootfs`), with `/tmp` as the one
-  writable path outside the working set: a 256 MiB tmpfs mounted
+  writable path the worker adds outside the working set: a 256 MiB tmpfs mounted
   `rw,exec,nosuid,nodev`. `/tmp` is the JVM's `user.home` and
   `java.io.tmpdir`, so Java user preferences, temp files and the native
   libraries JNA, Netty and profilers extract go there; loading those libraries
@@ -712,8 +720,11 @@ container, first attempt or retry — with these restrictions (issues #2600,
   shipped images the run-as user could already write nothing else on the root
   filesystem apart from `/var/tmp`, `/run/lock` and an empty pebble state
   directory, which neither the JVM nor the Forge installer uses (measured in
-  all seven images, with a JVM probe of each under these settings). A plugin
-  or mod that writes anywhere else outside `/data` and `/tmp` gets `EROFS`.
+  all seven images, with a JVM probe of each under these settings). Docker's
+  own `/dev/shm` and `/dev/mqueue` stay writable too: they are not on the root
+  filesystem, and `/dev/shm` is the daemon's default 64 MiB tmpfs, `noexec`,
+  since the create request sets no size. A plugin or mod that writes anywhere
+  else outside `/data`, `/tmp`, `/dev/shm` and `/dev/mqueue` gets `EROFS`.
 - **A bounded log** (`LogConfig`: the `json-file` driver, rotated at
   `driver.container.log_max_size` and keeping at most
   `driver.container.log_max_file` files, `50m` and `5` by default;
@@ -871,8 +882,10 @@ a name below that level past 4,095 bytes; such a name already sits in a
 directory past the depth bound, which the Worker cannot snapshot either way. The
 names directly in a moved directory are always measured. The numbers are one
 contract file both sides are tested against. So a tree that deep reaches a
-snapshot only from the running server itself, or from a backup stored before the
-rule, whose restore does not apply it yet (issue #3975). The region check
+snapshot only from the running server itself. A backup stored before the rule
+can still restore one, since a restore does not apply the rule yet
+(issue #3975), but the hydrate refuses that tree before the server starts
+([STORAGE.md](STORAGE.md) Section 6.2, issue #3976). The region check
 that precedes a snapshot walks the tree the same way, under the same depth
 bound, and reads a fixed number of fixed-size pieces of each region file
 whatever its size (issue #3335). An entry that disappears or changes kind under
@@ -1027,11 +1040,12 @@ security model, and the following remain true:
   and fetch a second stage.
 - **The host, not the network.** The worker holds the Docker socket, and
   container-level hardening is defence in depth underneath this boundary, not
-  part of it. Five items of it are in place (issues #2600, #3343 and #3369,
-  "Container hardening" above): MC containers run as an unprivileged user, with
-  no capabilities, under `no-new-privileges`, with a task limit, on a read-only
-  root filesystem. The rest is not implemented — there is no custom seccomp or
-  AppArmor profile (Docker's defaults apply) or user namespace.
+  part of it. Six items of it are in place (issues #2600, #3343, #3369 and
+  #4150, "Container hardening" above): MC containers run as an unprivileged
+  user, with no capabilities, under `no-new-privileges`, with a task limit, on a
+  read-only root filesystem, with a bounded log. The rest is not implemented —
+  there is no custom seccomp or AppArmor profile (Docker's defaults apply) or
+  user namespace.
   **TLS on the control and data planes is deferred** (owner decision on issue
   #2600): with MC containers off `mcsd`, the remaining observers of those
   plaintext planes are the first-party services and the host itself, and a
@@ -1254,7 +1268,10 @@ two-layer check (`require_permission` in `dependencies.py`) reads the caller's
 roles and grant in a transaction of its own, before the use case's. A revocation
 takes effect for requests admitted after it commits: a permission removed from a
 role, a role unassigned or deleted, a member removed, a grant revoked. A request
-admitted before it can still complete. The window is one request.
+admitted before it can still complete. The window is one request. The two event
+streams are the exception: they check at the handshake and then every 60
+seconds, so their window is that re-check interval
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6).
 
 **The conferring writes check their gate again** (issue #3245, the owner's
 decision of 2026-11-17). They are the writes that give someone permissions:

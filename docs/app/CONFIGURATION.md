@@ -858,8 +858,10 @@ the poll cadence; the schedules themselves are per-server rows.
 | `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
 **A backup of a server that has not changed** (issue #4083). The store
-generation moves only when a publish (a snapshot or a restore) or an at-rest
-write (a file edit, an upload, a plugin change) changes the store. A due
+generation moves when a publish (a snapshot or a restore) or an at-rest
+write (a file edit, an upload, a plugin change) changes the store, and also
+when one fails after its generation bump ([`STORAGE.md`](STORAGE.md) Section
+4.4), which can cost one extra archive. A due
 `backup` occurrence on a server at rest whose store is still at the generation
 of the server's newest scheduled backup, whichever schedule took it, writes no
 archive, since it would hold the same bytes. A scheduled backup a check has since
