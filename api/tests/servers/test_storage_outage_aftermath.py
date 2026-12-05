@@ -11,8 +11,9 @@ injected at a chosen call); only the database is a fake.
   ``storage_unavailable``: file write / upload / archive extract, a start's EULA
   read and ``accept_eula`` write, a resource pack assign's properties read and an
   unassign's read and write, and every plugin route (below).
-- Where it does not — the mutation already landed — no route maps the outage
-  and the edge keeps its 500: file delete and rename.
+- Where it does not — the mutation already landed — the repeat answers a 404 or
+  a 409 that shows what stands, and the route answers 503 too (issue #3317):
+  file delete and rename.
 - A plugin change's working-set step follows its commit. The working set is
   read back: a step that landed keeps the row and succeeds (issue #4231); one
   that did not, or whose read-back fails too, takes the row back out (issue
@@ -240,8 +241,8 @@ async def test_archive_extract_interrupted_partway_is_finished_by_a_repeat() -> 
 async def test_delete_interrupted_after_its_mutation_answers_a_repeat_not_found() -> (
     None
 ):
-    """Why DELETE keeps its 500: the file is gone when the outage is reported, so
-    the repeat is a 404, and the generation stays where the interrupted delete
+    """The file is gone when the outage is reported, so the repeat is a 404 that
+    shows what stands, and the generation stays where the interrupted delete
     bumped it before deleting."""
 
     rig = _Rig()
@@ -260,8 +261,8 @@ async def test_delete_interrupted_after_its_mutation_answers_a_repeat_not_found(
 
 
 async def test_rename_interrupted_after_its_copy_answers_a_repeat_conflict() -> None:
-    """Why rename keeps its 500: both names exist when the outage is reported, and
-    the repeat is refused as a never-clobber conflict instead of finishing."""
+    """Both names exist when the outage is reported, and the repeat is refused as
+    a never-clobber conflict that shows them, instead of finishing."""
 
     rig = _Rig()
     await rig.seed({"notes.txt": b"x"})

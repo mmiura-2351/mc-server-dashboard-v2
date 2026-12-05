@@ -17,10 +17,10 @@ via DI, runs them, and maps the servers file errors to HTTP codes (404 keeps the
 no-existence-signal posture; a traversal-unsafe path is 422; an oversized edit /
 upload is 413; a transitional server is 409; a disconnected worker is 503).
 
-A store outage is 503 ``storage_unavailable`` on every read and on the writes a
-repeat converges for (write, upload, make-dir); the rename, the delete and the
-rollback, which a repeat cannot always finish once their mutation has landed,
-keep the generic 500 (issue #3233, see ``_storage_unavailable``).
+A store outage is 503 ``storage_unavailable`` on every route (issues #3233,
+#3317, see ``_storage_unavailable``). A write may have been applied, in part or
+in whole, before the store stopped answering; a repeat finishes it, or answers a
+404 or a 409 that shows what the failed attempt left.
 
 Running-server file failures carry a refined reason (issue #548): the Worker
 emits one umbrella ``FILE_ACCESS_DENIED`` for several distinct conditions, so the
@@ -674,6 +674,10 @@ async def rollback_file(
     member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
     file still there rolls back in place whatever its name.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
+    may already hold the restored bytes. A failed edit evicts no version (issue
+    #4475), so the same rollback again restores it.
     """
 
     try:
@@ -732,6 +736,8 @@ async def rollback_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id)
 
 
@@ -1264,6 +1270,13 @@ async def rename_file(
     be renamed at its own level, to a longer name too, and the names below are
     not judged by their characters. The source is not judged, so a name created
     before the rule can be renamed to one it admits.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
+    may have been applied, in part or in whole: on the object backend it copies
+    the source, then deletes it, so both names, or part of the destination
+    directory, can stand. A repeat finishes it, or answers 409
+    ``destination_exists`` while both names stand and 404 once the source is
+    gone.
     """
 
     try:
@@ -1319,6 +1332,8 @@ async def rename_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_RENAME, authorized, community_id, server_id)
 
 
@@ -1355,6 +1370,10 @@ async def delete_file(
     lives nowhere else — included, so a delete that would drop a platform-owned
     key is 422 ``platform_managed_key`` with that key in the ``key`` member. A
     root ``server.properties`` carrying none of those keys still deletes.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The delete
+    may have been applied, in part or in whole: a directory goes entry by entry.
+    A repeat deletes what is left, or answers 404 once nothing is.
     """
 
     try:
@@ -1400,6 +1419,8 @@ async def delete_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_DELETE, authorized, community_id, server_id)
 
 
@@ -1639,14 +1660,15 @@ def _service_unavailable(reason: str) -> ProblemException:
 
 
 def _storage_unavailable() -> ProblemException:
-    """503 for a store outage on a route whose failure is safe to retry (#3233).
+    """503 for a store outage, on every file route (issues #3233, #3317).
 
-    Mapped on the reads, which leave nothing behind, and on the writes a repeat
-    converges for — a file write, an upload, a make-dir. The rename, the delete
-    and the rollback are deliberately NOT mapped: interrupted after their
-    mutation they answer a retry with a 409 or a 404, so the outage stays the 500
-    it was. For the rollback that is the full version ring: capturing the file it
-    replaces can evict the very version being rolled back to.
+    A read leaves nothing behind. A write may have been applied, in part or in
+    whole, before the store stopped answering (issue #3279), and its repeat
+    converges. A repeated file write, upload, make-dir or rollback finishes the
+    change; the version a rollback restores is still there, as a failed edit
+    evicts no version (issue #4475). A repeated delete or rename finishes it
+    too, or answers what the failed attempt left: a 404 once the source is gone,
+    a 409 ``destination_exists`` while the source and the destination both stand.
     """
 
     return _service_unavailable("storage_unavailable")
