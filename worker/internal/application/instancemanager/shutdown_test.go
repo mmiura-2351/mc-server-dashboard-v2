@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,4 +132,60 @@ func TestStartAfterCloseSpawnsNoPumps(t *testing.T) {
 	}
 
 	awaitManagerGoroutines(t, 0)
+}
+
+// A stop that is executing when the shutdown begins is waited for, whoever
+// dispatched it (issue #3168). The converger's retry stop always was; an operator
+// or reconciler StopServer, and a restart's stop leg, rode a session lane nothing
+// joins, so the Worker exited under them and took the stop's hand-off retries
+// with it. Both run the same attemptStop, so both are joined now.
+func TestCloseWaitsForAnOperatorStopInFlight(t *testing.T) {
+	for _, kind := range []string{"StopServer", "RestartServer"} {
+		t.Run(kind, func(t *testing.T) {
+			awaitManagerGoroutines(t, 0)
+			d := &gatedStopDriver{}
+			m := newManager(t, d, nil)
+			seedScratch(t, m, s1)
+			if res := m.Handle(context.Background(), startCmd()); !res.Success {
+				t.Fatalf("seed running instance: %+v", res)
+			}
+			inst := d.inst
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(inst.stopRelease) }) }
+			// Registered AFTER newManager's Close, so cleanups run it FIRST: a t.Fatal
+			// below would otherwise leave Close joining a stop nothing ever releases.
+			t.Cleanup(release)
+
+			handled := make(chan session.CommandResult, 1)
+			go func() {
+				handled <- m.Handle(context.Background(), session.Command{CommandID: "c2", ServerID: s1, Kind: kind})
+			}()
+			awaitEnter(t, inst.stopEntered)
+
+			closed := make(chan struct{})
+			go func() { m.Close(); close(closed) }()
+			// The dispatcher and the pumps are gone, so Close is past stopBackground
+			// and inside its Wait: the parked stop is the only thing it can still be
+			// waiting on, and the window below reads a decision rather than a
+			// scheduling delay.
+			awaitManagerGoroutines(t, 0)
+			select {
+			case <-closed:
+				t.Fatalf("Close returned while a %s was still inside inst.Stop; nothing joined it", kind)
+			case <-time.After(100 * time.Millisecond):
+			}
+
+			release()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("Close did not return after the %s it joined had finished", kind)
+			}
+			select {
+			case <-handled:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the %s did not return once released", kind)
+			}
+		})
+	}
 }

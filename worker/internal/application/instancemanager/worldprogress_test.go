@@ -104,9 +104,10 @@ func (d *handOffDriver) HandOffStops(ctx context.Context) error {
 	return nil
 }
 
-// Close hands the driver's stops in flight to its backend (issue #3436 review): an
-// operator stop rides a lane Close never joins (#3168), so without the hand-off a
-// Worker shutdown mid-stop took the stop's final SIGKILL down with the process.
+// Close hands the driver's stops in flight to its backend (issue #3436 review):
+// Close waits for a stop already executing (#3168), but not for one that begins
+// after it, nor past the Worker's grace, so without the hand-off a Worker shutdown
+// mid-stop could take the stop's final SIGKILL down with the process.
 // The hand-off is bounded, so a wedged daemon cannot hold the shutdown.
 func TestCloseHandsStopsInFlightToTheDriver(t *testing.T) {
 	d := &handOffDriver{}

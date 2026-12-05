@@ -1206,15 +1206,19 @@ that at its default:
 | API `control.stop_timeout_seconds` (Section 5.1) | 600 s | the 550 s stop round trip, with 50 s to spare |
 | API restart budget (`stop_timeout_seconds + command_timeout_seconds`) | 630 s | the same stop leg, then the relaunch |
 | API `reconciler.grace_seconds` (Section 5.6) | 660 s | above its 630 s floor, so a stop still in flight is never replayed |
-| Worker `stop_grace_period` (`compose.yaml`) | 600 s | `Manager.Close`'s 550 s worst case: a retry stop it joins, then the same restore |
+| Worker `stop_grace_period` (`compose.yaml`) | 600 s | `Manager.Close`'s 550 s worst case: every stop executing when the shutdown begins, then the same restore |
 
 A test (`TestComposeWorkerStopGraceCoversClose`, `worker/cmd/worker`) fails if
 the compose value ever falls below the Worker's computed bound.
 
 **When the Worker shuts down mid-stop.** The final SIGKILL is the Worker's to
-send, and an operator's stop is not one the Worker's shutdown waits for (only a
-retry stop is). So at shutdown, before anything else, the Worker hands every
-stop still in flight to the Docker daemon. It sends `docker stop` with the grace
+send. The Worker's shutdown waits for every stop executing when it begins,
+whoever dispatched it: a `StopServer`, a `RestartServer`'s stop leg, or the
+Worker's own retry stop (issue #3168). A stop still queued is discarded. The
+wait alone does not secure the kill: the Worker is SIGKILLed at its
+`stop_grace_period`, and a stop can begin after the shutdown has. So at
+shutdown, before anything else, the Worker hands every stop still in flight to
+the Docker daemon. It sends `docker stop` with the grace
 that stop had left: up to the flush budget plus the cap while the flush is
 running, and the cap's remainder once the escalation has started. Docker
 finishes a stop even after the client that sent it has gone (verified on Docker
@@ -1250,7 +1254,8 @@ background, each time with the grace left until the same due time, until one
 request is confirmed written to the daemon or the due time passes. A repeated
 `docker stop` on a container that is already stopping is harmless; the daemon
 still owns the kill. The retries add nothing to the stop or to the Worker's
-shutdown.
+shutdown. Because the shutdown waits for a stop that was executing, the Worker
+stays up, and its retries go on, until that stop ends.
 
 Some cases are not covered. If no request ever reaches the daemon (it stays
 unreachable for the whole window while the Worker shuts down), the stop fails
