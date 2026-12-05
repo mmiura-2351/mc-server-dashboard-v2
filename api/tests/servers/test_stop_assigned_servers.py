@@ -4,8 +4,8 @@ Draining a Worker marks every server assigned to it ``desired=stopped``; the
 procedure lives here, beside ``StopServer``, because it is the same
 compare-and-set flip applied to a set of servers rather than one (issue #2578).
 These drive it against in-memory fakes (no DB): which servers it selects, the
-per-server CAS, the clock stamp, and the ids it reports back for the caller's
-placement bookkeeping.
+per-server CAS, the clock stamp, and the ids it reports back for the caller to
+count.
 """
 
 from __future__ import annotations
@@ -26,7 +26,12 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
-from tests.servers.fakes import FakeClock, FakeServerRepository, FakeUnitOfWork
+from tests.servers.fakes import (
+    FakeClock,
+    FakeControlPlane,
+    FakeServerRepository,
+    FakeUnitOfWork,
+)
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _LATER = _T0 + dt.timedelta(minutes=5)
@@ -78,9 +83,9 @@ async def test_stops_only_the_servers_assigned_to_this_worker() -> None:
     for server in (mine, theirs, unassigned):
         uow.servers.seed(server)
 
-    stopped = await StopServersAssignedToWorker(uow=uow, clock=FakeClock(_LATER))(
-        worker_id=_WORKER
-    )
+    stopped = await StopServersAssignedToWorker(
+        uow=uow, clock=FakeClock(_LATER), control_plane=FakeControlPlane()
+    )(worker_id=_WORKER)
 
     assert stopped == [mine.id]
     assert uow.servers.by_id[mine.id].desired_state is DesiredState.STOPPED
@@ -96,9 +101,9 @@ async def test_stamps_updated_at_and_keeps_the_assignment() -> None:
     server = _server(desired=DesiredState.RUNNING, worker_id=_WORKER)
     uow.servers.seed(server)
 
-    await StopServersAssignedToWorker(uow=uow, clock=FakeClock(_LATER))(
-        worker_id=_WORKER
-    )
+    await StopServersAssignedToWorker(
+        uow=uow, clock=FakeClock(_LATER), control_plane=FakeControlPlane()
+    )(worker_id=_WORKER)
 
     stored = uow.servers.by_id[server.id]
     assert stored.updated_at == _LATER
@@ -107,15 +112,15 @@ async def test_stamps_updated_at_and_keeps_the_assignment() -> None:
 
 async def test_reports_no_id_for_a_server_whose_cas_lost() -> None:
     # A concurrent stop already moved the row out of running: the flip is skipped,
-    # not raised, and the id is NOT reported — the caller must not shed placement
-    # load for a flip that did not happen.
+    # not raised, and the id is NOT reported — the caller must not count a flip
+    # that did not happen.
     uow = FakeUnitOfWork(servers=_LostRaceRepository())
     server = _server(desired=DesiredState.RUNNING, worker_id=_WORKER)
     uow.servers.seed(server)
 
-    stopped = await StopServersAssignedToWorker(uow=uow, clock=FakeClock(_LATER))(
-        worker_id=_WORKER
-    )
+    stopped = await StopServersAssignedToWorker(
+        uow=uow, clock=FakeClock(_LATER), control_plane=FakeControlPlane()
+    )(worker_id=_WORKER)
 
     assert stopped == []
 
@@ -124,8 +129,8 @@ async def test_reports_nothing_when_the_worker_holds_no_running_server() -> None
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(desired=DesiredState.STOPPED, worker_id=_WORKER))
 
-    stopped = await StopServersAssignedToWorker(uow=uow, clock=FakeClock(_LATER))(
-        worker_id=_WORKER
-    )
+    stopped = await StopServersAssignedToWorker(
+        uow=uow, clock=FakeClock(_LATER), control_plane=FakeControlPlane()
+    )(worker_id=_WORKER)
 
     assert stopped == []
