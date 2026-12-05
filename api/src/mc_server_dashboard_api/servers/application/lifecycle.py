@@ -997,7 +997,11 @@ class StartServer:
         failure = _dispatch_failure(
             server_id=server_id, kind="StartServer", outcome=outcome
         )
-        if dispatch.attempted and outcome.status is CommandStatus.BUSY:
+        if dispatch.attempted and outcome.status in (
+            CommandStatus.BUSY,
+            CommandStatus.UNAVAILABLE,
+            CommandStatus.EXPIRED,
+        ):
             # The Worker refused the START with BUSY, which means one of two unsettled
             # states — another mutating lifecycle command for this id is already in
             # flight (issue #824), or the Worker holds a failed-stop orphan its
@@ -1012,6 +1016,13 @@ class StartServer:
             # genuine success then emits a StatusChange; a failure leaves the row
             # diverged for the next retry). A PRE-dispatch BUSY, a hydrate refused
             # for either reason, keeps the Worker too, in the arm below.
+            #
+            # UNAVAILABLE and EXPIRED keep it the same way (issue #3923), as
+            # ``place_and_start`` does: neither proves that nothing of the server
+            # runs there. An UNAVAILABLE start may have left a container the driver
+            # could not end, and an EXPIRED one may have waited behind a restart of
+            # the server. The #2499 replay's hydrate, sent after the start, is kept
+            # on these answers too.
             raise failure
         if (
             not dispatch.attempted
