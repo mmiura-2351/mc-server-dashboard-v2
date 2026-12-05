@@ -598,10 +598,11 @@ export function ServerFilesTab({
     queryClient.invalidateQueries({ queryKey: listKey });
 
   // A delete, rename or rollback the store stopped answering during may have
-  // landed in part or in full (#3317): say so, and fetch the listing again,
-  // and whatever else `refetch` names, so the tab shows what stands. Any other
-  // failure is the tab's usual toast.
-  const onChangeError = (error: unknown, refetch?: () => void) => {
+  // landed in part or in full (#3317): say so, fetch the listing again, and
+  // run `refresh`, which updates the rest of the tab as the change's success
+  // would, so the tab shows what stands. Any other failure is the tab's usual
+  // toast.
+  const onChangeError = (error: unknown, refresh?: () => void) => {
     const presentation = fileChangeErrorPresentation(error);
     if (presentation === undefined) {
       onError(error);
@@ -609,7 +610,7 @@ export function ServerFilesTab({
     }
     showToast(t(presentation.key), "error");
     refetchList();
-    refetch?.();
+    refresh?.();
   };
 
   const serverId = server.id;
@@ -1055,7 +1056,7 @@ export function ServerFilesTab({
     },
     onError: (error) => {
       setKbDeleteOpen(false);
-      onChangeError(error);
+      onChangeError(error, () => navigate({ dir, openFile: null }));
       refetchList();
     },
   });
@@ -1801,7 +1802,7 @@ function Listing({
   onChanged: () => void;
   onError: (error: unknown) => void;
   /** A failed delete or rename: it may have landed (#3317). */
-  onChangeError: (error: unknown) => void;
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
   lastClickedIdx: React.MutableRefObject<number | null>;
@@ -1840,7 +1841,7 @@ function Listing({
     },
     onError: (error) => {
       setDeleting(null);
-      onChangeError(error);
+      onChangeError(error, onChanged);
     },
   });
 
@@ -2064,7 +2065,7 @@ function Listing({
             setRenaming(null);
             onChanged();
           }}
-          onError={onChangeError}
+          onError={(error) => onChangeError(error, onChanged)}
         />
       )}
       <SimpleConfirmDialog
@@ -2409,7 +2410,7 @@ function Viewer({
   onClose: () => void;
   onError: (error: unknown) => void;
   /** A failed rollback: it may have landed (#3317). */
-  onChangeError: (error: unknown, refetch?: () => void) => void;
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
   const { showToast } = useToast();
@@ -2592,7 +2593,14 @@ function Viewer({
             queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
-          onChangeError={onChangeError}
+          onChangeError={(error, refresh) =>
+            // It may have landed: read the file again, as a success does. A
+            // draft stays, since it may not have.
+            onChangeError(error, () => {
+              refresh?.();
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            })
+          }
         />
       )}
       {isText ? (
@@ -2665,7 +2673,7 @@ function HistoryDrawer({
   heldReason: TranslationKey;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
-  onChangeError: (error: unknown, refetch?: () => void) => void;
+  onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();

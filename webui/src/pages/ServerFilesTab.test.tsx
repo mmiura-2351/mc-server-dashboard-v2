@@ -1560,6 +1560,53 @@ describe("ServerFilesTab history + rollback", () => {
     expect(editor).toHaveValue("restored");
   });
 
+  it("reads the open file again after a rollback the store stopped answering during (#3317)", async () => {
+    let reads = 0;
+    let landed = false;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return Promise.resolve({
+          path: "a b.txt",
+          content_base64: encodeUtf8Base64(landed ? "restored" : "current"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a b.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    // The rollback landed before the store stopped answering.
+    mockApi.post.mockImplementation(() => {
+      landed = true;
+      return Promise.reject(
+        new ApiError(503, { reason: "storage_unavailable" }),
+      );
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a b\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("current");
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(editor).toHaveValue("restored"));
+    expect(reads).toBe(2);
+  });
+
   it("shows a not-previewable message for a binary version", async () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.includes("/files/version")) {
