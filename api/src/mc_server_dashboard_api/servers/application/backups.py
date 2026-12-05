@@ -1573,16 +1573,21 @@ class RetentionPrunes:
     One per process, on app state. A policy write starts its prune here once
     its commit is done and answers without waiting for it, since a prune of a
     long backlog can outlive a proxy's timeout. Each prune takes the per-server
-    lifecycle lock as it would inline, so a second write's prune of the same
-    server waits for the first's, and gives up as the lock's bounded wait does.
+    lifecycle lock as it would inline. The prunes of one server are coalesced
+    (issue #4506): the writes made while its prune runs mark it to run once
+    more when that one ends, and that prune reads the newest policy. They never
+    wait on the lock behind it, where a slow prune would make them give up.
     A prune that fails is logged with its server, and the next successful
     scheduled backup run prunes again. ``aclose`` cancels the prunes still
     running, at shutdown: each one's later deletions are left for the next run.
     """
 
     def __init__(self) -> None:
-        # Holding each task keeps it from the GC until it ends.
-        self._tasks: set[asyncio.Task[None]] = set()
+        # One task per server that has a prune to run; holding it keeps it
+        # from the GC until it ends.
+        self._tasks: dict[ServerId, asyncio.Task[None]] = {}
+        # The prune each server's task runs next: the newest write's.
+        self._pending: dict[ServerId, tuple[PruneScheduledBackups, CommunityId]] = {}
 
     def start(
         self,
@@ -1591,31 +1596,30 @@ class RetentionPrunes:
         community_id: CommunityId,
         server_id: ServerId,
     ) -> None:
-        task = asyncio.create_task(
-            self._run(prune, community_id=community_id, server_id=server_id)
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._pending[server_id] = (prune, community_id)
+        if server_id not in self._tasks:
+            self._tasks[server_id] = asyncio.create_task(self._run(server_id))
 
-    @staticmethod
-    async def _run(
-        prune: PruneScheduledBackups,
-        *,
-        community_id: CommunityId,
-        server_id: ServerId,
-    ) -> None:
+    async def _run(self, server_id: ServerId) -> None:
         try:
-            await prune(community_id=community_id, server_id=server_id)
-        except Exception:  # noqa: BLE001 - best-effort: the policy write landed
-            _LOG.exception(
-                "retention prune after policy write failed for server %s",
-                server_id.value,
-            )
+            while (pending := self._pending.pop(server_id, None)) is not None:
+                prune, community_id = pending
+                try:
+                    await prune(community_id=community_id, server_id=server_id)
+                except Exception:  # noqa: BLE001 - best-effort: the policy write landed
+                    _LOG.exception(
+                        "retention prune after policy write failed for server %s",
+                        server_id.value,
+                    )
+        finally:
+            # No await since the last pop, so a write that comes after it
+            # finds no task and starts one.
+            del self._tasks[server_id]
 
     async def aclose(self) -> None:
         """Cancel the prunes still running and wait for them to end."""
 
-        tasks = list(self._tasks)
+        tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
