@@ -721,7 +721,13 @@ describe("create error surfacing", () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, {
         reason: "validation_error",
-        errors: [{ loc: ["body", "name"], msg: "String too short" }],
+        errors: [
+          {
+            loc: ["body", "name"],
+            msg: "String too short",
+            type: "string_too_short",
+          },
+        ],
       }),
     );
     renderPage();
@@ -729,7 +735,9 @@ describe("create error surfacing", () => {
     fireEvent.click(
       screen.getByRole("button", { name: t("serverCreate.create") }),
     );
-    expect(await screen.findByText("String too short")).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("common.fieldError.tooShort")),
+    ).toBeInTheDocument();
   });
 });
 

@@ -124,6 +124,15 @@ export const en = {
   "common.resizeColumn": "Drag to resize, double-click to reset",
   "common.chooseFile": "Choose file",
   "common.noFileChosen": "No file chosen",
+  // A field error from a 422 validation_error, keyed by the validator's
+  // `type` (issue #4517). The API drops `ctx`, so no limit is named.
+  "common.fieldError.required": "Enter a value.",
+  "common.fieldError.tooShort": "This is empty or too short.",
+  "common.fieldError.tooLong": "This is too long.",
+  "common.fieldError.tooSmall": "This value is too small.",
+  "common.fieldError.tooLarge": "This value is too large.",
+  "common.fieldError.badFormat": "This is not in the expected format.",
+  "common.fieldError.invalid": "This value is not valid.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down (issue #4010).
   "common.databaseUnavailable":
