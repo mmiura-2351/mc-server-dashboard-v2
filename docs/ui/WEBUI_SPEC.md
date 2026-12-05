@@ -720,8 +720,10 @@ request is safe to send again. An update removes its old jar after that, and
 an outage there takes the record back to the old version too, with the new jar
 left beside the old one until a repeat writes it again and removes the old one
 (#4472). Remove deletes the jar before the record and reads that delete back
-the same way: when the jar is gone the removal finishes with `204`, and
-otherwise it answers the 503 with the plugin still listed and its jar in place.
+the same way: when the read-back finds the jar gone the removal finishes with
+`204`, and otherwise it answers the 503 with the plugin still listed and its
+jar in place, unless the delete landed and the read-back failed too, which
+leaves the jar already gone; a repeat finishes the removal.
 `POST …/plugins/resolve/apply` stops at an outage with the 503: each dep it
 installed before then stays installed, and a repeat plans again and installs
 the rest. The Plugins tab's message for this 503 asks the user to try again

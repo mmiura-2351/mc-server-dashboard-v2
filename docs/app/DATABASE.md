@@ -943,9 +943,11 @@ Section 9).
 
 **A removal deletes the jar first, then the row** (#3317), the reverse of the
 order above, so it never leaves a jar that no row describes. A store outage on
-the delete is read back: when the jar is gone the row is deleted and the
-removal succeeds; otherwise nothing is committed, and the route answers `503
-storage_unavailable` with the row and the jar in place. A failed commit after
+the delete is read back: when the read-back finds the jar gone the row is deleted
+and the removal succeeds; otherwise nothing is committed, and the route answers
+`503 storage_unavailable` with the row and the jar in place, or with the jar
+already gone when the delete landed and the read-back failed too; a repeat
+then finds the jar gone and deletes the row. A failed commit after
 the delete leaves the row without its jar until a repeat, which finds the jar
 gone and deletes the row.
 

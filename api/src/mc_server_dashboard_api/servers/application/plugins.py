@@ -621,7 +621,8 @@ class RemovePlugin:
     a removal never leaves a jar that no row describes. A store outage on the
     delete is read back, as a plugin change's is (issue #4231): a delete that
     landed finishes the removal, and one that did not, or whose read-back fails
-    too, commits nothing, so the row and the jar stay and a repeat converges. A
+    too, commits nothing, so the row stays, with its jar unless that delete
+    landed after all, and a repeat converges. A
     failed commit after the delete leaves the row without its jar until a
     repeat, which finds the jar gone and deletes the row.
     """

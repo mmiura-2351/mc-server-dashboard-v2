@@ -11563,7 +11563,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/plugins/{plugin_id}": {
       "delete": {
-        "description": "Remove an installed plugin (plugin:manage).\n\nThe jar is deleted before the plugin's record (issue #3317). A store outage\non that delete is read back: when the jar is gone the removal finishes and\nthe route answers ``204``; otherwise it answers ``503``\n``storage_unavailable`` with the plugin still listed and its jar in place, so\nthe request is safe to send again.",
+        "description": "Remove an installed plugin (plugin:manage).\n\nThe jar is deleted before the plugin's record (issue #3317). A store outage\non that delete is read back: when the read-back finds the jar gone the\nremoval finishes and the route answers ``204``; otherwise it answers ``503``\n``storage_unavailable`` with the plugin still listed and its jar in place, or\nalready gone when the delete landed and the read-back failed too, so the\nrequest is safe to send again.",
         "operationId": "remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete",
         "parameters": [
           {
