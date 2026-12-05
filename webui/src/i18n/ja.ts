@@ -466,11 +466,12 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.held.unavailable":
     "サーバーホストが最終スナップショットを取れませんでした。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
-  "serverDetail.snapshotFailed.title": "最終スナップショットに失敗しました",
+  "serverDetail.snapshotFailed.title":
+    "最終スナップショットの保存を確認できませんでした",
   "serverDetail.snapshotFailed.body":
     "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、ホスト {worker} で起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "ホストがスナップショットを取得できなかったか、ストレージに送信できませんでした (transfer_failed)",
+    "ホストは、スナップショットがストレージに届いたことを確認できませんでした (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "ホストが接続されていなかったため、スナップショットを取得していません (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":
