@@ -334,12 +334,20 @@ class FakeRefreshTokenRepository(RefreshTokenRepository):
         revoked_at: dt.datetime,
         reason: str,
     ) -> None:
+        kept_chain = next(
+            (
+                token.chain_id
+                for token in self.by_hash.values()
+                if token.id == keep_session_id and token.user_id == user_id
+            ),
+            None,
+        )
         for token_hash, token in list(self.by_hash.items()):
             if token.user_id != user_id:
                 continue
             if keep_token_hash is not None and token_hash == keep_token_hash:
                 continue
-            if keep_session_id is not None and token.id == keep_session_id:
+            if kept_chain is not None and token.chain_id == kept_chain:
                 continue
             if token.revoked_at is None:
                 self.by_hash[token_hash] = _with_revoked(token, revoked_at, reason)

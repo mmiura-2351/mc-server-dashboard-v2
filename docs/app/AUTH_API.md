@@ -36,7 +36,8 @@ The entire HTTP API is namespaced under `/api`, so the auth endpoints are
 `/api/auth/*`. The reason codes and `/users` / `/admin/users`
 paths referenced below carry the same prefix.
 
-All three endpoints accept and return JSON. Success and failure status codes:
+Request and response bodies, where an endpoint has one, are JSON. Success and
+failure status codes of the four endpoints:
 
 | Endpoint | Success | Body | Failure |
 |---|---|---|---|
@@ -625,8 +626,12 @@ Which of these three responses declares `Cache-Control: no-store` is stated with
 the rest of this document's caching contract in Section 3.
 
 **List** returns only **active** (non-revoked, non-expired) sessions of the
-caller, newest-first. Each item is safe metadata only — the row id (an opaque
-session id that addresses a revoke) plus `created_at` and `expires_at`. Both
+caller, newest-first. Each item is safe metadata only — an opaque `id` that
+addresses a revoke, plus `created_at` and `expires_at`. All three are the values
+of the session's current refresh token, so every refresh of the session
+(Section 4) changes them: `id` becomes the new token's id, `created_at` the time
+of that refresh, and `expires_at` that time plus the refresh-token lifetime. An
+`id` listed before a refresh still addresses the whole session (below). Both
 timestamps — like every UTC datetime field on the HTTP surface — serialize as
 canonical RFC 3339 with the `Z` suffix and are pinned `format: date-time` in the
 OpenAPI schema:
@@ -655,21 +660,25 @@ Section 4).
 
 **Revoke all others** (`DELETE /users/me/sessions`) is everywhere-else logout. It
 keeps the caller's **current** session alive and revokes the rest, also stamping
-`revoked_reason = 'user_revoked'`. The current session is identified by the
-refresh token the caller presents in an optional JSON body
-(`{ "refresh_token": "<secret>" }`): the row whose hash matches is spared. Because
-these endpoints authenticate by access token and the refresh cookie is confined to
-`/api/auth` (Section 3), a browser request reaches this endpoint with **no**
-refresh token; in that case the current session cannot be identified, so **all**
-the caller's active sessions are revoked. This is the safe choice — it never
-revokes another user's sessions, and a presented token is the only trustworthy way
-to know which row is "current". A Web UI calling this should send its current
-refresh token in the body to stay logged in on the device it is using. Only that
-row is spared, and a concurrent refresh of the current session serializes with
-the revocation (Section 4). If the refresh rotates first, its new token is a
-different row and is revoked too. If the revocation runs first, the spared token
-is still active, so the refresh that waited rotates it and its new token stays
-valid.
+`revoked_reason = 'user_revoked'`. The caller names the session to keep in an
+optional JSON body, in one of two ways:
+
+- `{ "refresh_token": "<secret>" }` — the session's refresh token. Only the row
+  whose hash matches is spared, and a concurrent refresh of the session
+  serializes with the revocation (Section 4). If the refresh rotates first, its
+  new token is a different row and is revoked too. If the revocation runs first,
+  the spared token is still active, so the refresh that waited rotates it and its
+  new token stays valid.
+- `{ "keep_session_id": "<id>" }` — a session `id` from **List**. The whole
+  session is kept, as **Revoke one** finds it: an `id` listed before a refresh of
+  the session still keeps it, the refreshed token included. An `id` that is
+  unknown, malformed, or owned by another user keeps nothing.
+
+With neither, the current session cannot be identified, so **all** the caller's
+active sessions are revoked. This is the safe choice — it never revokes another
+user's sessions. A browser request carries no refresh token here: these endpoints
+authenticate by access token, and the refresh cookie is confined to `/api/auth`
+(Section 3).
 
 ## 8. Related documents
 

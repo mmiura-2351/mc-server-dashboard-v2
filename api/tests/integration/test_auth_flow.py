@@ -559,7 +559,7 @@ async def test_concurrent_wrong_passwords_verify_at_most_the_threshold(
     answers = await asyncio.gather(*(attempt(f"wrong-{i}") for i in range(burst)))
 
     verified = [h for _, h in hasher.verified if h == user.password_hash]
-    assert len(verified) <= config.username_threshold
+    assert len(verified) == config.username_threshold
     lockout = int(config.lockout_base.total_seconds())
     assert sorted(answers, key=lambda a: a or 0) == [None] * len(verified) + [
         lockout

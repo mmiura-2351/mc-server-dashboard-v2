@@ -360,9 +360,10 @@ class RevokeOtherSessionsRequest(BaseModel):
     # #3689); a session id is a UUID, at most 45 characters in any form
     # ``uuid.UUID`` parses.
     refresh_token: str | None = Field(default=None, min_length=1, max_length=256)
-    # The row id of the session to keep (issue #606). An alternative to
-    # refresh_token for callers that know their session id (from GET
-    # /users/me/sessions) but cannot present the refresh token.
+    # The id of the session to keep (issue #606), as GET /users/me/sessions
+    # listed it, even if a refresh has replaced that row since (issue #4534). An
+    # alternative to refresh_token for callers that cannot present the refresh
+    # token.
     keep_session_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
