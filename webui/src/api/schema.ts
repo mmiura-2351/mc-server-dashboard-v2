@@ -1528,6 +1528,10 @@ export interface paths {
          *     generation marker — or a path under one is 422 ``reserved_name`` (issue
          *     #3433); a same-named directory deeper in the tree is ordinary user data.
          *
+         *     The content directory's own name, or a managed jar in it -- a ``.jar`` or
+         *     ``.jar.disabled`` at its top level -- is 409 ``content_dir_protected``
+         *     (issue #4557), as a write of it is: the Plugin API alone manages it.
+         *
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a

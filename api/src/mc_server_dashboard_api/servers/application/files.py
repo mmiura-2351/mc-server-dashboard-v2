@@ -1943,6 +1943,9 @@ class MakeDir:
     ``platform_managed_path`` since a directory there breaks the platform's own
     writes (issue #2812). Both backends materialize the directory (fs: real empty
     directory; object storage: zero-byte ``.dir`` marker, issue #1125).
+
+    A managed jar is the Plugin API's alone (:func:`_guard_content_dir`, issue
+    #4557), as for every other Files mutation.
     """
 
     uow: UnitOfWork
@@ -1969,6 +1972,7 @@ class MakeDir:
                 server = await _load(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
+            _guard_content_dir(server.server_type, rel_path)
             # The write relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
             await self.file_store.make_dir(

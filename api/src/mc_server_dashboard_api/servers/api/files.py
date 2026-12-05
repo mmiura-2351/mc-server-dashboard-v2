@@ -1465,6 +1465,10 @@ async def make_directory(
     generation marker — or a path under one is 422 ``reserved_name`` (issue
     #3433); a same-named directory deeper in the tree is ordinary user data.
 
+    The content directory's own name, or a managed jar in it -- a ``.jar`` or
+    ``.jar.disabled`` at its top level -- is 409 ``content_dir_protected``
+    (issue #4557), as a write of it is: the Plugin API alone manages it.
+
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
@@ -1495,6 +1499,8 @@ async def make_directory(
         # A file already occupies the target (or an ancestor of it) where a
         # directory is needed (issue #2433): the never-clobber 409.
         raise _conflict("destination_exists") from exc
+    except ContentDirProtectedError as exc:
+        raise _conflict("content_dir_protected") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
             recorder, ops.FILE_MKDIR, authorized, community_id, server_id
