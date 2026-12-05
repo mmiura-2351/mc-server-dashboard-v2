@@ -9,6 +9,7 @@
  * before the handler reaches this mapper.
  */
 
+import { refusesConfigLoneSurrogate } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 import { type FinalSnapshotRefusal, serverAssignedKey } from "./serverState.ts";
 
@@ -40,23 +41,28 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   invalid_memory_limit: "serverDetail.error.invalidMemoryLimit",
   invalid_cpu_allocation: "serverDetail.error.invalidCpuAllocation",
   // The config-blob guard (issue #94). This editor reads every value as
-  // JSON, so all four of its rules describe something a row can carry: a
-  // typed `null`, a literal nested past the depth cap, an oversized paste,
-  // and an unpaired surrogate escape.
+  // JSON, so all three of its rules describe something a row can carry: a
+  // typed `null`, a literal nested past the depth cap, and an oversized paste.
+  // An unpaired surrogate escape is refused as a `validation_error` (below).
   config_too_large: "serverDetail.error.configTooLarge",
   config_null_value: "serverDetail.error.configNullValue",
   config_invalid_shape: "serverDetail.error.configInvalidShape",
-  config_lone_surrogate: "serverDetail.error.configLoneSurrogate",
 };
 
 /**
  * Select where and how the Settings tab shows a failed save/delete/export.
- * `refusal` is the final-snapshot refusal the server is held for, if any.
+ * `refusal` is the final-snapshot refusal the server is held for, if any, and
+ * `body` the problem body.
  */
 export function serverSettingsErrorPresentation(
   reason: string | undefined,
   refusal: FinalSnapshotRefusal | null = null,
+  body: unknown = undefined,
 ): SettingsErrorPresentation {
+  // A lone surrogate in the config blob (issue #4520).
+  if (reason === "validation_error" && refusesConfigLoneSurrogate(body)) {
+    return { target: "toast", key: "serverDetail.error.configLoneSurrogate" };
+  }
   switch (reason) {
     case "invalid_slug":
       return { target: "slug", key: "serverDetail.settings.slugInvalid" };

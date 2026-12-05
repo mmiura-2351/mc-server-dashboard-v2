@@ -6,7 +6,7 @@ import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentati
 
 describe("serverSettingsErrorPresentation", () => {
   // Each reason names what to change. This editor reads every value as JSON,
-  // so all four config-blob rules (issue #94) are reachable from a row.
+  // so all three config-blob rules (issue #94) are reachable from a row.
   it.each([
     ["server_not_stopped", "serverDetail.error.notStopped"],
     ["server_unsettled", "serverDetail.error.unsettled"],
@@ -22,7 +22,6 @@ describe("serverSettingsErrorPresentation", () => {
     ["config_too_large", "serverDetail.error.configTooLarge"],
     ["config_null_value", "serverDetail.error.configNullValue"],
     ["config_invalid_shape", "serverDetail.error.configInvalidShape"],
-    ["config_lone_surrogate", "serverDetail.error.configLoneSurrogate"],
     // A save, delete or export the stop's Worker still holds the server for
     // (#3998): one neutral message, not the delete's own words (#4003).
     ["server_assigned", "common.serverAssigned"],
@@ -62,6 +61,24 @@ describe("serverSettingsErrorPresentation", () => {
       target: "slug",
       key,
     });
+  });
+
+  // The API refuses a lone surrogate in any request string as a
+  // validation_error (issue #4520); in the config blob, a key or a value, the
+  // editor's own message names it. One elsewhere, as in a renamed server's
+  // name, is not about the config.
+  it.each([
+    [["body", "config", "motd"], "serverDetail.error.configLoneSurrogate"],
+    [["body", "config"], "serverDetail.error.configLoneSurrogate"],
+    [["body", "name"], "serverDetail.error.generic"],
+  ] as const)("toasts a lone surrogate at %j with %s", (loc, key) => {
+    const body = {
+      reason: "validation_error",
+      errors: [{ type: "string_unicode", loc, msg: "" }],
+    };
+    expect(
+      serverSettingsErrorPresentation("validation_error", null, body),
+    ).toEqual({ target: "toast", key });
   });
 
   it.each([
