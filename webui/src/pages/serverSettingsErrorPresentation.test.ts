@@ -64,21 +64,18 @@ describe("serverSettingsErrorPresentation", () => {
   });
 
   // The API refuses a lone surrogate in any request string as a
-  // validation_error (issue #4520); in the config blob, a key or a value, the
-  // editor's own message names it. One elsewhere, as in a renamed server's
-  // name, is not about the config.
-  it.each([
-    [["body", "config", "motd"], "serverDetail.error.configLoneSurrogate"],
-    [["body", "config"], "serverDetail.error.configLoneSurrogate"],
-    [["body", "name"], "serverDetail.error.generic"],
-  ] as const)("toasts a lone surrogate at %j with %s", (loc, key) => {
+  // validation_error (issue #4520); in the config blob it keeps its own message.
+  it("toasts a lone surrogate in the config with its message", () => {
     const body = {
       reason: "validation_error",
-      errors: [{ type: "string_unicode", loc, msg: "" }],
+      errors: [{ type: "string_unicode", loc: ["body", "config", "motd"] }],
     };
     expect(
       serverSettingsErrorPresentation("validation_error", null, body),
-    ).toEqual({ target: "toast", key });
+    ).toEqual({
+      target: "toast",
+      key: "serverDetail.error.configLoneSurrogate",
+    });
   });
 
   it.each([

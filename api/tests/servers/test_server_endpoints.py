@@ -2092,6 +2092,10 @@ def test_create_lone_surrogate_config_is_422_validation_error() -> None:
     )
     assert resp.status_code == 422
     assert resp.json()["reason"] == "validation_error"
+    # The Web UI names a config lone surrogate by this entry.
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
 def test_update_lone_surrogate_config_is_422_validation_error() -> None:
@@ -2104,6 +2108,9 @@ def test_update_lone_surrogate_config_is_422_validation_error() -> None:
     )
     assert resp.status_code == 422
     assert resp.json()["reason"] == "validation_error"
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
 def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> None:
