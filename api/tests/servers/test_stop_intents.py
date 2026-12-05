@@ -568,6 +568,7 @@ class _World:
 
     def stop_server(self) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=self.repo),
             control_plane=self.cp,
             clock=FakeClock(_NOW),
@@ -714,6 +715,7 @@ async def test_a_stop_during_a_re_sent_starts_wait_takes_its_final_snapshot() ->
     world.cp.hold_stop_answer = asyncio.Event()
     stops: list[asyncio.Task[Server]] = []
     later = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=world.repo),
         control_plane=world.cp,
         clock=FakeClock(_NOW + dt.timedelta(seconds=1)),
@@ -921,6 +923,7 @@ async def test_a_stop_whose_commit_landed_but_raised_keeps_the_start_unsent(
 
     async def ambiguous_stop() -> None:
         stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=_CommitLandsThenRaises(servers=world.repo, error=error),
             control_plane=world.cp,
             clock=FakeClock(_NOW),
@@ -995,6 +998,7 @@ async def test_a_stop_whose_commit_returned_drops_the_load_though_the_exit_fails
 
     uow.on_next_exit = arm
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=world.cp,
         clock=FakeClock(_NOW),
@@ -2083,6 +2087,7 @@ async def _withdraw_raising(
             await world.drain(uow)
         else:
             await StopServer(
+                store_generation=FakeStoreGenerationReader(),
                 uow=uow,
                 control_plane=world.cp,
                 clock=FakeClock(_NOW),
@@ -2176,6 +2181,47 @@ async def test_a_release_leaves_a_row_the_worker_reported_on_since_its_read() ->
 
     assert world.kinds() == ["snapshot"]
     assert world.stored() == (DesiredState.STOPPED, world.worker)
+
+
+async def test_a_stopping_release_leaves_a_row_the_worker_reported_on_since_its_read() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #3850: the same compare on the release of a row read stopping, with
+    # the Worker gone. It reconnects once the convergence has read the row, and
+    # reports running before the release, which used to win on its later stamp
+    # and release the row under the running instance as unknown.
+    world = _World(assigned=True, observed=ObservedState.STOPPING)
+    world.repo.by_id[world.server_id].observed_at = _NOW
+    world.cp._connected[world.worker] = False
+    reported = _NOW + dt.timedelta(seconds=1)
+    uow = _ExitRunsHook(servers=world.repo)
+
+    async def reconnect_and_report_running() -> None:
+        world.cp._connected[world.worker] = True
+        assert await world.repo.record_observed_state(
+            world.server_id,
+            ObservedState.RUNNING,
+            reported,
+            expected_worker=world.worker,
+        )
+
+    uow.on_next_exit = reconnect_and_report_running
+
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=world.cp,
+        clock=FakeClock(reported + dt.timedelta(seconds=1)),
+        stop_intents=world.intents,
+    ).clear_stale_assignment(
+        community_id=world.community,
+        server_id=world.server_id,
+        worker_connected=False,
+    )
+
+    assert world.kinds() == []
+    assert world.stored() == (DesiredState.STOPPED, world.worker)
+    assert world.repo.by_id[world.server_id].observed_state is ObservedState.RUNNING
 
 
 async def _withdrawal_not_yet_visible(world: _World, withdrawal: str) -> Hook:
@@ -2875,6 +2921,7 @@ async def test_an_older_start_after_a_stale_clear_leaves_a_newer_placements_mark
 
     def stop_at(at: dt.datetime) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=world.repo),
             control_plane=world.cp,
             clock=FakeClock(at),

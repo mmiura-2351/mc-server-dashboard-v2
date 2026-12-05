@@ -30,6 +30,7 @@ import grpc
 import pytest
 from grpc import aio
 
+from mc_server_dashboard_api.config import ScheduleSettings
 from mc_server_dashboard_api.core.adapters.database import (
     DatabaseConnectError,
     DatabaseTimeoutError,
@@ -64,6 +65,7 @@ from mc_server_dashboard_api.servers.adapters.clock import SystemClock
 from mc_server_dashboard_api.servers.adapters.server_state_sink import (
     ServersServerStateSink,
 )
+from mc_server_dashboard_api.servers.application import backups
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import (
     WorkerServiceStub,
@@ -77,6 +79,7 @@ from tests.fleet.fakes import (
     RecordingRealTimeEvents,
     make_worker,
 )
+from tests.test_compose_api_stop_grace import _api_stop_grace_seconds
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _TIMEOUT = dt.timedelta(seconds=30)
@@ -2809,12 +2812,16 @@ async def test_drain_cancels_a_stalled_teardown_after_its_budget(
 
 
 async def test_drain_gives_up_on_a_teardown_that_ignores_its_cancel(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A driver that swallows the cancel cannot hang shutdown either: the settle
     # wait is bounded too, and the drain logs that it proceeded without it.
-    monkeypatch.setattr(grpc_server, "_TEARDOWN_DRAIN_SECONDS", 0.2)
-    monkeypatch.setattr(grpc_server, "_TEARDOWN_SETTLE_SECONDS", 0.2)
+    # Run at the shipped bounds (issue #4185): the drain's whole wait has to fit
+    # in the api's stop grace (Docker's 10 s default, since compose.yaml sets
+    # none), after the default schedule drain, the up to 5 s a backup that drain
+    # cancels may spend deleting its archive, and uvicorn's own steps before the
+    # lifespan shutdown, with room to spare.
+    uvicorn_steps_and_margin_seconds = 1.0
 
     class _StubbornSink(FakeServerStateSink):
         async def mark_worker_servers_unknown(
@@ -2840,9 +2847,16 @@ async def test_drain_gives_up_on_a_teardown_that_ignores_its_cancel(
 
         loop = asyncio.get_running_loop()
         started = loop.time()
-        await asyncio.wait_for(h.servicer.drain_teardowns(), timeout=5)
+        await asyncio.wait_for(h.servicer.drain_teardowns(), timeout=30)
+        elapsed = loop.time() - started
 
-        assert loop.time() - started < 0.4 + 1.0
+        assert (
+            ScheduleSettings().shutdown_drain_seconds
+            + backups._DISCARD_TIMEOUT_SECONDS
+            + elapsed
+            + uvicorn_steps_and_margin_seconds
+            < _api_stop_grace_seconds()
+        )
         assert any(
             r.levelno == logging.ERROR
             and r.getMessage().startswith("session teardowns did not settle")

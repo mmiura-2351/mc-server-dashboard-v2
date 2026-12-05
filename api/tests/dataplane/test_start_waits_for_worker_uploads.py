@@ -91,6 +91,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeJarProvisioner,
     FakeLifecycleLock,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -307,9 +308,12 @@ async def _stop(
     By default the stop runs before the start, so its writes are stamped earlier.
     """
 
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(at))(
-        community_id=server.community_id, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(at),
+    )(community_id=server.community_id, server_id=server.id)
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 

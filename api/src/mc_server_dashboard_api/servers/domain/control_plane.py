@@ -109,7 +109,9 @@ class UnavailableWorkerState(enum.Enum):
 
     # Not connected at dispatch, or its session ended while the command waited.
     NOT_CONNECTED = "not_connected"
-    # Connected, but the command was not answered within its deadline.
+    # Connected, but the command was not answered within its deadline, or a
+    # final snapshot it answered as failed still had its upload committed when
+    # the deadline ran out (issue #4004).
     NO_ANSWER = "no_answer"
 
 
@@ -545,6 +547,15 @@ class ControlPlane(abc.ABC):
         A start that waits for the Worker's uploads first spends it on the wait
         and the hydrate together (issue #3950), so its hydrate phase takes no
         longer than the budget.
+        """
+
+    @abc.abstractmethod
+    def snapshot_timeout_seconds(self) -> float:
+        """The budget of a stop's final snapshot (issue #847).
+
+        A final snapshot that fails then waits for the Worker's uploads of the
+        server out of what the dispatch left of it (issue #4004), so the stop
+        takes no longer than the budget.
         """
 
     @abc.abstractmethod

@@ -317,6 +317,7 @@ class ServerRepository(abc.ABC):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         """Clear the assignment of a wedged stop, as it was read (issue #3766).
 
@@ -332,6 +333,10 @@ class ServerRepository(abc.ABC):
         clear is announced to live subscribers as a status event once the
         transaction commits (issue #3818). It clears ``awaiting_hydrate`` (issue
         #3890) and ``final_snapshot_refusal`` (issue #4054) with the assignment.
+
+        ``observe_unknown_at`` also writes ``observed_state=unknown`` stamped
+        with it, in the same guarded write, for a row read ``stopping`` (issue
+        #3850). The state rides the release's one status event.
         """
 
     @abc.abstractmethod

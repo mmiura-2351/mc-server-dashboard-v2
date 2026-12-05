@@ -325,6 +325,7 @@ def _stop_server_use_case(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> StopServer:
     return StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=ServersUnitOfWork(
             session_factory or create_session_factory(engine),
             InProcessRealTimeEvents(),
@@ -2403,6 +2404,7 @@ async def test_late_snapshot_release_whose_write_failed_converges_on_the_short_g
     state = ControlPlaneState(
         late_snapshot_sink=ServersLateSnapshotResultSink(
             outage.factory(),
+            store_generation=FakeStoreGenerationReader(),
             control_plane=FakeControlPlane(),
             clock=clock,
             stop_convergence=StopConvergenceGuard(),

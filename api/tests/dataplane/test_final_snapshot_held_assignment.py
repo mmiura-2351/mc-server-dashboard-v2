@@ -83,6 +83,7 @@ from tests.servers.fakes import (
     FakeClock,
     FakeControlPlane,
     FakePluginCacheStore,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -360,9 +361,12 @@ def test_a_server_held_by_a_refused_final_snapshot_keeps_its_world_for_the_retry
         outcomes={"snapshot": CommandOutcome(status=CommandStatus.UNAVAILABLE)}
     )
     held = asyncio.run(
-        StopServer(uow=uow, control_plane=refused, clock=FakeClock(_NOW))(
-            community_id=sc, server_id=ss
-        )
+        StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=refused,
+            clock=FakeClock(_NOW),
+        )(community_id=sc, server_id=ss)
     )
     assert held.assigned_worker_id == WorkerId(uuid.UUID(worker))
     assert held.final_snapshot_refusal is FinalSnapshotRefusal.UNAVAILABLE
@@ -391,9 +395,12 @@ def test_a_server_held_by_a_refused_final_snapshot_keeps_its_world_for_the_retry
     )
     assert status == 204
     released = asyncio.run(
-        StopServer(uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW))(
-            community_id=sc, server_id=ss
-        )
+        StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
+        )(community_id=sc, server_id=ss)
     )
     assert released.assigned_worker_id is None
     assert released.final_snapshot_refusal is None
