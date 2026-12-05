@@ -33,6 +33,10 @@ JAR_KEY_CONFIG_FIELD = "resolved_jar_sha256"
 # compared to this stored value; a mismatch triggers a re-download.
 JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 
+# The longest server name a write accepts, in characters (code points) once
+# trimmed (issue #3915).
+MAX_SERVER_NAME_LENGTH = 100
+
 
 @dataclass(frozen=True)
 class ServerId:
@@ -81,8 +85,10 @@ class ServerName:
     #4002), and one that carries a control character (``Cc``) or a lone
     surrogate (issue #3957), or a line or paragraph separator (issue #3988):
     the name is shown in every list and names its export's file, and a lone
-    surrogate has no UTF-8 encoding to store. The schema's
-    ``UNIQUE(community_id, name)`` handles uniqueness exactly.
+    surrogate has no UTF-8 encoding to store. So is one longer than
+    :data:`MAX_SERVER_NAME_LENGTH` characters once trimmed (issue #3915); the
+    column itself has no limit. The schema's ``UNIQUE(community_id, name)``
+    handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -94,6 +100,10 @@ class ServerName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidServerNameError("server name must not be blank")
+        if len(trimmed) > MAX_SERVER_NAME_LENGTH:
+            raise InvalidServerNameError(
+                f"server name must be at most {MAX_SERVER_NAME_LENGTH} characters"
+            )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidServerNameError(
                 "server name must carry no control character, line separator "
