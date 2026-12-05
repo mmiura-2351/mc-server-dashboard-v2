@@ -281,6 +281,32 @@ async def test_set_retention_prunes_in_the_background() -> None:
     assert (env.server.id, oldest.storage_ref) in store.deleted
 
 
+async def test_set_retention_only_if_unset_sets_a_policy_none_was_set_for() -> None:
+    # Issue #4168: on a server with no policy the precondition holds, so the
+    # policy is set and its prune runs in the background as any write's does.
+    store = _SlowDeleteStore()
+    env = _Env(store=store)
+    oldest = _backup(env.server.id, _NOW - dt.timedelta(days=1))
+    newest = _backup(env.server.id, _NOW)
+    for backup in (oldest, newest):
+        env.seed_backup(backup)
+
+    async with asyncio.timeout(10):
+        policy = await env.set_retention(
+            community_id=_COMMUNITY,
+            server_id=env.server.id,
+            keep_last=1,
+            only_if_unset=True,
+        )
+        assert store.deleted == []
+        store.gate.set()
+        await _background_prunes_done()
+
+    assert policy.to_json() == {"keep_last": 1}
+    assert env.uow.servers.by_id[env.server.id].backup_retention == {"keep_last": 1}
+    assert set(env.uow.backups.by_id) == {newest.id}
+
+
 async def test_set_retention_survives_a_prune_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

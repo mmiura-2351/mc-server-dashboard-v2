@@ -149,6 +149,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PluginReconcileIncompleteError,
+    RetentionAlreadySetError,
     ServerBusyError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -1631,6 +1632,11 @@ class SetBackupRetention:
     commit is done, before the prune ends. The prune is best-effort — the
     policy write is the operation, so a prune failure is logged, not raised;
     the next successful scheduled backup run re-prunes.
+
+    With ``only_if_unset`` the policy is set only while the server has none,
+    checked by the write itself (issue #4168). A server that has one raises
+    :class:`RetentionAlreadySetError` (409 at the edge): nothing is written and
+    no prune starts.
     """
 
     uow: UnitOfWork
@@ -1646,13 +1652,18 @@ class SetBackupRetention:
         daily: int | None = None,
         weekly: int | None = None,
         monthly: int | None = None,
+        only_if_unset: bool = False,
     ) -> RetentionPolicy:
         policy = RetentionPolicy.from_fields(
             keep_last=keep_last, daily=daily, weekly=weekly, monthly=monthly
         )
         async with self.uow:
             await _load(self.uow, community_id, server_id)
-            await self.uow.servers.update_backup_retention(server_id, policy.to_json())
+            written = await self.uow.servers.update_backup_retention(
+                server_id, policy.to_json(), only_if_unset=only_if_unset
+            )
+            if only_if_unset and not written:
+                raise RetentionAlreadySetError(str(server_id.value))
             await self.uow.commit()
         self.prunes.start(self.prune, community_id=community_id, server_id=server_id)
         return policy
