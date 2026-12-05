@@ -544,9 +544,11 @@ class ServerFileStorageUnavailableError(ServerError):
     Whether the edge answers it 503 ``storage_unavailable`` is decided per
     operation, by what the failure leaves behind. A read leaves nothing, so every
     read answers 503. A write answers 503 only where repeating the request
-    converges on the state a first-time success would have produced (a file write,
-    an upload, a make-dir); where it does not -- a delete, a rename or a rollback
-    interrupted after its mutation, a write that follows an already-committed row
+    converges on the state a first-time success would have produced: a file
+    write, an upload, a make-dir, and every plugin route, since a plugin change
+    reads the working set back and takes back what did not land (issues #4001,
+    #4231), and a removal deletes its jar before its row (issue #3317). Where it
+    does not -- a file delete, rename or rollback interrupted after its mutation
     -- no route maps it and the edge reports the 500 it always did.
     """
 
@@ -928,10 +930,12 @@ class PluginCacheStorageUnavailableError(ServerError):
 
     The edge answers 503 ``storage_unavailable`` where the cache is reached before
     anything is committed -- an upload or catalog install or update resolving its
-    jar, and the client-modpack download beginning its stream -- since the cache
-    is content-addressed and repeating the request stores or reads the same key.
-    Where the cache is read after a plugin row has already been committed (an
-    enable or a side change materializing the jar) no route maps it.
+    jar, as each dependency a resolve apply installs does, and the client-modpack
+    download beginning its stream -- since the cache is content-addressed and
+    repeating the request stores or reads the same key. It answers the same where
+    the cache is read after a plugin row has been committed (an enable, a disable
+    or a side change materializing the jar), since that read runs inside the step
+    that takes the row back when it fails (issues #4001, #3317).
     """
 
 

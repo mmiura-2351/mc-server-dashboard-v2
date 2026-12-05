@@ -7,7 +7,8 @@ Every mutation that changes a plugin's jar in the working set writes in one
 order: it commits the row first, then changes the working set, and takes the
 row back when that change fails (:func:`undo_on_failure`, issue #4001). A
 store outage on that change is read back first, and a change that landed
-keeps its row (issue #4231).
+keeps its row (issue #4231). A removal is the one exception: it deletes the jar
+first, then the row (:class:`RemovePlugin`, issue #3317).
 """
 
 from __future__ import annotations
@@ -225,6 +226,7 @@ async def undo_on_failure(
     undo: Callable[[], Awaitable[None]],
     *,
     landed: Callable[[], Awaitable[bool]],
+    server_id: ServerId,
 ) -> AsyncIterator[None]:
     """Take a committed plugin change back when the working-set step fails.
 
@@ -243,8 +245,11 @@ async def undo_on_failure(
     (``landed``, issue #4231). A step that landed keeps its row, and the block
     ends as on success, so the row and the file agree and the request succeeds.
     One that did not land, or whose read-back fails too, is taken back as above,
-    so a repeat converges. An update removes its old file after this block, so a
-    failure there leaves the new version recorded and the old file in place.
+    so a repeat converges, and the edge answers the outage ``503
+    storage_unavailable`` (issue #3317). An update removes its old file in a
+    block of its own, after the write's: a failure there takes the row back to
+    the old version and leaves the new file beside the old one, and a repeat
+    writes the new file again and removes the old one (issue #4472).
 
     A jar missing from the content-addressed cache as well is not undone (issue
     #3437): no retry can bring its bytes back, so the change stands, and the edge
@@ -263,6 +268,7 @@ async def undo_on_failure(
                 "the store answered a plugin's working-set step with an outage, "
                 "but the step landed; the change stands",
                 exc_info=True,
+                extra={"server_id": str(server_id.value)},
             )
             return
         await undo()
@@ -569,6 +575,7 @@ class InstallPlugin:
                             rel_path=rel_path,
                             sha256=sha256,
                         ),
+                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name the route bounds to the plugin rule's 246 bytes,
@@ -609,6 +616,14 @@ class RemovePlugin:
     Removing Geyser switches the server Bedrock-off (issue #1541): the server's
     ``bedrock_port`` is released (set back to NULL) in the same transaction,
     unless another installed Geyser jar remains.
+
+    The jar goes first, then the row (the owner's decision on issue #3317), so
+    a removal never leaves a jar that no row describes. A store outage on the
+    delete is read back, as a plugin change's is (issue #4231): a delete that
+    landed finishes the removal, and one that did not, or whose read-back fails
+    too, commits nothing, so the row and the jar stay and a repeat converges. A
+    failed commit after the delete leaves the row without its jar until a
+    repeat, which finds the jar gone and deletes the row.
     """
 
     uow: UnitOfWork
@@ -637,6 +652,36 @@ class RemovePlugin:
                     raise PluginNotFoundError(str(plugin_id.value))
 
                 rel_path = plugin.rel_path
+                # The jar delete and the commit behind it rely on the lifecycle
+                # lock, as in InstallPlugin (issue #3927).
+                await lock.ensure_held()
+                # The jar goes before the row (issue #3317, see the docstring).
+                try:
+                    await self.file_store.delete_file(
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=rel_path,
+                    )
+                except ServerFileNotFoundError:
+                    pass  # jar already gone
+                except ServerFileStorageUnavailableError:
+                    if not await _read_back(
+                        lambda: reconciled(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            clean_path=rel_path,
+                            current_path=rel_path,
+                            desired_path=None,
+                        )
+                    ):
+                        raise
+                    _LOG.warning(
+                        "the store answered a plugin's jar delete with an outage, "
+                        "but the jar is gone; the removal goes on",
+                        exc_info=True,
+                        extra={"server_id": str(server_id.value)},
+                    )
                 await self.uow.plugins.delete(plugin_id)
                 # Release the Bedrock port when the last Geyser leaves (issue
                 # #1541). Unconditional on the deployment gate: a port allocated
@@ -647,19 +692,7 @@ class RemovePlugin:
                         server.bedrock_port = None
                         server.updated_at = self.clock.now()
                         await self.uow.servers.update(server)
-                # As in InstallPlugin (issue #3927).
-                await lock.ensure_held()
                 await self.uow.commit()
-                # Delete the working-set file after the DB commit so a commit
-                # failure does not leave a live row whose jar is gone (#1706).
-                try:
-                    await self.file_store.delete_file(
-                        community_id=community_id,
-                        server_id=server_id,
-                        rel_path=rel_path,
-                    )
-                except ServerFileNotFoundError:
-                    pass  # jar already gone
 
 
 @dataclass(frozen=True)
@@ -746,6 +779,7 @@ class TogglePlugin:
                         current_path=current_path,
                         desired_path=new_path,
                     ),
+                    server_id=server_id,
                 ):
                     await _reconcile_working_set(
                         file_store=self.file_store,
@@ -856,6 +890,7 @@ class SetPluginSide:
                         current_path=current_path,
                         desired_path=desired_path,
                     ),
+                    server_id=server_id,
                 ):
                     await _reconcile_working_set(
                         file_store=self.file_store,

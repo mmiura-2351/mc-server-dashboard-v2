@@ -660,9 +660,9 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed plugin for a newer catalog version (`plugin:read`); catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. |
 | POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-import / unresolvable / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. |
-| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`; a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead (see **Storage outages** below). |
+| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`; a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
-| DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`. |
+| DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`; a storage outage is 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}/updates` | Check a single plugin for a newer catalog version (`plugin:read`). |
 | POST | `…/{sid}/plugins/{pid}/update` | Update a plugin to a specific catalog `version_id` (`plugin:manage`); missing project 404 `catalog_project_not_found`, checksum drift 502 `checksum_mismatch`. The new version's file name is taken as the catalog install takes it, and an over-long one is the same 422 `invalid_filename` (#3957, #3988). |
 | GET | `…/{sid}/plugins/{pid}/dependencies` | List a Modrinth-sourced plugin's declared dependencies, each flagged installed/missing (`plugin:read`). |
@@ -682,17 +682,24 @@ reach it before anything is recorded — `POST …/plugins`,
 `GET …/client-mods/download`, which begins its stream before the response
 headers (an outage on a later jar ends the transfer incomplete). Nothing was
 installed or changed, so the request is safe to send again. An outage that
-strikes the working-set step **after** the plugin was recorded is not a 503 on
-any of these routes, nor on remove / enable / disable / side. Install, catalog
-install, update, enable, disable and side read the working set back (#4231):
-when the jar's write, rename or delete landed despite the outage, the change
-stands and the route answers as on success. Otherwise, or when the read-back
-fails too, they take the record back (#4001), so the plugin list shows the
-state from before the request, and the route answers the generic 500. An update
-removes its old jar after that, and an outage there is the generic 500 with the
-new version recorded and the old jar still in the working set. Remove has
-already deleted the record, so its outage is the generic 500 and its jar may
-stay in the working set. A path the store refuses on that step is a
+strikes the working-set step **after** the plugin was recorded is the same 503
+on install, catalog install, update, enable, disable and side (#3317). They
+read the working set back (#4231): when the jar's write, rename or delete
+landed despite the outage, the change stands and the route answers as on
+success. Otherwise, or when the read-back fails too, they take the record back
+(#4001), so the plugin list shows the state from before the request, and the
+request is safe to send again. An update removes its old jar after that, and
+an outage there takes the record back to the old version too, with the new jar
+left beside the old one until a repeat writes it again and removes the old one
+(#4472). Remove deletes the jar before the record and reads that delete back
+the same way: when the jar is gone the removal finishes with `204`, and
+otherwise it answers the 503 with the plugin still listed and its jar in place.
+`POST …/plugins/resolve/apply` stops at an outage with the 503: each dep it
+installed before then stays installed, and a repeat plans again and installs
+the rest. The Plugins tab's message for this 503 asks the user to try again
+shortly without claiming that nothing changed, and the tab refetches its list
+when the resolve dialog reports an error, so the deps an interrupted apply
+installed show. A path the store refuses on that step is a
 `422` naming the store's reason (`invalid_path`, `name_too_long`) on these six
 routes, with nothing changed (#4001). On either backend, a content directory that
 is a regular file is a `409 destination_exists`, as on the file routes, on these

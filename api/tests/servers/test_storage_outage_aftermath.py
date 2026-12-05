@@ -10,14 +10,15 @@ injected at a chosen call); only the database is a fake.
 - Where the repeat completes the operation, the route answers 503
   ``storage_unavailable``: file write / upload / archive extract, a start's EULA
   read and ``accept_eula`` write, a resource pack assign's properties read and an
-  unassign's read and write, and a plugin install's cache ingest.
-- Where it does not — the row is already committed, or the mutation already
-  landed — no route maps the outage and the edge keeps its 500: file delete and
-  rename, and the working-set delete that follows a plugin removal's commit.
-- A plugin change's working-set step follows its commit too. The working set is
+  unassign's read and write, and every plugin route (below).
+- Where it does not — the mutation already landed — no route maps the outage
+  and the edge keeps its 500: file delete and rename.
+- A plugin change's working-set step follows its commit. The working set is
   read back: a step that landed keeps the row and succeeds (issue #4231); one
   that did not, or whose read-back fails too, takes the row back out (issue
-  #4001), so a repeat converges. The route still answers the 500.
+  #4001), so a repeat converges. An update's delete of its old file is taken
+  back the same way (issue #4472). A removal deletes its jar before its row and
+  reads the delete back too (issue #3317).
 - A group attach or detach writes the server's player file after its commit,
   and that write is best-effort: the change succeeds, and the server's next
   start writes the file it owes (issue #3317).
