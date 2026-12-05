@@ -389,11 +389,31 @@ async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
     assert mods() == {server_path: jar_bytes}
 
 
-async def test_restore_matches_a_client_only_row_to_its_disabled_jar() -> None:
+@pytest.mark.parametrize(
+    ("restored", "rel_path", "kept"),
+    [
+        pytest.param(
+            _fabric_jar("xmod", environment="client"),
+            "mods/x.jar",
+            False,
+            id="same-jar",
+        ),
+        # Other bytes, which the server loads: the row names the restored jar.
+        pytest.param(
+            _fabric_jar("xmod", environment="*"),
+            "mods/x.jar.disabled",
+            True,
+            id="jar-for-both-sides",
+        ),
+    ],
+)
+async def test_restore_matches_a_client_only_row_to_its_disabled_jar(
+    restored: bytes, rel_path: str, kept: bool
+) -> None:
     # A disabled mod set to client keeps its clean path, while a backup taken
     # before the side change holds the jar under its disabled name. The restore
     # matches the row to that jar rather than adding a second row for it, and
-    # takes the jar out of the working set (issue #4577).
+    # takes a client-only jar out of the working set (issue #4577).
     server = _server()
     repo, backups, backup, archive = _seed_restore_fixture(server)
     plugins = FakePluginRepository()
@@ -415,13 +435,15 @@ async def test_restore_matches_a_client_only_row_to_its_disabled_jar() -> None:
 
     for _ in range(2):
         # The fake archive store publishes nothing, so the jar is put here.
-        file_store.files["mods/x.jar.disabled"] = jar_bytes
+        file_store.files["mods/x.jar.disabled"] = restored
         await _make_restore(uow, archive, file_store=file_store, cache=cache)(
             community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
         )
 
-    assert [r.id for r in await plugins.list_for_server(server.id)] == [row.id]
-    assert not any(p.startswith("mods/") for p in file_store.files)
+    [after] = await plugins.list_for_server(server.id)
+    assert (after.id, after.rel_path, after.enabled) == (row.id, rel_path, False)
+    mods = {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+    assert mods == ({"mods/x.jar.disabled": restored} if kept else {})
 
 
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.

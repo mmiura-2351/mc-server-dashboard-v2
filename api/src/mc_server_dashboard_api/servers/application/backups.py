@@ -897,7 +897,9 @@ async def _reconcile_plugins(
        ``fs`` backends), or a blob the cache does not hold or cannot serve, the
        jar is the only copy and stays. Such a row matches its jar with or
        without the ``.disabled`` suffix (issue #4577), so a backup that holds
-       the jar under its other name does not add a second row.
+       the jar under its other name does not add a second row. A row so
+       matched whose jar step 3 finds is no longer client-only takes the jar's
+       name, and its enabled state from that name.
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -1062,6 +1064,11 @@ async def _reconcile_plugins(
                 plugin.side = manifest.side
             except Exception:  # noqa: BLE001
                 pass
+            if plugin.side != "client" and disk_path != plugin.rel_path:
+                # Matched under its other name while client-only, the row now
+                # holds a working-set file, so it names the jar as restored.
+                plugin.rel_path = disk_path
+                plugin.enabled = strip_disabled_suffix(disk_path) == disk_path
             if clock is not None:
                 plugin.updated_at = clock.now()
             await uow.plugins.update(plugin)
