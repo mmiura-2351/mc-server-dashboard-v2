@@ -93,6 +93,9 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotRunningError,
 )
 from mc_server_dashboard_api.servers.domain.jar_provisioner import JarProvisioningError
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    new_server_properties,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
@@ -5818,6 +5821,47 @@ async def test_start_sends_zero_cpu_millis_when_unset() -> None:
     assert cp.start_cpu_millis == 0
 
 
+@pytest.mark.parametrize(
+    ("game_port", "seed"),
+    [
+        (
+            30001,
+            new_server_properties(game_port=30001, rcon_password="injected"),
+        ),
+        # A row with no assigned port (#310) has nothing to seed.
+        (None, b""),
+    ],
+    ids=["assigned port", "no port"],
+)
+async def test_start_sends_the_new_server_seed_for_the_row_port(
+    game_port: int | None, seed: bytes
+) -> None:
+    # The Worker writes the seed when the working set has no server.properties,
+    # so the server binds its assigned port with RCON on (issue #2826).
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        dataclasses.replace(
+            _server(
+                community_id=community,
+                server_id=server_id,
+                desired=DesiredState.RUNNING,
+                observed=ObservedState.UNKNOWN,
+                worker_id=None,
+            ),
+            game_port=game_port,
+        )
+    )
+    cp = FakeControlPlane(place_to=WorkerId(worker))
+    use_case = dataclasses.replace(
+        _start_server(uow, cp), token_generator=lambda: "injected"
+    )
+    await use_case.place_and_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    assert cp.start_server_properties_seed == seed
+
+
 async def test_place_and_start_always_hydrates_even_if_worker_holds_working_set() -> (
     None
 ):
@@ -6270,6 +6314,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -6280,6 +6325,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=server_properties_seed,
         )
         self.starts += 1
         if self.starts > 1:
@@ -6789,6 +6835,7 @@ class _LaneWorker(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         async with self._lane:
             self.live.add(server_id)
@@ -6807,6 +6854,7 @@ class _LaneWorker(FakeControlPlane):
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
                 edits=edits,
+                server_properties_seed=server_properties_seed,
             )
 
     async def snapshot(

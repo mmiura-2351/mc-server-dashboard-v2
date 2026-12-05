@@ -2511,12 +2511,14 @@ class FakeControlPlane(ControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         self.start_edits.append(tuple(edits))
         self.start_launch_server_type = server_type
         self.start_jar_relpath = jar_relpath
         self.start_memory_limit_bytes = memory_limit_bytes
         self.start_cpu_millis = cpu_millis
+        self.start_server_properties_seed = server_properties_seed
         return await self._record("start", worker_id, server_id)
 
     async def stop(

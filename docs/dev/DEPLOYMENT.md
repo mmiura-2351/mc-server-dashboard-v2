@@ -1259,7 +1259,11 @@ the host. Players connect to the host on the server's game port. Because these M
 containers are created at runtime — not declared in `compose.yaml` — the host
 firewall must allow inbound traffic to whichever game ports your servers use.
 
-An **absent** `server.properties` takes the 25565 default. A file that
+A server whose working set has **no** `server.properties` at launch does not
+take Minecraft's 25565 default: the worker first writes the file a new server
+is created with, the server's assigned game port and its RCON settings, which
+the API sends with the start. Only a server with no assigned port takes the
+25565 default. A file that
 exists but cannot be read to the end — a line longer than 64 KiB, a permission
 problem — fails the start with an error naming the file instead: 25565 is the
 relay's port, so a silent fallback turns a correctly tracked server into a
