@@ -478,7 +478,10 @@ the full grace from the drop (issues #3963, #3981). A Worker that a reconnect
 brought back before the API read it disconnected has no drop to wait from, so
 its final snapshot is retried once `reconciler.refused_stop_grace_seconds` has
 passed (issue #4007). A Worker already gone when the
-stop reads the server is released at once. A server
+stop reads the server is released at once, unless the data plane is still
+committing an upload of the server from that Worker: the stop then answers
+`409 transition_conflict` and releases nothing until it has settled
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1, issue #4483). A server
 with no Worker assigned, or one still running on a Worker that is disconnected
 (the reconnect owns it), has nothing to converge, and its `stop` answers
 `409 invalid_transition`. Skipping the wait means two stop flows for one server
@@ -601,7 +604,9 @@ for the server once that Worker no longer owns it (issue #3809).
    an API restart, from no earlier than the new process's start; see the
    `reconciler.grace_seconds` row below), or at
    once by a second `stop` (for a stopped intent whose Worker is disconnected,
-   `stopped_intent_action` selects `clear_stale_assignment`). A server held by
+   `stopped_intent_action` selects `clear_stale_assignment`), which answers
+   `409 transition_conflict` instead while an upload of the server from that
+   Worker is still committing (issue #4483). A server held by
    a refused final snapshot (`final_snapshot_refusal` set, above) is the
    exception: a second `stop` answers `503` and keeps it, and the release
    without the snapshot frees it at once instead (issue #4111).
