@@ -1908,7 +1908,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   reachable" also fits a Worker already back on a new session, which the
   same 503 can name. A host back after the release keeps its instance, and
   nothing stops it. A second stop while the host is down releases the server
-  at once, without that snapshot, and a start then moves it to another host. A
+  without that snapshot, and a start then moves it to another host. While a
+  save the host already sent is still being stored, that stop answers
+  `409 transition_conflict` instead (#4483), so the message says to stop again
+  once the save finishes rather than promising the release at once. A
   server held by a refused final snapshot is the exception: the second stop
   answers the same 503 and releases nothing (#4111), so its stop gets a
   message of its own (#4057). It says the host is not reachable and the
