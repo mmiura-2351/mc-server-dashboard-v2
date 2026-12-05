@@ -2947,13 +2947,16 @@ class FsStorage(Storage):
                 self._capture_version(community_id, server_id, rel_path, target)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Bump the generation on this authoritative edit (issue #889): an
+            # in-place write replaces the published world just like a
+            # snapshot/restore, so it advances the store generation and stamps the
+            # API_EDIT_PUBLISHER sentinel. Bumped BEFORE the write (issue #3279): a
+            # failure after the rename may leave the new bytes live, and they must
+            # never be live at the old generation.
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             self._atomic_write(target, data)
-        # Bump the generation on this authoritative edit (issue #889): an in-place
-        # write replaces the published world just like a snapshot/restore, so it
-        # advances the store generation and stamps the API_EDIT_PUBLISHER sentinel.
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     def _publish_initial(
         self,
@@ -2983,15 +2986,16 @@ class FsStorage(Storage):
             target = staging.joinpath(*rel_path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(target, data)
-            # First publish of a never-snapshotted server: there is no prior snapshot
-            # to reclaim, so ``_publish`` returns ``None`` here.
-            self._publish(community_id, server_id, staging)
             # The first published version of a never-snapshotted server is still an
             # authoritative edit (issue #889): bump past generation 0 and stamp the
             # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
+            # Bumped BEFORE the flip, as every edit is (issue #3279).
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
+            # First publish of a never-snapshotted server: there is no prior snapshot
+            # to reclaim, so ``_publish`` returns ``None`` here.
+            self._publish(community_id, server_id, staging)
         except BaseException:
             _rmtree(staging)
             raise
@@ -3024,11 +3028,12 @@ class FsStorage(Storage):
         # refuses it), so rollback is asymmetric here (see the Port docs).
         # Checked before ``_existing_file``, which follows the link.
         if _is_symlink(target):
-            target.unlink()
-            _fsync_dir(target.parent)
+            # Bumped before the unlink, as every edit is (issue #3279).
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
+            target.unlink()
+            _fsync_dir(target.parent)
             return
         # The path is a SOURCE, so an over-long name is a miss like a read's
         # (issue #2433): ``_existing_file`` answers False rather than raising
@@ -3039,12 +3044,13 @@ class FsStorage(Storage):
         # reversible by rollback exactly like an overwrite is.
         self._capture_version(community_id, server_id, rel_path, target)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
-        target.unlink()
-        _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889).
+        # Authoritative edit -> bump the generation (issue #889), before the
+        # mutation (issue #3279).
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
+        target.unlink()
+        _fsync_dir(target.parent)
 
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3078,13 +3084,14 @@ class FsStorage(Storage):
         # ``_existing_dir`` answers False rather than raising ENAMETOOLONG.
         if not _existing_dir(target):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
-        # rmtree is per-member unlinks — not crash-atomic (#1608).
-        shutil.rmtree(target)
-        _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889).
+        # Authoritative edit -> bump the generation (issue #889), before the
+        # mutation (issue #3279).
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
+        # rmtree is per-member unlinks — not crash-atomic (#1608).
+        shutil.rmtree(target)
+        _fsync_dir(target.parent)
 
     async def rename_file(
         self,
@@ -3130,14 +3137,22 @@ class FsStorage(Storage):
             raise NotFoundError(f"file not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # A directory at the destination is refused here rather than by the
+            # rename's EISDIR, which would come after the bump (issue #3279).
+            mode = _dirent_mode(dst)
+            if mode is not None and stat.S_ISDIR(mode):
+                raise PathOccupiedError(
+                    f"rel_path {to_path.value!r} is blocked by an existing entry"
+                )
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # rename (issue #3279).
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             os.rename(src, dst)
         _fsync_dir(src.parent)
         if dst.parent != src.parent:
             _fsync_dir(dst.parent)
-        # Authoritative edit -> bump the generation (issue #889).
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     async def rename_dir(
         self,
@@ -3182,14 +3197,15 @@ class FsStorage(Storage):
             # Ensure parent directories exist for the destination (e.g. renaming
             # ``a/b`` to ``x/y/z`` needs ``x/y`` to exist).
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # rename (issue #3279).
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             os.rename(src, dst)
         _fsync_dir(src.parent)
         if dst.parent != src.parent:
             _fsync_dir(dst.parent)
-        # Authoritative edit -> bump the generation (issue #889).
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     async def make_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3226,17 +3242,26 @@ class FsStorage(Storage):
         # is a 409 (PathOccupiedError, EEXIST/ENOTDIR) — matching the never-clobber
         # 409. An existing DIRECTORY stays idempotent (``exist_ok=True``).
         with _dest_mutation_errnos(rel_path):
-            target.mkdir(parents=True, exist_ok=True)
+            # A file at an ancestor or at the name is refused here rather than by
+            # the leaf's mkdir, which would come after the bump (issue #3279).
+            target.parent.mkdir(parents=True, exist_ok=True)
+            mode = _dirent_mode(target)
+            if mode is not None and not stat.S_ISDIR(mode):
+                raise PathOccupiedError(
+                    f"rel_path {rel_path.value!r} is blocked by an existing entry"
+                )
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # mkdir (issue #3279). An empty directory arguably adds no world
+            # content, but bumping uniformly across every authoritative
+            # ``current/`` mutation keeps the staleness invariant simple
+            # (consistency over a per-op carve-out): the hydrate-skip / clobber
+            # reasoning never has to special-case which edit "really" changed the
+            # world.
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
+            target.mkdir(exist_ok=True)
         _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889). An empty
-        # directory arguably adds no world content, but bumping uniformly across
-        # every authoritative ``current/`` mutation keeps the staleness invariant
-        # simple (consistency over a per-op carve-out): the hydrate-skip / clobber
-        # reasoning never has to special-case which edit "really" changed the
-        # world.
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     def _atomic_write(self, target: Path, data: bytes | BinaryIO) -> None:
         """temp-sibling + fsync + atomic rename (Section 4.4).
@@ -3927,6 +3952,20 @@ def _existing_dir(path: Path) -> bool:
         if exc.errno in _NOT_A_READABLE_FILE:
             return False
         raise
+
+
+def _dirent_mode(path: Path) -> int | None:
+    """The ``lstat`` mode of ``path``, or ``None`` when nothing is there (#3279).
+
+    How a destination mutation refuses what its own syscall would refuse, before
+    it bumps the generation. ENAMETOOLONG propagates, for the caller's
+    :func:`_dest_mutation_errnos` to translate.
+    """
+
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return None
 
 
 @contextlib.contextmanager

@@ -18,7 +18,12 @@ traversal escape (issue #2432).
 Every method, read or write, raises :class:`ServerFileStorageUnavailableError`
 when the store itself could not serve the request (issue #3233). After a write
 that says nothing about whether the mutation was applied: it may have been, in
-part or in whole.
+part or in whole. Every write advances the store generation before it changes
+anything (issue #3279), so whatever a failed write left in place is at an
+advanced generation, and the next start hydrates it rather than letting a Worker
+boot an older copy, even when a repeat finds nothing left to write. A caller must
+not treat the failure as "nothing happened"; where repeating the request does not
+converge, its route keeps the 500 (issues #3317, #4231).
 """
 
 from __future__ import annotations
