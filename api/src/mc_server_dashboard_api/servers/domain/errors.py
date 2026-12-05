@@ -556,15 +556,14 @@ class ServerFileStorageUnavailableError(ServerError):
     transport failure or a backend 5xx), not a missing path and not a refused one.
     Translating it at the seam keeps the storage type out of the servers layer.
 
-    Whether the edge answers it 503 ``storage_unavailable`` is decided per
-    operation, by what the failure leaves behind. A read leaves nothing, so every
-    read answers 503. A write answers 503 only where repeating the request
-    converges on the state a first-time success would have produced: a file
-    write, an upload, a make-dir, and every plugin route, since a plugin change
+    Every file route and every plugin route answers it 503
+    ``storage_unavailable``, because repeating the request converges (issue
+    #3317). A read leaves nothing. A repeated file write, upload, make-dir or
+    rollback finishes the change, and so does a repeated plugin change, since it
     reads the working set back and takes back what did not land (issues #4001,
-    #4231), and a removal deletes its jar before its row (issue #3317). Where it
-    does not -- a file delete, rename or rollback interrupted after its mutation
-    -- no route maps it and the edge reports the 500 it always did.
+    #4231), and a removal deletes its jar before its row. A file delete or rename
+    interrupted after its mutation answers a repeat with a 404 or a 409 that
+    shows what stands.
     """
 
 

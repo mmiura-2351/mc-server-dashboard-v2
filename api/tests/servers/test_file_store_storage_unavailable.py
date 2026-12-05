@@ -8,21 +8,22 @@ the in-memory S3 stub with an outage injected at a chosen call:
    store outage as :class:`ServerFileStorageUnavailableError`.
 
 2. **What an interrupted write leaves behind, and what a repeat then does.** The
-   seam only names the outage; whether a route may answer it 503 — "retry this
-   unchanged" — depends on the repeat converging on the state a first-time
-   success would have produced. The tests below pin, per operation, the
-   aftermath that decision rests on:
+   seam only names the outage; a route answers it 503 because the repeat
+   converges: it finishes the change, or answers a 404 or a 409 that shows what
+   stands (issue #3317). The tests below pin, per operation, the aftermath that
+   decision rests on:
 
    - ``write_file`` / ``make_dir`` / ``retain_if_changed`` converge: the repeat
      finishes the job, generation bump included — with the file's version ring
      full as well as empty. Their routes answer 503.
-   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do NOT
-     once the mutation itself has landed: the repeat finds the source gone (a
-     miss) or the destination occupied. Their routes keep the 500.
+   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do
+     not finish once the mutation itself has landed: the repeat finds the
+     source gone (a miss) or the destination occupied, and says so. Their
+     routes answer 503 too (issue #3317).
    - ``rollback`` converges, with the ring full as well: the write it makes
      prunes the ring only once it has landed (issue #4475), so an interrupted
-     one never evicts the version being rolled back to. Its route still keeps
-     the 500 (issue #3317).
+     one never evicts the version being rolled back to. Its route answers 503
+     (issue #3317).
 
 Every edit bumps the generation before it changes the working set (issue
 #3279), so whatever an interrupted edit left live is live at an advanced
@@ -357,7 +358,7 @@ async def test_retain_interrupted_after_its_capture_is_a_no_op_on_repeat() -> No
     assert await rig.read("server.properties") == b"motd=old\n"
 
 
-# --- 2b. writes a repeat does NOT converge for (their routes keep the 500) --
+# --- 2b. writes whose repeat answers what stands (a 404 or a 409) -----------
 
 
 async def test_delete_file_interrupted_after_the_delete_is_a_miss_on_repeat() -> None:

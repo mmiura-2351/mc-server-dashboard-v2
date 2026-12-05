@@ -3552,8 +3552,9 @@ def _outage() -> ServerFileStorageUnavailableError:
 _Request = tuple[str, str, dict[str, object]]
 
 # Every route whose store outage is answered 503: the reads, which leave nothing
-# behind, and the writes a repeat converges for. Each entry is the ``_app``
-# keyword naming the use case, then the request that reaches it.
+# behind, and the writes, whose repeat finishes the change or answers a 404 or a
+# 409 showing what stands (issue #3317). Each entry is the ``_app`` keyword
+# naming the use case, then the request that reaches it.
 _OUTAGE_503_ROUTES: dict[str, tuple[str, _Request]] = {
     "list": ("list_", ("GET", "", {"params": {"path": ".", "list": "true"}})),
     "read": ("read", ("GET", "", {"params": {"path": "f"}})),
@@ -3568,6 +3569,12 @@ _OUTAGE_503_ROUTES: dict[str, tuple[str, _Request]] = {
     ),
     "mkdir": ("mkdir", ("POST", "/directories", {"params": {"path": "d"}})),
     "search": ("search", ("POST", "/search", {"json": {"query": "x"}})),
+    "rename": ("rename", ("POST", "/rename", {"json": {"from": "a", "to": "b"}})),
+    "delete": ("delete", ("DELETE", "", {"params": {"path": "f"}})),
+    "rollback": (
+        "rollback",
+        ("POST", "/rollback", {"params": {"path": "f"}, "json": {"version_id": "v1"}}),
+    ),
 }
 
 
@@ -3638,48 +3645,14 @@ def test_download_probe_store_outage_is_503_storage_unavailable(method: str) -> 
     assert recorder.events == []
 
 
-@pytest.mark.parametrize(
-    ("keyword", "request_"),
-    [
-        ("rename", ("POST", "/rename", {"json": {"from": "a", "to": "b"}})),
-        ("delete", ("DELETE", "", {"params": {"path": "f"}})),
-        (
-            "rollback",
-            (
-                "POST",
-                "/rollback",
-                {"params": {"path": "f"}, "json": {"version_id": "v1"}},
-            ),
-        ),
-    ],
-)
-def test_store_outage_on_a_non_convergent_write_stays_500(
-    keyword: str, request_: _Request
-) -> None:
-    """A rename, a delete or a rollback interrupted after its mutation can
-    answer a repeat with a 409 or a 404 (pinned at the seam in
-    ``test_file_store_storage_unavailable.py``), so the outage is deliberately
-    not the 503 that would invite one. It reaches the edge as the servers type
-    and is reported as the 500 it always was."""
-
-    method, suffix, kwargs = request_
-    app = _app(member=True, allow=True, **{keyword: _FakeUseCase(error=_outage())})  # type: ignore[arg-type]
-    client = _client(app)
-
-    resp = client.request(method, _url(uuid.uuid4(), uuid.uuid4(), suffix), **kwargs)  # type: ignore[arg-type]
-
-    assert resp.status_code == 500
-    assert resp.json()["reason"] == "internal_error"
-
-
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
 def test_a_rename_whose_subtree_cannot_be_measured_answers_as_a_failed_move(
     tmp_path: Path,
 ) -> None:
     """A growing rename measures the moved subtree first (issue #3973). A
     directory below it the walk cannot open is a standing fault, so it answers
-    what a failed move always has at this route: the 500 (#3233). Through the
-    real route, RenameFile and fs Storage."""
+    the 500 a standing fault answers on every route, not the outage's 503
+    (#3233). Through the real route, RenameFile and fs Storage."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()
