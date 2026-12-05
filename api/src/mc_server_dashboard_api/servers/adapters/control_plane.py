@@ -518,10 +518,12 @@ class FleetControlPlaneAdapter(ControlPlane):
         # declared the entry as its base, and the store's stamp records it, so the
         # same-Worker skip would take the entry for the lineage of the store's
         # generation. Its scratch is gone (the stopped-id branch), or the Worker
-        # could not stamp its marker over it (#2284, #3999), so the next start
-        # hydrates. Before #4005 the entry stayed until the next registration
-        # (issue #3350). A failure forgets nothing: the Worker still holds the tree
-        # it packed, and a lost publish response is the case the stamp exists for.
+        # could not stamp its marker over it (#2284, #3999), so a start in this
+        # session hydrates. A scratch that survives is advertised again at the
+        # Worker's next registration, at the marker it still carries. Before
+        # #4005 the entry stayed until the next registration (issue #3350). A
+        # failure forgets nothing: the Worker still holds the tree it packed, and a
+        # lost publish response is the case the stamp exists for.
         # A registration value cannot exceed the store, since the Worker advertises
         # only a marker it signed (issue #3349); should one ever do so, the Worker's
         # launch guard refuses the hydrate-less start over the missing scratch and

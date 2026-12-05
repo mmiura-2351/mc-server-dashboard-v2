@@ -1384,10 +1384,11 @@ stamp cannot tell a scratch that a hydrate of the same generation replaced betwe
 pack and the commit (an upload still in transit past the start's wait, Section 5); the
 publish-time guard accepts that residual already (STORAGE.md Section 8). Nor does it
 say the scratch is durable: the Worker syncs the tree it packed only after a publish
-whose answer reached it (#3999), so after a host power loss a skip can run a scratch
-slightly behind the store, where a hydrate would have served the store's copy. A server whose store was
-last published before this case existed records no base, so it takes the case from
-its next publish.
+whose answer reached it, and stamps its marker only once that sync succeeded (#3999).
+After a lost answer, or a sync that failed, a host power loss can leave the scratch
+slightly behind the store, and a skip then runs it where a hydrate would have served
+the store's copy. A server whose store was last published before this case existed
+records no base, so it takes the case from its next publish.
 
 That knowledge comes from `Register.held_servers` (Section 4.1) plus the two
 within-session events the API can *prove* advance the Worker's scratch:
@@ -1422,8 +1423,10 @@ declares nothing, so the wire signal cannot claim a generation the marker does n
 carry. A successful snapshot whose declaration is absent makes the API forget
 the record (issue #4005), on time or late: that publish declared the record as
 its base, so the second case above would take it for the lineage of a scratch that
-is gone, or that the marker no longer stamps. The next start hydrates. A failed
-snapshot leaves the record as it is: the Worker still holds what it packed. Before
+is gone. A start in that session hydrates; a scratch that survives (its marker
+stamp failed, #2284, #3999) is advertised again at the Worker's next registration,
+at the marker it carries. A failed snapshot leaves the record as it is: the Worker
+still holds what it packed. Before
 #4005 the record outlived the scratch until the next registration replaced the map
 (#3350). A late success that finds the server already released forgets nothing,
 since the server may have been placed on that Worker again in between (#4081).

@@ -404,8 +404,10 @@ class ControlPlane(abc.ABC):
         the scratch (the stopped-id branch), or could not stamp its marker over the
         tree it packed. The entry recorded earlier in the session is that publish's
         base, which the store's stamp records, so if kept it would let a start skip
-        the hydrate over a scratch that is gone or not the stamp's lineage. A failed
-        snapshot forgets nothing: the Worker still holds the tree it packed.
+        the hydrate over a scratch that is gone. The forget lasts until the
+        Worker's next registration, which advertises whatever scratch survives at
+        the marker it carries. A failed snapshot forgets nothing: the Worker still
+        holds the tree it packed.
         """
 
     @abc.abstractmethod
