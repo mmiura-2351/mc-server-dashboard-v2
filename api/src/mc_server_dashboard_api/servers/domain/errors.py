@@ -574,7 +574,9 @@ class ContentDirProtectedError(ServerError):
     itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
     are managed exclusively by the Plugin API; writes, deletes, renames, and
     uploads of them through the Files API are rejected to prevent DB/FS
-    divergence (issue #1331). Every other entry under it is user data (issues
+    divergence (issue #1331). A path below such a name, at any depth, is
+    rejected too: it could only make or touch a folder at a jar's name (issue
+    #4557). Every other entry under the content directory is user data (issues
     #1670, #4541). The edge maps this to 409 ``content_dir_protected``.
     """
 

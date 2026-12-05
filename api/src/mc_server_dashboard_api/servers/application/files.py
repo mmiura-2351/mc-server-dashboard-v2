@@ -298,15 +298,17 @@ def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
 
     The Plugin API alone manages the jars at the top level of the content
     directory (``mods/`` or ``plugins/``): a name ending in ``.jar`` or
-    ``.jar.disabled``, in any case, as the restore reconcile counts them.
-    Everything else under it -- a plugin's config folder (issue #4541), a file
-    nested in one (issue #1670), any other top-level file -- is user data and
-    passes through. The judgment is by name alone, so a rename destination that
-    does not exist yet is judged the same way as an existing path. Server types
-    that do not support plugins (vanilla) are unguarded --
-    :func:`content_dir_for_server_type` raises
-    :class:`UnsupportedPluginServerTypeError` for those, which we catch and
-    skip.
+    ``.jar.disabled``, in any case, as the restore reconcile counts them. A path
+    below such a name, at any depth, is refused too (issue #4557): a real jar has
+    no children, so the path could only make or touch a folder at a jar's name,
+    which delete and rename refuse. Everything else under the content
+    directory -- a plugin's config folder (issue #4541), a file nested in one
+    (issue #1670), any other top-level file -- is user data and passes through.
+    The judgment is by name alone, so a rename destination that does not exist
+    yet is judged the same way as an existing path. Server types that do not
+    support plugins (vanilla) are unguarded -- :func:`content_dir_for_server_type`
+    raises :class:`UnsupportedPluginServerTypeError` for those, which we catch
+    and skip.
     """
 
     try:
@@ -317,9 +319,11 @@ def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
     normalized = PurePosixPath(rel_path)
     if str(normalized) == content_dir:
         raise ContentDirProtectedError(rel_path)
-    name = normalized.name.lower()
-    if str(normalized.parent) == content_dir and name.endswith(
-        (".jar", ".jar.disabled")
+    parts = normalized.parts
+    if (
+        len(parts) > 1
+        and parts[0] == content_dir
+        and parts[1].lower().endswith((".jar", ".jar.disabled"))
     ):
         raise ContentDirProtectedError(rel_path)
 

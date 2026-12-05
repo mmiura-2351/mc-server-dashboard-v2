@@ -2296,10 +2296,14 @@ def test_mkdir_success_records_audit() -> None:
     assert [e.operation for e in recorder.events] == [ops.FILE_MKDIR]
 
 
-def test_a_mkdir_of_a_managed_jar_name_is_409_content_dir_protected() -> None:
-    # A folder at a managed jar's name could be made but then neither deleted
-    # nor renamed, since both refuse that name (issue #4557). Through the real
-    # route and MakeDir.
+@pytest.mark.parametrize("path", ["plugins/Foo.jar", "plugins/Foo.jar/sub"])
+def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
+    path: str,
+) -> None:
+    # A folder at a managed jar's name -- made directly, or as the missing parent
+    # of a deeper one -- could be made but then neither deleted nor renamed,
+    # since both refuse that name (issue #4557). Through the real route and
+    # MakeDir.
     community, server = uuid.uuid4(), uuid.uuid4()
     paper = _stopped_server(community, server)
     paper.server_type = ServerType.PAPER
@@ -2312,7 +2316,7 @@ def test_a_mkdir_of_a_managed_jar_name_is_409_content_dir_protected() -> None:
     )
 
     resp = _client(app).post(
-        _url(community, server, "/directories"), params={"path": "plugins/Foo.jar"}
+        _url(community, server, "/directories"), params={"path": path}
     )
 
     assert resp.status_code == 409
