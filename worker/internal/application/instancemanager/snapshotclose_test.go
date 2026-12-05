@@ -154,7 +154,7 @@ func awaitClosed(t *testing.T, closed <-chan struct{}, bound time.Duration) {
 func TestCloseCancelsARunningSnapshotThenRestoresSaveOn(t *testing.T) {
 	r := newGatedRcon()
 	pack := newStall(t)
-	m, opens, _ := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7, stallPack: pack.wait}, nil)
+	m, opens, h := newClosingSnapshotManager(t, r, &fakeTransfer{gen: 7, stallPack: pack.wait}, nil)
 	released := awaitSnapshotReleased(m)
 
 	done := goHandle(m, snapshotCmd())
@@ -164,6 +164,10 @@ func TestCloseCancelsARunningSnapshotThenRestoresSaveOn(t *testing.T) {
 	wire, redialed := r.lines()
 	if !slices.Contains(redialed, "save-on") {
 		t.Fatalf("rcon lines = %v, redialed %v; want Close to have restored save-on on a redialed connection", wire, redialed)
+	}
+	// The command also restores save-on once Close cancels it; this is Close's own.
+	if n := logged(h, slog.LevelWarn, "worker closing: cancelled the running snapshot and re-enabled auto-save"); n != 1 {
+		t.Fatalf("Close's restore WARN logged %d times, want 1", n)
 	}
 	if n := opens.Load(); n != 1 {
 		t.Fatalf("rcon opens = %d, want 1: the restore must redial, not read server.properties again", n)

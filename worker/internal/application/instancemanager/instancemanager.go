@@ -445,8 +445,9 @@ type Manager struct {
 	// it the drain would need a loop, and the loop's termination would be an argument
 	// about whether some other lane can keep re-arming.
 	saveOnSealed bool
-	// closingSaveOnTimeout bounds each save-on Close issues from pendingSaveOn,
-	// which is the whole of the latency this change can add to a shutdown. A field
+	// closingSaveOnTimeout bounds each save-on Close issues from pendingSaveOn, and
+	// for each running snapshot it cancels (issue #3176), which is the whole of the
+	// latency these restores can add to a shutdown. A field
 	// (not the const it defaults to) so a test can shrink it, mirroring
 	// fsckRetryDelay. Read only by Close, which has already set closed under mu, so
 	// it needs no synchronisation of its own.

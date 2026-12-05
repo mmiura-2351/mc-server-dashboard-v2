@@ -1496,7 +1496,8 @@ a system call is not interrupted, but nothing it reads can reach the store. The
 save-on also waits for the quiesce's save-off to return, so the save-off cannot
 overtake it. A save-off that has not returned within the 5 s gets no save-on,
 and a save-on that does not land is logged at ERROR. The snapshot in flight is
-lost, as it was before, and the next boot removes its spool. A quiesce that
+lost, as it was before. The cancelled pack removes its spool, or the next boot
+does if the process exits while the pack is still blocked. A quiesce that
 reaches its save-off after `Close` has started sends none, and the snapshot is
 refused as not quiesced. The backstop stays the next Worker boot, which sends
 save-on to every server container it finds still running before it stops it.
