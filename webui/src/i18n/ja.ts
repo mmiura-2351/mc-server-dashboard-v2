@@ -271,6 +271,7 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーで別の操作が進行中です。しばらく待ってから再試行してください。",
   // 409 command_expired (issue #3305); the host never ran the command, so retry.
   // A stop keeps its intent and is also replayed on its own after a short grace.
+  // A start stays pending and has startExpired (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "操作は適用されませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   // 409 command_failed (issue #2420); the server may or may not have moved, and
@@ -284,15 +285,24 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーを停止できませんでした: まだ稼働中です。システムが停止を試行し続けます。",
   "dashboard.lifecycle.restartPending":
     "サーバーを再起動できませんでした: 一時的に停止している可能性があります。システムが自動的に復帰させます。",
-  // 409 worker_busy on start (issue #2445); ambiguous at the edge, so this must
-  // not promise the start will happen — it says it may still come up and to
-  // retry only if the server stays stopped.
+  // 409 worker_busy on start (issue #2445); the start stays pending, so this
+  // promises a retry, not success, and names the stop that cancels it
+  // (issue #3923). See en.ts.
   "dashboard.lifecycle.startPending":
-    "サーバーをすぐに起動できませんでした: このサーバーで別の操作が進行中です。起動は自動的に適用される場合があります。サーバーの状態を確認し、停止したままの場合のみ再度起動してください。",
+    "サーバーをすぐに起動できませんでした: このサーバーで別の操作が進行中です。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
   // 409 invalid_transition on start (issue #2445): すでに起動指定済みなので、保留中の
   // 起動を伝えられた後の再試行にはこのメッセージを返す。
   "dashboard.lifecycle.startAlreadyRunning":
     "サーバーはすでに起動中または起動処理中のため、起動する必要はありません。",
+  // 409 command_expired / 503 worker_unavailable on start (issue #3923); the
+  // start stays pending on its host, so a retry would answer
+  // invalid_transition. See en.ts.
+  "dashboard.lifecycle.startExpired":
+    "まだ起動していません: サーバーホストが他の処理で混み合っていて、時間内に起動を実行できませんでした。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
+  "dashboard.lifecycle.startUnconfirmed":
+    "サーバーホストから起動の確認が取れませんでした。通常、起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。「起動」が再び使える場合は、何も起動されていないので、もう一度起動してください。",
+  "dashboard.lifecycle.startWorkerOffline":
+    "サーバーホストに接続できません。「起動」が再び使える場合は、何も起動されていないので、もう一度起動してください。そうでない場合、起動の指示はホストが再接続するまで保留されます。再接続を待つか、起動を取りやめる場合はサーバーを停止してください。",
   "dashboard.lifecycle.finalSnapshotRefused":
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
   "dashboard.lifecycle.creationIncomplete":
@@ -665,9 +675,9 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.hint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。",
   "backups.retention.keepLastHint":
-    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは削除されません。",
+    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.tieredHint":
-    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは削除されません。",
+    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
@@ -843,7 +853,7 @@ export const ja: Record<TranslationKey, string> = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけではN件に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは削除されません。手動・アップロード・イベントのバックアップが削除されることはありません。",
+    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけではN件に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。手動・アップロード・イベントのバックアップが削除されることはありません。",
   "schedules.dialog.retentionKeepAllHint":
     "このサーバーには保持ポリシーがないため、定期バックアップは削除するか「バックアップ」タブでポリシーを設定するまで、すべて保持されます。",
   // Keep-last N prunes at once: the count of existing scheduled backups it

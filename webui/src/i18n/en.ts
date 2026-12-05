@@ -280,10 +280,9 @@ export const en = {
   // 409 command_expired (issue #3305): the command waited on the host, behind
   // other work, past its budget, and the host never ran it, so a retry is safe.
   // Not commandFailed: nothing was half-done, so there is no state to check. A
-  // restart leaves nothing pending, nor does a start whose start command expired;
-  // one whose hydrate expired stays pending for the reconciler (issue #3890). A
-  // stop keeps its intent, which the system replays on its own after a short
-  // grace, and a retry replays it at once.
+  // restart leaves nothing pending. A stop keeps its intent, which the system
+  // replays on its own after a short grace, and a retry replays it at once. A
+  // start stays pending, so it has startExpired below (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "Not applied: the server host was busy with other work and did not get to it in time. Try again.",
   // 409 command_failed (issue #2420): the host took the command and could not
@@ -306,17 +305,36 @@ export const en = {
     "Could not restart the server: it may be stopped for now. The system will bring it back automatically.",
   // 409 worker_busy on start (issue #2445). A start refused with worker_busy is
   // left pending for the reconciler, whether the start or its hydrate was
-  // refused (the hydrate since issue #3890), but this does not promise the start
-  // will happen. It says it MAY still come up and to start again only if it
-  // stays stopped, rather than the plain "try again" that on the pending path
-  // collides with invalid_transition.
+  // refused (the hydrate since issue #3890), so a retry would answer
+  // invalid_transition. It promises a retry, not that the start will succeed,
+  // and names the stop the controls offer there to cancel it (issue #3923).
   "dashboard.lifecycle.startPending":
-    "Could not start the server right now: another operation on it is still in progress. The start may still be applied automatically — check the server's state, and start it again only if it stays stopped.",
+    "Could not start the server right now: another operation on it is still in progress. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
   // 409 invalid_transition on start (issue #2445): the server is already
   // desired-running, so a retry after being told the start is pending gets this
   // instead of the contradictory generic state-changed toast.
   "dashboard.lifecycle.startAlreadyRunning":
     "The server is already running or starting up, so there is nothing to start.",
+  // 409 command_expired on start (issue #3923): the start or its hydrate waited
+  // on the host past its budget, and the start stays pending on that host for
+  // the reconciler, so a retry would answer invalid_transition. The controls
+  // offer Stop on such a server, whether it reads unknown or stopped.
+  "dashboard.lifecycle.startExpired":
+    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+  // 503 worker_unavailable on start (issue #3923): the host did not answer in
+  // time, or answered that its container backend did not cooperate. Either way
+  // the start stays pending on that host, as above. A hydrate this API could
+  // not send for want of its data-plane settings arrives the same way and was
+  // undone, so the copy says when starting again is right.
+  "dashboard.lifecycle.startUnconfirmed":
+    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. To cancel it, stop the server. If Start is available again instead, nothing was started: start the server again.",
+  // The same 503 from a host the API names not_connected (issue #3923). A start
+  // whose host was gone before its hydrate was sent was undone; one whose host
+  // dropped while it waited stays pending until the host is back, and reads
+  // unknown, so Stop is offered. The client cannot tell the two apart, so the
+  // copy covers both.
+  "dashboard.lifecycle.startWorkerOffline":
+    "The server host is not reachable. If Start is available again, nothing was started: start the server again. Otherwise the start stays pending until the host reconnects: wait for it, or stop the server to cancel the start.",
   // 409 final_snapshot_refused on stop (#4056): a stop of a server held by a
   // refused final snapshot retried it, and the Worker refused it again. The
   // server stays held and the API keeps retrying; the release without the
@@ -361,9 +379,8 @@ export const en = {
   // undone and the outcome is simply unknown — a graceful stop outliving the
   // dispatch deadline is the commonest case. The Worker can also answer
   // UNAVAILABLE itself, when its container backend did not cooperate (issue
-  // #3673). A start refused that way is compensated back to stopped (a start
-  // whose hydrate was refused stays pending instead, issue #3890), which is
-  // why start stays on workerUnavailable above; a restart whose relaunch was
+  // #3673). A start answered either way stays pending (issues #3890, #3923),
+  // so it has startUnconfirmed above; a restart whose relaunch was
   // refused shares restartUnconfirmed, since the reconciler starts the server if
   // it stays down and its Worker stays connected. Distinct from the *Pending
   // pair above, which can say the server did not move; these can only say the
@@ -785,9 +802,9 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.keepLastHint":
-    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown.",
+    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown.",
+    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
@@ -971,7 +988,7 @@ export const en = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown. Manual, uploaded and event backups are never deleted.",
+    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand. Manual, uploaded and event backups are never deleted.",
   "schedules.dialog.retentionKeepAllHint":
     "This server has no retention policy, so every scheduled backup is kept until it is deleted or a policy is set on the Backups tab.",
   // Keep-last N prunes at once: the count of existing scheduled backups it

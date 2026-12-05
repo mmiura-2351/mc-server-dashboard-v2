@@ -1083,9 +1083,10 @@ reports missing stays NULL, so it ranks last. That pass does not delete it,
 even when the policy selects it (issue #4162): a NotFound that was false, from
 a store that flapped, would take the real archive with the row. The next pass
 sends its HEAD again. A row whose archive is truly gone therefore stays until
-the dangling-row repair removes it (STORAGE.md Section 7.3). Any other store
-failure stops the prune before it selects or deletes anything, with a WARNING;
-the next run retries.
+the dangling-row repair removes it (STORAGE.md Section 7.3) or a user deletes
+it by hand: the archive delete is idempotent, so the row delete follows. Any
+other store failure stops the prune before it selects or deletes anything, with
+a WARNING; the next run retries.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 

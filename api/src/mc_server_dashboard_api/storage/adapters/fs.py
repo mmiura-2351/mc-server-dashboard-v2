@@ -3220,13 +3220,21 @@ class FsStorage(Storage):
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433.
+        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. Any
+        # entry already at ``to_path`` is in the way too (409, issue #3030).
         if not _existing_dir(src):
             raise NotFoundError(f"directory not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
             # Ensure parent directories exist for the destination (e.g. renaming
             # ``a/b`` to ``x/y/z`` needs ``x/y`` to exist).
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # An existing destination is refused here, before the bump: rename(2)
+            # would replace an empty directory, and fail on a file or a non-empty
+            # directory only after the bump (issues #3030, #3279).
+            if _dirent_mode(dst) is not None:
+                raise PathOccupiedError(
+                    f"rel_path {to_path.value!r} is blocked by an existing entry"
+                )
             # Authoritative edit -> bump the generation (issue #889), before the
             # rename (issue #3279).
             self._bump_marker(

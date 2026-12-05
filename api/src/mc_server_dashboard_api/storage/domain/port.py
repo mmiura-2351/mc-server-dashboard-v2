@@ -839,7 +839,8 @@ class FileStore(abc.ABC):
       descend through as a directory, is :class:`~.errors.PathOccupiedError` (the
       seam's 409), the same never-clobber conflict a rename onto an existing
       destination returns. So is a directory at the ``to_path`` of
-      :meth:`rename_file` (issue #4351).
+      :meth:`rename_file` (issue #4351), and any entry at the ``to_path`` of
+      :meth:`rename_dir` (issue #3030).
 
     The over-long name is an **fs / remote-fs realization** (Section 7.3): object
     storage keys carry no ``NAME_MAX``, so the object backend never raises
@@ -849,7 +850,7 @@ class FileStore(abc.ABC):
     directory is only the shared key-prefix of its files), so the object backend
     checks for itself what fs gets from the kernel: a file key at a component the
     mutation needs as a directory (issues #4318, #4324), and a prefix at a
-    :meth:`rename_file` destination (issue #4351).
+    :meth:`rename_file` or :meth:`rename_dir` destination (issues #4351, #3030).
 
     **Every mutation bumps the generation first** (issue #3279): once its
     refusals have passed, and before it changes ``current/``. A refusal leaves the
@@ -1089,7 +1090,8 @@ class FileStore(abc.ABC):
         change, so retaining versions would waste storage (the bytes are
         identical). The caller's content-addressed cache (plugin JARs) or backups
         cover recovery. Raises :class:`~.errors.NotFoundError` for a missing
-        source file.
+        source file. A file already at ``to_path`` is replaced; a directory there
+        raises :class:`~.errors.PathOccupiedError`.
 
         Atomic on fs (``rename(2)``); on object backends it is a copy+delete
         pair — not crash-atomic (issue #1608).
@@ -1107,7 +1109,10 @@ class FileStore(abc.ABC):
 
         Like :meth:`delete_dir`, no per-file version capture: whole-subtree
         recovery is the backups' job (Section 3.3). Raises
-        :class:`~.errors.NotFoundError` for a missing source directory.
+        :class:`~.errors.NotFoundError` for a missing source directory. Unlike
+        :meth:`rename_file`, it never replaces: any entry already at ``to_path``
+        — a file, or a directory, empty or not — raises
+        :class:`~.errors.PathOccupiedError` with nothing moved (issue #3030).
 
         Atomic on fs (``rename(2)``); on object backends it is a per-object
         copy+delete loop — not crash-atomic (issue #1608).
