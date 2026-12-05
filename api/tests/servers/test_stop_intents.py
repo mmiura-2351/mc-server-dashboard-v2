@@ -73,6 +73,9 @@ from mc_server_dashboard_api.servers.adapters.control_plane import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
     StartServer,
@@ -2613,6 +2616,7 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app.state.stop_dispatch_refusals = StopDispatchRefusals()
     app.state.unrecorded_stops = UnrecordedStops()
     app.state.unannounced_refusals = UnannouncedRefusals()
+    app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
     request = Request(scope={"type": "http", "app": app})
