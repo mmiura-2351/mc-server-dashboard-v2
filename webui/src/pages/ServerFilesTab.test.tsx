@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -160,6 +160,35 @@ function renderPage(
   );
   return { ...result, queryClient };
 }
+
+// Render the page under the window's own history, as main.tsx does, so a test
+// can press the browser's Back and Forward (window.history).
+function renderPageInBrowser() {
+  window.history.replaceState(null, "", `/communities/${CID}/servers/${SID}`);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <BrowserRouter>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <Routes>
+            <Route
+              path="/communities/:cid/servers/:sid"
+              element={<ServerDetailPage />}
+            />
+          </Routes>
+        </ToastProvider>
+      </QueryClientProvider>
+    </BrowserRouter>,
+  );
+}
+
+function urlParam(name: string) {
+  return new URLSearchParams(window.location.search).get(name);
+}
+
+const fileViewer = () => document.querySelector(".file-viewer");
 
 async function openFiles() {
   await screen.findByText("survival");
@@ -695,6 +724,58 @@ describe("ServerFilesTab viewer / editor", () => {
     );
     expect(document.querySelector(".file-layout.two-pane")).toBeNull();
   });
+
+  it("follows the browser's Back and Forward, and asks first while a draft is held (#1484)", async () => {
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const params = new URL(url, "http://x").searchParams;
+      const path = params.get("path") ?? "";
+      if (!params.has("list")) {
+        return Promise.resolve({
+          path,
+          content_base64: encodeUtf8Base64("current"),
+        });
+      }
+      return Promise.resolve(
+        listing(
+          path === "plugins"
+            ? [{ name: "a.yml", kind: "file" }]
+            : [{ name: "plugins", kind: "directory" }],
+        ),
+      );
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/a\.yml/));
+    await screen.findByLabelText(t("files.editorLabel"));
+
+    window.history.back();
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    expect(screen.getByText(/a\.yml/)).toBeInTheDocument();
+    window.history.back();
+    await waitFor(() =>
+      expect(screen.queryByText(/a\.yml/)).not.toBeInTheDocument(),
+    );
+    window.history.forward();
+    await screen.findByText(/a\.yml/);
+    window.history.forward();
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+
+    // Back with a draft held puts the URL back and asks; Discard then goes.
+    window.history.back();
+    await screen.findByText(t("files.unsaved.title"));
+    await waitFor(() => expect(urlParam("file")).toBe("plugins/a.yml"));
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    expect(urlParam("dir")).toBe("plugins");
+    expect(urlParam("file")).toBeNull();
+  });
 });
 
 describe("ServerFilesTab operations", () => {
@@ -1187,15 +1268,29 @@ describe("ServerFilesTab operations", () => {
     expect(screen.getByText(/keep\.txt/)).toBeInTheDocument();
   });
 
-  it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
-    // The object backend drops a folder with its last file, and a parent that
-    // held only that folder with it: their listings then answer 404.
+  // plugins/Foo/data/config.yml is the only file under plugins/Foo, beside
+  // plugins/Bar.jar, and every delete lands. The object backend drops a folder
+  // with its last file, and a parent that held only that folder with it: once
+  // config.yml is deleted, their listings answer 404, and so does the file.
+  function routeObjectBackendTree() {
     let deleted = false;
     mockApi.get.mockImplementation((url: string) => {
       if (!url.includes("/files?path=")) return Promise.resolve(server());
-      const dir = new URL(url, "http://x").searchParams.get("path");
-      if (deleted && (dir === "plugins/Foo/data" || dir === "plugins/Foo")) {
+      const params = new URL(url, "http://x").searchParams;
+      const dir = params.get("path");
+      if (
+        deleted &&
+        (dir === "plugins/Foo/data" ||
+          dir === "plugins/Foo" ||
+          dir === "plugins/Foo/data/config.yml")
+      ) {
         return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      if (!params.has("list")) {
+        return Promise.resolve({
+          path: dir,
+          content_base64: encodeUtf8Base64("current"),
+        });
       }
       const entries = {
         "": [{ name: "plugins", kind: "directory" as const }],
@@ -1218,6 +1313,10 @@ describe("ServerFilesTab operations", () => {
       deleted = true;
       return Promise.resolve(undefined);
     });
+  }
+
+  it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
+    routeObjectBackendTree();
     renderPage();
     await openFiles();
     fireEvent.click(await screen.findByText(/plugins/));
@@ -1247,6 +1346,53 @@ describe("ServerFilesTab operations", () => {
       expect(screen.queryByText(/Foo/)).not.toBeInTheDocument();
       expect(screen.queryByText(/config\.yml/)).not.toBeInTheDocument();
     });
+  });
+
+  it("closes the open file its delete took on Discard, though the delete emptied its folder (#4508)", async () => {
+    routeObjectBackendTree();
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/Foo/));
+    fireEvent.click(await screen.findByText(/data/));
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "config.yml" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    // The draft asks first, while the tab steps up out of the gone folders.
+    await screen.findByText(t("files.unsaved.title"));
+    await waitFor(() => expect(urlParam("dir")).toBe("plugins"));
+    await screen.findByText(/Bar\.jar/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe("?dir=plugins"));
+    expect(screen.getByText(/Bar\.jar/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+
+    // The next Back lands on the entry the step-up left, and the tab follows.
+    window.history.back();
+    await waitFor(() =>
+      expect(urlParam("file")).toBe("plugins/Foo/data/config.yml"),
+    );
+    await waitFor(() => expect(fileViewer()).not.toBeNull());
   });
 
   it("stays in the folder when a delete leaves a file in it (#4271)", async () => {
