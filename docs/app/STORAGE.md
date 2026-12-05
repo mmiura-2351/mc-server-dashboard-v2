@@ -145,9 +145,10 @@ Notes:
   declared, the generation its scratch was at when it packed (issue #4005). Only a
   `commit_snapshot` whose publisher declared a base writes line 3; every other
   write (a restore, an at-rest edit, a prune) drops it. The servers context's
-  skip-hydrate decision reads it: a Worker that holds that base and published
-  `current` itself lost only the answer to its publish, so its scratch is the
-  tree it packed, or newer ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
+  skip-hydrate decision reads it: a Worker that holds that base, as the API
+  recorded in its current registration, and published `current` itself lost
+  only the answer to its publish, so its scratch is the tree it packed, or
+  newer ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
   A marker without line 3 reads as no base, and a reader that predates it
   ignores it. All are written as **one atomic marker** (a single
   temp-sibling + atomic rename on `fs`, a single object `PUT` on object backends):
@@ -2571,9 +2572,9 @@ scratch since. The lags that reach the allowance:
 
 - A lost publish response. The Worker's marker reads the generation before,
   but its scratch is the tree it published, or newer. The commit stamps the
-  base that publish declared (Section 2), so a start on that Worker skips the
-  hydrate rather than parking that scratch aside (issue #4005,
-  [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
+  base that publish declared (Section 2), so a start on that Worker in the
+  same registration skips the hydrate rather than parking that scratch aside
+  (issue #4005, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
 - The Worker's own upload committed after its command ended, at its transfer
   deadline or across a Worker restart. A start that hydrates that Worker waits
   for the commit, so the hydrate serves it, and a start that skips the hydrate
@@ -2608,8 +2609,8 @@ the generation-gated skip ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1)
 decides. A start that reuses a retained working set, at `held >= store` or at
 the base of the Worker's own publish of the store's generation (issue #4005),
 runs the `server.jar` that set already holds, because hydrating would roll back
-the newer world it keeps (issue #1676). Only the start that records the change logs a
-warning; a later start that skips the hydrate is silent. The recorded JAR
+the newer world it keeps (issue #1676). Only the start that records the change
+logs a warning; a later start that skips the hydrate is silent. The recorded JAR
 arrives with the first start that hydrates: once the set is gone (a clean stop's
 final snapshot removes it), on another Worker, or after a store write (a backup
 restore, an at-rest edit) moves the store past the held generation. A publish

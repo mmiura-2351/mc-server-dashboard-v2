@@ -1366,11 +1366,12 @@ persistent scratch is the live, newer copy (snapshots are pushed *from* it), so 
 hydrate there would clobber it with the last snapshot and roll the world back. The
 API skips the hydrate when, and only when, the assigned Worker is known to hold that
 server's working set at a **generation at least the authoritative store generation**,
-or at the generation the store's stamp records as the base of **that Worker's own
-publish** of the store's generation (issue #4005) — so a fresh/wiped/GC'd scratch (reported as not
-held, or a Worker that does not report it) AND a *stale* held set (a generation older
-than the store, other than that base) both still hydrate, rather than booting an empty
-world or starting on stale leftover scratch.
+or, recorded by the API in the Worker's current registration, at the generation the
+store's stamp records as the base of **that Worker's own publish** of the store's
+generation (issue #4005) — so a fresh/wiped/GC'd scratch (reported as not held, or a
+Worker that does not report it) AND a *stale* held set (a generation older than the
+store, other than that base) both still hydrate, rather than booting an empty world or
+starting on stale leftover scratch.
 
 The second case is a lost publish response. The Worker's marker advances only when
 the data plane's answer reaches it, so after a lost answer it still reads the base the
@@ -1379,16 +1380,23 @@ records that base with the generation and the publisher in its marker (STORAGE.m
 Section 2), and only a snapshot commit writes one: a restore, an at-rest edit or a
 prune stamps no base, so a start after one hydrates. Without this case such a start
 hydrated, and the hydrate parked the scratch aside, where its progress since the
-publish survived only while the recovery slot was free (STORAGE.md Section 4.6). The
-stamp cannot tell a scratch that a hydrate of the same generation replaced between the
-pack and the commit (an upload still in transit past the start's wait, Section 5); the
-publish-time guard accepts that residual already (STORAGE.md Section 8). Nor does it
-say the scratch is durable: the Worker syncs the tree it packed only after a publish
-whose answer reached it, and stamps its marker only once that sync succeeded (#3999).
-After a lost answer, or a sync that failed, a host power loss can leave the scratch
-slightly behind the store, and a skip then runs it where a hydrate would have served
-the store's copy. A server whose store was last published before this case existed
-records no base, so it takes the case from its next publish.
+publish survived only while the recovery slot was free (STORAGE.md Section 4.6).
+
+The second case trusts that the Worker's scratch is the tree it packed, and only the
+Worker's current registration shows that. The held generation must be one the API
+recorded itself in that registration, from a hydrate or a declaration (below), so
+neither the Worker nor its host has restarted since it packed the tree. The packed
+tree is not durable yet: the Worker syncs it, and stamps its marker, only after a
+publish whose answer reached it (#3999). So a host power loss between the store's
+commit and that sync can leave the scratch older than what the store holds, and the
+Worker then registers again advertising the marker it carries. A generation a
+registration advertised therefore never takes the second case. Any re-registration (a
+Worker restart, a stream reconnect, an API restart) forfeits the skip, and the start
+hydrates as it did before this case existed. The stamp cannot tell a scratch that a
+hydrate of the same generation replaced between the pack and the commit (an upload
+still in transit past the start's wait, Section 5); the publish-time guard accepts that
+residual already (STORAGE.md Section 8). A server whose store was last published
+before this case existed records no base, so it takes the case from its next publish.
 
 That knowledge comes from `Register.held_servers` (Section 4.1) plus the two
 within-session events the API can *prove* advance the Worker's scratch:
@@ -1425,8 +1433,8 @@ the record (issue #4005), on time or late: that publish declared the record as
 its base, so the second case above would take it for the lineage of a scratch that
 is gone. A start in that session hydrates; a scratch that survives (its marker
 stamp failed, #2284, #3999) is advertised again at the Worker's next registration,
-at the marker it carries. A failed snapshot leaves the record as it is: the Worker
-still holds what it packed. Before
+at the marker it carries, which the second case never takes. A failed snapshot leaves
+the record as it is: the Worker still holds what it packed. Before
 #4005 the record outlived the scratch until the next registration replaced the map
 (#3350). A late success that finds the server already released forgets nothing,
 since the server may have been placed on that Worker again in between (#4081).
