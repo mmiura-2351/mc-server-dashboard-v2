@@ -1372,9 +1372,14 @@ class PruneScheduledBackups:
     (:func:`_backfill_null_sizes`, issue #4107), with no unit of work open, and
     their sizes recorded: a legacy row whose archive exists then ranks as the
     sized row it is. A row whose archive the store reports missing stays NULL,
-    so it ranks last. Any other store failure stops the prune before it selects
-    or deletes anything, with a WARNING that names the backup, rather than rank
-    on partial information; the next run retries.
+    so it ranks last, and the pass does not delete it even when the policy
+    selects it (issue #4162): a NotFound that was false, from a store that
+    flapped, would take the real archive with the row. The next pass HEADs it
+    again. A row whose archive is truly gone therefore stays until the
+    dangling-row repair (:class:`DeleteDanglingBackups`) removes it. Any other
+    store failure stops the prune before it selects or deletes anything, with a
+    WARNING that names the backup, rather than rank on partial information; the
+    next run retries.
 
     Runs under the same per-server :class:`LifecycleLock` that
     :class:`RestoreBackup` / :class:`DeleteBackup` hold, so a backup can never
@@ -1442,7 +1447,15 @@ class PruneScheduledBackups:
                     )
                     raise
             await _record_sizes(self.uow, sizes)
-            pruned = backups_to_prune(policy, scheduled, self.clock.now())
+            # A row still NULL here is one whose HEAD answered NotFound in this
+            # pass. That answer can be false, from a store that flapped, so the
+            # row is left out of this pass's deletions; the next pass HEADs it
+            # again (issue #4162).
+            pruned = [
+                b
+                for b in backups_to_prune(policy, scheduled, self.clock.now())
+                if b.size_bytes is not None
+            ]
             deleted: list[Backup] = []
             for backup in pruned:
                 try:
