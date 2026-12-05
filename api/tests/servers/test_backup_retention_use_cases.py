@@ -15,6 +15,8 @@ import asyncio
 import datetime as dt
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -44,8 +46,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupStorageUnavailableError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
+    ServerBusyError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.lifecycle_lock import HeldLifecycleLock
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -110,11 +114,12 @@ class _Env:
         *,
         store: FakeBackupArchiveStore | None = None,
         uow: FakeUnitOfWork | None = None,
+        lock: FakeLifecycleLock | None = None,
     ) -> None:
         self.uow = uow or FakeUnitOfWork()
         self.store = store or FakeBackupArchiveStore()
         self.audit = RecordingAuditRecorder()
-        self.lock = FakeLifecycleLock()
+        self.lock = lock or FakeLifecycleLock()
         self.clock = FakeClock(_NOW)
         self.prune = PruneScheduledBackups(
             uow=self.uow,
@@ -167,6 +172,34 @@ class _SlowDeleteStore(FakeBackupArchiveStore):
         await super().delete(
             community_id=community_id, server_id=server_id, storage_ref=storage_ref
         )
+
+
+class _ExclusiveLifecycleLock(FakeLifecycleLock):
+    """Refuses a hold while another is in progress (issue #4506).
+
+    The advisory lock refuses with :class:`ServerBusyError` once its holder
+    keeps it past the bounded wait, as a prune on a slow store does.
+    ``acquired`` is set by the first hold; ``holds`` counts the holds granted.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.acquired = asyncio.Event()
+        self.holds = 0
+        self._held = False
+
+    @asynccontextmanager
+    async def hold(self, server_id: ServerId) -> AsyncIterator[HeldLifecycleLock]:
+        if self._held:
+            raise ServerBusyError(str(server_id.value))
+        self._held = True
+        self.holds += 1
+        self.acquired.set()
+        try:
+            async with super().hold(server_id) as held:
+                yield held
+        finally:
+            self._held = False
 
 
 async def _background_prunes_done() -> None:
@@ -336,6 +369,36 @@ async def test_set_retention_survives_a_prune_failure(
     )
     assert record.exc_info is not None
     assert record.exc_info[0] is LifecycleLockLostError
+
+
+async def test_policy_writes_during_a_prune_coalesce_into_one_more_prune() -> None:
+    # Issue #4506: a write whose prune found the server's earlier prune still
+    # holding the lock lost its prune, so the backups the newer policy drops
+    # stayed. The writes made while a prune runs now coalesce into one more
+    # prune after it, which applies the newest policy.
+    store = _SlowDeleteStore()
+    lock = _ExclusiveLifecycleLock()
+    env = _Env(store=store, lock=lock)
+    newest, *older = [
+        _backup(env.server.id, _NOW - dt.timedelta(days=days)) for days in range(6)
+    ]
+    for backup in (newest, *older):
+        env.seed_backup(backup)
+
+    async with asyncio.timeout(10):
+        await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=4
+        )
+        await lock.acquired.wait()
+        for keep_last in (3, 2, 1):
+            await env.set_retention(
+                community_id=_COMMUNITY, server_id=env.server.id, keep_last=keep_last
+            )
+        store.gate.set()
+        await _background_prunes_done()
+
+    assert lock.holds == 2
+    assert set(env.uow.backups.by_id) == {newest.id}
 
 
 # --- ClearBackupRetention ----------------------------------------------------
