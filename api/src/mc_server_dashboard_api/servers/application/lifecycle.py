@@ -121,6 +121,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import math
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
@@ -192,6 +193,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
+    WorkerNotYetReconnectedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.groups import GroupKind, PendingGroupSync
@@ -2445,6 +2447,30 @@ class StopServer:
                     # the manual move off a Worker that never returns
                     # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
+                if (
+                    owed_worker is not None
+                    and not owed_on_connected_worker
+                    and self.listener_started_at is not None
+                    and self.control_plane.worker_offline_since(worker_id=owed_worker)
+                    is None
+                ):
+                    # A Worker this process has never seen (issue #3966): within a
+                    # grace of the listener's start it may only not have registered
+                    # yet, and may come back with the instance alive. A release now
+                    # would take neither a stop nor a final snapshot, so the stop
+                    # leaves the row assigned, as the reconciler does (#3916).
+                    remaining = (
+                        self.listener_started_at
+                        + dt.timedelta(seconds=self.grace_seconds)
+                        - self.clock.now()
+                    )
+                    if remaining > dt.timedelta(0):
+                        raise WorkerNotYetReconnectedError(
+                            str(owed_worker.value),
+                            retry_after_seconds=max(
+                                1, math.ceil(remaining.total_seconds())
+                            ),
+                        )
             else:
                 # ``None`` is a start intent no Worker holds yet, while the
                 # reconciler retries its placement (issue #3815). The stop withdraws
