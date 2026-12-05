@@ -671,8 +671,9 @@ in-range port, unique deployment-wide — so two servers never collide on a port
 An operator may instead supply an explicit `game_port` in the
 create request; it is rejected with 422 when out of range and 409 when already
 taken. A delete frees the server's port for reuse. The allocator skips port
-25575, the RCON port in every server's `server.properties`, and a create
-request that asks for it explicitly is refused with 409 like a taken port.
+25575, the RCON port in every server's `server.properties`, and a create or
+update request that asks for it explicitly is refused with 409 like a taken
+port.
 
 The API also tracks each server's public Bedrock **UDP** port
 (`server.bedrock_port`), allocated from a dedicated window — an
