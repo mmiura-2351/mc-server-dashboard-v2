@@ -834,7 +834,7 @@ the poll cadence; the schedules themselves are per-server rows.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too: their send grace is derived as max(60 s, `tick_seconds`), so warnings are reliable whenever the tick is at most 60. With a coarser tick a warning fires up to one tick late (always strictly before the action), and a warning offset smaller than the tick may be skipped entirely — logged, never silent. |
-| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` sets none, so Docker kills the API 10 s after the stop ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9, Decide #4185). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
+| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
 **A backup of a server that has not changed** (issue #4083). The store
 generation moves only when a publish (a snapshot or a restore) or an at-rest
@@ -903,12 +903,37 @@ backup it cancels leaves no row unless its row's COMMIT was already sent:
   that delete is not shielded, so the cancel stops it.
 - During the archive write, there is nothing to delete yet. The object store
   aborts its upload. On the fs backend the write's thread runs on to its end,
-  and its archive is then deleted; the process waits for that thread before it
+  and, if the thread ends within the 300 s executor join, its archive is then
+  deleted: the process waits up to those 300 s for that thread before it
   exits. A kill before that leaves a `.backup.*.tmp` spool, which the storage
   sweep removes, or, once the thread has renamed the archive into place, an
   archive with no row for the row-less archive reclaim.
 - Once the COMMIT is sent, the archive is kept, since the COMMIT may have
   applied.
+
+**The shutdown budget** (issue #4185). The api service deliberately has no
+`stop_grace_period` in `compose.yaml` (issue #2934, kept by Decide #4185), so
+Docker kills the API 10 s after its `SIGTERM`, and a kill runs no cleanup. With
+the defaults, the shutdown fits in those 10 s. Its steps run in this order:
+
+| Step | Bound |
+|---|---|
+| uvicorn stops accepting connections, asks the open ones to close, and waits for the HTTP requests still open | about 0.2 s, plus any request still open, which it sets no limit for |
+| The schedule drain | `schedule.shutdown_drain_seconds`, `0` by default |
+| A backup the drain cancels deletes its archive | 5 s |
+| The metrics listener stops, when `metrics.enabled` | 5 s |
+| The other background tasks are cancelled, and the gRPC server stops with every RPC aborted | milliseconds |
+| The Worker sessions' teardowns finish ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.4) | 1 s, then 2 s for the ones cancelled at 1 s to settle |
+| The engines are disposed | milliseconds |
+
+With the defaults the bounded waits add up to 8 s: the 5 s, then the
+teardowns' 1 s and 2 s. That leaves 2 s for uvicorn's own steps and a margin. A
+test in the api suite runs the teardowns' wait at these bounds and fails if,
+after the default drain and the 5 s, it leaves less than 1 s of the api's
+grace. The budget does not cover an HTTP request still open
+after the stop, the metrics listener, a database that stops answering (a
+cancelled backup then also waits up to 5 s for its lifecycle lock's release,
+and 2 s more to close that connection), or the fs archive write's thread above.
 
 To let a scheduled run finish instead, set `schedule.shutdown_drain_seconds`
 and give the api service a `stop_grace_period` above the drain plus 5 s plus the
