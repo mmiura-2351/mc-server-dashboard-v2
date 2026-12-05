@@ -989,8 +989,8 @@ function incompleteServerId(err: unknown): string | undefined {
     : undefined;
 }
 
-// A structural validation_error on `name` carries the API's own message, so it
-// goes inline against the name field verbatim. Returns whether it was handled.
+// A structural validation_error on `name` goes inline against the name field,
+// worded by its validator type. Returns whether it was handled.
 function surfaceNameValidationError(
   err: unknown,
   setNameError: (m: string) => void,

@@ -808,6 +808,15 @@ class UpdateServer:
             found = await self.uow.servers.get_by_id(server_id)
         if found is None or found.community_id != community_id:
             raise ServerNotFoundError(str(server_id.value))
+        # Every edit — including a no-op PATCH that touches nothing — requires
+        # ``server:update`` (the conservative default, so a PATCH cannot leak
+        # server detail or act as a state oracle without any permission). It is
+        # checked after existence (a missing server is 404, no existence signal)
+        # and before the lock, so a held lock is no 409 to a caller without it
+        # (issue #4510). The per-key ``backup:schedule`` branch (#458) is gone:
+        # the backup cadence moved to the general scheduler (#1840).
+        if not await authorize(_SERVER_UPDATE_PERMISSION):
+            raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
         # Hold the per-server lifecycle lock around the read-check-mutate-commit
         # transaction (issue #827): the at-rest gate and the same-transaction
         # server.properties rewrite must serialize against a concurrent start, so a
@@ -827,22 +836,12 @@ class UpdateServer:
                 # The config diff drives the at-rest gate (issue #115): it applies
                 # unless this is a safe-keys-only config edit — a config update
                 # whose changed keys are all in ``_SAFE_CONFIG_KEYS``, with no name
-                # change and no port change, may run in any state. Every edit is
-                # gated by ``server:update`` (checked after existence — a missing
-                # server is 404, no existence signal — and before the at-rest
-                # gate).
+                # change and no port change, may run in any state.
                 changed_keys = (
                     set()
                     if config is None
                     else _changed_config_keys(server.config, config)
                 )
-                # Every edit — including a no-op PATCH that touches nothing —
-                # requires ``server:update`` (the conservative default, so a PATCH
-                # cannot leak server detail or act as a state oracle without any
-                # permission). The per-key ``backup:schedule`` branch (#458) is
-                # gone: the backup cadence moved to the general scheduler (#1840).
-                if not await authorize(_SERVER_UPDATE_PERMISSION):
-                    raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
                 # Slug rename is safe while running (routing is consulted only at
                 # join time; RELAY.md Section 3). The at-rest gate fires only for
                 # name/port changes and unsafe-key config edits.
