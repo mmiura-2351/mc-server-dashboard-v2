@@ -548,11 +548,13 @@ export const en = {
   // The last stop was released without its final snapshot (#3977). {reason} is
   // one of the lines below; {worker} is the host's short id. The API takes the
   // notice down, so it says what does.
-  "serverDetail.snapshotFailed.title": "The final save failed",
+  // The host's failed answer does not prove the save failed: storage may still
+  // have taken the upload (#4493), so neither the title nor a reason says so.
+  "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
   "serverDetail.snapshotFailed.body":
     "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. A start on host {worker} loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. This notice clears once the server runs again or a snapshot of it succeeds.",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "the host could not take the save or send it to storage (transfer_failed)",
+    "the host could not confirm that the save reached storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "the host was not connected, so the save was not taken (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":
