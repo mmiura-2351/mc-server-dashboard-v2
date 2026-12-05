@@ -472,11 +472,12 @@ class ScheduleSettings(_Section):
     the grace before the loop ever saw it — perpetually stale, never executed.
 
     Player warnings on stop/restart schedules (issue #1839) key off this
-    cadence too: their send grace is derived as ``max(60 s, tick_seconds)``, so
-    warnings are reliable whenever ``tick_seconds <= 60``. With a coarser tick
-    a warning fires up to one tick late (always strictly before the action),
-    and a step whose offset is smaller than the tick can be skipped entirely —
-    logged, never silent.
+    cadence too, in a pass of their own beside the tick, so a long scheduled
+    action on any server does not delay them (issue #4531). Their send grace is
+    derived as ``max(60 s, tick_seconds)``, so a warning fires at worst one tick
+    late, always strictly before the action, unless a warning pass itself runs
+    long on a Worker slow to answer. A step whose offset is smaller than the
+    tick can be skipped entirely — logged, never silent.
 
     ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
     in flight, a scheduled backup for one, before it cancels it (issue #4109).

@@ -263,6 +263,7 @@ class _World:
             uow=uow or SqlAlchemyUnitOfWork(self.factory),
             make_execute=lambda: cast(ExecuteScheduleAction, execute),
             send_command=None,  # type: ignore[arg-type]  # no warnings here
+            warning_uow=SqlAlchemyUnitOfWork(self.factory),
             calculator=CronsimNextRunCalculator(),
             audit=self.audit,
             notifier=FakeServerNotifier(),
