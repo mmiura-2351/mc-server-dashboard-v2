@@ -63,7 +63,7 @@ func TestHydrateUnpacksWorkingSet(t *testing.T) {
 
 	dest := t.TempDir()
 	c := New(srv.Client())
-	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker)
+	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker)
 	if err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestHydrateReplacesStaleWorkingSet(t *testing.T) {
 	}
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -161,7 +161,7 @@ func TestHydrateDoesNotFollowPreexistingSymlink(t *testing.T) {
 	}
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -197,7 +197,7 @@ func TestHydrateLeavesNoTempSiblingsInScratch(t *testing.T) {
 	scratch := t.TempDir()
 	dest := filepath.Join(scratch, "server")
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -220,7 +220,7 @@ func TestHydrateNoContentLeavesDestEmpty(t *testing.T) {
 
 	dest := t.TempDir()
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 	entries, _ := os.ReadDir(dest)
@@ -240,7 +240,7 @@ func TestHydrateRejectsPathEscape(t *testing.T) {
 	parent := t.TempDir()
 	dest := filepath.Join(parent, "working")
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err == nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err == nil {
 		t.Fatal("expected an error for the path-escape member")
 	}
 	if _, err := os.Stat(filepath.Join(parent, "escape.txt")); !os.IsNotExist(err) {
@@ -282,7 +282,7 @@ func TestHydrateRejectsAbsoluteMember(t *testing.T) {
 			defer srv.Close()
 
 			dest := filepath.Join(t.TempDir(), "working")
-			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker)
+			_, err := New(srv.Client()).Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker)
 			if err == nil || !strings.Contains(err.Error(), "refusing absolute member") {
 				t.Fatalf("Hydrate = %v, want the absolute member refused", err)
 			}
@@ -620,7 +620,7 @@ func TestHydrateRejectsSymlinkMember(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", t.TempDir(), plainMarker); err == nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", t.TempDir(), "", plainMarker); err == nil {
 		t.Fatal("expected an error for the symlink member")
 	}
 }
@@ -1097,7 +1097,7 @@ func TestTransferErrorNamesTheDataPlaneURL(t *testing.T) {
 		transfer func(t *testing.T, c *Client, transferURL string) error
 	}{
 		{"hydrate", func(t *testing.T, c *Client, transferURL string) error {
-			_, err := c.Hydrate(context.Background(), transferURL, "tok", filepath.Join(t.TempDir(), "dest"), plainMarker)
+			_, err := c.Hydrate(context.Background(), transferURL, "tok", filepath.Join(t.TempDir(), "dest"), "", plainMarker)
 			return err
 		}},
 		{"snapshot", func(t *testing.T, c *Client, transferURL string) error {
@@ -1623,7 +1623,7 @@ func TestHydrateDisplacesOldWorkingSetInsteadOfDeleting(t *testing.T) {
 	}
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -1670,7 +1670,7 @@ func TestHydrateSwapChangesDestDirIdentity(t *testing.T) {
 	}
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -1713,12 +1713,12 @@ func TestHydrateKeepsOldestDisplacedTree(t *testing.T) {
 	c := New(srv.Client())
 	// First hydrate displaces working set "v1".
 	seed("v1")
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("first Hydrate: %v", err)
 	}
 	// Second hydrate displaces working set "v2", which must replace the v1 displaced tree.
 	seed("v2")
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("second Hydrate: %v", err)
 	}
 
@@ -1847,7 +1847,7 @@ func TestReHydrateDoesNotDeleteDisplacedWhenDestAbsent(t *testing.T) {
 	}
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 
@@ -1938,7 +1938,7 @@ func TestGenerationMarkerPresentAtSwapTime(t *testing.T) {
 
 	marker := func(gen uint64) []byte { return []byte("signed " + strconv.FormatUint(gen, 10)) }
 	c := New(srv.Client())
-	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, marker)
+	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", marker)
 	if err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
@@ -1991,7 +1991,7 @@ func TestHydrateSkipsRootGenerationMarkerMembers(t *testing.T) {
 
 	dest := filepath.Join(t.TempDir(), "server")
 	c := New(srv.Client())
-	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker)
+	gen, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker)
 	if err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
@@ -2388,7 +2388,7 @@ func TestCrashBetweenAsideAndSwapConvergesToOldest(t *testing.T) {
 	mkTree(filepath.Join(scratch, ".hydrate-server-456"), "half-unpacked")
 
 	c := New(srv.Client())
-	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, plainMarker); err != nil {
+	if _, err := c.Hydrate(context.Background(), srv.URL, "tok", dest, "", plainMarker); err != nil {
 		t.Fatalf("Hydrate: %v", err)
 	}
 

@@ -58,11 +58,13 @@ const generationHeader = "X-Working-Set-Generation"
 // then has no base to compare and the publish proceeds as before.
 const baseGenerationHeader = "X-Working-Set-Base-Generation"
 
-// workerIDHeader is the REQUEST header the Worker stamps on a snapshot publish with
-// its own id (issue #847 bug 3), recorded by the API alongside the generation so the
-// guard can tell a same-Worker re-publish (lost-response self-heal) from a
-// different-Worker stale-scratch publish (A->B->A). Omitted when empty (an
-// unconfigured Worker): the guard then treats the publisher as unknown and stays
+// workerIDHeader is the REQUEST header the Worker stamps with its own id. On a
+// snapshot publish (issue #847 bug 3) the API records it alongside the generation so
+// the guard can tell a same-Worker re-publish (lost-response self-heal) from a
+// different-Worker stale-scratch publish (A->B->A). On a hydrate (issue #4005) the
+// API serves the working set only to the Worker the server is assigned to, and
+// refuses a request without the header. Omitted when empty (an unconfigured
+// Worker): the publish guard then treats the publisher as unknown and stays
 // permissive.
 const workerIDHeader = "X-Worker-Id"
 
@@ -101,8 +103,8 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 	return c
 }
 
-// Hydrate downloads the working-set tar from url into destDir, REPLACING its
-// contents wholesale: the tar is unpacked into a fresh temp sibling that is then
+// Hydrate downloads the working-set tar from url into destDir, naming workerID as
+// the Worker it is for (issue #4005), REPLACING destDir's contents wholesale: the tar is unpacked into a fresh temp sibling that is then
 // atomically swapped into destDir, so a retained stale working set is replaced
 // (not merged) and any symlink a previous run planted in destDir is never
 // traversed (issue #772). The generation marker — marker(gen), the caller's signed
@@ -115,12 +117,15 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 // escape destDir is rejected and aborts the transfer. An error from before the
 // swap's first rename wraps scratchformat.ErrBeforeSwap (issue #4041): destDir is
 // as it was.
-func (c *Client) Hydrate(ctx context.Context, url, token, destDir string, marker func(gen uint64) []byte) (uint64, error) {
+func (c *Client) Hydrate(ctx context.Context, url, token, destDir, workerID string, marker func(gen uint64) []byte) (uint64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, beforeSwap(fmt.Errorf("datatransfer: build hydrate request: %w", err))
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if workerID != "" {
+		req.Header.Set(workerIDHeader, workerID)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

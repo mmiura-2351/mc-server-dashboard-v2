@@ -105,6 +105,13 @@ jobs:
         working-directory: api
         run: uv run alembic upgrade head
 
+      # The API serves a hydrate only to the Worker the server is assigned to
+      # (issue #4005), so the round trip's server is a row assigned to its Worker.
+      - name: Seed the round trip's server
+        env:
+          PGPASSWORD: mcsd
+        run: psql -h localhost -U mcsd -d mcsd_e2e -v ON_ERROR_STOP=1 -f worker/test/e2e/seed.sql
+
       - name: Boot the API and run the cross-language e2e test
         run: |
           set -euo pipefail
