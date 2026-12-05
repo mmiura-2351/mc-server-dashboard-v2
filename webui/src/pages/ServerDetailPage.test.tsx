@@ -1994,6 +1994,37 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
       t("serverDetail.creationIncomplete.body"),
     );
   });
+
+  // The API refuses the export as it does the start (409
+  // creation_incomplete, #4069): its archive would import as a whole server.
+  it("holds both Exports with the banner as their reason", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+        creation_incomplete: true,
+      },
+    });
+    renderPage();
+
+    await screen.findByText("survival");
+    const body = t("serverDetail.creationIncomplete.body");
+    expect(body).toMatch(/cannot be started or exported/);
+    const header = screen.getByRole("button", {
+      name: t("serverDetail.export"),
+    });
+    expect(header).toBeDisabled();
+    expect(header).toHaveAccessibleDescription(body);
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.settings") }),
+    );
+    const danger = screen.getByRole("button", {
+      name: t("serverDetail.danger.exportButton"),
+    });
+    expect(danger).toBeDisabled();
+    expect(danger).toHaveAccessibleDescription(body);
+  });
 });
 
 describe("ServerDetailPage export (minted grant, #2353)", () => {
