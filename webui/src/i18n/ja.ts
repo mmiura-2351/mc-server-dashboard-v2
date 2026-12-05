@@ -1004,6 +1004,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
   "files.error.storageUnavailable":
     "現在、ファイルストレージを利用できません。しばらくしてから再度お試しください。",
+  "files.error.storageMayHaveApplied":
+    "変更の途中でファイルストレージが応答しなくなったため、変更の一部または全部が反映されている可能性があります。ファイルを確認し、必要であればもう一度お試しください。",
   "files.error.uploadBusy":
     "現在、確認中のアーカイブのアップロードが多すぎます。何も展開されていません。しばらくしてから再度お試しください。",
   "files.error.serverBusy":
