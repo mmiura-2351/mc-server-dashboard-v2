@@ -15,6 +15,8 @@ the resource-pack-in-use FK backstop (issue #1962) -- the DELETE direction only,
 see below;
 ``fk_server_resource_pack_assignments_server_id_server`` (migration 0018) is the
 server-deleted-mid-assign backstop (issue #2852);
+``fk_schedule_server_id_server`` (migration 0029) is the
+server-deleted-mid-schedule-create backstop (issue #4515);
 ``fk_group_player_group_id_player_group`` (migration 0012) is the
 group-deleted-mid-edit backstop (issue #2583);
 ``uq_server_plugin_server_rel`` (migration 0019) is the per-server plugin path
@@ -158,6 +160,7 @@ _SERVER_MISSING_CONSTRAINTS = frozenset(
     {
         "fk_server_group_server_id_server",
         "fk_server_resource_pack_assignments_server_id_server",
+        "fk_schedule_server_id_server",
     }
 )
 _COMMUNITY_MISSING_CONSTRAINTS = frozenset(
