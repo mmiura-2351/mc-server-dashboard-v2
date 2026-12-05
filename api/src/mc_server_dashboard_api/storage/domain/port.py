@@ -839,7 +839,8 @@ class FileStore(abc.ABC):
       descend through as a directory, is :class:`~.errors.PathOccupiedError` (the
       seam's 409), the same never-clobber conflict a rename onto an existing
       destination returns. So is a directory at the ``to_path`` of
-      :meth:`rename_file` (issue #4351).
+      :meth:`rename_file` (issue #4351), and any entry at the ``to_path`` of
+      :meth:`rename_dir` (issue #3030).
 
     The over-long name is an **fs / remote-fs realization** (Section 7.3): object
     storage keys carry no ``NAME_MAX``, so the object backend never raises
@@ -849,7 +850,7 @@ class FileStore(abc.ABC):
     directory is only the shared key-prefix of its files), so the object backend
     checks for itself what fs gets from the kernel: a file key at a component the
     mutation needs as a directory (issues #4318, #4324), and a prefix at a
-    :meth:`rename_file` destination (issue #4351).
+    :meth:`rename_file` or :meth:`rename_dir` destination (issues #4351, #3030).
 
     **Every mutation bumps the generation first** (issue #3279): once its
     refusals have passed, and before it changes ``current/``. A refusal leaves the

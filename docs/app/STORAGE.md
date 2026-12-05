@@ -1389,7 +1389,10 @@ op on a stopped server).
 **Recovery:** the operator sees the request fail. Re-running the same edit
 converges (the generation bumps again, then the remaining members are
 deleted/renamed),
-or a backup restore (Section 3.3) replaces the torn `current/` wholesale.
+or a backup restore (Section 3.3) replaces the torn `current/` wholesale. A
+torn object `rename_dir` is the exception to the re-run: its destination
+already holds keys, so the re-run is refused (issue #3030), and what is left
+of it is finished by hand or by the restore.
 
 ### 4.5 Recovering from a refused `working_set_incomplete` publish
 
