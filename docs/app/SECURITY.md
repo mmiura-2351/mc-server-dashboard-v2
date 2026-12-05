@@ -947,7 +947,13 @@ published, which is the direction that cannot keep a stale working set. The
 server can still replay a genuine marker of its own from an earlier
 generation. That names a generation the worker really stamped, which is never
 above the store's, and any store write since puts the store ahead of it, so
-the next start hydrates all the same.
+the next start hydrates all the same. The one exception is the store's own
+record of the base the worker's publish declared (issue #4005): a start skips
+the hydrate when the held generation is that base and the store's current is
+that worker's publish from it. A replayed marker can match it only when the
+store's current is the worker's own snapshot of this working set, packed from
+that generation, so the server keeps the lineage the store already holds. A
+restore or an edit records no base, so a start after one still hydrates.
 A file the worker writes into a running server's working set (a file edit
 through the API, and any parent directory it has to create) is given its
 directory's owner on the open descriptor, so the server keeps access to it.
@@ -1110,7 +1116,8 @@ security model, and the following remain true:
   what the rest of this item records. The worker reports the number in two
   places, and the API only ever *compares* it:
   - as the held generation, on registration. The API skips the hydrate before a
-    start when `held >= store`
+    start when `held >= store`, or when `held` is the base the store records
+    for that worker's own publish of `current` (issue #4005)
     ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). A number forged **at or
     above** the store's makes the worker start the server on the working set it
     already holds instead of the store's copy; forged **below**, or made
@@ -1131,6 +1138,8 @@ security model, and the following remain true:
   comparisons are scoped to the one server, and the generation a publish
   produces is always the store's own `current + 1`, never the declared number
   (the store's current is read before staging and re-checked at commit). The
+  store keeps the declared number only as that publish's base, which the
+  held-generation comparison above reads for the same server. The
   remaining publish fence does not read the marker: at commit, a publish from
   a known worker is refused when a *different* worker is assigned to the
   server — and allowed when the server has no assignment at all, which is the
@@ -1150,8 +1159,8 @@ security model, and the following remain true:
   A JAR update is not one of those store moves, and the signature does not
   change how it lands (issue #4046). The start records the new JAR on the
   server row, and only a hydrate delivers it. A start that reuses a retained
-  set whose genuine marker is at `held >= store` keeps that set's JAR (issue
-  #1676) until a later start hydrates: after a clean stop cycle, on another
+  set whose genuine marker is at `held >= store`, or at the base of its own
+  publish of `current`, keeps that set's JAR (issue #1676) until a later start hydrates: after a clean stop cycle, on another
   Worker, or after a store write ([`STORAGE.md`](STORAGE.md) Section 8, "JAR
   posture"). That gives a hostile server nothing it lacks, because it can
   already rewrite the `server.jar` in its bind-mounted working set.
