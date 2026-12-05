@@ -161,9 +161,10 @@ A successful authentication clears the active lockout and resets the back-off fo
 that account.
 
 A login whose password could not be checked, because the hasher itself failed
-(Section 1), is not an authentication attempt: it records nothing, adds no
-lockout progress, and answers `503 password_verification_unavailable` without
-the step 5 delay.
+(Section 1), is not an authentication attempt: it leaves no record and no lockout
+of its own, and answers `503 password_verification_unavailable` without the
+step 5 delay. While it was being checked, though, it counted like any other
+login in flight (below).
 
 Two of these checks run *before* the password is verified: step 3's per-IP count,
 and a lookup of the lockout record that steps 2 and 4 produced.
@@ -182,15 +183,26 @@ reaches `username_threshold` locks the account before its own password is
 verified, and the logins after it are refused as locked out. The verify then
 gives the record its outcome. A success turns it into a success and clears the
 lockout, as above. A password that could not be checked deletes the record and,
-if that login set the lockout, puts back the lockout state from before it, so it
-adds no lockout progress. Two consequences, neither of which a login that arrives
-on its own sees:
+if that login set the lockout and it still stands, puts back the lockout state
+from before it. Consequences that a login arriving on its own never sees:
 
 - A correct password that arrives while the login that reached the threshold is
   still being verified is refused as locked out, even when that login turns out
   to be the user's own and succeeds.
-- A login that never finishes, because the process stopped or the request was
-  cancelled during the verify, stays recorded as a failure.
+- Logins in flight count toward the per-IP threshold too. When the source IP's
+  failures in the window plus its logins in flight reach `ip_threshold`, its
+  next logins are refused with `Retry-After: ip_window_seconds`, correct
+  passwords included. With no earlier failures that takes at least
+  `ip_threshold` logins (20 by default) from one IP within the time of one
+  verify. Each refusal is a recorded failure, so once the refusals reach
+  `ip_threshold` the IP stays throttled for `ip_window_seconds` (300 s by
+  default) after the burst, and each retry in that time adds another.
+- A login answered `503` counted while it was being checked. Another login for
+  the same username that reached `username_threshold` on that count keeps the
+  lockout it set, after the `503` has deleted its record.
+- A login that ends after its record with any other error, is cancelled, or
+  whose process stops keeps its record as a failure, and keeps any lockout it
+  set.
 
 This algorithm needs **runtime state** that outlives a single request: the
 attempt records that the sliding windows count over, and the per-account lockout/back-off
