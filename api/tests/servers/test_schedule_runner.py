@@ -3327,9 +3327,10 @@ async def test_a_scheduled_start_of_a_server_whose_creation_did_not_finish_faile
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
 
 
-async def test_a_start_whose_hydrate_timed_out_failed() -> None:
-    # The hydrate runs before the start command, so the start was never sent and
-    # StartServer reverted its intent: the start definitely did not happen.
+async def test_a_start_whose_hydrate_timed_out_is_unknown() -> None:
+    # The hydrate runs before the start command, so the start was never sent, but
+    # its lost answer may have said an instance runs on the Worker. StartServer
+    # keeps the intent and the assignment (issue #3923), so the start may happen.
     env = _env(control_plane=_TimesOut("hydrate", place_to=_WORKER))
     server = _stopped_server()
     schedule = _schedule(
@@ -3342,8 +3343,8 @@ async def test_a_start_whose_hydrate_timed_out_failed() -> None:
 
     await env.runner.tick()
 
-    assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
-    assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
+    assert env.uow.servers.by_id[server.id].desired_state is DesiredState.RUNNING
+    assert _runs(env, schedule) == [ScheduleRunOutcome.UNKNOWN]
     assert _run_details(env, schedule) == ["worker timed out"]
 
 

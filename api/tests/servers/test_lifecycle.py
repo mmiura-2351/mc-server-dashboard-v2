@@ -1099,53 +1099,27 @@ async def test_start_failure_after_successful_hydrate_compensates() -> None:
     assert cp.decremented == [WorkerId(worker)]
 
 
-async def test_expired_start_compensates() -> None:
-    # Issue #3305: the start outwaited its budget on the Worker and was answered
-    # EXPIRED without being applied. Unlike a timeout, that is a definite "not
-    # started", so the committed intent compensates as for any refused start.
-    community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
-    uow.servers.seed(_server(community_id=community, server_id=server_id))
-    expired = CommandOutcome(
-        status=worker_status("StartServer", "command_expired"), message="expired"
-    )
-    cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": expired})
-    use_case = StartServer(
-        uow=uow,
-        control_plane=cp,
-        clock=FakeClock(_NOW),
-        jar_provisioner=FakeJarProvisioner(),
-        store_generation=FakeStoreGenerationReader(),
-        file_store=FakeFileStore(seed_eula=True),
-    )
-
-    with pytest.raises(CommandDispatchError) as excinfo:
-        await use_case(
-            community_id=CommunityId(community), server_id=ServerId(server_id)
-        )
-
-    assert excinfo.value.status is CommandStatus.EXPIRED
-    # Its own reason at the edge: not run, unlike command_failed's "may have".
-    assert excinfo.value.reason == "command_expired"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
-
-
-async def test_unavailable_start_compensates_and_renders_worker_unavailable() -> None:
-    # The driver's create/start timed out, or it could not remove a leftover
-    # container of the server (issue #3673): the start itself was refused, so the
-    # committed intent compensates as for any refused start. The reason is the
-    # transient ``worker_unavailable``, not the catch-all ``command_failed`` nor
-    # the contention ``worker_busy``. A hydrate refused the same way keeps the
-    # server on its Worker instead (issue #3890), pinned below.
+@pytest.mark.parametrize(
+    ("precondition", "reason"),
+    [
+        ("command_expired", "command_expired"),
+        ("backend_unavailable", "worker_unavailable"),
+    ],
+)
+async def test_a_start_refused_expired_or_unavailable_keeps_its_worker(
+    precondition: str, reason: str
+) -> None:
+    # Issue #3923: neither answer proves that nothing of the server runs on the
+    # Worker. An EXPIRED start may have waited behind a restart of the server, and
+    # an UNAVAILABLE one may have left a container the driver could not end
+    # (issue #3673). So the start keeps desired=running and the assignment, as
+    # place_and_start does, and the reconciler retries it on that Worker. Each
+    # keeps its own reason at the edge (issue #3305).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     refused = CommandOutcome(
-        status=worker_status("StartServer", "backend_unavailable"),
-        message="backend unavailable",
+        status=worker_status("StartServer", precondition), message="refused"
     )
     cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": refused})
     use_case = StartServer(
@@ -1162,11 +1136,13 @@ async def test_unavailable_start_compensates_and_renders_worker_unavailable() ->
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
 
-    assert excinfo.value.reason == "worker_unavailable"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
+    assert excinfo.value.reason == reason
+    kept = uow.servers.by_id[ServerId(server_id)]
+    assert (kept.desired_state, kept.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
 
 
 async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
@@ -1207,10 +1183,11 @@ async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
 
 
 async def test_start_pre_dispatch_unavailable_compensates() -> None:
-    # A WorkerUnavailableError BEFORE the start was sent (here a failed hydrate)
-    # means the start never reached the Worker, so __call__ must compensate the
-    # committed intent it created: revert desired->stopped, unassign, and
-    # decrement the load (#773). Mirrors the pre-dispatch leg of place_and_start.
+    # A WorkerUnavailableError BEFORE the start was sent (here a hydrate the Worker
+    # was not connected for, so it was never sent) means the start never reached
+    # the Worker, so __call__ must compensate the committed intent it created:
+    # revert desired->stopped, unassign, and decrement the load (#773). Mirrors
+    # the pre-dispatch leg of place_and_start.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
@@ -6137,6 +6114,81 @@ async def test_place_and_start_whose_hydrate_may_meet_an_instance_keeps_it(
     assert cp.decremented == []
 
 
+class _HydrateGetsNoAnswer(FakeControlPlane):
+    """The hydrate reached the Worker, and no answer came back (issue #3923)."""
+
+    def __init__(self, error: WorkerUnavailableError, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._error = error
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        self.dispatched.append(("hydrate", worker_id, server_id))
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                upload_may_be_live=True,
+                worker_state=UnavailableWorkerState.NO_ANSWER,
+            ),
+            id="timeout",
+        ),
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                session_ended_in_flight=True,
+                worker_state=UnavailableWorkerState.NOT_CONNECTED,
+            ),
+            id="session-ended",
+        ),
+    ],
+)
+@pytest.mark.parametrize("entry", ["start", "placement"])
+async def test_a_hydrate_that_gets_no_answer_keeps_the_worker(
+    entry: str, error: WorkerUnavailableError
+) -> None:
+    # Issue #3923. A hydrate that timed out, or whose session ended while it
+    # waited, may have met an instance of the server on the Worker, whose answer
+    # was lost. Nothing proves that none runs there, so the start or placement
+    # keeps the Worker, as for a hydrate refused BUSY (issue #3890), and the
+    # reconciler retries the start there.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED if entry == "start" else DesiredState.RUNNING,
+            observed=ObservedState.STOPPED,
+            worker_id=None,
+        )
+    )
+    cp = _HydrateGetsNoAnswer(error, place_to=WorkerId(worker))
+    use_case = _start_server(uow, cp)
+    run = use_case if entry == "start" else use_case.place_and_start
+
+    with pytest.raises(WorkerUnavailableError):
+        await run(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
+
+
 async def test_place_and_start_records_no_unknown_on_a_row_released_meanwhile() -> None:
     # Issue #3890. The write of observed=unknown asserts the Worker it is about:
     # once a stop released the row, that row names no Worker, and its observed
@@ -8037,7 +8089,7 @@ async def test_a_worker_gone_stale_stop_after_a_published_crash_capture_records_
     None
 ):
     # Issue #4312: the Worker holds nothing the store lacks, so the release made
-    # without it owes no "final save failed" record.
+    # without it owes no "final save could not be confirmed" record.
     community, server_id, worker = _ids()
     uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
 

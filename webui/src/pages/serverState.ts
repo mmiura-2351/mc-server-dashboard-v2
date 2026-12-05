@@ -321,7 +321,11 @@ export function startRefusal(
  * place) stop applies to a stopped, crashed or unknown server: the API
  * withdraws the intent, with no Worker to tell (issue #3815). Not to a running
  * one: the stopped intent would keep reading running, with no Worker to report
- * otherwise, and nothing converges that.
+ * otherwise, and nothing converges that. With a Worker `assigned` stop also
+ * applies to a stopped server: a start that Worker kept without launching it
+ * reads stopped there, Start is refused, and the stop is how the operator gives
+ * the start up. The API stops it on the Worker and releases the server
+ * (issue #3923).
  *
  * Under a stopped intent, stop applies exactly while a Worker is still
  * `assigned`: the API then runs the convergence the reconciler would (a drain
@@ -356,6 +360,9 @@ export function actionApplies(
   }
   if (desired === "running" && state === "crashed") {
     return action === "stop";
+  }
+  if (desired === "running" && state === "stopped") {
+    return action === "stop" && assigned === true;
   }
   return state === "running";
 }
