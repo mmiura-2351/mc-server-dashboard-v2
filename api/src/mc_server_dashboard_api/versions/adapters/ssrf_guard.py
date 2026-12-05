@@ -66,8 +66,9 @@ async def assert_url_allowed(
 ) -> PinnedRequest:
     """Validate *url* and return a :class:`PinnedRequest` pinned to the resolved IP.
 
-    The URL must use HTTPS and its hostname must not resolve to a private,
-    loopback, link-local, or otherwise non-global address (``ip.is_global``).
+    The URL must use HTTPS, its hostname must be a valid ASCII host name, and it
+    must not resolve to a private, loopback, link-local, or otherwise non-global
+    address (``ip.is_global``).
 
     The returned :class:`PinnedRequest` replaces the hostname with the resolved
     IP so callers connect to the validated address, closing the DNS-rebinding
@@ -79,6 +80,15 @@ async def assert_url_allowed(
     hostname = parsed.hostname
     if not hostname:
         raise BlockedHostError(f"URL has no host: {url}")
+    # The hostname travels in the Host header and SNI, which must be ASCII: only
+    # the A-label (``xn--``) form of an internationalised name is accepted, so
+    # resolution, Host, and SNI never disagree on how a U-label is encoded.
+    if not hostname.isascii():
+        raise BlockedHostError(f"host must be ASCII (IDNA A-label form): {url}")
+    try:
+        hostname.encode("idna")
+    except UnicodeError as exc:
+        raise BlockedHostError(f"invalid host name: {hostname}") from exc
     try:
         if _resolver is not None:
             addrs = _resolver(hostname)

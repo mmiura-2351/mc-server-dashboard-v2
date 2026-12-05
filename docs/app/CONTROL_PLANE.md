@@ -1129,8 +1129,9 @@ Notes:
     on the Worker, and the store wins again.
 
   The mark clears once the Worker holds the store's working set: its hydrate
-  succeeded, or the generation it holds is at least the store's, so the start
-  skips the hydrate. If the Worker then refuses a start that skipped its
+  succeeded, or the generation it holds lets the start skip the hydrate
+  (Section 5.1: at least the store's, or the base of its own publish of the
+  store's). If the Worker then refuses a start that skipped its
   hydrate because the working set is not on its disk (Section 7), the mark is
   set again for the hydrate that start replays. Only the start whose placement
   it is clears the mark: if a stop released the server during a start's
@@ -1364,11 +1365,38 @@ unchanged) starts on the Worker's **existing** working set when it is current: t
 persistent scratch is the live, newer copy (snapshots are pushed *from* it), so a
 hydrate there would clobber it with the last snapshot and roll the world back. The
 API skips the hydrate when, and only when, the assigned Worker is known to hold that
-server's working set at a **generation at least the authoritative store generation**
-— so a fresh/wiped/GC'd scratch (reported as not
-held, or a Worker that does not report it) AND a *stale* held set (a generation older
-than the store) both still hydrate, rather than booting an empty world or starting
-on stale leftover scratch.
+server's working set at a **generation at least the authoritative store generation**,
+or, recorded by the API in the Worker's current registration, at the generation the
+store's stamp records as the base of **that Worker's own publish** of the store's
+generation (issue #4005) — so a fresh/wiped/GC'd scratch (reported as not held, or a
+Worker that does not report it) AND a *stale* held set (a generation older than the
+store, other than that base) both still hydrate, rather than booting an empty world or
+starting on stale leftover scratch.
+
+The second case is a lost publish response. The Worker's marker advances only when
+the data plane's answer reaches it, so after a lost answer it still reads the base the
+publish declared, while its scratch is the tree it packed, or newer. The store
+records that base with the generation and the publisher in its marker (STORAGE.md
+Section 2), and only a snapshot commit writes one: a restore, an at-rest edit or a
+prune stamps no base, so a start after one hydrates. Without this case such a start
+hydrated, and the hydrate parked the scratch aside, where its progress since the
+publish survived only while the recovery slot was free (STORAGE.md Section 4.6).
+
+The second case trusts that the Worker's scratch is the tree it packed, and only the
+Worker's current registration shows that. The held generation must be one the API
+recorded itself in that registration, from a hydrate or a declaration (below), so
+neither the Worker nor its host has restarted since it packed the tree. The packed
+tree is not durable yet: the Worker syncs it, and stamps its marker, only after a
+publish whose answer reached it (#3999). So a host power loss between the store's
+commit and that sync can leave the scratch older than what the store holds, and the
+Worker then registers again advertising the marker it carries. A generation a
+registration advertised therefore never takes the second case. Any re-registration (a
+Worker restart, a stream reconnect, an API restart) forfeits the skip, and the start
+hydrates as it did before this case existed. The stamp cannot tell a scratch that a
+hydrate of the same generation replaced between the pack and the commit (an upload
+still in transit past the start's wait, Section 5); the publish-time guard accepts that
+residual already (STORAGE.md Section 8). A server whose store was last published
+before this case existed records no base, so it takes the case from its next publish.
 
 That knowledge comes from `Register.held_servers` (Section 4.1) plus the two
 within-session events the API can *prove* advance the Worker's scratch:
@@ -1400,14 +1428,18 @@ generation marker — the on-disk value `Register.held_servers` re-advertises �
 deleting branch never reaches that write. A running-id snapshot whose marker stamp is
 refused because the working dir was replaced mid-flight likewise
 declares nothing, so the wire signal cannot claim a generation the marker does not
-carry. An absent declaration leaves the record untouched, the publish advances the
-store past it, and the next start hydrates. On the stopped-id branch that record
-outlives the scratch it described, until the next registration replaces the map,
-and it stays harmless: it was at most the store generation when recorded, the
-publish before the deletion minted a greater one, and the counter never goes back,
-so `held >= store` — the only test the skip-hydrate gate and the reconciler's
-held-start grace apply — cannot pass for it. A forged registration value is the
-exception ([`SECURITY.md`](SECURITY.md) Section 6); there the launch guard
+carry. A successful snapshot whose declaration is absent makes the API forget
+the record (issue #4005), on time or late: that publish declared the record as
+its base, so the second case above would take it for the lineage of a scratch that
+is gone. A start in that session hydrates; a scratch that survives (its marker
+stamp failed, #2284, #3999) is advertised again at the Worker's next registration,
+at the marker it carries, which the second case never takes. A failed snapshot leaves
+the record as it is: the Worker still holds what it packed. Before
+#4005 the record outlived the scratch until the next registration replaced the map
+(#3350). A late success that finds the server already released forgets nothing,
+since the server may have been placed on that Worker again in between (#4081).
+A record that outlives its scratch anyway, or a forged registration value
+([`SECURITY.md`](SECURITY.md) Section 6), costs a refusal: the launch guard
 (Section 7) refuses the hydrate-less start over the missing scratch and the API
 replays it with a hydrate. The store generation is a per-server counter the
 authoritative Storage bumps on each `commit_snapshot` and stamps onto each hydrate

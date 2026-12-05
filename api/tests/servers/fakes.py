@@ -144,6 +144,8 @@ from mc_server_dashboard_api.servers.domain.schedule_repository import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
+    may_skip_hydrate,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -206,16 +208,16 @@ class FakeStoreGenerationReader(StoreGenerationReader):
     Returns a fixed generation for every server (default 0, the "no snapshot
     published" case). Pass ``generation`` to pin a non-zero authoritative store
     generation (issue #763) so a test can drive the reconciler's
-    ``held >= store`` comparison.
+    ``held >= store`` comparison. The stamp names no publisher.
     """
 
     def __init__(self, *, generation: int = 0) -> None:
         self._generation = generation
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return self._generation
+    ) -> StoreStamp:
+        return StoreStamp(self._generation)
 
     async def uploads_settled(
         self,
@@ -2400,8 +2402,10 @@ class FakeControlPlane(ControlPlane):
         self.session_ended_at = session_ended_at or {}
         # Held-working-set generation map for the skip-hydrate decision (issue #763);
         # a (worker, server) pair absent here returns None (NOT held), so the default
-        # is to hydrate.
+        # is to hydrate. ``held`` is what the Workers advertised at registration.
         self._held = held or {}
+        # The pairs record_held_generation wrote since (issue #4005).
+        self._held_recorded: set[tuple[WorkerId, ServerId]] = set()
         # Every record_held_generation call (issue #2477) — (worker, server, generation)
         # — so a test can pin the value recorded and the paths that record nothing.
         self.recorded_held: list[tuple[WorkerId, ServerId, int]] = []
@@ -2461,7 +2465,19 @@ class FakeControlPlane(ControlPlane):
         # Mirror the real registry: refresh the held entry (issue #2477) and record the
         # call so a test can assert WHICH generation was recorded, and when it was not.
         self._held[(worker_id, server_id)] = generation
+        self._held_recorded.add((worker_id, server_id))
         self.recorded_held.append((worker_id, server_id, generation))
+
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        self._held.pop((worker_id, server_id), None)
+        self._held_recorded.discard((worker_id, server_id))
+
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        return (worker_id, server_id) in self._held_recorded
 
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
@@ -2469,10 +2485,14 @@ class FakeControlPlane(ControlPlane):
         return self._held.get((worker_id, server_id))
 
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        held = self._held.get((worker_id, server_id))
-        return held is not None and held >= store_generation
+        return may_skip_hydrate(
+            self._held.get((worker_id, server_id)),
+            store,
+            worker_id,
+            held_recorded=(worker_id, server_id) in self._held_recorded,
+        )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:
         self.incremented.append(worker_id)

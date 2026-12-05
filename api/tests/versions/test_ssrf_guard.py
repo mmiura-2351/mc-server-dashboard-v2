@@ -104,6 +104,37 @@ async def test_rejects_url_without_host() -> None:
         )
 
 
+async def test_rejects_non_ascii_host() -> None:
+    """A non-ASCII (IDNA U-label) host is refused before resolution (#3329).
+
+    The pinned request carries the hostname in ``Host`` and SNI, which must be
+    ASCII; the guard accepts only the A-label (``xn--``) form.
+    """
+    with pytest.raises(BlockedHostError, match="ASCII"):
+        await assert_url_allowed(
+            "https://bücher.example/server.jar",
+            _resolver=_resolver_for("93.184.216.34"),
+        )
+
+
+async def test_rejects_host_the_idna_codec_refuses() -> None:
+    """An ASCII host no resolver can encode (a 64-char label) is refused (#3329)."""
+    with pytest.raises(BlockedHostError, match="invalid host"):
+        await assert_url_allowed(
+            f"https://{'a' * 64}.example/server.jar",
+            _resolver=_resolver_for("93.184.216.34"),
+        )
+
+
+async def test_allows_a_label_host() -> None:
+    """The ASCII A-label form of an internationalised host is accepted as-is."""
+    result = await assert_url_allowed(
+        "https://xn--bcher-kva.example/server.jar",
+        _resolver=_resolver_for("93.184.216.34"),
+    )
+    assert result.headers == {"Host": "xn--bcher-kva.example"}
+
+
 # --- PinnedRequest IP-pinning tests (#1989) ---
 
 
