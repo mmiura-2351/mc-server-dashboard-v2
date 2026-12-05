@@ -12,7 +12,12 @@ import {
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
-import { MAX_CONSOLE_LINE_BYTES, utf8ByteLength } from "../api/limits.ts";
+import {
+  MAX_CONSOLE_LINE_BYTES,
+  MAX_SERVER_NAME_LENGTH,
+  serverNameFits,
+  utf8ByteLength,
+} from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -1791,6 +1796,9 @@ function Settings({
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugValid(slug);
+  // An unchanged name is not sent (#3988), so a server stored with a longer
+  // name before the limit (#3915) can still save its other settings.
+  const nameOk = name === server.name || serverNameFits(name);
   const canDelete = can("server:delete", { serverId: server.id });
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
@@ -1968,6 +1976,13 @@ function Settings({
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
+          {!nameOk && (
+            <span className="field-error">
+              {t("serverDetail.settings.nameTooLong", {
+                max: MAX_SERVER_NAME_LENGTH,
+              })}
+            </span>
+          )}
         </label>
         {server.join_hostname !== null && (
           <label className="field">
@@ -2082,6 +2097,7 @@ function Settings({
           className="btn primary"
           disabled={
             !canUpdate ||
+            !nameOk ||
             !memoryLimitOk ||
             !cpuAllocationOk ||
             !slugOk ||
