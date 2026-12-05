@@ -6270,6 +6270,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -6280,6 +6281,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=server_properties_seed,
         )
         self.starts += 1
         if self.starts > 1:
@@ -6789,6 +6791,7 @@ class _LaneWorker(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         async with self._lane:
             self.live.add(server_id)
@@ -6807,6 +6810,7 @@ class _LaneWorker(FakeControlPlane):
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
                 edits=edits,
+                server_properties_seed=server_properties_seed,
             )
 
     async def snapshot(
