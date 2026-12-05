@@ -100,11 +100,13 @@ The API's outbound catalog fetches — the Minecraft version manifests and serve
 JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
 GeyserMC) — **ignore the standard HTTP client environment variables**:
 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case) and
-`SSL_CERT_FILE` / `SSL_CERT_DIR`. These fetches pin the SSRF-checked IP address
-into each request (`ssrf_guard.py`, issues #1598, #1989), and a proxy would make
-its own connection and defeat that pinning, so they always connect directly
-and verify TLS against the system CA store. A host that reaches the
-internet only through an egress proxy cannot install versions or catalog
+`SSL_CERT_FILE` / `SSL_CERT_DIR`. They always connect directly and verify TLS
+against the system CA store. An outbound proxy is not supported: ignoring the
+variables keeps every fetch on the direct path that the SSRF guard pins to the
+checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
+The path through a proxy is untested, and httpcore2 2.13.1 changed how
+`sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
+the internet only through an egress proxy cannot install versions or catalog
 plugins. The object store client (`storage.*`) is not covered by this rule.
 
 The tables below give the **logical key name**. The environment-variable form

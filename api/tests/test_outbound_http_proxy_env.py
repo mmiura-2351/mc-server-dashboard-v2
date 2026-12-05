@@ -1,10 +1,10 @@
 """Outbound HTTP clients ignore proxy environment variables (issue #3329).
 
-The catalog fetchers pin the SSRF-validated IP into the request URL and carry
-the hostname in ``Host`` / SNI. A proxy picked up from ``HTTPS_PROXY`` would
-receive that pinned request and make its own connection, so the IP-pinning
-defence would no longer hold. Every outbound client is therefore built with
-``trust_env=False`` (CONFIGURATION.md Section 2).
+The platform does not support an outbound proxy. The catalog fetchers connect
+directly to the SSRF-validated IP, the path the guard and its tests verify. The
+path through a proxy is untested, and httpcore2 2.13.1 changed how
+``sni_hostname`` is handled over an HTTP proxy. Every outbound client is
+therefore built with ``trust_env=False`` (CONFIGURATION.md Section 2).
 
 Each case sets ``HTTPS_PROXY`` and records which transport serves the request:
 it must be the direct one (no proxy), never a proxy transport. No socket is
