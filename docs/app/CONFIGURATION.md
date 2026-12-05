@@ -943,7 +943,7 @@ the defaults, the shutdown fits in those 10 s. Its steps run in this order:
 | The schedule drain | `schedule.shutdown_drain_seconds`, `0` by default |
 | A backup the drain cancels deletes its archive | 5 s |
 | The metrics listener stops, when `metrics.enabled` | 5 s |
-| The other background tasks are cancelled, and the gRPC server stops with every RPC aborted | milliseconds |
+| The other background tasks are cancelled, the retention prunes that policy writes started among them, and the gRPC server stops with every RPC aborted | milliseconds |
 | The Worker sessions' teardowns finish ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.4) | 1 s, then 2 s for the ones cancelled at 1 s to settle |
 | The engines are disposed | milliseconds |
 
@@ -953,8 +953,14 @@ test in the api suite runs the teardowns' wait at these bounds and fails if,
 after the default drain and the 5 s, it leaves less than 1 s of the api's
 grace. The budget does not cover an HTTP request still open
 after the stop, the metrics listener, a database that stops answering (a
-cancelled backup then also waits up to 5 s for its lifecycle lock's release,
-and 2 s more to close that connection), or the fs archive write's thread above.
+cancelled backup or retention prune then also waits up to 5 s for its
+lifecycle lock's release, and 2 s more to close that connection), or the fs
+archive write's thread above.
+
+A `PUT …/backups/retention` answers once the policy is committed, and the
+prune it starts runs on in the background (issue #4168). The shutdown cancels
+such a prune rather than wait for it: the backups it has yet to delete are left
+for the next prune, after the next successful scheduled backup or policy write.
 
 To let a scheduled run finish instead, set `schedule.shutdown_drain_seconds`
 and give the api service a `stop_grace_period` above the drain plus 5 s plus the

@@ -123,6 +123,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PluginReconcileIncompleteError,
+    RetentionAlreadySetError,
     ServerAssignedError,
     ServerBusyError,
     ServerNotFoundError,
@@ -476,6 +477,17 @@ class RetentionPolicyBody(BaseModel):
         return cls(daily=policy.daily, weekly=policy.weekly, monthly=policy.monthly)
 
 
+class SetRetentionPolicyRequest(RetentionPolicyBody):
+    """The retention policy to set, and whether to set it only while unset.
+
+    ``only_if_unset`` (issue #4168) sets the policy only while the server has
+    none: when one is set by then, such as from another session, the write is
+    refused with 409 ``retention_already_set`` and changes nothing.
+    """
+
+    only_if_unset: bool = False
+
+
 # NOTE: the retention routes are registered BEFORE the ``/{backup_id}`` routes
 # so the literal ``retention`` segment is never captured by the UUID path
 # parameter (FastAPI matches in registration order).
@@ -485,7 +497,7 @@ class RetentionPolicyBody(BaseModel):
 async def set_backup_retention(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    body: RetentionPolicyBody,
+    body: SetRetentionPolicyRequest,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -510,13 +522,18 @@ async def set_backup_retention(
     keep-N slot only when too few backups of the ranks above it are left to
     fill the N, and a tier bucket only when the bucket holds none of them.
     Every scheduled backup no slot or bucket keeps is deleted.
-    Setting it prunes immediately (best-effort), and every successful scheduled
-    backup run prunes thereafter; each pruned backup is audited as
+    Setting it starts a prune at once (best-effort), and every successful
+    scheduled backup run prunes thereafter. The prune runs in the background:
+    the answer comes once the policy is committed, before the prune ends, so a
+    backup listing read right after it can still hold backups the prune has yet
+    to delete. Each pruned backup is audited as
     `backup:delete` with no actor. The write itself is audited as
     `backup:set_retention` with the acting user, so the causal actor behind
     those actor-less prune rows stays recoverable. The policy is readable as
     `backup_retention` on the server read. An invalid shape is 422
-    `invalid_retention_policy`.
+    `invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy
+    is set only while the server has none: a server that has one by then
+    answers 409 `retention_already_set`, and nothing is written or pruned.
     """
 
     try:
@@ -527,11 +544,14 @@ async def set_backup_retention(
             daily=body.daily,
             weekly=body.weekly,
             monthly=body.monthly,
+            only_if_unset=body.only_if_unset,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except InvalidRetentionPolicyError as exc:
         raise _unprocessable("invalid_retention_policy") from exc
+    except RetentionAlreadySetError as exc:
+        raise _conflict("retention_already_set") from exc
     await _record(
         recorder,
         ops.BACKUP_SET_RETENTION,

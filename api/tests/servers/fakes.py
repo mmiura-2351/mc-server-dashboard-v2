@@ -966,10 +966,15 @@ class FakeServerRepository(ServerRepository):
         current.updated_at = server.updated_at
 
     async def update_backup_retention(
-        self, server_id: ServerId, retention: dict[str, Any] | None
-    ) -> None:
+        self,
+        server_id: ServerId,
+        retention: dict[str, Any] | None,
+        *,
+        only_if_unset: bool = False,
+    ) -> bool:
         # Mirror the real adapter's narrow single-column write (issue #1841):
-        # a missing id matches no row — a harmless no-op.
+        # a missing id matches no row — a harmless no-op. With
+        # ``only_if_unset``, neither does a row that holds a policy (#4168).
         #
         # The value is copied all the way down for the same reason ``_copy``
         # copies it (issue #2516): the adapter's UPDATE serializes the jsonb
@@ -977,8 +982,10 @@ class FakeServerRepository(ServerRepository):
         # dict nor a nested edit inside it can reach the row afterwards. The
         # column is held raw, so the copy may not assume it flat.
         server = self.by_id.get(server_id)
-        if server is not None:
-            server.backup_retention = deepcopy(retention)
+        if server is None or (only_if_unset and server.backup_retention is not None):
+            return False
+        server.backup_retention = deepcopy(retention)
+        return True
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # Mirror the real adapter's narrow single-column write (issue #4065): a

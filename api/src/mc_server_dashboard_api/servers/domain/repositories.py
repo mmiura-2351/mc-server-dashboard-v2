@@ -134,8 +134,12 @@ class ServerRepository(abc.ABC):
 
     @abc.abstractmethod
     async def update_backup_retention(
-        self, server_id: ServerId, retention: dict[str, Any] | None
-    ) -> None:
+        self,
+        server_id: ServerId,
+        retention: dict[str, Any] | None,
+        *,
+        only_if_unset: bool = False,
+    ) -> bool:
         """Set (or clear, with ``None``) a server's backup retention policy (#1841).
 
         A narrow single-column write — deliberately not folded into
@@ -144,6 +148,10 @@ class ServerRepository(abc.ABC):
         jsonb shape produced by ``RetentionPolicy.to_json()``; the caller
         validates before writing. A missing id matches no row (a no-op — the
         caller has already loaded the community-checked server).
+
+        With ``only_if_unset`` the write matches the row only while it holds no
+        policy (issue #4168), in the same statement, so of two such writes at
+        once only one sets it. Returns whether a row was written.
         """
 
     @abc.abstractmethod

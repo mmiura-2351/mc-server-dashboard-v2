@@ -1,15 +1,17 @@
 """Use-case tests for backup retention (issue #1841).
 
-Pins :class:`SetBackupRetention` (validate -> persist -> immediate prune),
-:class:`ClearBackupRetention`, and :class:`PruneScheduledBackups`: the prune
-runs under the per-server lifecycle lock, reuses the DeleteBackup semantics
-(archive first, metadata row last), audits each deletion as ``backup:delete``
-with actor ``None``, and never touches manual / uploaded / event rows. A prune
-failure never fails the policy write that triggered it.
+Pins :class:`SetBackupRetention` (validate -> persist -> prune in the
+background, issue #4168), :class:`ClearBackupRetention`, and
+:class:`PruneScheduledBackups`: the prune runs under the per-server lifecycle
+lock, reuses the DeleteBackup semantics (archive first, metadata row last),
+audits each deletion as ``backup:delete`` with actor ``None``, and never
+touches manual / uploaded / event rows. A prune failure never fails the policy
+write that triggered it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import uuid
@@ -27,6 +29,7 @@ from mc_server_dashboard_api.audit.domain.operations import (
 from mc_server_dashboard_api.servers.application.backups import (
     ClearBackupRetention,
     PruneScheduledBackups,
+    RetentionPrunes,
     ServerBackupStatistics,
     SetBackupRetention,
 )
@@ -120,7 +123,10 @@ class _Env:
             clock=self.clock,
             lifecycle_lock=self.lock,
         )
-        self.set_retention = SetBackupRetention(uow=self.uow, prune=self.prune)
+        self.prunes = RetentionPrunes()
+        self.set_retention = SetBackupRetention(
+            uow=self.uow, prune=self.prune, prunes=self.prunes
+        )
         self.clear_retention = ClearBackupRetention(uow=self.uow)
         self.server = _server()
         self.uow.servers.seed(self.server)
@@ -147,11 +153,24 @@ class _Env:
         self.store.bytes_by_ref[backup.storage_ref] = b"x" * 10
 
 
-class _FailingDeleteStore(FakeBackupArchiveStore):
+class _SlowDeleteStore(FakeBackupArchiveStore):
+    """Holds every archive delete until ``gate`` opens: a slow store (#4168)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+
     async def delete(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
     ) -> None:
-        raise RuntimeError("storage down")
+        await self.gate.wait()
+        await super().delete(
+            community_id=community_id, server_id=server_id, storage_ref=storage_ref
+        )
+
+
+async def _background_prunes_done() -> None:
+    await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
 
 
 # --- SetBackupRetention ------------------------------------------------------
@@ -213,10 +232,32 @@ async def test_set_retention_cross_community_is_not_found() -> None:
         )
 
 
-async def test_set_retention_prunes_immediately() -> None:
-    # With keep-3, a 4th scheduled backup triggers pruning of the oldest
-    # scheduled one while the manual row survives (issue #1841 acceptance).
-    env = _Env()
+async def test_set_retention_answers_before_the_prune_finishes() -> None:
+    # Issue #4168: the policy is committed before the prune runs, so the write
+    # answers then. A prune of a long backlog on a slow store must not hold
+    # the answer past a proxy's timeout.
+    store = _SlowDeleteStore()
+    env = _Env(store=store)
+    env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=1)))
+    env.seed_backup(_backup(env.server.id, _NOW))
+
+    async with asyncio.timeout(10):
+        policy = await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=1
+        )
+
+    assert policy.to_json() == {"keep_last": 1}
+    assert env.uow.servers.by_id[env.server.id].backup_retention == {"keep_last": 1}
+    assert store.deleted == []
+    assert len(env.uow.backups.by_id) == 2
+    await env.prunes.aclose()
+
+
+async def test_set_retention_prunes_in_the_background() -> None:
+    # With keep-3, a 4th scheduled backup is pruned once the write has
+    # answered, while the manual row survives (issues #1841, #4168).
+    store = _SlowDeleteStore()
+    env = _Env(store=store)
     oldest = _backup(env.server.id, _NOW - dt.timedelta(days=4))
     manual = _backup(
         env.server.id, _NOW - dt.timedelta(days=9), source=BackupSource.MANUAL
@@ -225,32 +266,76 @@ async def test_set_retention_prunes_immediately() -> None:
     for backup in (oldest, manual, *survivors):
         env.seed_backup(backup)
 
-    await env.set_retention(
-        community_id=_COMMUNITY, server_id=env.server.id, keep_last=3
-    )
+    async with asyncio.timeout(10):
+        await env.set_retention(
+            community_id=_COMMUNITY, server_id=env.server.id, keep_last=3
+        )
+        store.gate.set()
+        await _background_prunes_done()
 
     remaining = {b.id.value for b in env.uow.backups.by_id.values()}
     assert oldest.id.value not in remaining
     assert manual.id.value in remaining
     assert all(s.id.value in remaining for s in survivors)
     # The archive went first (idempotent), then the metadata row.
-    assert (env.server.id, oldest.storage_ref) in env.store.deleted
+    assert (env.server.id, oldest.storage_ref) in store.deleted
 
 
-async def test_set_retention_survives_a_prune_failure() -> None:
-    # The policy write is the operation; the immediate prune is best-effort
-    # (the next successful scheduled backup re-prunes).
-    env = _Env(store=_FailingDeleteStore())
-    env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=2)))
-    env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=1)))
+async def test_set_retention_only_if_unset_sets_a_policy_none_was_set_for() -> None:
+    # Issue #4168: on a server with no policy the precondition holds, so the
+    # policy is set and its prune runs in the background as any write's does.
+    store = _SlowDeleteStore()
+    env = _Env(store=store)
+    oldest = _backup(env.server.id, _NOW - dt.timedelta(days=1))
+    newest = _backup(env.server.id, _NOW)
+    for backup in (oldest, newest):
+        env.seed_backup(backup)
 
-    await env.set_retention(
-        community_id=_COMMUNITY, server_id=env.server.id, keep_last=1
-    )
+    async with asyncio.timeout(10):
+        policy = await env.set_retention(
+            community_id=_COMMUNITY,
+            server_id=env.server.id,
+            keep_last=1,
+            only_if_unset=True,
+        )
+        assert store.deleted == []
+        store.gate.set()
+        await _background_prunes_done()
+
+    assert policy.to_json() == {"keep_last": 1}
+    assert env.uow.servers.by_id[env.server.id].backup_retention == {"keep_last": 1}
+    assert set(env.uow.backups.by_id) == {newest.id}
+
+
+async def test_set_retention_survives_a_prune_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The policy write is the operation; the prune is best-effort (the next
+    # successful scheduled backup re-prunes). A prune that fails after the
+    # write has answered is logged with its server (issue #4168).
+    store = _SlowDeleteStore()
+    env = _Env(store=store)
+    for days in (0, 1, 2):
+        env.seed_backup(_backup(env.server.id, _NOW - dt.timedelta(days=days)))
+    # The lock is lost after the first deletion, which stops the prune.
+    env.lock.checks_before_loss = 1
+
+    with caplog.at_level(logging.ERROR):
+        async with asyncio.timeout(10):
+            await env.set_retention(
+                community_id=_COMMUNITY, server_id=env.server.id, keep_last=1
+            )
+            store.gate.set()
+            await _background_prunes_done()
 
     assert env.uow.servers.by_id[env.server.id].backup_retention == {"keep_last": 1}
-    # Nothing was deleted (the archive delete failed before the row delete).
-    assert len(env.uow.backups.by_id) == 2
+    assert len(store.deleted) == 1
+    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert record.getMessage() == (
+        f"retention prune after policy write failed for server {env.server.id.value}"
+    )
+    assert record.exc_info is not None
+    assert record.exc_info[0] is LifecycleLockLostError
 
 
 # --- ClearBackupRetention ----------------------------------------------------
