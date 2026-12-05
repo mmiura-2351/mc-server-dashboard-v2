@@ -2011,7 +2011,10 @@ export interface paths {
          *     the catalog install path, then re-plans. At-rest gated (409
          *     ``server_unsettled`` while the server is running); a per-dep install failure
          *     is isolated and reported in ``failed``; a blocked (conflicting) dep is never
-         *     installed.
+         *     installed. A store outage stops the apply with ``503``
+         *     ``storage_unavailable`` (issue #3317): each dep it reached is installed whole
+         *     or taken back, so a repeat plans again from what stands and installs the
+         *     rest.
          */
         post: operations["apply_plugin_resolution_api_communities__community_id__servers__server_id__plugins_resolve_apply_post"];
         delete?: never;
@@ -2081,6 +2084,12 @@ export interface paths {
         /**
          * Remove Plugin
          * @description Remove an installed plugin (plugin:manage).
+         *
+         *     The jar is deleted before the plugin's record (issue #3317). A store outage
+         *     on that delete is read back: when the jar is gone the removal finishes and
+         *     the route answers ``204``; otherwise it answers ``503``
+         *     ``storage_unavailable`` with the plugin still listed and its jar in place, so
+         *     the request is safe to send again.
          */
         delete: operations["remove_plugin_api_communities__community_id__servers__server_id__plugins__plugin_id__delete"];
         options?: never;
@@ -2122,9 +2131,12 @@ export interface paths {
          * @description Disable an enabled plugin (plugin:manage).
          *
          *     The new state is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was;
-         *     a path the store or the member-name rule refuses (issue #4008) is a 422 that
-         *     names it, such as ``name_too_long``.
+         *     back when that step fails (issue #4001), so the plugin list stays as it was,
+         *     unless a store outage struck after the step landed: then the state stands
+         *     and the route answers as on success (issue #4231). A store outage otherwise
+         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
+         *     again (issue #3317); a path the store or the member-name rule refuses (issue
+         *     #4008) is a 422 that names it, such as ``name_too_long``.
          *     When that step needs the plugin's jar -- the working-set file is gone -- and
          *     the jar is missing from the content-addressed cache too, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -2153,9 +2165,12 @@ export interface paths {
          * @description Enable a disabled plugin (plugin:manage).
          *
          *     The new state is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was;
-         *     a path the store or the member-name rule refuses (issue #4008) is a 422 that
-         *     names it, such as ``name_too_long``.
+         *     back when that step fails (issue #4001), so the plugin list stays as it was,
+         *     unless a store outage struck after the step landed: then the state stands
+         *     and the route answers as on success (issue #4231). A store outage otherwise
+         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
+         *     again (issue #3317); a path the store or the member-name rule refuses (issue
+         *     #4008) is a 422 that names it, such as ``name_too_long``.
          *     When that step needs the plugin's jar -- the working-set file is gone -- and
          *     the jar is missing from the content-addressed cache too, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -2188,9 +2203,12 @@ export interface paths {
          *     from the content-addressed cache. At-rest gated (409 ``server_unsettled``).
          *
          *     The new side is committed before the working set is reconciled, and taken
-         *     back when that step fails (issue #4001), so the plugin list stays as it was;
-         *     a path the store or the member-name rule refuses (issue #4008) is a 422 that
-         *     names it, such as ``name_too_long``.
+         *     back when that step fails (issue #4001), so the plugin list stays as it was,
+         *     unless a store outage struck after the step landed: then the side stands
+         *     and the route answers as on success (issue #4231). A store outage otherwise
+         *     answers ``503`` ``storage_unavailable``, and the request is safe to send
+         *     again (issue #3317); a path the store or the member-name rule refuses (issue
+         *     #4008) is a 422 that names it, such as ``name_too_long``.
          *     When the jar to materialize is missing from the cache, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
          *     plugin list shows it, the working set holds no file for the plugin, and

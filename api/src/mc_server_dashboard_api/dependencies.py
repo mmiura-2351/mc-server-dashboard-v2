@@ -2205,7 +2205,9 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
     It shares the process-wide stop-convergence exclusion with every stop, so it
     refuses while one of them or a final snapshot is in flight, and publishes
     its release on the app's event bus. It forgets the release's server in the
-    stops' record of a refusal written unannounced (issue #4152).
+    stops' record of a refusal written unannounced (issue #4152). It reads the
+    app's one count of snapshot uploads, so it refuses while the data plane
+    still commits an upload of the server from its Worker (issue #4478).
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2213,6 +2215,10 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         stop_convergence=request.app.state.stop_convergence,
         unannounced_refusals=request.app.state.unannounced_refusals,
+        store_generation=StorageGenerationReader(
+            storage=get_storage(request),
+            uploads=get_snapshot_uploads(request),
+        ),
     )
 
 

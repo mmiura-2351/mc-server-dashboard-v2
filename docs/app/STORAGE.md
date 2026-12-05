@@ -1303,11 +1303,13 @@ happened" (the servers `FileStore` port). The bump matters most to a caller
 that writes only when the file does not already say what it needs, such as a
 start's owed player files or a game-port change: its repeat writes nothing, so
 only the failed attempt's bump tells the Worker. Where a repeat does not
-converge (a file delete or rename, a plugin removal) the route keeps its 500
-(#3317). The rollback route keeps it too, although a repeated rollback now
-converges, as a failed edit evicts no version (Section 5, issue #4475). A
-plugin change reads the working set back, and keeps its row when its jar's
-change landed (#4231).
+converge (a file delete or rename) the route keeps its 500 (#3317). The
+rollback route keeps it too, although a repeated rollback now converges, as a
+failed edit evicts no version (Section 5, issue #4475). A plugin change reads
+the working set back, and keeps its row when its jar's change landed (#4231).
+A plugin removal deletes its jar before its row and reads the delete back the
+same way, so every plugin route answers an outage `503 storage_unavailable`
+(#3317).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination and a file in the way of
 `make_dir` are probed before it rather than left to the kernel's answer at the
