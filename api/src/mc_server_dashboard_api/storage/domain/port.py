@@ -814,14 +814,15 @@ class FileStore(abc.ABC):
       destination returns. So is a directory at the ``to_path`` of
       :meth:`rename_file` (issue #4351).
 
-    Both of the last two are an **fs / remote-fs realization** (Section 7.3): object
-    storage keys carry no ``NAME_MAX`` and object storage has no real directories (a
-    directory is only the shared key-prefix of its files), so neither condition can
-    arise on the object backend and it raises neither — the same way the symlink
-    refusal above is vacuous there. The one exception is a :meth:`rename_file` onto
-    a name that is such a prefix: the object backend raises
-    :class:`~.errors.PathOccupiedError` for it too, rather than leave a file key
-    beside the prefix (issue #4351).
+    The over-long name is an **fs / remote-fs realization** (Section 7.3): object
+    storage keys carry no ``NAME_MAX``, so the object backend never raises
+    :class:`~.errors.NameTooLongError`, the same way the symlink refusal above is
+    vacuous there. :class:`~.errors.PathOccupiedError` is raised by both: a name is
+    a file or a directory, never both. Object storage has no real directories (a
+    directory is only the shared key-prefix of its files), so the object backend
+    checks for itself what fs gets from the kernel: a file key at a component the
+    mutation needs as a directory (issues #4318, #4324), and a prefix at a
+    :meth:`rename_file` destination (issue #4351).
     """
 
     @abc.abstractmethod

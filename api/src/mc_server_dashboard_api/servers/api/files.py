@@ -63,9 +63,9 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   answers it, a running write included; reads, deletes and a rename away stay
   open, so an entry planted before the guard can still be cleared.
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
-  component the mutation needs as a directory (make_dir / write / upload / rename,
-  issues #2433, #4317); the same never-clobber conflict a rename onto an existing
-  destination returns.
+  component the mutation needs as a directory (make_dir / write / upload / rename /
+  rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
+  never-clobber conflict a rename onto an existing destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
