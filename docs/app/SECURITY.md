@@ -947,7 +947,10 @@ published, which is the direction that cannot keep a stale working set. The
 server can still replay a genuine marker of its own from an earlier
 generation. That names a generation the worker really stamped, which is never
 above the store's, and any store write since puts the store ahead of it, so
-the next start hydrates all the same.
+the next start hydrates all the same. The store's record of the base a
+worker's publish declared (issue #4005) does not change that: a start takes the
+base only for a held generation the API recorded itself in the worker's current
+registration, never for one a registration advertised.
 A file the worker writes into a running server's working set (a file edit
 through the API, and any parent directory it has to create) is given its
 directory's owner on the open descriptor, so the server keeps access to it.
@@ -1131,6 +1134,9 @@ security model, and the following remain true:
   comparisons are scoped to the one server, and the generation a publish
   produces is always the store's own `current + 1`, never the declared number
   (the store's current is read before staging and re-checked at commit). The
+  store keeps the declared number only as that publish's base, which a start
+  of the same server compares only with a held generation the API recorded in
+  the worker's current registration (issue #4005). The
   remaining publish fence does not read the marker: at commit, a publish from
   a known worker is refused when a *different* worker is assigned to the
   server — and allowed when the server has no assignment at all, which is the
@@ -1150,11 +1156,12 @@ security model, and the following remain true:
   A JAR update is not one of those store moves, and the signature does not
   change how it lands (issue #4046). The start records the new JAR on the
   server row, and only a hydrate delivers it. A start that reuses a retained
-  set whose genuine marker is at `held >= store` keeps that set's JAR (issue
-  #1676) until a later start hydrates: after a clean stop cycle, on another
-  Worker, or after a store write ([`STORAGE.md`](STORAGE.md) Section 8, "JAR
-  posture"). That gives a hostile server nothing it lacks, because it can
-  already rewrite the `server.jar` in its bind-mounted working set.
+  set whose genuine marker is at `held >= store`, or at the base of its own
+  publish of `current`, keeps that set's JAR (issue #1676) until a later start
+  hydrates: after a clean stop cycle, on another Worker, or after a store write
+  ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture"). That gives a hostile
+  server nothing it lacks, because it can already rewrite the `server.jar` in
+  its bind-mounted working set.
 
 ---
 

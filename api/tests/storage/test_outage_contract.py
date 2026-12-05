@@ -180,6 +180,7 @@ _CALLS: dict[str, _Call] = {
     "abort_snapshot": lambda r: r.storage.abort_snapshot(r.begun),
     "current_generation": lambda r: r.storage.current_generation(*r.scope),
     "settled_generation": lambda r: r.storage.settled_generation(*r.scope),
+    "settled_stamp": lambda r: r.storage.settled_stamp(*r.scope),
     "current_publisher": lambda r: r.storage.current_publisher(*r.scope),
     "check_current_health": lambda r: r.storage.check_current_health(*r.scope),
     "prune_to_final_snapshot": lambda r: r.storage.prune_to_final_snapshot(*r.scope),

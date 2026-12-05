@@ -3767,11 +3767,14 @@ def _pause_mutation_at_its_marker(
             assert release.wait(_MUTATION_WAIT_SECONDS)
 
         def _write_marker(
-            server_root: Path, generation: int, publisher: str | None
+            server_root: Path,
+            generation: int,
+            publisher: str | None,
+            base: int | None = None,
         ) -> None:
             if publisher == target and when == "before":
                 _hold()
-            real_write_marker(server_root, generation, publisher)
+            real_write_marker(server_root, generation, publisher, base)
             if publisher == target and when == "after":
                 _hold()
 
@@ -3785,11 +3788,11 @@ def _pause_mutation_at_its_marker(
         assert await asyncio.to_thread(release.wait, _MUTATION_WAIT_SECONDS)
 
     async def _bump_generation(
-        client: Any, server_prefix: str, publisher: str | None
+        client: Any, server_prefix: str, publisher: str | None, base: int | None = None
     ) -> int:
         if publisher == target and when == "before":
             await _hold_on_the_loop()
-        generation = await real_bump_generation(client, server_prefix, publisher)
+        generation = await real_bump_generation(client, server_prefix, publisher, base)
         if publisher == target and when == "after":
             await _hold_on_the_loop()
         return generation

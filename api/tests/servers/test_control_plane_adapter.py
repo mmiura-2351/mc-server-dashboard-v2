@@ -67,6 +67,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     TransferFailureReason as OutcomeTransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -256,7 +257,10 @@ async def test_snapshot_carries_the_snapshot_timeout_override() -> None:
     # (#847). Mirrors the hydrate budget (#822/#868).
     fleet = _CapturingFleetControlPlane()
     adapter = FleetControlPlaneAdapter(
-        registry=None,  # type: ignore[arg-type]  # unused by snapshot
+        # A success forgets the held entry it declared nothing for (issue #4005).
+        registry=InMemoryWorkerRegistry(
+            clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT
+        ),
         control_plane=fleet,
         data_plane_base_url="https://api.example/",
         worker_credential="shhh",
@@ -981,39 +985,75 @@ def test_record_held_generation_is_read_back_by_held_generation() -> None:
 
     assert adapter.held_generation(worker_id=worker_id, server_id=server_id) == 4
     assert adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=server_id, store_generation=4
+        worker_id=worker_id, server_id=server_id, store=StoreStamp(4)
     )
 
 
-def test_holds_fresh_working_set_mirrors_held_store_comparison() -> None:
-    # holds_fresh_working_set is True exactly when held >= store (the #763
-    # skip-hydrate predicate the reconciler reuses for its short grace, #999).
-    worker_uuid = uuid.uuid4()
+_HELD_WORKER = uuid.uuid4()
+
+
+@pytest.mark.parametrize(
+    ("held", "store", "registered_again", "skips"),
+    [
+        (5, StoreStamp(5), False, True),
+        (5, StoreStamp(4), False, True),
+        (4, StoreStamp(5, str(_HELD_WORKER), 4), False, True),
+        (None, StoreStamp(0), False, False),
+        (None, StoreStamp(5, str(_HELD_WORKER), 4), False, False),
+        (4, StoreStamp(5, str(uuid.uuid4()), 4), False, False),
+        (4, StoreStamp(5, "api-edit", 4), False, False),
+        (4, StoreStamp(5, str(_HELD_WORKER)), False, False),
+        (3, StoreStamp(5, str(_HELD_WORKER), 4), False, False),
+        (4, StoreStamp(6), False, False),
+        (4, StoreStamp(5, str(_HELD_WORKER), 4), True, False),
+    ],
+    ids=[
+        "held-at-store",
+        "held-past-store",
+        "own-publish-from-held",
+        "nothing-held",
+        "nothing-held-own-publish",
+        "another-workers-publish",
+        "api-sentinel",
+        "no-base",
+        "base-is-not-held",
+        "stale",
+        "own-publish-from-advertised",
+    ],
+)
+def test_holds_fresh_working_set_skips_only_for_the_workers_own_publish_from_its_held_generation(  # noqa: E501
+    held: int | None, store: StoreStamp, registered_again: bool, skips: bool
+) -> None:
+    # The skip-hydrate predicate the reconciler reuses for its short grace (#999),
+    # read through the real registry. A held generation at least the store's
+    # skips (#763). One below it skips only when the store's stamp says this
+    # Worker published the store's generation from it (issue #4005): a lost
+    # publish response, whose scratch is the tree it packed, or newer. Only an
+    # entry the API recorded in the Worker's current registration takes that:
+    # one the Worker advertised as it registered again may name a tree a power
+    # loss left older than what it packed.
     server_uuid = uuid.uuid4()
-    clock = FakeClock(_T0)
-    registry = InMemoryWorkerRegistry(clock=clock, heartbeat_timeout=_TIMEOUT)
-    registry.register(
-        make_worker(worker_id=str(worker_uuid), at=_T0),
-        held_servers={str(server_uuid): 5},
-    )
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    worker = make_worker(worker_id=str(_HELD_WORKER), at=_T0)
+    registry.register(worker)
     adapter = _registry_adapter(registry)
-    worker_id = WorkerId(worker_uuid)
-    server_id = ServerId(server_uuid)
+    if held is not None:
+        adapter.record_held_generation(
+            worker_id=WorkerId(_HELD_WORKER),
+            server_id=ServerId(server_uuid),
+            generation=held,
+        )
+    if registered_again:
+        assert held is not None
+        registry.register(worker, held_servers={str(server_uuid): held})
 
-    # held(5) >= store(5) and >= store(4): fresh enough -> skip hydrate.
-    assert adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=server_id, store_generation=5
-    )
-    assert adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=server_id, store_generation=4
-    )
-    # held(5) < store(6): stale -> must hydrate.
-    assert not adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=server_id, store_generation=6
-    )
-    # Nothing held for an unknown server -> must hydrate.
-    assert not adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=ServerId(uuid.uuid4()), store_generation=0
+    assert (
+        adapter.holds_fresh_working_set(
+            worker_id=WorkerId(_HELD_WORKER),
+            server_id=ServerId(server_uuid),
+            store=store,
+        )
+        is skips
     )
 
 
@@ -1264,36 +1304,42 @@ async def test_snapshot_records_nothing_when_the_worker_declared_nothing() -> No
     assert adapter.held_generation(worker_id=worker_id, server_id=server_id) is None
 
 
-async def test_an_entry_the_final_snapshot_leaves_behind_cannot_skip_a_hydrate() -> (
-    None
-):
-    # Issue #3350: the stopped-id publish declares nothing, so an entry recorded
-    # earlier in the session outlives the scratch it described (held 33 after a
-    # publish of 34, observed in the runtime verification of PR #3348). It is
-    # harmless because of what the publish did: the entry was at most the store
-    # generation when it was recorded, the final publish minted a greater one, and
-    # the counter never goes back. Both readers of the inventory compare against
-    # the store, so neither can take it for a fresh working set.
+@pytest.mark.parametrize(
+    ("code", "held_after"),
+    [(CommandResultCode.OK, None), (CommandResultCode.TRANSFER_FAILED, 33)],
+    ids=["published", "failed"],
+)
+async def test_a_successful_snapshot_that_declares_nothing_forgets_the_held_entry(
+    code: CommandResultCode, held_after: int | None
+) -> None:
+    # Issue #4005. A periodic snapshot of the running server published 33 and
+    # kept the scratch. The stop's final snapshot publishes 34 from base 33, and
+    # the Worker deletes the scratch, so it declares nothing (issue #3350). The
+    # store's stamp records that base, and the same-Worker skip would take the
+    # entry of 33 for the lineage of 34, over a scratch that is gone. So the
+    # success forgets it. A failed snapshot keeps it: that is the lost-response
+    # case, whose Worker still holds the tree it packed.
     worker_uuid, server_uuid = uuid.uuid4(), uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
     registry.register(make_worker(worker_id=str(worker_uuid), at=_T0))
     worker_id, server_id = WorkerId(worker_uuid), ServerId(server_uuid)
     community_id = CommunityId(uuid.uuid4())
-    # A periodic snapshot of the running server published 33 and kept the scratch.
     await _snapshot_adapter(registry, held_generation=33).snapshot(
         worker_id=worker_id, community_id=community_id, server_id=server_id
     )
-    # The stop's final snapshot published 34 and the Worker deleted the scratch.
-    adapter = _snapshot_adapter(registry, held_generation=None)
+    adapter = FleetControlPlaneAdapter(
+        registry=registry,
+        control_plane=_CapturingFleetControlPlane(result=CommandResult(code=code)),
+        data_plane_base_url="https://api.example/",
+        worker_credential="shhh",
+    )
+
     await adapter.snapshot(
         worker_id=worker_id, community_id=community_id, server_id=server_id, final=True
     )
-    store_after_final = 34
 
-    held = adapter.held_generation(worker_id=worker_id, server_id=server_id)
-    assert held is None or held < store_after_final
-    assert not adapter.holds_fresh_working_set(
-        worker_id=worker_id, server_id=server_id, store_generation=store_after_final
+    assert adapter.held_generation(worker_id=worker_id, server_id=server_id) == (
+        held_after
     )
 
 

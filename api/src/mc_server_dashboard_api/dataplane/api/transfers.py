@@ -736,11 +736,15 @@ async def publish_snapshot(
                         status.HTTP_409_CONFLICT,
                         "publisher_not_assigned",
                     )
+            # The declared base rides in the store's stamp (issue #4005): a start
+            # on this Worker reads it to tell that the Worker holds the lineage
+            # this publish came from, should this answer be lost.
             generation = await storage.commit_snapshot(
                 handle,
                 publisher=publisher,
                 expected_base=expected_base,
                 publisher_fence=publisher_fence,
+                declared_base=base_generation,
             )
             # Stamp the new authoritative generation on the response (issue #763): the
             # Worker records the header as the generation its scratch is now at (the
