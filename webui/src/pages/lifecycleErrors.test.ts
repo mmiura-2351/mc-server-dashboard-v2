@@ -353,7 +353,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /stop the server again to release it now, without that snapshot, then start it to move it to another host/,
+      /stop the server again to release it without that snapshot \(if a save from the host is still being stored, stop again once it finishes\), then start it to move it to another host/,
     ],
     [
       "ja",
@@ -368,7 +368,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /もう一度停止すると最終スナップショットを取らずにすぐ切り離せます。そのあと起動すると別のホストへ移せます/,
+      /もう一度停止すると最終スナップショットを取らずに切り離せます（ホストから受け取ったデータの保存がまだ続いている場合は、終わってからもう一度停止してください）。そのあと起動すると別のホストへ移せます/,
     ],
     [
       "en",

@@ -631,13 +631,14 @@ class FleetControlPlaneAdapter(ControlPlane):
             # the servers layer (issue #847): a TIMEOUT means the worker session is
             # healthy and the transfer is still uploading (only the API future was
             # abandoned), so the final-stop snapshot must HOLD the assignment; a
-            # DISCONNECT means the upload died with the session's ctx, and the
-            # assignment is held too, since the Worker may be back with the working
-            # set (``not_connected``, issue #3981). A disconnect that ended the
-            # session while this command awaited its answer is flagged apart from a
-            # Worker that was not connected at all: the command may have run
-            # (issue #3781). The client is told a timeout apart from a session
-            # that is gone (issue #3820, ``_unavailable_worker_state``).
+            # DISCONNECT means the Worker's transfer died with the session's ctx (a body
+            # the data plane already holds may still be committed, issue #4004), and the
+            # assignment is held too, since the Worker may be back with the working set
+            # (``not_connected``, issue #3981). A disconnect that ended the session
+            # while this command awaited its answer is flagged apart from a Worker that
+            # was not connected at all: the command may have run (issue #3781). The
+            # client is told a timeout apart from a session that is gone (issue #3820,
+            # ``_unavailable_worker_state``).
             raise WorkerUnavailableError(
                 str(worker_id.value),
                 upload_may_be_live=isinstance(exc, CommandTimedOutError),

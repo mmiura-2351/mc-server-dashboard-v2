@@ -8812,6 +8812,83 @@ async def test_an_operator_stop_releases_a_worker_already_gone_at_once(
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
 
 
+def _gone_with_an_upload(
+    tmp_path: Path, observed: ObservedState
+) -> tuple[FakeUnitOfWork, StopServer, SnapshotUploads, Server]:
+    """A stopped-intent row whose Worker is gone, and the data plane's count of
+    uploads, which a test fills with one from that Worker (issue #4483)."""
+
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        observed=observed,
+        worker_id=worker,
+    )
+    uow.servers.seed(server)
+    uploads = SnapshotUploads()
+    stop = StopServer(
+        store_generation=StorageGenerationReader(
+            storage=FsStorage(tmp_path), uploads=uploads
+        ),
+        uow=uow,
+        control_plane=FakeControlPlane(connected={WorkerId(worker): False}),
+        clock=FakeClock(_NOW),
+    )
+    return uow, stop, uploads, dataclasses.replace(server)
+
+
+@pytest.mark.parametrize(
+    "observed", [ObservedState.STOPPED, ObservedState.UNKNOWN], ids=lambda s: s.value
+)
+async def test_an_operator_stop_keeps_a_gone_workers_row_while_its_upload_commits(
+    tmp_path: Path, observed: ObservedState
+) -> None:
+    # Issue #4483: the data plane goes on committing an upload whose body it
+    # holds after the Worker's session has ended. Released under it, the server
+    # is open to a write the commit then loses to, with the world it was saving.
+    uow, stop, uploads, before = _gone_with_an_upload(tmp_path, observed)
+    assert before.assigned_worker_id is not None
+    c, s = before.community_id, before.id
+
+    async with uploads.track(s.value, str(before.assigned_worker_id.value)):
+        with pytest.raises(LifecycleTransitionConflictError):
+            await stop(community_id=c, server_id=s)
+
+        assert uow.servers.by_id[s] == before
+        assert uow.commits == 0
+
+    # Once the upload has settled, the same stop releases the server.
+    released = await stop(community_id=c, server_id=s)
+
+    assert released.assigned_worker_id is None
+    assert uow.servers.by_id[s].final_snapshot_failure == FinalSnapshotFailure(
+        reason="not_connected", worker_id=before.assigned_worker_id
+    )
+
+
+@pytest.mark.parametrize(
+    "observed", [ObservedState.STOPPED, ObservedState.UNKNOWN], ids=lambda s: s.value
+)
+async def test_the_reconciler_keeps_a_gone_workers_row_while_its_upload_commits(
+    tmp_path: Path, observed: ObservedState
+) -> None:
+    # Issue #4483: the reconciler's release after the grace from the drop.
+    uow, stop, uploads, before = _gone_with_an_upload(tmp_path, observed)
+    assert before.assigned_worker_id is not None
+    c, s = before.community_id, before.id
+
+    async with uploads.track(s.value, str(before.assigned_worker_id.value)):
+        with pytest.raises(LifecycleTransitionConflictError):
+            await stop.clear_stale_assignment(
+                community_id=c, server_id=s, worker_connected=False
+            )
+
+        assert uow.servers.by_id[s] == before
+        assert uow.commits == 0
+
+
 # --- a stop answered before its final snapshot meets a session end (#3981) --
 #
 # Once the Worker has answered a stop, the final snapshot is the last step

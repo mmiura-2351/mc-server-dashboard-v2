@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     CreateServer,
     DeleteServer,
 )
+from mc_server_dashboard_api.servers.domain.errors import ServerDeleteIncompleteError
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
@@ -156,11 +157,12 @@ async def test_failed_delete_commit_never_lowers_the_store_generation(
     for _ in range(3):
         held = await _publish(storage, *scope)
 
-    with pytest.raises(_CommitFailed):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(
             uow=_FailingCommitUnitOfWork(factory, InProcessRealTimeEvents()),
             backup_store=StorageBackupStoreAdapter(storage=storage),
         )(community_id=server.community_id, server_id=server.id)
+    assert isinstance(exc_info.value.cause, _CommitFailed)
 
     # The commit failed, so the row survives the prune.
     async with ServersUnitOfWork(factory) as uow:

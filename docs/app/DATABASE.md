@@ -1234,6 +1234,13 @@ That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `restore_incomplete` from a lifecycle lock lost after it (#3927), and an
 unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).
+Server delete is the other exception: its working-set prune and archive deletes
+come before the row delete's commit. A failure after the prune passed its
+lifecycle-lock check and before that commit records `error` as `server:delete`,
+or `server:admin_delete` on the admin route, and answers as the same failure
+does before the prune (#3961). The row stays, but the server's Storage changed.
+The row has no detail column, so the steps the delete completed are logged at
+`WARNING`.
 
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes

@@ -2431,9 +2431,10 @@ class StopServer:
                     # arm would release it without the snapshot it is held for. Only
                     # the Worker's return, the disconnected-Worker grace (PM ruling
                     # 2(a) on #3697) or ``ReleaseHeldServer`` releases it. A row
-                    # with no refusal recorded is released at once, as before: the
-                    # manual move off a Worker that never returns (CONFIGURATION.md
-                    # Section 5.6).
+                    # with no refusal recorded is released at once, as before, once
+                    # no upload of it from that Worker is in flight (issue #4483):
+                    # the manual move off a Worker that never returns
+                    # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
             else:
                 # ``None`` is a start intent no Worker holds yet, while the
@@ -2603,16 +2604,18 @@ class StopServer:
         the dispatch may raise by its underlying cause (issue #847):
 
         * SESSION END (``not_connected``, ``upload_may_be_live`` False — the worker
-          session ended before or while the snapshot ran, or a fast reconnect
-          retired it, so its ``serveCtx`` cancelled the transfer worker-side and
-          nothing is uploading): the clear is SKIPPED too, and ``_final_snapshot``
-          raises (issue #3981). The Worker may still hold the working set and be
-          back seconds later. Releasing would orphan that set in its retained
-          scratch (#845) while a start placed the server from the older store. The
-          reconciler's stale-stop arm takes the snapshot once the Worker is back,
-          or releases the row a grace after the drop. A stop sent by ``__call__``
-          still answers, with the server stopped and assigned; ``redispatch_stop``
-          raises, so the reconciler counts the failed attempt.
+          session ended before or while the snapshot ran, or a fast reconnect retired
+          it, so its ``serveCtx`` cancelled the transfer worker-side and the Worker
+          sends nothing more of it, though the data plane may still commit a body of it
+          that it holds, which every later release of the row waits for (issues #4004,
+          #4483)): the clear is SKIPPED too, and ``_final_snapshot`` raises (issue
+          #3981). The Worker may still hold the working set and be back seconds later.
+          Releasing would orphan that set in its retained scratch (#845) while a start
+          placed the server from the older store. The reconciler's stale-stop arm takes
+          the snapshot once the Worker is back, or releases the row a grace after the
+          drop. A stop sent by ``__call__`` still answers, with the server stopped and
+          assigned; ``redispatch_stop`` raises, so the reconciler counts the failed
+          attempt.
         * TIMEOUT (``upload_may_be_live`` True — the worker session is healthy and
           the API deadline only abandoned the pending future; the proto has no
           command-cancel, so the worker uploads to completion and may publish late):
@@ -2648,9 +2651,11 @@ class StopServer:
 
         In both held cases the dispatch discarded its pending future, so the
         worker's late ``CommandResult`` — once the upload settles — releases the
-        hold immediately via the late-snapshot sink (#891/#901); the reconciler's
-        stale-stop arm (``clear_stale_assignment``) is the backstop, recovering the
-        row once the grace window lapses if no late result arrives — grace-bounded.
+        hold via the late-snapshot sink (#891/#901), except a failure that finds an
+        upload of the server from that Worker still in flight on the data plane,
+        which releases nothing (issue #4004); the reconciler's stale-stop arm
+        (``clear_stale_assignment``) is the backstop, recovering the row once the
+        grace window lapses if no late result releases it — grace-bounded.
         """
 
         # Stamped as the Worker's answer was read, as ``_record_running`` is (issue
@@ -2963,18 +2968,20 @@ class StopServer:
 
         A Worker whose session ended re-raises the ``WorkerUnavailableError``
         (``not_connected``) instead: at dispatch, in flight, or retired by a fast
-        reconnect that left the Worker connected on a new session (issues #3963,
-        #3981). No upload is live, but the Worker may still hold the working set and
-        be back within the disconnected-Worker grace, so every caller keeps the
-        assignment for the reconciler's stale-stop arm. It takes the snapshot once
-        the Worker is back, or releases the row a grace after the drop. Releasing
-        here would orphan the set in the Worker's scratch while a start placed the
-        server from the older store. A Worker the reconnect left connected, with
-        no drop instant, has nothing of the snapshot in flight, so the stop is
-        also recorded for the reconciler (``unrecorded_stops``), which retries the
-        snapshot on the short grace (issue #4007). A drop the API saw is never
-        recorded: that Worker may be back with the working set, and its row waits
-        a full grace from the drop.
+        reconnect that left the Worker connected on a new session (issues #3963, #3981).
+        The Worker sends nothing more of it, though the data plane may still commit a
+        body of it that it holds, and the Worker may still hold the working set and be
+        back within the disconnected-Worker grace, so every caller keeps the assignment
+        for the reconciler's stale-stop arm. It takes the snapshot once the Worker is
+        back, or releases the row a grace after the drop. Releasing here would orphan
+        the set in the Worker's scratch while a start placed the server from the older
+        store. A Worker the reconnect left connected, with no drop instant, sends
+        nothing more of the snapshot, so the stop is also recorded for the reconciler
+        (``unrecorded_stops``), which retries the snapshot on the short grace (issue
+        #4007): the retry only takes the snapshot again, and one that fails waits for
+        any upload of it the data plane still commits (``_unless_upload_in_flight``). A
+        drop the API saw is never recorded: that Worker may be back with the working
+        set, and its row waits a full grace from the drop.
 
         The hold has no bound (#3701), so a Worker that comes back but loses its
         session at every final snapshot would keep the row held with only logs to
@@ -3111,9 +3118,12 @@ class StopServer:
                 return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
                 # A Worker that reads connected with no drop instant is back on a
-                # new session, which retired this snapshot (issue #4007). Its
-                # upload died with the old session, so nothing of it is in
-                # flight, and the reconciler retries it on the short grace. A
+                # new session, which retired this snapshot (issue #4007). The
+                # Worker sends nothing more of it, though the data plane may
+                # still commit a body of it that it holds (``uploads.py``). The
+                # reconciler retries it on the short grace, which only takes the
+                # snapshot again, and a retry that fails waits for that upload
+                # (``_unless_upload_in_flight``, issue #4004). A
                 # real drop never passes: the teardown fails the snapshot and
                 # marks the Worker disconnected with no await between them. The
                 # instant is taken before the reads, so any later drop is no
@@ -3450,7 +3460,9 @@ class StopServer:
         has answered the stop, when it fails on a session end (issue #3981).
 
         Raises ``LifecycleTransitionConflictError`` without dispatching or releasing
-        when another stop convergence for the server is in flight (issue #3491).
+        when another stop convergence for the server is in flight (issue #3491),
+        and when a release without the final snapshot finds an upload of the
+        server from its Worker in flight (issue #4483).
         """
 
         with self.stop_convergence.claim(server_id):
@@ -3518,7 +3530,11 @@ class StopServer:
         the Worker gone, this one and the unknown and stopping ones, records the
         missing snapshot on the row as ``not_connected`` (issue #3977), unless this
         process knows that Worker holds nothing for the server as of the row's last
-        report (issue #4312, ``nothing_held.py``). A snapshot
+        report (issue #4312, ``nothing_held.py``). Every release made without Step
+        B's snapshot first reads the data plane's count of the server's uploads
+        from that Worker, and while one is still being received or committed it
+        raises ``LifecycleTransitionConflictError`` and releases nothing: that
+        upload may still publish (issue #4483). A snapshot
         TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off, and
         so does a failure whose upload the data plane still commits once the wait
         for it runs out (issue #4004). A
@@ -3588,8 +3604,9 @@ class StopServer:
         look like a Worker long gone: the reconciler the one it measured the grace
         on, an operator stop the one it read in its own unit of work. A Worker
         already gone when the operator's stop began is released at once, as
-        documented, unless the row records a refused final snapshot: that stop
-        never reaches here (issue #4111). The owed stop's own release, once the
+        documented, once no upload of it from that Worker is in flight (above),
+        unless the row records a refused final snapshot: that stop never reaches
+        here (issue #4111). The owed stop's own release, once the
         Worker has answered it, keeps the row the same way when its final snapshot
         fails on a session end (issue #3981).
 
@@ -3669,20 +3686,37 @@ class StopServer:
                     upload_may_be_live=True,
                     worker_state=UnavailableWorkerState.NO_ANSWER,
                 )
-        elif not server.awaiting_hydrate and not self.nothing_held.holds_nothing(
-            server_id, worker_id=worker_id, observed_at=server.observed_at
-        ):
-            # The Worker is gone, so the release below is made without the stop's
-            # final snapshot (issue #3977). One that met a session end comes here
-            # as ``unknown``, since the disconnect marked the row. A row awaiting
-            # its hydrate is owed no snapshot (``_final_snapshot``). Nor is one
-            # whose Worker holds nothing for it since the report the row carries:
-            # the store already has everything that Worker had (issue #4312).
-            snapshot = _FinalSnapshot(
-                failure=FinalSnapshotFailure(
-                    reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
+        else:
+            # No final snapshot is taken here, so none waits for an upload of the
+            # server the Worker left in flight. The data plane goes on committing
+            # one whose body it holds after the Worker's session has ended
+            # (``uploads.py``). Released under it, the server is open to a write
+            # the commit then loses to, with the world it was saving (issue
+            # #4483). So the row is kept, with the answer a stop convergence
+            # already in flight gets, and the next stop or tick releases it once
+            # the upload has settled.
+            if not await self.store_generation.uploads_settled(
+                community_id=community_id,
+                server_id=server_id,
+                worker_id=worker_id,
+                timeout=0,
+            ):
+                raise LifecycleTransitionConflictError(str(server_id.value))
+            if not server.awaiting_hydrate and not self.nothing_held.holds_nothing(
+                server_id, worker_id=worker_id, observed_at=server.observed_at
+            ):
+                # The Worker is gone, so the release below is made without the
+                # stop's final snapshot (issue #3977). One that met a session end
+                # comes here as ``unknown``, since the disconnect marked the row.
+                # A row awaiting its hydrate is owed no snapshot
+                # (``_final_snapshot``). Nor is one whose Worker holds nothing for
+                # it since the report the row carries: the store already has
+                # everything that Worker had (issue #4312).
+                snapshot = _FinalSnapshot(
+                    failure=FinalSnapshotFailure(
+                        reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
+                    )
                 )
-            )
 
         # --- Step C: clear the assignment ---------------------------------
         # The state the row was wedged at, read before Step C rewrites it: the
@@ -3725,8 +3759,9 @@ class StopServer:
             # Record a failed release of a stopped or crashed row (issue #3619): the
             # process is gone, and no final snapshot can still be uploading. Step B's
             # own snapshot settled (a timeout raised above), the claim is granted
-            # only while no other final snapshot is outstanding, and a disconnected
-            # Worker's uploads died with its session. The stopping leg above and the
+            # only while no other final snapshot is outstanding, and a release
+            # without Step B's snapshot found no upload of the server from the
+            # Worker in flight (issue #4483). The stopping leg above and the
             # unknown leg here record nothing: their stop was interrupted, not
             # finished, and the Worker may still be driving it. A release after
             # Step B's snapshot is recorded as its answer was read (issue #4117);
