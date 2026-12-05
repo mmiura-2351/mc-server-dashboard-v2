@@ -3881,7 +3881,7 @@ async def test_rename_dir_moves_a_make_dir_only_directory(
     only object-backend key is its ``.dir`` marker (#1125). Afterwards the
     destination lists empty -- still a directory, not a miss -- and the source's
     name is free. The destination is fresh: renaming onto one that already exists
-    has no single rule yet (#3030).
+    is a conflict (#3030).
     """
 
     community, server = new_scope()
@@ -3912,6 +3912,8 @@ async def test_rename_missing_dir_is_not_found(harness: StorageHarness) -> None:
         )
 
 
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
 @pytest.mark.parametrize("occupant", ["file", "empty_dir", "dir_with_a_file"])
 async def test_rename_dir_onto_an_existing_destination_is_a_conflict(
     harness: StorageHarness, occupant: str

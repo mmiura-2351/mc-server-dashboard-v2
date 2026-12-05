@@ -1089,7 +1089,8 @@ class FileStore(abc.ABC):
         change, so retaining versions would waste storage (the bytes are
         identical). The caller's content-addressed cache (plugin JARs) or backups
         cover recovery. Raises :class:`~.errors.NotFoundError` for a missing
-        source file.
+        source file. A file already at ``to_path`` is replaced; a directory there
+        raises :class:`~.errors.PathOccupiedError`.
 
         Atomic on fs (``rename(2)``); on object backends it is a copy+delete
         pair — not crash-atomic (issue #1608).
@@ -1107,7 +1108,10 @@ class FileStore(abc.ABC):
 
         Like :meth:`delete_dir`, no per-file version capture: whole-subtree
         recovery is the backups' job (Section 3.3). Raises
-        :class:`~.errors.NotFoundError` for a missing source directory.
+        :class:`~.errors.NotFoundError` for a missing source directory. Unlike
+        :meth:`rename_file`, it never replaces: any entry already at ``to_path``
+        — a file, or a directory, empty or not — raises
+        :class:`~.errors.PathOccupiedError` with nothing moved (issue #3030).
 
         Atomic on fs (``rename(2)``); on object backends it is a per-object
         copy+delete loop — not crash-atomic (issue #1608).
