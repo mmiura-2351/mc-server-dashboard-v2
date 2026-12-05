@@ -38,6 +38,9 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   storage_unavailable: "plugins.error.storageUnavailable",
   // The API's database is down (issue #4010), for the same reason.
   database_unavailable: "common.databaseUnavailable",
+  // The operation lost the server's lifecycle lock (issue #4498), for the
+  // same reason.
+  lifecycle_lock_lost: "common.lifecycleLockLost",
   not_found: "plugins.error.notFound",
   plugin_jar_missing: "plugins.error.jarMissing",
   // A 413 for a lapsed session the client's one refresh could not mend, not a

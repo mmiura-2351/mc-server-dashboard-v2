@@ -125,6 +125,10 @@ export function fileOperationErrorPresentation(
         // The API's database is down (issue #4010), not the server's Worker.
         case "database_unavailable":
           return { key: "common.databaseUnavailable" };
+        // The operation lost the server's lifecycle lock (issue #4498): the
+        // Worker is fine, and retrying is the remedy.
+        case "lifecycle_lock_lost":
+          return { key: "common.lifecycleLockLost" };
         default:
           return { key: "files.error.workerUnavailable" };
       }

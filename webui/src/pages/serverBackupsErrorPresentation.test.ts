@@ -63,6 +63,14 @@ describe("backupErrorPresentation", () => {
     expect(ja[key]).toMatch(/データベース.*お試しください/);
   });
 
+  // A create or restore that lost the server's lifecycle lock (issue #4498):
+  // retrying is the remedy, and the server host is fine.
+  it("names an interrupted operation for a 503 lifecycle_lock_lost", () => {
+    expect(backupErrorPresentation(503, "lifecycle_lock_lost")).toBe(
+      "common.lifecycleLockLost",
+    );
+  });
+
   // A working set whose archive would pass the 8 GiB backup cap (issue #3859)
   // or hold more than 1,000,000 members (issue #3932): nothing was written, and
   // trying again cannot help until the server's files are fewer or smaller, so
