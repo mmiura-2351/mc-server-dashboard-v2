@@ -8,8 +8,9 @@ persisting the refresh row atomically.
 Around that it enforces the SECURITY.md Section 2 brute-force algorithm through
 the :class:`LoginAttemptStore`: every attempt is recorded, except one whose
 password the hasher could not check at all (its
-:class:`PasswordVerificationUnavailableError` propagates for a 503, with no
-lockout progress, issue #3749); an account already
+:class:`PasswordVerificationUnavailableError` propagates for a 503, issue #3749;
+it leaves no record and no lockout of its own, though it counted while it was
+being checked, see below); an account already
 locked, an IP over its sliding-window threshold, an unknown user, a wrong
 password, and a deactivated account are *all* rejected as a single
 :class:`InvalidCredentialsError` after
@@ -25,7 +26,10 @@ then on, so concurrent attempts cannot all pass a threshold, and the attempt
 that reaches the per-username threshold locks the account before its own
 password is checked. Its outcome then settles the record: a success turns it
 into a success and clears the lockout, as before. A password the hasher could
-not check withdraws the record, and the lockout it set, if that still stands.
+not check withdraws the record, and the lockout it set, if that still stands;
+a lockout another attempt set on its count stays. Any other error or a cancel
+after the record keeps the record as a failure, and any lockout it set.
+SECURITY.md Section 2 lists what this costs concurrent logins.
 
 Two enumeration-defence details: brute-force state keys on the case-folded
 :attr:`Username.key`, so failures spread across spelling variants of one username
