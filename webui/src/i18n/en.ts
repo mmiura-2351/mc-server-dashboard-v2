@@ -318,21 +318,25 @@ export const en = {
     "The server is already running or starting up, so there is nothing to start.",
   // 409 command_expired on start (issue #3923): the start or its hydrate waited
   // on the host past its budget, and the start stays pending on that host for
-  // the reconciler, so a retry would answer invalid_transition. A stop is the
-  // way to give it up.
+  // the reconciler, so a retry would answer invalid_transition. The copy names
+  // no stop: a start whose own command expired leaves the server reading
+  // stopped under a running intent, where the controls offer no Stop.
   "dashboard.lifecycle.startExpired":
-    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically, so there is no need to start it again.",
   // 503 worker_unavailable on start (issue #3923): the host did not answer in
   // time, or answered that its container backend did not cooperate. Either way
-  // the start stays pending on that host, as above.
+  // the start stays pending on that host, as above. A hydrate this API could
+  // not send for want of its data-plane settings arrives the same way and was
+  // undone, so the copy says when starting again is right.
   "dashboard.lifecycle.startUnconfirmed":
-    "The server host did not confirm the start. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. Start the server again only if Start becomes available again.",
   // The same 503 from a host the API names not_connected (issue #3923). A start
   // whose host was gone before its hydrate was sent was undone; one whose host
-  // dropped while it waited stays pending until the host is back. The client
-  // cannot tell the two apart, so the copy covers both.
+  // dropped while it waited stays pending until the host is back, and reads
+  // unknown, so Stop is offered. The client cannot tell the two apart, so the
+  // copy covers both.
   "dashboard.lifecycle.startWorkerOffline":
-    "The server host is not reachable. If the server can be started again, nothing was started: start it again. Otherwise the start stays pending until the host is back. To cancel it, stop the server.",
+    "The server host is not reachable. If Start is available again, nothing was started: start the server again. Otherwise the start stays pending until the host reconnects: wait for it, or stop the server to cancel the start.",
   // 409 final_snapshot_refused on stop (#4056): a stop of a server held by a
   // refused final snapshot retried it, and the Worker refused it again. The
   // server stays held and the API keeps retrying; the release without the

@@ -481,9 +481,9 @@ describe("lifecycleErrorMessage", () => {
       const key = lifecycleErrorMessage(error, "start");
       expect(key).toBe(expected);
       expect(en[key]).not.toMatch(/try again/i);
-      expect(en[key]).toMatch(/stop the server/);
+      expect(en[key]).toMatch(/stays pending/);
       expect(ja[key]).not.toMatch(/お試し|再試行/);
-      expect(ja[key]).toMatch(/停止してください/);
+      expect(ja[key]).toMatch(/保留/);
     },
   );
 

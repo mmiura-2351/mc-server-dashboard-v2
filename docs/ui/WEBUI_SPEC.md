@@ -1891,8 +1891,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   its hydrate expired, since the answer does not rule out an instance there
   ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5), so a retry
   answers `invalid_transition`. Start therefore has its own message: the start
-  stays pending, the system retries it on that host, and stopping the server
-  cancels it (#3923). A stop
+  stays pending, the system retries it on that host, and there is no need to
+  start it again (#3923). It names no stop: a start whose own command expired
+  leaves the server reading `stopped` under a running intent, where the
+  controls offer no Stop. A stop
   keeps its stop intent, and the system replays the stop on its own after a
   short wait, even though the host reports the server still running at about the
   same time. The wait is the full reconcile wait (about 11 minutes by default)
@@ -2043,11 +2045,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   keeps the start pending on that Worker, since a container or instance of the
   server may run there ([`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md)
   Section 5), so a retry answers `invalid_transition`. The message says the
-  host did not confirm the start, that the system retries it on that host, and
-  that stopping the server cancels it. Under `not_connected` it also covers
-  the one start that is compensated back to stopped, a hydrate the Worker was
-  not connected for: if the server can be started again, nothing was started;
-  otherwise the start waits for the host, and a stop cancels it.
+  host did not confirm the start, that the start normally stays pending and
+  the system retries it on that host, and to start again only once Start is
+  offered again: a hydrate the API could not send for want of its data-plane
+  settings arrives the same way and is compensated back to stopped. Under
+  `not_connected` the message also covers a hydrate the Worker was not
+  connected for, which is compensated too: if Start is offered again, nothing
+  was started; otherwise the start waits for the host to reconnect, and a stop
+  cancels it. That server reads `unknown`, so Stop is offered.
 - **Two start 503s name the server's files, not the host** (#3317).
   `storage_unavailable` says the storage holding the server's files is
   unavailable: the start's EULA check or `accept_eula` write could not reach

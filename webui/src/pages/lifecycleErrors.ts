@@ -133,7 +133,7 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // pending. A start, whether its start command or its hydrate expired, keeps
 // desired=running on its Worker for the reconciler (issues #3890, #3923), so a
 // retry answers `invalid_transition`: start has its own entry in
-// VERB_SPECIFIC_409_MESSAGE, which names the stop as the way out. A stop keeps
+// VERB_SPECIFIC_409_MESSAGE, which says the system retries it. A stop keeps
 // desired=stopped committed over a server that is still running. Its refusal is
 // recorded (stop_dispatch_refusals.py), so the reconciler's `redispatch_stop`
 // replays the stop on its own after the short refused-stop grace, even past
@@ -375,9 +375,11 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // - start   — a hydrate or a start the Worker answered UNAVAILABLE, or left
 //             unanswered, keeps desired=running plus the assignment for
 //             redispatch_start (issues #3890, #3923), so the start IS pending
-//             and a retry answers `invalid_transition`. Only a hydrate the
-//             Worker was not connected for is compensated back to stopped,
-//             which WORKER_NOT_CONNECTED_503_MESSAGE words for.
+//             and a retry answers `invalid_transition`. A hydrate the Worker
+//             was not connected for is compensated back to stopped, which
+//             WORKER_NOT_CONNECTED_503_MESSAGE words for, and so is one this
+//             API could not send for want of its data-plane settings, which
+//             arrives bare: the message says when starting again is right.
 //
 // The wording is NOT the *Pending pair the 409 entries use. Those failures were
 // reported by a Worker that answered, so the toast can say what the server did;
