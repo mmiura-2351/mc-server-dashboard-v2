@@ -46,17 +46,32 @@ const API_TRIMMED = new Set(
     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000",
 );
 
-/**
- * Whether `name` fits {@link MAX_SERVER_NAME_LENGTH} as the API counts it: in
- * code points, once trimmed of {@link API_TRIMMED}. An input's `maxLength`
- * counts UTF-16 code units, so it would take an emoji as two.
- */
-export function serverNameFits(name: string): boolean {
+/** `name` trimmed of {@link API_TRIMMED} at both ends, as the API trims it. */
+function trimAsApi(name: string): string {
   let start = 0;
   let end = name.length;
   while (start < end && API_TRIMMED.has(name[start])) start++;
   while (end > start && API_TRIMMED.has(name[end - 1])) end--;
-  return [...name.slice(start, end)].length <= MAX_SERVER_NAME_LENGTH;
+  return name.slice(start, end);
+}
+
+/**
+ * Whether `name` fits {@link MAX_SERVER_NAME_LENGTH} as the API counts it: in
+ * code points, once trimmed as the API trims it. An input's `maxLength`
+ * counts UTF-16 code units, so it would take an emoji as two.
+ */
+export function serverNameFits(name: string): boolean {
+  return [...trimAsApi(name)].length <= MAX_SERVER_NAME_LENGTH;
+}
+
+/**
+ * Whether the API refuses `name` as blank: once trimmed as the API trims it,
+ * it has no character outside the format characters (Unicode `Cf`) and the
+ * spaces and separators (`Zs`, `Zl`, `Zp`), so it shows as empty (issues
+ * #4002, #4511).
+ */
+export function serverNameBlank(name: string): boolean {
+  return !/[^\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u.test(trimAsApi(name));
 }
 
 /**

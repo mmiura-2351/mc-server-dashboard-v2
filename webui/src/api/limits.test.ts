@@ -5,6 +5,7 @@ import {
   MAX_EDIT_BYTES,
   MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
+  serverNameBlank,
   serverNameFits,
   utf8ByteLength,
 } from "./limits.ts";
@@ -52,6 +53,14 @@ describe("limits", () => {
   it("counts a server name once trimmed of what the API trims", () => {
     expect(serverNameFits(`${"a".repeat(100)}\ufeff`)).toBe(false);
     expect(serverNameFits(`${"a".repeat(100)}\x85`)).toBe(true);
+  });
+
+  // The API trims U+001C, and refuses a name of format characters only, such
+  // as U+200B, as blank (#4002, #4511).
+  it("judges a server name blank as the API does", () => {
+    expect(serverNameBlank("\x1c")).toBe(true);
+    expect(serverNameBlank("\u200b")).toBe(true);
+    expect(serverNameBlank("a")).toBe(false);
   });
 
   it("measures text in UTF-8 bytes, not characters", () => {

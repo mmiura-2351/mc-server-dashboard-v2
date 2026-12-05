@@ -902,7 +902,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    (required to start later; create allows deferred acceptance — surfaced as
    a warning). A name over 100 characters shows an inline error and holds
    Create, here and on the import form: the client counts code points once
-   trimmed, as the API does, so an emoji counts once (#3915).
+   trimmed, as the API does, so an emoji counts once (#3915). Both forms also
+   hold Create for a name the API refuses as blank: one that, trimmed as the
+   API trims it, has no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`
+   (#4002, #4511).
 3. Create → navigate to server detail. Alternative path: "Import ZIP" tab on
    step 1 → upload form (`POST …/servers/import`). An import carries the
    archive's files and plugin rows, not the source server's `config` settings
