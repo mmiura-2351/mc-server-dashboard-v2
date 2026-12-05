@@ -767,6 +767,7 @@ def get_list_workers(
 def get_set_worker_drain(
     request: Request,
     registry: Annotated[WorkerRegistry, Depends(get_worker_registry)],
+    control_plane: Annotated[ServersControlPlane, Depends(get_servers_control_plane)],
 ) -> SetWorkerDrain:
     """Assemble the :class:`SetWorkerDrain` use case (platform-admin only)."""
 
@@ -779,7 +780,9 @@ def get_set_worker_drain(
                     session_factory, request.app.state.real_time_events
                 ),
                 clock=ServersSystemClock(),
+                control_plane=control_plane,
                 stop_intents=request.app.state.stop_intents,
+                start_intent_lock=request.app.state.start_intent_lock,
             )
         ),
         drain_store=SqlAlchemyWorkerDrainStore(

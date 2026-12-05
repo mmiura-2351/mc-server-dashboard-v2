@@ -20,6 +20,10 @@ import pytest
 from mc_server_dashboard_api.fleet.adapters.assigned_server_stopper import (
     ServersAssignedServerStopper,
 )
+from mc_server_dashboard_api.fleet.adapters.control_plane import (
+    ControlPlaneState,
+    GrpcControlPlane,
+)
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mc_server_dashboard_api.fleet.application.set_worker_drain import (
     SetWorkerDrain,
@@ -31,6 +35,9 @@ from mc_server_dashboard_api.fleet.domain.assigned_server_stopper import (
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.registry import SessionToken
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
+from mc_server_dashboard_api.servers.adapters.control_plane import (
+    FleetControlPlaneAdapter,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
@@ -107,9 +114,21 @@ def _registered() -> tuple[InMemoryWorkerRegistry, SessionToken]:
     return registry, session
 
 
-def _stopper(uow: FakeUnitOfWork) -> ServersAssignedServerStopper:
+def _stopper(
+    uow: FakeUnitOfWork, registry: InMemoryWorkerRegistry
+) -> ServersAssignedServerStopper:
+    # The servers seam over the same registry, as wired in production: the stop
+    # pass drops each flip's placement load there (issue #3849).
+    control_plane = FleetControlPlaneAdapter(
+        registry=registry,
+        control_plane=GrpcControlPlane(
+            ControlPlaneState(), clock=FakeClock(_T0), timeout_seconds=30
+        ),
+    )
     return ServersAssignedServerStopper(
-        stop_servers=StopServersAssignedToWorker(uow=uow, clock=ServersFakeClock(_T0))
+        stop_servers=StopServersAssignedToWorker(
+            uow=uow, clock=ServersFakeClock(_T0), control_plane=control_plane
+        )
     )
 
 
@@ -120,7 +139,7 @@ def _use_case(
 ) -> SetWorkerDrain:
     return SetWorkerDrain(
         registry=registry,
-        stopper=_stopper(uow),
+        stopper=_stopper(uow, registry),
         drain_store=FakeWorkerDrainStore() if drain_store is None else drain_store,
         locks=WorkerDrainLocks(),
     )

@@ -122,7 +122,7 @@ import asyncio
 import datetime as dt
 import logging
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.command_dispatch import (
@@ -632,8 +632,9 @@ class StartServer:
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
     # Held across an intent's count read and commit, and across a revert's check
     # and write (issue #3741, ``start_intent_lock.py``). Process-wide in
-    # production, shared by every StartServer; the private default only serves the
-    # call sites (unit tests) that never race two starts of one server.
+    # production, shared by every StartServer and the drain; the private default
+    # only serves the call sites (unit tests) that never race a second start or a
+    # drain of one server.
     start_intent_lock: StartIntentLock = field(default_factory=StartIntentLock)
     # Which Worker holds nothing for each server (issue #4312, ``nothing_held.py``):
     # a start forgets its server's mark as it is enqueued. Process-wide in
@@ -2032,14 +2033,16 @@ class StartServer:
         ``place_and_start``) hold it too, from their count read on, so no newer
         intent can land in between, and a newer start reads its count only after
         this revert's bump and confirms its load only after this revert's
-        decrement. A stop or a drain takes no such lock, but it only withdraws:
-        one that lands in between moves the row out of running, and the
-        compare-and-set below then matches nothing. The revert does not take the
-        lifecycle lock. Operations that cannot create an intent hold that one
-        across Storage I/O (a backup upload or delete, a prune, the integrity
-        sweep), and a revert waiting behind one would give up busy and leave the
-        row running with no start sent. A count that has already moved skips the
-        revert without taking any lock: nothing of this start's is left to undo.
+        decrement. A drain holds it too, from before its compare-and-sets through
+        its bumps and decrements (issue #3854). A stop takes no such lock, but it
+        only withdraws: one that lands in between moves the row out of running,
+        and the compare-and-set below then matches nothing. The revert does not
+        take the lifecycle lock. Operations that cannot create an intent hold
+        that one across Storage I/O (a backup upload or delete, a prune, the
+        integrity sweep), and a revert waiting behind one would give up busy and
+        leave the row running with no start sent. A count that has already moved
+        skips the revert without taking any lock: nothing of this start's is left
+        to undo.
 
         Placement-load decrement semantics (symmetric with StartServer's
         increment): decrement **iff** the revert compare-and-set actually
@@ -2381,6 +2384,26 @@ class StopServer:
                     await self.uow.commit()
                 finally:
                     self.stop_intents.bump(server_id, flipped_at=server.updated_at)
+                # Decrement the placement load symmetrically with StartServer's
+                # increment, right after desired flips to stopped. This keeps the
+                # in-memory count consistent with the authoritative running-server
+                # tally (running_assignment_ids_for_worker, used to rebuild after a
+                # reconnect): both define load as "servers assigned with
+                # desired=running". Deferring the decrement to the
+                # StatusChange(stopped) event was considered but would leave the
+                # count disagreeing with the desired-state tally during the
+                # graceful-stop window and on a missed event.
+                # As the commit returns, with no await in between, and before the
+                # unit of work's exit (#840): an exit that raises or is cancelled
+                # after the flip committed would otherwise skip it, and the entry
+                # would stay counted until a reconnect rebuild (issue #3849). A
+                # commit that raises skips it: the flip may not have landed, and
+                # the rebuild reconciles the count, as after a revert's (see
+                # ``StartServer._compensate``).
+                if worker_id is not None:
+                    self.control_plane.decrement_assignment(
+                        worker_id=worker_id, server_id=server_id
+                    )
 
         if owed == "redispatch_stop":
             # The same replay the reconciler sends, with the operator's ``force``.
@@ -2404,17 +2427,6 @@ class StopServer:
             # sends no start.
             return server
 
-        # Decrement the placement load symmetrically with StartServer's
-        # increment, right after desired flips to stopped. This keeps the
-        # in-memory count consistent with the authoritative running-server tally
-        # (running_assignment_ids_for_worker, used to rebuild after a reconnect): both
-        # define load as "servers assigned with desired=running". Deferring the
-        # decrement to the StatusChange(stopped) event was considered but would
-        # leave the count disagreeing with the desired-state tally during the
-        # graceful-stop window and on a missed event.
-        self.control_plane.decrement_assignment(
-            worker_id=worker_id, server_id=server_id
-        )
         self.stop_refusals.forget(server_id)
         self.unrecorded_stops.forget(server_id)
         outcome = await self.control_plane.stop(
@@ -3384,6 +3396,8 @@ class StopServer:
         still assigned to that worker), and also by the ``observed_at`` Step A read
         (issue #3766): a Worker report that landed since, during Step B's snapshot
         say, leaves the row assigned, and the next reconcile acts on that report.
+        The stopping leg's release carries the same guard (issue #3850), so a
+        Worker that reconnects after Step A and reports keeps the row too.
         The cached ``observed`` is trusted only as long as nothing has replaced it.
         No placement-load decrement (the stop that wedged the row already
         decremented).
@@ -3535,18 +3549,16 @@ class StopServer:
             # and the TOCTOU guard above has just established the worker really is
             # disconnected. It lands the same terminal shape the #1599 unknown leg
             # produces — at rest, unassigned, startable, claimed by no arm.
-            observed_at = self.clock.now()
+            unknown_at = self.clock.now()
             async with self.uow:
-                cleared = await self.uow.servers.record_observed_state(
+                cleared = await self.uow.servers.clear_stale_assignment(
                     server_id,
-                    observed_state=ObservedState.UNKNOWN,
-                    observed_at=observed_at,
-                    unassign=True,
-                    # Same ownership guard the clear below carries (issue #1708/#847):
-                    # the write lands only while this worker is STILL the assigned
-                    # one, and, as it unassigns, the intent still stopped (issue
-                    # #3766), so a row that moved on since Step A is left untouched.
-                    expected_worker=worker_id,
+                    worker_id,
+                    # The guard the clear below carries (issue #3850): a report
+                    # from a Worker back since Step A matches no row, nor does a
+                    # row that moved on otherwise, so it is left untouched.
+                    observed_at=server.observed_at,
+                    observe_unknown_at=unknown_at,
                 )
                 if cleared:
                     await _record_final_snapshot(self.uow, server, snapshot)
@@ -3554,7 +3566,7 @@ class StopServer:
             # Keep the return honest (issue #292): mutate the entity only when the
             # guarded write landed.
             if cleared:
-                server.observe(ObservedState.UNKNOWN, observed_at)
+                server.observe(ObservedState.UNKNOWN, unknown_at)
         else:
             # Record a failed release of a stopped or crashed row (issue #3619): the
             # process is gone, and no final snapshot can still be uploading. Step B's
@@ -3942,8 +3954,9 @@ class StopServersAssignedToWorker:
     Returns the ids whose compare-and-set APPLIED, in the order they were flipped:
     a server a concurrent stop already moved out of running, or one that moved off
     this Worker since it was listed (issue #3792), is skipped (not an error) and NOT
-    reported, so the caller sheds placement load only for flips this call actually
-    made. The assignment is left intact — the reconciler's
+    reported. The caller only counts them: this call drops the placement load of
+    each flip itself, as its commit returns (issue #3849). The assignment is left
+    intact — the reconciler's
     ``redispatch_stop`` clears it on the confirmed stop, which is also what drives
     the actual graceful stop and its final snapshot; this use case only records the
     intent (see the ``SetWorkerDrain`` module docstring for the convergence model).
@@ -3951,9 +3964,16 @@ class StopServersAssignedToWorker:
 
     uow: UnitOfWork
     clock: Clock
+    control_plane: ControlPlane
     # Bumped for every server this drain withdraws from running (issue #3739,
     # ``stop_intents.py``); the one process-wide instance in production.
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
+    # Held for each listed server from before its compare-and-set through the
+    # commit, the bumps and the load decrements (issue #3854,
+    # ``start_intent_lock.py``). Process-wide in production, shared with every
+    # StartServer; the private default only serves the call sites (unit tests)
+    # that never race a start.
+    start_intent_lock: StartIntentLock = field(default_factory=StartIntentLock)
 
     async def __call__(self, *, worker_id: WorkerId) -> list[ServerId]:
         stopped: list[Server] = []
@@ -3968,20 +3988,39 @@ class StopServersAssignedToWorker:
             # repository's ``mark_worker_servers_unknown`` and
             # ``_write_observed_state``), so a drain cannot deadlock with a
             # disconnect of its Worker (issue #3925). The listing has no order.
-            for server in sorted(assigned, key=lambda server: server.id.value):
-                if await _mark_stopped(self.uow, server, at=self.clock.now()):
-                    stopped.append(server)
-            # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of these
-            # intents that has not sent yet sees it, and one that has is ahead of
-            # the stop the reconciler sends. A commit that raises may have landed,
-            # so it bumps too, at the same cost: if it truly failed, an in-flight
-            # start is refused and waits for the reconciler's re-send. Each bump
-            # records the stamp its flip wrote, as a stop's does (issue #4024).
-            try:
-                await self.uow.commit()
-            finally:
+            ordered = sorted(assigned, key=lambda server: server.id.value)
+            async with AsyncExitStack() as held:
+                # Every lock before any write (issue #3854), so the drain holds no
+                # row lock while it waits for one: the start or revert holding it
+                # writes that server's row.
+                for server in ordered:
+                    await held.enter_async_context(
+                        self.start_intent_lock.hold(server.id)
+                    )
+                for server in ordered:
+                    if await _mark_stopped(self.uow, server, at=self.clock.now()):
+                        stopped.append(server)
+                # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of
+                # these intents that has not sent yet sees it, and one that has is
+                # ahead of the stop the reconciler sends. A commit that raises may
+                # have landed, so it bumps too, at the same cost: if it truly
+                # failed, an in-flight start is refused and waits for the
+                # reconciler's re-send. Each bump records the stamp its flip wrote,
+                # as a stop's does (issue #4024).
+                try:
+                    await self.uow.commit()
+                finally:
+                    for server in stopped:
+                        self.stop_intents.bump(server.id, flipped_at=server.updated_at)
+                # Each flip's load drops as the commit returns, before the unit of
+                # work's exit, as in ``StopServer`` (#840, issue #3849), and not on
+                # a commit that raises. Still under the locks: a newer start of one
+                # of these servers reads its count after the bump above and
+                # confirms its load after this, so neither lands on its intent.
                 for server in stopped:
-                    self.stop_intents.bump(server.id, flipped_at=server.updated_at)
+                    self.control_plane.decrement_assignment(
+                        worker_id=worker_id, server_id=server.id
+                    )
         return [server.id for server in stopped]
 
 

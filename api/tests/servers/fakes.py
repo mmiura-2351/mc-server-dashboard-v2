@@ -1110,6 +1110,7 @@ class FakeServerRepository(ServerRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         # Mirror the real adapter's guard (issue #3766): the final-snapshot clear's,
         # plus the observed_at the caller read, None matching None only.
@@ -1121,6 +1122,9 @@ class FakeServerRepository(ServerRepository):
             or server.observed_at != observed_at
         ):
             return False
+        # Mirror the real adapter (issue #3850): unknown in the same write.
+        if observe_unknown_at is not None:
+            _observe(server, ObservedState.UNKNOWN, observe_unknown_at)
         server.assigned_worker_id = None
         server.awaiting_hydrate = False
         server.final_snapshot_refusal = None

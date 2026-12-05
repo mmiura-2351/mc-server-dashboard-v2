@@ -900,10 +900,17 @@ first and then write, rename or delete the jar's file in the working set. A
 failed commit therefore leaves no file that no row describes (#1706, #1826).
 Whenever the write, or the rename or delete of the reconcile, raises, the same
 use case writes the row back as it was and commits that too, still under the
-server's lifecycle lock, before the error reaches the route. When the store
-applied the step before raising (on the object backend: a lost answer to the
-write, a failed generation bump after it, or a rename that fails after its copy
-and before its delete), the row and the file can then disagree (#4231). An
+server's lifecycle lock, before the error reaches the route. A store outage
+says nothing about whether the step was applied: on the object backend the
+write's answer can be lost after it landed, the pointer rewrite after the
+change can fail, or a rename can stop after its copy and before its delete. So
+on an outage the use case first reads the working set back (#4231). Install,
+catalog install and update check that the jar's path holds the new jar's bytes,
+as an update can keep its file's name. Enable, disable and side change check
+the clean path, the name the server loads, or the `.disabled` path when the
+step leaves the clean one alone. A step that landed keeps its row, and the
+request succeeds. One that did not, or whose read-back fails too, is written
+back as above, so a repeat converges. An
 update removes its old file after that step, outside the undo: a failure there
 leaves the new version recorded and the old file in place. A path the store
 refuses answers `422` with the

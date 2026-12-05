@@ -23,6 +23,7 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
+    holds_jar,
     undo_on_failure,
     withdraw_install,
 )
@@ -524,7 +525,7 @@ class InstallFromCatalog:
                 # tracked + cached but never written there. The write follows
                 # the commit so a commit failure cannot orphan a working-set
                 # jar with no DB row (issue #1826), and a failed write takes
-                # the row back out (issue #4001).
+                # the row back out (issue #4001) unless the jar landed (#4231).
                 if working_set_present(enabled=True, side=side):
                     async with undo_on_failure(
                         self.uow,
@@ -534,6 +535,13 @@ class InstallFromCatalog:
                             plugin_id=plugin.id,
                             bedrock_port=bedrock_port,
                             now=now,
+                        ),
+                        landed=lambda: holds_jar(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=rel_path,
+                            sha256=sha256,
                         ),
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
@@ -811,10 +819,20 @@ class UpdatePlugin:
                 # file after the DB commit so a commit failure does not leave
                 # diverged files (#1826), and put the row back on its old
                 # version when the write fails (#4001): the old file is still
-                # in place then. A client-only jar has no working-set file.
+                # in place then. A write that landed keeps the new version, and
+                # its old file goes as on success (#4231). A client-only jar has
+                # no working-set file.
                 if new_path is not None:
                     async with undo_on_failure(
-                        self.uow, lambda: self.uow.plugins.update(plugin)
+                        self.uow,
+                        lambda: self.uow.plugins.update(plugin),
+                        landed=lambda: holds_jar(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=new_path,
+                            sha256=sha256,
+                        ),
                     ):
                         # ``<content dir>/<filename>``, ``.disabled`` or not: one
                         # level deep, under a name ``_catalog_filename`` bounds
