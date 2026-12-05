@@ -870,9 +870,9 @@ async def test_a_port_change_left_by_a_late_failure_is_hydrated_at_start() -> No
 
 # --- the same writes with the file's version ring full ----------------------
 
-# The adapter's default retention. A full ring evicts its oldest entry on every
-# further capture — the state the rollback's repeat does not survive (pinned at
-# the seam), re-examined here for each write whose route answers 503.
+# The adapter's default retention. A full ring evicts its oldest entry once each
+# further edit that captured a version has landed (issue #4475), re-examined here
+# for each write whose route answers 503.
 _RING = 10
 
 
