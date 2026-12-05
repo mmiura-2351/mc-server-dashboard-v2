@@ -570,22 +570,10 @@ snapshot could only roll the client back. A status frame published after the
 discard is delivered after the snapshot, in order; one that raced the read may
 repeat what the snapshot showed, which is harmless because status frames are
 idempotent sets. It may also be older than the snapshot — published while the
-read was in flight, then overtaken by a write the read saw. When the two writes
-happen one after the other — a Worker reports `running`, then its session
-drops — the newer write publishes its own frame after the older one, so the
-client still ends on the newer state.
-
-Residual (#3307): that last step holds for sequential writes only. Each write
-publishes when its own commit returns, so two writes of one server's state,
-assignment or retention policy made on different database connections publish
-in the order their commit acknowledgements reach the API's event loop, which
-can differ from the order the database committed them in. The frame of the earlier commit can then be
-published last, and a client is left on that older value until the next frame
-that carries the same field for the server (a status frame for the observed
-state, an intent frame for the desired state, an assignment frame for the
-Worker, a retention frame for the policy), the snapshot that follows a
-reconnect or a `gap` that dropped status, or a REST refetch that starts after the stale frame. Closing this needs
-per-server sequencing of status frames, tracked separately in #3307.
+read was in flight, then overtaken by a write the read saw. Two writes of one
+server publish in commit order, even when they were made on different database
+connections and the later commit returns first (#3307), so the newer write's
+frame follows the older one and the client still ends on the newer state.
 
 Auth: browsers pass the access token via `Sec-WebSocket-Protocol` as two
 subprotocols `["access_token", "<jwt>"]`; the server echoes `access_token` as
