@@ -55,7 +55,7 @@ paths:
 - a start or placement whose hydrate the Worker refuses because it already runs
   the server keeps it there and launches nothing (issue #3865). The instance's
   snapshots publish its own files over the regenerated ones, so the start owes
-  them again: the marks it cleared, and every file a group manages.
+  them again: the marks it read, and every file a group manages.
 
 The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
@@ -555,8 +555,8 @@ async def regenerate_pending_group_files(
     own transaction, under the lifecycle lock, for a stopped and unassigned
     server: the final snapshot of the previous run has settled by then, so the
     write lands on the working set the launch will hydrate and nothing publishes
-    over it afterwards. The caller clears the returned marks in the transaction
-    that commits the start. The files are rendered as
+    over it afterwards. The caller clears the returned marks once the Worker
+    answers that the launch succeeded. The files are rendered as
     :func:`render_pending_group_files` says.
 
     A file whose bytes are already the current union is not rewritten: an edit

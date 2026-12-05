@@ -1193,6 +1193,21 @@ class FakeServerRepository(ServerRepository):
         server.final_snapshot_failure = failure
         return True
 
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #4007): the stop still held by
+        # the Worker the failure names.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.desired_state is not DesiredState.STOPPED
+            or server.assigned_worker_id != failure.worker_id
+        ):
+            return False
+        server.final_snapshot_failure = failure
+        return True
+
     async def clear_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:

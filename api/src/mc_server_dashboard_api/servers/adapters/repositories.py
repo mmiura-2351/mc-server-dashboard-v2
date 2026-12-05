@@ -822,6 +822,20 @@ class SqlAlchemyServerRepository(ServerRepository):
             failure,
         )
 
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # The stop still held by the Worker the failure names (issue #4007).
+        return await self._write_final_snapshot_failure(
+            [
+                ServerModel.id == server_id.value,
+                ServerModel.desired_state == DesiredState.STOPPED.value,
+                ServerModel.assigned_worker_id == failure.worker_id.value,
+            ],
+            server_id,
+            failure,
+        )
+
     async def clear_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:

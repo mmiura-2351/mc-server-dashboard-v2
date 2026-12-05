@@ -410,6 +410,19 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        """Record on a held stop that its final snapshot keeps failing (#4007).
+
+        ``failure`` names the Worker that holds the row. The write lands only
+        while the row is ``desired_state=stopped`` and still assigned to that
+        Worker, and it changes the two failure columns alone. Returns ``True``
+        when the row took it, which is announced to live subscribers as a
+        status event once the transaction commits.
+        """
+
+    @abc.abstractmethod
     async def clear_final_snapshot_failure(
         self, server_id: ServerId, failure: FinalSnapshotFailure
     ) -> bool:
