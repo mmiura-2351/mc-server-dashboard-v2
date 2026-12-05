@@ -792,9 +792,9 @@ file from the then-current union before it decides whether to hydrate:
   rewritten.
 - A storage failure fails the start with 503 `seed_failed` before anything is
   launched, and the row stays for the next attempt.
-- The rows are cleared in the transaction that commits the start, each only if
-  its `token` is still the one the start read, so a change committed meanwhile
-  stays owed for the start after.
+- The rows are cleared once the Worker answers that the launch succeeded, each
+  only if its `token` is still the one the start read, so a change committed
+  meanwhile stays owed for the start after.
 
 The write at the time of the change follows its commit and is best-effort, for
 one server (attach, detach) as for several: a failure there is logged and the

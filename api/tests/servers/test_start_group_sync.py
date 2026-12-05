@@ -691,13 +691,12 @@ async def _adopt(entry: str, use_case: StartServer, server_id: ServerId) -> None
 async def test_an_adopted_instance_leaves_the_owed_player_files_owed(
     entry: str, by: str
 ) -> None:
-    # The start regenerated the owed ops.json into the store and cleared its mark
-    # with the intent. Then the Worker refused the hydrate: it already runs the
-    # server, on a working set holding the stale file, and keeps it. Its snapshots
-    # put that file back in the store, so the regeneration must stay owed: the next
-    # start, after a stop, makes it again. Once the last op group is detached or
-    # deleted, no group is attached, and the mark the start cleared is the only
-    # thing that says the file is owed.
+    # The start regenerated the owed ops.json into the store. Then the Worker
+    # refused the hydrate: it already runs the server, on a working set holding
+    # the stale file, and keeps it. Its snapshots put that file back in the store,
+    # so the regeneration must stay owed: the next start, after a stop, makes it
+    # again. Once the last op group is detached or deleted, no group is attached,
+    # and the mark the start read is the only thing that says the file is owed.
     uow = FakeUnitOfWork()
     server = _server()
     await _operator_removed_while_running(uow, server, by=by)
@@ -742,10 +741,10 @@ async def _with_op_group_attached(uow: FakeUnitOfWork, server: Server) -> None:
 async def test_an_adopted_instance_owes_every_group_managed_file(
     entry: str, attached: bool, owed: list[GroupKind]
 ) -> None:
-    # Nothing is owed when this start runs: an earlier start that never launched on
-    # this Worker cleared the mark of a change the store holds and the instance
-    # does not. So a file a group manages is owed again on adoption whether or not
-    # this start cleared it. A file no group manages stays as the game left it.
+    # Nothing is owed when this start runs: the launch of another instance cleared
+    # the mark of a change the store holds and this instance does not. So a file a
+    # group manages is owed again on adoption whether or not this start read its
+    # mark. A file no group manages stays as the game left it.
     uow = FakeUnitOfWork()
     server = _server()
     if entry == "place_and_start":
@@ -799,9 +798,9 @@ class _LaunchInFlightThenLive(_WorkerAlreadyRunningIt):
 async def test_a_start_kept_on_a_busy_worker_leaves_the_owed_player_files_owed(
     entry: str, by: str
 ) -> None:
-    # Issue #3890. The start regenerated the owed ops.json into the store and
-    # cleared its mark with the intent. Then Worker A refused the hydrate BUSY: an
-    # earlier launch of the server holds the id there. The start keeps A and
+    # Issue #3890. The start regenerated the owed ops.json into the store. Then
+    # Worker A refused the hydrate BUSY: an earlier launch of the server holds the
+    # id there. The start keeps A and
     # launches nothing, so the regeneration is owed again. That launch then runs
     # on A's own working set, with the stale file. The reconciler's re-sent start
     # finds it live and keeps it, and its snapshots put the stale file back in the
@@ -846,9 +845,9 @@ async def test_a_start_kept_on_a_busy_worker_owes_every_group_managed_file(
 ) -> None:
     # Issue #3890, review r1 finding 2. Nothing is owed when this start runs, yet
     # the instance a BUSY Worker may turn out to run is the one #3888's adoption
-    # owes every group-managed file for: an earlier start that never launched on
-    # this Worker may have cleared a mark the instance never applied. The keep owes
-    # them as the adoption does. A file no group manages stays as the game left it.
+    # owes every group-managed file for: the launch of another instance may have
+    # cleared a mark this one never applied. The keep owes them as the adoption
+    # does. A file no group manages stays as the game left it.
     uow = FakeUnitOfWork()
     server = _server()
     if entry == "place_and_start":
@@ -880,8 +879,8 @@ async def test_a_start_kept_on_a_busy_worker_owes_every_group_managed_file(
 class _FailsThenInFlightThenLive(_LaunchInFlightThenLive):
     """Worker A fails the first hydrate's transfer, then acts as its parent.
 
-    The first start that reached it regenerated the owed file and cleared its
-    mark, and was undone. The next one finds an earlier launch in flight.
+    The first start that reached it regenerated the owed file, and was undone.
+    The next one finds an earlier launch in flight.
     """
 
     def __init__(self, store: _VersionedFileStore) -> None:
@@ -912,10 +911,10 @@ class _FailsThenInFlightThenLive(_LaunchInFlightThenLive):
 async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> None:
     # Issue #3890, review r1 finding 2, the reviewer's probe. The operator is
     # removed while the server runs, and the op group stays attached.
-    # 1. A start regenerates ops.json and clears the mark; its hydrate transfer
-    #    fails and the start is undone. The mark stays cleared.
-    # 2. The next start owes nothing, and Worker A refuses its hydrate BUSY: an
-    #    earlier launch holds the id. The start keeps A.
+    # 1. A start regenerates ops.json; its hydrate transfer fails and the start
+    #    is undone. The mark stays owed (issue #3901).
+    # 2. The next start finds the file current, and Worker A refuses its hydrate
+    #    BUSY: an earlier launch holds the id. The start keeps A.
     # 3. That launch turns out live with the stale file. The re-sent start adopts
     #    it, a stop publishes its ops.json, and the server is started again.
     # The keep owes the attached group's file, so the last start removes the
@@ -930,7 +929,9 @@ async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> No
 
     with pytest.raises(CommandDispatchError):
         await use_case(community_id=_COMMUNITY, server_id=server.id)
-    assert await uow.groups.list_sync_pending(server.id) == []
+    assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
+        GroupKind.OP
+    ]
     clock.set(_NOW + dt.timedelta(minutes=2))
     with pytest.raises(CommandDispatchError):
         await use_case(community_id=_COMMUNITY, server_id=server.id)
