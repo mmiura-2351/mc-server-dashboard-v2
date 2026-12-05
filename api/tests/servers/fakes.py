@@ -106,6 +106,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     ServerPlugin,
     has_enabled_geyser,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
     CacheEntry,
@@ -1782,12 +1783,12 @@ class FakePluginRepository(PluginRepository):
         # Normalize the .disabled suffix so a clean path and its disabled variant
         # share the same per-server slot (issue #1316), mirroring the adapter:
         # prefer an exact-path match, else fall back to the suffix sibling.
-        clean = rel_path.removesuffix(".disabled")
+        clean = strip_disabled_suffix(rel_path)
         candidates = [
             plugin
             for plugin in self.by_id.values()
             if plugin.server_id == server_id
-            and plugin.rel_path.removesuffix(".disabled") == clean
+            and strip_disabled_suffix(plugin.rel_path) == clean
         ]
         exact = next((p for p in candidates if p.rel_path == rel_path), None)
         if exact is not None:

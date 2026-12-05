@@ -67,10 +67,12 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
     content_dir_for_server_type,
+    current_working_set_path,
     is_geyser_plugin,
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
     working_set_path,
     working_set_present,
 )
@@ -125,10 +127,9 @@ async def _reconcile_working_set(
     * already at the desired path / both absent -> noop.
 
     ``current_path`` / ``desired_path`` are derived from ``(enabled, side)`` via
-    :func:`working_set_path`, so the on-disk file always matches the plugin's
-    recorded state and the rename branch never targets its own path. A toggle
-    takes ``current_path`` from a row whose ``.disabled`` suffix is not
-    lowercase, as that is where its file is (issue #4566).
+    :func:`current_working_set_path` / :func:`working_set_path`, so the on-disk
+    file always matches the plugin's recorded state and the rename branch never
+    targets its own path.
 
     A materialize or a rename creates ``desired_path``, so it is judged by the
     member-name rule first, as a files-API door judges a name it creates (issue
@@ -742,19 +743,8 @@ class TogglePlugin:
                 if plugin.enabled == enable:
                     return plugin
 
-                # A restore admits a ``.disabled`` suffix in any case (issue
-                # #4566): strip it so the toggle writes one lowercase suffix,
-                # and rename from the file the row names.
-                suffix = ".disabled"
-                has_suffix = plugin.rel_path[-len(suffix) :].lower() == suffix
-                clean_path = (
-                    plugin.rel_path[: -len(suffix)] if has_suffix else plugin.rel_path
-                )
-                current_path = working_set_path(
-                    clean_path=clean_path, enabled=plugin.enabled, side=plugin.side
-                )
-                if current_path is not None and has_suffix:
-                    current_path = plugin.rel_path
+                clean_path = strip_disabled_suffix(plugin.rel_path)
+                current_path = current_working_set_path(plugin)
                 new_path = working_set_path(
                     clean_path=clean_path, enabled=enable, side=plugin.side
                 )
@@ -860,10 +850,8 @@ class SetPluginSide:
                 if plugin.side == new_side:
                     return plugin
 
-                clean_path = plugin.rel_path.removesuffix(".disabled")
-                current_path = working_set_path(
-                    clean_path=clean_path, enabled=plugin.enabled, side=plugin.side
-                )
+                clean_path = strip_disabled_suffix(plugin.rel_path)
+                current_path = current_working_set_path(plugin)
                 desired_path = working_set_path(
                     clean_path=clean_path, enabled=plugin.enabled, side=new_side
                 )
