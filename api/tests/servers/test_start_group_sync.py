@@ -12,6 +12,7 @@ store (issue #3271).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import uuid
@@ -945,3 +946,147 @@ async def test_a_kept_start_after_an_undone_one_leaves_no_stale_operator() -> No
 
     assert json.loads(store.files["ops.json"]) == []
     assert await uow.groups.list_sync_pending(server.id) == []
+
+
+# --- a start interrupted before it launches (issue #3901) --------------------
+
+
+class _HydrateCancelledThenLive(_WorkerAlreadyRunningIt):
+    """Worker A launches the server while the start waits on its hydrate.
+
+    The first hydrate never answers, and the request waiting on it is cancelled,
+    so nothing undoes the start. The instance then runs on A, on its own working
+    set, as :class:`_WorkerAlreadyRunningIt` does.
+    """
+
+    def __init__(self, store: _VersionedFileStore) -> None:
+        super().__init__(store)
+        self.hydrating = asyncio.Event()
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        if not self.hydrating.is_set():
+            self.hydrating.set()
+            await asyncio.Event().wait()
+        return await super().hydrate(
+            worker_id=worker_id, community_id=community_id, server_id=server_id
+        )
+
+
+async def test_a_start_cancelled_in_its_hydrate_then_adopted_leaves_the_files_owed() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # The start regenerates the owed ops.json and commits its intent, then the
+    # request is cancelled while it waits on the hydrate. The reconciler's re-sent
+    # start finds the instance live on A and keeps it. That instance runs on its
+    # own working set, with the stale file, and its snapshots will put that file
+    # back in the store, so the change stays owed.
+    uow = FakeUnitOfWork()
+    server = _server()
+    await _operator_removed_while_running(uow, server)
+    store = _VersionedFileStore()
+    cp = _HydrateCancelledThenLive(store)
+    use_case = _start(uow, store, cp)
+    start = asyncio.create_task(use_case(community_id=_COMMUNITY, server_id=server.id))
+    await cp.hydrating.wait()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    await use_case.redispatch_start(community_id=_COMMUNITY, server_id=server.id)
+
+    assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
+        GroupKind.OP
+    ]
+
+
+class _CommitRollsBack(FakeUnitOfWork):
+    """A unit of work whose next commit, once ``fails`` is set, raises it.
+
+    The commit does not land, and the real adapter rolls the block back as it
+    exits. This fake applies a write at once, so it puts the sync marks back as
+    the block found them: the rows these tests read.
+    """
+
+    fails: BaseException | None = None
+
+    async def __aenter__(self) -> _CommitRollsBack:
+        self._marks_at_entry = dict(self.groups.sync_pending)
+        return self
+
+    async def commit(self) -> None:
+        if self.fails is None:
+            await super().commit()
+            return
+        fails, self.fails = self.fails, None
+        self.groups.sync_pending = self._marks_at_entry
+        raise fails
+
+
+class _HydrateRefusedThenTheCommitFails(FakeControlPlane):
+    """Worker A already runs the server, and the adoption's commit fails."""
+
+    def __init__(self, uow: _CommitRollsBack, fails: BaseException) -> None:
+        super().__init__(
+            place_to=_WORKER,
+            outcomes={
+                "hydrate": CommandOutcome(
+                    status=worker_status("HydrateTrigger", "instance_running"),
+                    message="instancemanager: server already running",
+                )
+            },
+        )
+        self._uow = uow
+        self._fails = fails
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        outcome = await super().hydrate(
+            worker_id=worker_id, community_id=community_id, server_id=server_id
+        )
+        self._uow.fails = self._fails
+        return outcome
+
+
+@pytest.mark.parametrize(
+    "fails",
+    [RuntimeError("commit failed"), asyncio.CancelledError()],
+    ids=["raises", "cancelled"],
+)
+@pytest.mark.parametrize("entry", ["start", "place_and_start"])
+async def test_an_adopt_arm_interrupted_before_its_commit_leaves_the_files_owed(
+    entry: str, fails: BaseException
+) -> None:
+    # The Worker refuses the hydrate because it already runs the server, and the
+    # commit that adopts that instance raises, or the request is cancelled at it.
+    # Nothing records the adoption, and the change must still be owed.
+    uow = _CommitRollsBack()
+    server = _server()
+    await _operator_removed_while_running(uow, server)
+    if entry == "place_and_start":
+        server.desired_state = DesiredState.RUNNING
+        uow.servers.seed(server)
+    store = _VersionedFileStore()
+    use_case = _start(uow, store, _HydrateRefusedThenTheCommitFails(uow, fails))
+
+    with pytest.raises(type(fails)):
+        if entry == "start":
+            await use_case(community_id=_COMMUNITY, server_id=server.id)
+        else:
+            await use_case.place_and_start(community_id=_COMMUNITY, server_id=server.id)
+
+    assert [p.kind for p in await uow.groups.list_sync_pending(server.id)] == [
+        GroupKind.OP
+    ]
