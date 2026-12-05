@@ -339,7 +339,9 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // The 503 counterpart of VERB_SPECIFIC_409_MESSAGE, consulted the same way and
 // falling through to SPECIFIC_503_MESSAGE (issue #2440). `worker_unavailable` is
 // the API's rendering of a dispatch to a Worker that is NOT CONNECTED or lost
-// its session, of one that TIMED OUT, and of a Worker that answered UNAVAILABLE
+// its session, of one that TIMED OUT, of a stop's final snapshot that one
+// answered as FAILED while its upload was still being committed (issue #4004),
+// and of a Worker that answered UNAVAILABLE
 // because its container backend did not cooperate (issue #3673;
 // servers/api/servers.py `_SERVICE_UNAVAILABLE_REASONS`, command_dispatch.py
 // `_SANITIZED_REASONS`); the generic message asks for a retry, which is wrong

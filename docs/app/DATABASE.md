@@ -108,10 +108,11 @@ once, at startup, so stop it before replacing its database.
 - **Primary keys** are `uuid` (application-generated), not auto-increment
   integers. UUIDs are stable across environments, do not leak counts, and let an
   entity be referenced (e.g. in an `AuditLog` target) without a round-trip.
-  A table that hangs off others is keyed by the ids it carries instead
-  (`membership_role`, `server_group`, `server_group_sync_pending`,
-  `server_resource_pack_assignments`, `worker_drain`), and the one
-  `installation` row by a `boolean` (Section 1.1).
+  Some tables are keyed otherwise: a join table by the pair it joins
+  (`membership_role`, `server_group`), `server_group_sync_pending` by
+  `(server_id, kind)`, `server_resource_pack_assignments` by `server_id`,
+  `worker_drain` by the Worker's id, and the one `installation` row by a
+  `boolean` (Section 1.1).
 - **Timestamps** are `timestamptz` (UTC). Most entities carry `created_at`, and
   most mutable ones also `updated_at`; each table below lists the ones it has.
   Some carry none (`player_group`, `group_player`, `membership_role`,

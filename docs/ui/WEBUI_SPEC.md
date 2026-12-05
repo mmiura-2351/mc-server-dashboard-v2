@@ -46,7 +46,7 @@ the ones any signed-in user may call (`/meta`, `/users/me` and the paths below
 it, `GET /communities`, `/ports/check/{port}`, `/ports/available`,
 `GET /versions`, `GET /versions/{type}`, `GET /resource-packs`, and `GET` /
 `HEAD /resource-packs/{id}/download`); and the resource-pack upload and delete,
-which have gates of their own (2.5). Everything else is
+which have gates of their own (2.5). Every other route without `[A]` is
 community-permission-gated, except `/communities/{cid}/me/permissions`, which
 needs only membership.
 
