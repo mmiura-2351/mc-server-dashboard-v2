@@ -861,8 +861,10 @@ class RunScheduleTick:
             return
         # A warning step still unsent now can never fire (a warning broadcasts
         # only strictly before its occurrence): its window fell between two
-        # coarse ticks, or a restart lost the sent-state. Best-effort means
-        # observable — name each such step before the action runs.
+        # coarse ticks, a restart lost the sent-state, or the step was held
+        # while its server stayed mid-transition up to the occurrence, before
+        # its grace ran out (issue #4551). Best-effort means observable — name
+        # each such step before the action runs.
         occurrence = schedule.next_run_at
         if occurrence is not None:
             for step in schedule.warning_steps:

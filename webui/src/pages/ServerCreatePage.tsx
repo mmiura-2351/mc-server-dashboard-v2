@@ -7,7 +7,11 @@ import {
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
-import { MAX_SERVER_NAME_LENGTH, serverNameFits } from "../api/limits.ts";
+import {
+  MAX_SERVER_NAME_LENGTH,
+  serverNameBlank,
+  serverNameFits,
+} from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
@@ -493,16 +497,16 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               placeholder={t("serverCreate.namePlaceholder")}
               onChange={(e) => setName(e.target.value)}
             />
-            {nameError !== undefined ? (
+            {!nameOk ? (
               <div className="error" role="alert">
-                {nameError}
+                {t("serverCreate.nameTooLong", {
+                  max: MAX_SERVER_NAME_LENGTH,
+                })}
               </div>
             ) : (
-              !nameOk && (
+              nameError !== undefined && (
                 <div className="error" role="alert">
-                  {t("serverCreate.nameTooLong", {
-                    max: MAX_SERVER_NAME_LENGTH,
-                  })}
+                  {nameError}
                 </div>
               )
             )}
@@ -633,7 +637,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               className="btn primary"
               disabled={
                 submitting ||
-                name.trim() === "" ||
+                serverNameBlank(name) ||
                 !nameOk ||
                 !memoryLimitOk ||
                 !cpuAllocationOk ||
@@ -896,14 +900,14 @@ function ImportForm({ communityId }: { communityId: string }) {
           onChange={(e) => setName(e.target.value)}
           required
         />
-        {nameError !== undefined ? (
+        {!nameOk ? (
           <div className="error" role="alert">
-            {nameError}
+            {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
           </div>
         ) : (
-          !nameOk && (
+          nameError !== undefined && (
             <div className="error" role="alert">
-              {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
+              {nameError}
             </div>
           )
         )}
@@ -932,7 +936,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         <button
           type="submit"
           className="btn primary"
-          disabled={submitting || name.trim() === "" || !nameOk}
+          disabled={submitting || serverNameBlank(name) || !nameOk}
         >
           {submitting
             ? t("serverCreate.import.importing")
@@ -962,6 +966,7 @@ function handleCreateError(
   }
   const { target, key } = serverCreateErrorPresentation(
     err instanceof ApiError ? err.reason : undefined,
+    err instanceof ApiError ? err.body : undefined,
   );
   if (target === "name") {
     setNameError(t(key));

@@ -56,3 +56,26 @@ export function fieldErrorsFromValidation<Field extends string>(
   }
   return Object.keys(mapped).length > 0 ? mapped : null;
 }
+
+/**
+ * Whether a 422 `validation_error` body refuses a lone surrogate in the
+ * request's `config` blob. The API refuses one in any request string with a
+ * `string_unicode` entry (issue #4520); in `config` its `loc` is under
+ * `["body", "config"]` (a bad key is named by its object). Typically half of
+ * an emoji left behind by a copy-paste.
+ */
+export function refusesConfigLoneSurrogate(body: unknown): boolean {
+  if (typeof body !== "object" || body === null || !("errors" in body)) {
+    return false;
+  }
+  const { errors } = body as { errors: unknown };
+  return (
+    Array.isArray(errors) &&
+    (errors as ValidationEntry[]).some(
+      (entry) =>
+        entry.type === "string_unicode" &&
+        entry.loc?.[0] === "body" &&
+        entry.loc?.[1] === "config",
+    )
+  );
+}

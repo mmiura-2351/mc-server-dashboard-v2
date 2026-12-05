@@ -22,6 +22,7 @@ import base64
 import datetime as dt
 import errno
 import io
+import json
 import os
 import random
 import tarfile
@@ -105,6 +106,7 @@ from mc_server_dashboard_api.servers.application.files import (
     ReadFile,
     RenameFile,
     RollbackFile,
+    SearchFiles,
     SearchResult,
     UploadFile,
     WriteFile,
@@ -2391,6 +2393,27 @@ def test_search_success_records_audit() -> None:
     assert recorder.events[0].outcome is Outcome.SUCCESS
 
 
+def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
+    # A lone surrogate has no UTF-8 encoding, so the real use case, which
+    # encodes the query, would fail on it (issue #4520).
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: SearchFiles(
+        uow=uow, file_store=FakeFileStore()
+    )
+    resp = _client(app).post(
+        _url(community, server, "/search"),
+        content=json.dumps({"query": "a\ud800b", "by": "content"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["reason"] == "validation_error"
+    assert [error["loc"] for error in body["errors"]] == [["body", "query"]]
+
+
 # --- per-resource grant (real checker) -------------------------------------
 
 
@@ -2478,8 +2501,19 @@ def _real_write_app(
     return app
 
 
-@pytest.mark.parametrize("bad", ["foo\x00bar", "config\r\nx", "a\x1fb"])
-def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        # The request rule refuses a NUL in any request string first (issue
+        # #4520).
+        ("foo\x00bar", "validation_error"),
+        ("config\r\nx", "invalid_path"),
+        ("a\x1fb", "invalid_path"),
+    ],
+)
+def test_write_control_char_path_is_422(
+    tmp_path: object, bad: str, reason: str
+) -> None:
     community, server = uuid.uuid4(), uuid.uuid4()
     app = _real_write_app(tmp_path, community, server)
     client = _client(app)
@@ -2490,7 +2524,7 @@ def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
         json={"content_base64": ""},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_path"
+    assert resp.json()["reason"] == reason
 
 
 def test_write_unicode_path_is_accepted(tmp_path: object) -> None:

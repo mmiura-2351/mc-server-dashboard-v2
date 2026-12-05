@@ -15,6 +15,7 @@
  */
 
 import { CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
+import { refusesConfigLoneSurrogate } from "../api/validationErrors.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 
 export interface CreateErrorPresentation {
@@ -41,12 +42,11 @@ const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   slug_taken: "serverCreate.error.slug_taken",
   // The config-blob guard (issue #94) as far as this wizard can trip it. The
   // POST carries a flat object of raw override strings plus the two
-  // range-checked numbers, so only the size ceiling and the lone-surrogate rule
-  // are reachable from here; `config_null_value` and `config_invalid_shape`
-  // need a JSON-typed value, which only the Settings tab's editor produces, so
-  // arms for those two would be dead.
+  // range-checked numbers, so only the size ceiling is reachable from here;
+  // `config_null_value` and `config_invalid_shape` need a JSON-typed value,
+  // which only the Settings tab's editor produces, so arms for those two would
+  // be dead. A lone surrogate is refused as a `validation_error` (below).
   config_too_large: "serverCreate.error.config_too_large",
-  config_lone_surrogate: "serverCreate.error.config_lone_surrogate",
   // The row committed but its creation did not finish (issue #4068): the
   // server exists and cannot start, so a retry would meet its name.
   seed_failed: "serverCreate.error.seed_failed",
@@ -104,10 +104,18 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   seed_failed: "serverCreate.import.error.seed_failed",
 };
 
-/** Select where and how the new-server tab shows a failed create. */
+/**
+ * Select where and how the new-server tab shows a failed create. `body` is the
+ * problem body.
+ */
 export function serverCreateErrorPresentation(
   reason: string | undefined,
+  body: unknown = undefined,
 ): CreateErrorPresentation {
+  // A lone surrogate in an override (issue #4520).
+  if (reason === "validation_error" && refusesConfigLoneSurrogate(body)) {
+    return { target: "toast", key: "serverCreate.error.config_lone_surrogate" };
+  }
   const key = reason === undefined ? undefined : CREATE_ERROR_KEY[reason];
   if (reason === undefined || key === undefined) {
     return { target: "toast", key: "serverCreate.genericError" };
