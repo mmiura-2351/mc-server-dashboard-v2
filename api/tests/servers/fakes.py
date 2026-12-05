@@ -621,15 +621,10 @@ class FakeFileStore(FileStore):
         # copied), so the old path is a miss afterwards exactly as ``list_dir``
         # already reports one.
         #
-        # A destination that ALREADY EXISTS is deliberately not modelled, because
-        # there is no single production behaviour to be faithful to (#2923's rule):
-        # fs's ``os.rename`` silently replaces an empty directory, 409s on a file
-        # (ENOTDIR through ``_dest_mutation_errnos``) and lets ENOTEMPTY escape
-        # untranslated, while the object backend's copy loop merges into the
-        # destination prefix without checking it at all. It also never reaches this
-        # seam: ``RenameFile`` 409s an occupied destination from its own
-        # ``path_exists`` never-clobber probe before dispatching here, and
-        # ``FileStore.rename_dir`` names only the missing-source error.
+        # A destination that ALREADY EXISTS is deliberately not modelled: both
+        # backends refuse it (``FileAlreadyExistsError``, #3030), but it never
+        # reaches this seam, because ``RenameFile`` 409s an occupied destination
+        # from its own ``path_exists`` never-clobber probe before dispatching here.
         for path, key in files.items():
             self.files[to_prefix + path[len(prefix) :]] = self.files.pop(key)
         for recorded, key in dirs.items():

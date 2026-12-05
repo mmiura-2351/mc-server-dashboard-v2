@@ -210,7 +210,9 @@ class FileStore(abc.ABC):
         No version capture on either side: the bytes are unchanged by a rename,
         so retaining versions would waste storage. The caller's content-addressed
         cache (plugin JARs) or backups cover recovery. Raises
-        :class:`ServerFileNotFoundError` for a missing source file.
+        :class:`ServerFileNotFoundError` for a missing source file. A file already
+        at ``to_path`` is replaced; a directory there raises
+        :class:`FileAlreadyExistsError`.
         """
 
     @abc.abstractmethod
@@ -226,7 +228,9 @@ class FileStore(abc.ABC):
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises :class:`ServerFileNotFoundError`
-        for a missing source directory.
+        for a missing source directory. Unlike :meth:`rename_file`, it never
+        replaces: any entry already at ``to_path`` raises
+        :class:`FileAlreadyExistsError` with nothing moved (#3030).
         """
 
     @abc.abstractmethod
