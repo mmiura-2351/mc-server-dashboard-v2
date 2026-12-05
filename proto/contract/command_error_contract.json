@@ -326,10 +326,10 @@
         "symlink, a FIFO, socket, device or directory, or a file over the 4 MiB cap",
         "(issues #3335, #3347). The reader is an adapter, so the fixture puts the refusal",
         "where the instancemanager meets it: the driver's Start (which publishes the",
-        "file's ports), the RCON open (which reads its password) and the relay tunnel",
-        "dial (which reads its game port) each fail with",
+        "file's ports) and the RCON open (which reads its password) each fail with",
         "execution.ErrServerPropertiesUnreadable. The adapters' own tests pin that each",
-        "of them wraps that sentinel for every refusal"
+        "of them wraps that sentinel for every refusal. The relay tunnel dial does not",
+        "read the file (issue #4513)"
       ]
     },
     {

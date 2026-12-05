@@ -910,12 +910,12 @@ def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
-        pytest.param("a\x00b", "invalid_server_name", id="nul"),
+        # The request rule refuses a NUL or a lone surrogate in any request
+        # string first (issue #4520).
+        pytest.param("a\x00b", "validation_error", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
         # A name is at most 100 characters (issue #3915).
         pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
-        # The body's ``min_length`` check refuses a lone surrogate as
-        # ``string_unicode``, so FastAPI's validation answers first.
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
 )
@@ -1469,17 +1469,18 @@ def test_update_empty_body_requires_server_update_403() -> None:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "reason"),
     [
-        pytest.param("a\x00b", id="nul"),
-        pytest.param("a\x1b[2Jb", id="esc"),
+        # The request rule refuses a NUL or a lone surrogate in any request
+        # string first (issue #4520).
+        pytest.param("a\x00b", "validation_error", id="nul"),
+        pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
         # A name is at most 100 characters (issue #3915).
-        pytest.param("a" * 101, id="101-characters"),
-        # The rename body sets no bound, so a lone surrogate reaches the name.
-        pytest.param("a\ud800b", id="lone-surrogate"),
+        pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
+        pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
 )
-def test_rename_refuses_a_server_name(name: str) -> None:
+def test_rename_refuses_a_server_name(name: str, reason: str) -> None:
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1491,7 +1492,7 @@ def test_rename_refuses_a_server_name(name: str) -> None:
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_server_name"
+    assert resp.json()["reason"] == reason
     assert uow.commits == 0
     assert uow.servers.by_id[ServerId(server_id)].name.value == "survival"
 
@@ -2073,12 +2074,13 @@ def test_update_null_config_value_is_422_null_value() -> None:
     assert resp.json()["reason"] == "config_null_value"
 
 
-def test_create_lone_surrogate_config_is_422_lone_surrogate() -> None:
+def test_create_lone_surrogate_config_is_422_validation_error() -> None:
     # The wire form of the offending body: ``json.dumps`` escapes the unpaired
     # surrogate as ``\ud800``, which is valid JSON and decodes back to the lone
     # surrogate server-side (issue #2838). ``content=`` rather than ``json=``
     # because the test client encodes its own payload as UTF-8, which is
-    # precisely what this value cannot survive.
+    # precisely what this value cannot survive. The request rule refuses it
+    # before the config bounds see it (issue #4520).
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
     body = _create_body()
@@ -2089,10 +2091,14 @@ def test_create_lone_surrogate_config_is_422_lone_surrogate() -> None:
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "config_lone_surrogate"
+    assert resp.json()["reason"] == "validation_error"
+    # The Web UI names a config lone surrogate by this entry.
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
-def test_update_lone_surrogate_config_is_422_lone_surrogate() -> None:
+def test_update_lone_surrogate_config_is_422_validation_error() -> None:
     app = _app(member=True, allow=True, update=_FakeUseCase())
     client = _client(app)
     resp = client.patch(
@@ -2101,7 +2107,10 @@ def test_update_lone_surrogate_config_is_422_lone_surrogate() -> None:
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "config_lone_surrogate"
+    assert resp.json()["reason"] == "validation_error"
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
 def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> None:

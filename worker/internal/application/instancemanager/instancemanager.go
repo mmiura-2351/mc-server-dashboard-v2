@@ -5920,10 +5920,11 @@ func startErrorCode(err error) session.CommandErrorCode {
 }
 
 // serverPropertiesErrorCode classifies the failure of a step that reads the
-// server's server.properties before it can act: the RCON open (its credentials)
-// and the relay tunnel dial (its game port). A refused file is reported with its
-// own code so the user is told to restore a regular one (issue #3347); anything
-// else stays internal.
+// server's server.properties before it can act: the RCON open (its
+// credentials). The relay tunnel dial reads no file: it dials the game port the
+// launch container was published with (issue #4513). A refused file is reported
+// with its own code so the user is told to restore a regular one (issue #3347);
+// anything else stays internal.
 func serverPropertiesErrorCode(err error) session.CommandErrorCode {
 	if errors.Is(err, execution.ErrServerPropertiesUnreadable) {
 		return session.CommandErrorServerPropertiesUnreadable

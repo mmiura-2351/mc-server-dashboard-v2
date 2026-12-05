@@ -476,8 +476,13 @@ class ScheduleSettings(_Section):
     action on any server does not delay them (issue #4531). Their send grace is
     derived as ``max(60 s, tick_seconds)``, so a warning fires at worst one tick
     late, always strictly before the action, unless a warning pass itself runs
-    long on a Worker slow to answer. A step whose offset is smaller than the
-    tick can be skipped entirely — logged, never silent.
+    long on a Worker slow to answer, or the server is mid-transition at the warn
+    instant (a restart or a stop in flight). That warning is held (issue #4551):
+    it goes out if the server runs again within the grace; it is consumed unsent,
+    with only a DEBUG log, if the server reaches rest within it; and it is logged
+    as missed, with a WARNING, if the server is still mid-transition when the
+    grace runs out or the occurrence comes. A step whose offset is smaller than
+    the tick can be skipped entirely — logged, never silent.
 
     ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
     in flight, a scheduled backup for one, before it cancels it (issue #4109).

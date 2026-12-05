@@ -138,7 +138,6 @@ from mc_server_dashboard_api.servers.application.release_held_server import (
 )
 from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigInvalidShapeError,
-    ConfigLoneSurrogateError,
     ConfigNullValueError,
     ConfigTooLargeError,
     validate_config,
@@ -585,7 +584,9 @@ async def create_server(
         # An explicit game_port outside the configured range (issue #243).
         raise _unprocessable("port_out_of_range") from exc
     except PortAlreadyTakenError as exc:
-        # An explicit game_port already held by another server (issue #243).
+        # An explicit game_port already held by another server (issue #243), or
+        # an auto-assigned one lost to a racer's commit on both tries (issue
+        # #4544).
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         # Auto-assign found no free port; a transient capacity condition that a
@@ -1248,9 +1249,8 @@ async def update_server(
     ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
 
     **Error precedence (issue #115).** Validation runs first: config-bounds
-    (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /
-    ``config_lone_surrogate``), a retired config key
-    (``retired_config_key``), the cadence-override floor/shape
+    (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
+    a retired config key (``retired_config_key``), the cadence-override floor/shape
     (``invalid_snapshot_interval``), and the game-port range
     (``port_out_of_range``) are 422 and are evaluated before any state gating.
     Only then does the state gate apply: an edit that requires the server to be at
@@ -2056,8 +2056,6 @@ def _validated_config(config: Any) -> dict[str, Any]:
         raise _unprocessable("config_null_value") from exc
     except ConfigInvalidShapeError as exc:
         raise _unprocessable("config_invalid_shape") from exc
-    except ConfigLoneSurrogateError as exc:
-        raise _unprocessable("config_lone_surrogate") from exc
 
 
 def _merge_memory_limit_alias(

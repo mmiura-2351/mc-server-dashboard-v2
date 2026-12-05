@@ -754,9 +754,8 @@ export interface paths {
          *     ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
          *
          *     **Error precedence (issue #115).** Validation runs first: config-bounds
-         *     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /
-         *     ``config_lone_surrogate``), a retired config key
-         *     (``retired_config_key``), the cadence-override floor/shape
+         *     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
+         *     a retired config key (``retired_config_key``), the cadence-override floor/shape
          *     (``invalid_snapshot_interval``), and the game-port range
          *     (``port_out_of_range``) are 422 and are evaluated before any state gating.
          *     Only then does the state gate apply: an edit that requires the server to be at
@@ -1476,7 +1475,8 @@ export interface paths {
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``.
+         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
          *     Running or at rest alike, before the Worker is asked.
          */
         put: operations["write_file_api_communities__community_id__servers__server_id__files_put"];
@@ -1542,7 +1542,8 @@ export interface paths {
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``.
+         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
          *     The new directory counts as a level, so it may have 128 components.
          */
         post: operations["make_directory_api_communities__community_id__servers__server_id__files_directories_post"];
@@ -1734,7 +1735,8 @@ export interface paths {
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``.
+         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
          *     A rename's destination is judged for depth and length only where the move
          *     grows them: the depth when it has more components than the source, a
          *     directory's destination counting as a level, the length when it has more
@@ -1902,7 +1904,8 @@ export interface paths {
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``.
+         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
          *     Judged on the resulting path, of the upload and of each member once
          *     joined to ``path``, in the same pre-write scan, so one refused member
          *     refuses the whole extract with nothing written.

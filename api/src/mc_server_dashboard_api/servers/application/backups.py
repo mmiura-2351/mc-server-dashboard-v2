@@ -67,10 +67,11 @@ import hashlib
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO
+from typing import IO, BinaryIO, cast
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -148,6 +149,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
+    PluginCacheBlobNotFoundError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     RetentionAlreadySetError,
     ServerBusyError,
@@ -886,6 +889,13 @@ async def _reconcile_plugins(
        with manifest parsing.
     3. **Shifted** -- DB rows where the file exists but its checksum changed.
        Updated with new checksums and re-parsed manifest metadata.
+    4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
+       no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
+       its jar is removed after the commit, so the server does not load it. It
+       is removed only when the plugin cache holds the row's blob, from which a
+       later side change to server puts the file back. With no cache store (the
+       ``fs`` backends), or a blob the cache does not hold or cannot serve, the
+       jar is the only copy and stays.
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -948,6 +958,7 @@ async def _reconcile_plugins(
                 disk_jars.add(f"{content_dir}/{entry.name}")
 
         changed = False
+        ghosts: list[ServerPlugin] = []
 
         # 1. Drop orphans: DB rows whose file is gone.  Client-only plugins
         #    (side == "client") are excluded: they have no working-set file, so
@@ -979,7 +990,7 @@ async def _reconcile_plugins(
                 # naming an innocent jar, several statements from the cause
                 # (issue #2612).
                 async with uow.savepoint():
-                    await _ingest_ghost(
+                    ghost = await _ingest_ghost(
                         uow=uow,
                         cache=cache,
                         clock=clock,
@@ -994,6 +1005,7 @@ async def _reconcile_plugins(
                     "plugin reconcile: failed to ingest %s; skipping", jar_path
                 )
                 continue
+            ghosts.append(ghost)
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
@@ -1038,9 +1050,56 @@ async def _reconcile_plugins(
             await uow.plugins.update(plugin)
             changed = True
 
+        # 4. Client-only rows whose jar the restore put in the working set.
+        client_rows = [
+            plugin
+            for plugin in (*db_plugins, *ghosts)
+            if plugin.side == "client" and plugin.rel_path in disk_jars
+        ]
+
         if changed:
             await lock.ensure_held()
             await uow.commit()
+
+    client_jars: list[str] = []
+    for plugin in client_rows:
+        if (
+            cache is not None
+            and plugin.sha256 is not None
+            and await _holds_blob(cache, plugin.sha256)
+        ):
+            client_jars.append(plugin.rel_path)
+        else:
+            _LOG.info(
+                "plugin reconcile: the plugin cache holds no copy of client-only "
+                "%s; its jar stays in the working set",
+                plugin.rel_path,
+                extra={"server_id": str(server_id.value)},
+            )
+    if client_jars:
+        await lock.ensure_held()
+    for jar_path in client_jars:
+        try:
+            await file_store.delete_file(
+                community_id=community_id, server_id=server_id, rel_path=jar_path
+            )
+        except ServerFileNotFoundError:
+            pass
+
+
+async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
+    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only.
+
+    A blob the cache does not hold, or cannot serve, is not held.
+    """
+
+    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
+    try:
+        async with aclosing(blob):
+            await anext(blob, b"")
+    except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+        return False
+    return True
 
 
 async def _read_listed_jar(
@@ -1083,7 +1142,7 @@ async def _ingest_ghost(
     content_dir: str,
     jar_path: str,
     jar_bytes: bytes,
-) -> None:
+) -> ServerPlugin:
     """Create a new plugin row for a ghost file on disk (#1336).
 
     The user did not type the file's name, so it gets the catalog's treatment
@@ -1164,6 +1223,7 @@ async def _ingest_ghost(
         side=manifest.side,
     )
     await uow.plugins.add(plugin)
+    return plugin
 
 
 @dataclass(frozen=True)
@@ -1573,16 +1633,21 @@ class RetentionPrunes:
     One per process, on app state. A policy write starts its prune here once
     its commit is done and answers without waiting for it, since a prune of a
     long backlog can outlive a proxy's timeout. Each prune takes the per-server
-    lifecycle lock as it would inline, so a second write's prune of the same
-    server waits for the first's, and gives up as the lock's bounded wait does.
+    lifecycle lock as it would inline. The prunes of one server are coalesced
+    (issue #4506): the writes made while its prune runs mark it to run once
+    more when that one ends, and that prune reads the newest policy. They never
+    wait on the lock behind it, where a slow prune would make them give up.
     A prune that fails is logged with its server, and the next successful
     scheduled backup run prunes again. ``aclose`` cancels the prunes still
     running, at shutdown: each one's later deletions are left for the next run.
     """
 
     def __init__(self) -> None:
-        # Holding each task keeps it from the GC until it ends.
-        self._tasks: set[asyncio.Task[None]] = set()
+        # One task per server that has a prune to run; holding it keeps it
+        # from the GC until it ends.
+        self._tasks: dict[ServerId, asyncio.Task[None]] = {}
+        # The prune each server's task runs next: the newest write's.
+        self._pending: dict[ServerId, tuple[PruneScheduledBackups, CommunityId]] = {}
 
     def start(
         self,
@@ -1591,31 +1656,30 @@ class RetentionPrunes:
         community_id: CommunityId,
         server_id: ServerId,
     ) -> None:
-        task = asyncio.create_task(
-            self._run(prune, community_id=community_id, server_id=server_id)
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._pending[server_id] = (prune, community_id)
+        if server_id not in self._tasks:
+            self._tasks[server_id] = asyncio.create_task(self._run(server_id))
 
-    @staticmethod
-    async def _run(
-        prune: PruneScheduledBackups,
-        *,
-        community_id: CommunityId,
-        server_id: ServerId,
-    ) -> None:
+    async def _run(self, server_id: ServerId) -> None:
         try:
-            await prune(community_id=community_id, server_id=server_id)
-        except Exception:  # noqa: BLE001 - best-effort: the policy write landed
-            _LOG.exception(
-                "retention prune after policy write failed for server %s",
-                server_id.value,
-            )
+            while (pending := self._pending.pop(server_id, None)) is not None:
+                prune, community_id = pending
+                try:
+                    await prune(community_id=community_id, server_id=server_id)
+                except Exception:  # noqa: BLE001 - best-effort: the policy write landed
+                    _LOG.exception(
+                        "retention prune after policy write failed for server %s",
+                        server_id.value,
+                    )
+        finally:
+            # No await since the last pop, so a write that comes after it
+            # finds no task and starts one.
+            del self._tasks[server_id]
 
     async def aclose(self) -> None:
         """Cancel the prunes still running and wait for them to end."""
 
-        tasks = list(self._tasks)
+        tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
