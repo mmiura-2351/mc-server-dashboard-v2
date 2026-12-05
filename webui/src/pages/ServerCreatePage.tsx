@@ -493,16 +493,16 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               placeholder={t("serverCreate.namePlaceholder")}
               onChange={(e) => setName(e.target.value)}
             />
-            {nameError !== undefined ? (
+            {!nameOk ? (
               <div className="error" role="alert">
-                {nameError}
+                {t("serverCreate.nameTooLong", {
+                  max: MAX_SERVER_NAME_LENGTH,
+                })}
               </div>
             ) : (
-              !nameOk && (
+              nameError !== undefined && (
                 <div className="error" role="alert">
-                  {t("serverCreate.nameTooLong", {
-                    max: MAX_SERVER_NAME_LENGTH,
-                  })}
+                  {nameError}
                 </div>
               )
             )}
@@ -896,14 +896,14 @@ function ImportForm({ communityId }: { communityId: string }) {
           onChange={(e) => setName(e.target.value)}
           required
         />
-        {nameError !== undefined ? (
+        {!nameOk ? (
           <div className="error" role="alert">
-            {nameError}
+            {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
           </div>
         ) : (
-          !nameOk && (
+          nameError !== undefined && (
             <div className="error" role="alert">
-              {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
+              {nameError}
             </div>
           )
         )}

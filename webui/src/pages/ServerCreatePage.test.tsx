@@ -788,6 +788,28 @@ describe("Step 2 — server name length (#3915)", () => {
     fireEvent.click(create);
     expect(mockApi.post).not.toHaveBeenCalled();
   });
+
+  // An earlier refusal of the name must not hide why Create is held (#4511).
+  it("shows the length message over an earlier server error", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_server_name" }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.error.invalid_server_name"),
+    );
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("serverCreate.nameTooLong", { max: 100 }),
+    );
+  });
 });
 
 describe("Step 2 — join address name (slug) field (issue #981, gated on relay #1006)", () => {
@@ -1080,6 +1102,24 @@ describe("import tab", () => {
       screen.getByLabelText(t("serverCreate.nameLabel")),
     );
     expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  // An earlier refusal of the name must not hide why Import is held (#4511).
+  it("shows the length message over an earlier server error", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_server_name" }),
+    );
+    await submitImport();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.error.invalid_server_name"),
+    );
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("serverCreate.nameTooLong", { max: 100 }),
+    );
   });
 });
 
