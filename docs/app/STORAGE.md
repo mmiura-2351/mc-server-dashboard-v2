@@ -1303,9 +1303,11 @@ happened" (the servers `FileStore` port). The bump matters most to a caller
 that writes only when the file does not already say what it needs, such as a
 start's owed player files or a game-port change: its repeat writes nothing, so
 only the failed attempt's bump tells the Worker. Where a repeat does not
-converge (a file delete, rename or rollback, a plugin removal) the route keeps
-its 500 (#3317). A plugin change reads the working set back, and keeps its row
-when its jar's change landed (#4231).
+converge (a file delete or rename, a plugin removal) the route keeps its 500
+(#3317). The rollback route keeps it too, although a repeated rollback now
+converges, as a failed edit evicts no version (Section 5, issue #4475). A
+plugin change reads the working set back, and keeps its row when its jar's
+change landed (#4231).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination and a file in the way of
 `make_dir` are probed before it rather than left to the kernel's answer at the
@@ -1848,6 +1850,20 @@ pruned. Versioning applies to the **authoritative copy only** — edits to a
 running server's live working set go over the control plane (ARCHITECTURE.md
 Section 7.2) and are captured as versions when that working set is next
 snapshotted and the resulting file differs, not on each keystroke.
+
+**An edit prunes only once it has landed** (issue #4475). `write_file` and
+`delete_file` capture the prior content before the generation bump, but prune
+the ring only after the mutation (on object, after the pointer rewrite too).
+An edit that fails before then has captured a version and evicted none. The
+oldest version, which may be the one a rollback restores, is still there, so
+the repeat converges. So the ring may be one over its size after a failed edit,
+and each further failed edit can add one more. A prune that fails after its
+edit landed is logged rather than reported, as the post-publish cleanup is
+(issue #3269): the edit is published, and failing it would invite a repeat
+that captures one more version or, for a delete, answers a miss. That leaves
+the ring over its size too. The next edit of the file that captures a version
+prunes the whole excess. `retain_file_version` changes nothing in `current/`,
+so it prunes right after its capture.
 
 **Crash-safe capture.** The version capture uses the same
 temp-sibling + fsync + atomic rename discipline as Section 4.4 single-file
