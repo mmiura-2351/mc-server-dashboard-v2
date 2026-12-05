@@ -138,17 +138,19 @@ Notes:
 - `generation` is a plain-text marker holding **three** values: line 1 is the
   current authoritative working-set generation counter (a monotonically
   increasing integer, starting at 1 after the first publish); line 2 (optional)
-  is the **publishing Worker id** — the id of the Worker that produced `current`,
-  used by the publish-time generation guard (Section 8) to tell a
+  is the **publishing Worker id** — the id of the Worker whose commit wrote the
+  marker, which produced `current` unless that commit's flip failed after its
+  bump (below), used by the publish-time generation guard (Section 8) to tell a
   same-Worker re-publish (lost-response self-heal) from a different-Worker stale
   publish (A→B→A); line 3 (optional) is the **base generation** that Worker
   declared, the generation its scratch was at when it packed (issue #4005). Only a
   `commit_snapshot` whose publisher declared a base writes line 3; every other
   write (a restore, an at-rest edit, a prune) drops it. The servers context's
   skip-hydrate decision reads it: a Worker that holds that base, as the API
-  recorded in its current registration, and published `current` itself lost
-  only the answer to its publish, so its scratch is the tree it packed, or
-  newer ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
+  recorded in its current registration, and that the marker names lost only the
+  answer to its publish, or had its commit's flip fail after the bump (below),
+  so its scratch is the tree it packed, or newer
+  ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1).
   A marker without line 3 reads as no base, and a reader that predates it
   ignores it. All are written as **one atomic marker** (a single
   temp-sibling + atomic rename on `fs`, a single object `PUT` on object backends):

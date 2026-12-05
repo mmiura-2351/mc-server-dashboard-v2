@@ -70,9 +70,11 @@ class PlacementCandidate:
     ``capacity`` is the advertised ``max_servers`` (``0`` = no cap); ``load`` is
     the registry's placement load (module docstring). ``memory_capacity_mb`` is
     the Worker's advertised host memory (``0`` = not advertised);
-    ``committed_memory_mb`` / ``committed_cpu_millis`` are the summed declared
-    resources of the servers already assigned to it (commit-based accounting,
-    supplied by the caller at the adapter/application boundary).
+    ``committed_memory_mb`` is the declared memory of the servers the load
+    counts, reservations included, from the registry; ``committed_cpu_millis`` is
+    the declared CPU of the Worker's assigned servers whose desired state is
+    ``running``, read from the database without reservations (commit-based
+    accounting, supplied by the caller at the adapter/application boundary).
     """
 
     worker_id: WorkerId
