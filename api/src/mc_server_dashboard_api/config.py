@@ -463,9 +463,9 @@ class ScheduleSettings(_Section):
 
     Schedules themselves (cron / interval, per-server) live in the ``schedule``
     table; this only tunes how often the runner *wakes* to poll ``next_run_at``.
-    ``tick_seconds`` is the loop resolution — finer than the backup loop's
-    cadence since a schedule can fire as often as every minute (the domain
-    interval floor, matching cron's granularity), and it must stay well under
+    ``tick_seconds`` is the loop resolution — a schedule can fire as often as
+    every minute (the domain interval floor, matching cron's granularity), and
+    it must stay well under
     the runner's fixed late-run grace (``LATE_RUN_GRACE``, 300 s) so an on-time
     occurrence is never judged stale; it defaults to twenty seconds. Capped at
     that grace: a coarser tick would land every non-backup occurrence beyond
@@ -498,8 +498,8 @@ class ReconcilerSettings(_Section):
     The reconciler periodically re-dispatches durable-but-unsent lifecycle intent
     (a start/stop committed before a crash, or a compensation-failure orphan) so a
     desired/observed divergence converges instead of lingering. It is gated on the
-    control plane like the snapshot/backup loops — with no Worker channel there is
-    nothing to re-dispatch.
+    control plane like the snapshot and schedule loops — with no Worker channel
+    there is nothing to re-dispatch.
 
     ``interval_seconds`` is the loop resolution: how often it wakes to scan for
     diverged servers. ``grace_seconds`` is how long a divergence must persist
