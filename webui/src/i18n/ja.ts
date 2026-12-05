@@ -271,6 +271,7 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーで別の操作が進行中です。しばらく待ってから再試行してください。",
   // 409 command_expired (issue #3305); the host never ran the command, so retry.
   // A stop keeps its intent and is also replayed on its own after a short grace.
+  // A start stays pending and has startExpired (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "操作は適用されませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   // 409 command_failed (issue #2420); the server may or may not have moved, and
@@ -293,6 +294,15 @@ export const ja: Record<TranslationKey, string> = {
   // 起動を伝えられた後の再試行にはこのメッセージを返す。
   "dashboard.lifecycle.startAlreadyRunning":
     "サーバーはすでに起動中または起動処理中のため、起動する必要はありません。",
+  // 409 command_expired / 503 worker_unavailable on start (issue #3923); the
+  // start stays pending on its host, so a retry would answer
+  // invalid_transition. See en.ts.
+  "dashboard.lifecycle.startExpired":
+    "まだ起動していません: サーバーホストが他の処理で混み合っていて、時間内に起動を実行できませんでした。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
+  "dashboard.lifecycle.startUnconfirmed":
+    "サーバーホストから起動の確認が取れませんでした。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
+  "dashboard.lifecycle.startWorkerOffline":
+    "サーバーホストに接続できません。サーバーを再び起動できる状態であれば、何も起動されていないので、もう一度起動してください。そうでない場合、起動の指示はホストが戻るまで保留されます。取りやめる場合は、サーバーを停止してください。",
   "dashboard.lifecycle.finalSnapshotRefused":
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
   "dashboard.lifecycle.creationIncomplete":

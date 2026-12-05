@@ -280,10 +280,9 @@ export const en = {
   // 409 command_expired (issue #3305): the command waited on the host, behind
   // other work, past its budget, and the host never ran it, so a retry is safe.
   // Not commandFailed: nothing was half-done, so there is no state to check. A
-  // restart leaves nothing pending, nor does a start whose start command expired;
-  // one whose hydrate expired stays pending for the reconciler (issue #3890). A
-  // stop keeps its intent, which the system replays on its own after a short
-  // grace, and a retry replays it at once.
+  // restart leaves nothing pending. A stop keeps its intent, which the system
+  // replays on its own after a short grace, and a retry replays it at once. A
+  // start stays pending, so it has startExpired below (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "Not applied: the server host was busy with other work and did not get to it in time. Try again.",
   // 409 command_failed (issue #2420): the host took the command and could not
@@ -317,6 +316,23 @@ export const en = {
   // instead of the contradictory generic state-changed toast.
   "dashboard.lifecycle.startAlreadyRunning":
     "The server is already running or starting up, so there is nothing to start.",
+  // 409 command_expired on start (issue #3923): the start or its hydrate waited
+  // on the host past its budget, and the start stays pending on that host for
+  // the reconciler, so a retry would answer invalid_transition. A stop is the
+  // way to give it up.
+  "dashboard.lifecycle.startExpired":
+    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+  // 503 worker_unavailable on start (issue #3923): the host did not answer in
+  // time, or answered that its container backend did not cooperate. Either way
+  // the start stays pending on that host, as above.
+  "dashboard.lifecycle.startUnconfirmed":
+    "The server host did not confirm the start. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+  // The same 503 from a host the API names not_connected (issue #3923). A start
+  // whose host was gone before its hydrate was sent was undone; one whose host
+  // dropped while it waited stays pending until the host is back. The client
+  // cannot tell the two apart, so the copy covers both.
+  "dashboard.lifecycle.startWorkerOffline":
+    "The server host is not reachable. If the server can be started again, nothing was started: start it again. Otherwise the start stays pending until the host is back. To cancel it, stop the server.",
   // 409 final_snapshot_refused on stop (#4056): a stop of a server held by a
   // refused final snapshot retried it, and the Worker refused it again. The
   // server stays held and the API keeps retrying; the release without the
@@ -361,9 +377,8 @@ export const en = {
   // undone and the outcome is simply unknown — a graceful stop outliving the
   // dispatch deadline is the commonest case. The Worker can also answer
   // UNAVAILABLE itself, when its container backend did not cooperate (issue
-  // #3673). A start refused that way is compensated back to stopped (a start
-  // whose hydrate was refused stays pending instead, issue #3890), which is
-  // why start stays on workerUnavailable above; a restart whose relaunch was
+  // #3673). A start answered either way stays pending (issues #3890, #3923),
+  // so it has startUnconfirmed above; a restart whose relaunch was
   // refused shares restartUnconfirmed, since the reconciler starts the server if
   // it stays down and its Worker stays connected. Distinct from the *Pending
   // pair above, which can say the server did not move; these can only say the
