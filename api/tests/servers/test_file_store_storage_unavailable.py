@@ -19,9 +19,10 @@ the in-memory S3 stub with an outage injected at a chosen call:
    - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do NOT
      once the mutation itself has landed: the repeat finds the source gone (a
      miss) or the destination occupied. Their routes keep the 500.
-   - ``rollback`` does NOT either, once the ring is full: capturing the file it
-     replaces evicts the oldest version, which may be the one being rolled back
-     to, so the repeat is a miss. Its route keeps the 500.
+   - ``rollback`` converges, with the ring full as well: the write it makes
+     prunes the ring only once it has landed (issue #4475), so an interrupted
+     one never evicts the version being rolled back to. Its route still keeps
+     the 500 (issue #3317).
 
 Every edit bumps the generation before it changes the working set (issue
 #3279), so whatever an interrupted edit left live is live at an advanced
@@ -29,17 +30,20 @@ generation: a Worker still holding the old one hydrates instead of booting it.
 The edit's last step, the pointer rewrite, is where these tests interrupt it
 after its mutation has landed.
 
-The fs backend is not driven: it raises the same storage outage type for a
-device fault (issue #3316, pinned for every Port method in
-``tests/storage/test_outage_contract.py``), and only the object stub can fail
-one exact call of a multi-call operation.
+The fs backend is driven only for a rollback that fails at its bump (issue
+#4475), with its generation-marker write failing. Elsewhere it is not: it raises
+the same storage outage type for a device fault (issue #3316, pinned for every
+Port method in ``tests/storage/test_outage_contract.py``), and only the object
+stub can fail one exact call of a multi-call operation.
 """
 
 from __future__ import annotations
 
 import asyncio
+import errno
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -58,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
@@ -71,12 +76,20 @@ from tests.storage.helpers import drain, tar_stream
 
 
 class _Rig:
-    """One published server behind the seam, with the outage switch exposed."""
+    """One published server behind the seam, with the outage switch exposed.
 
-    def __init__(self) -> None:
+    On the object stub unless ``fs_root`` is given; ``faults`` drives only the
+    object backend.
+    """
+
+    def __init__(self, fs_root: Path | None = None) -> None:
         self.backing = FakeS3Store()
         self.faults = Faults()
-        self.storage = ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+        self.storage: ObjectStorage | FsStorage = (
+            ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+            if fs_root is None
+            else FsStorage(fs_root)
+        )
         self.seam = StorageFileStoreAdapter(storage=self.storage)
         self.community = CommunityId(uuid.uuid4())
         self.server = ServerId(uuid.uuid4())
@@ -126,8 +139,8 @@ def _file_put(op: str, key: str) -> bool:
     return op == "put_object" and key.endswith("/server.properties")
 
 
-async def _published() -> _Rig:
-    rig = _Rig()
+async def _published(fs_root: Path | None = None) -> _Rig:
+    rig = _Rig(fs_root)
     await rig.publish(
         {
             "server.properties": b"motd=old\n",
@@ -431,15 +444,18 @@ async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees(
 
 # --- 2c. the same writes with the file's version ring full -------------------
 
-# The adapter's default retention: a full ring evicts its oldest entry on every
-# further capture, which is the state-dependent half of each write's aftermath.
+# The adapter's default retention: a full ring evicts its oldest entry once each
+# further edit that captured a version has landed (issue #4475), which is the
+# state-dependent half of each write's aftermath.
 _RING = 10
 
 
-async def _with_a_full_ring() -> tuple[_Rig, list[str]]:
+async def _with_a_full_ring(
+    fs_root: Path | None = None,
+) -> tuple[_Rig, list[str]]:
     """A published server whose ``server.properties`` ring is full, newest first."""
 
-    rig = await _published()
+    rig = await _published(fs_root)
     for n in range(_RING):
         await rig.seam.write_file(
             **rig.scope, rel_path="server.properties", content=b"motd=%d\n" % n
@@ -507,14 +523,15 @@ async def test_retain_with_a_full_ring_is_still_a_no_op_on_repeat() -> None:
     assert set(versions) <= set(interrupted)
 
 
-async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat() -> (
+async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat() -> (
     None
 ):
-    """Why the rollback keeps its 500. It reads the target version, then writes
-    it — and that write first captures the current file, which with a full ring
-    evicts the oldest version: the target. Interrupted at its pointer rewrite,
-    the restored bytes are readable at the bumped generation, and the same
-    rollback again finds no such version."""
+    """The rollback reads the target version, then writes it, and that write
+    first captures the current file. With a full ring, the prune after the write
+    would evict the target, but the write is interrupted at its pointer rewrite,
+    after its bytes landed and before the prune (issue #4475). The restored bytes
+    are readable at the bumped generation, and the same rollback again finds the
+    version and restores it."""
 
     rig, versions = await _with_a_full_ring()
     oldest = versions[-1]
@@ -536,9 +553,61 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat
     assert await rig.read("server.properties") == restored
     assert await rig.generation() == before + 1
 
-    with pytest.raises(ServerFileNotFoundError):
+    await _rollback()
+
+    assert await rig.read("server.properties") == restored
+    assert await rig.generation() == before + 2
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "object",
+        # 77 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+        pytest.param("fs", marks=pytest.mark.timeout(77 * 10 + 30)),
+    ],
+)
+async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #4475: the rollback's write captures the current file, then fails
+    at the generation bump, before anything changes. The ring is pruned only
+    once an edit has landed, so the version being rolled back to is still
+    there, and the repeat restores it."""
+
+    rig, versions = await _with_a_full_ring(tmp_path if backend == "fs" else None)
+    oldest = versions[-1]
+    unchanged = await rig.read("server.properties")
+    restored = await rig.seam.read_version(
+        **rig.scope, rel_path="server.properties", version_id=oldest
+    )
+    if backend == "fs":
+
+        def _write_marker(*_: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(rig.storage, "_write_marker", _write_marker)
+    else:
+        rig.faults.when = _generation_bump
+
+    async def _rollback() -> None:
+        await rig.seam.rollback(
+            **rig.scope, rel_path="server.properties", version_id=oldest
+        )
+
+    with pytest.raises(ServerFileStorageUnavailableError):
         await _rollback()
-    assert await rig.generation() == before + 1
+
+    monkeypatch.undo()
+    rig.faults.clear()
+    assert await rig.read("server.properties") == unchanged
+    assert oldest in await rig.seam.list_versions(
+        **rig.scope, rel_path="server.properties"
+    )
+
+    await _rollback()
+
+    assert await rig.read("server.properties") == restored
 
 
 # --- 3. a closed stream holds nothing (issue #3234) --------------------------
