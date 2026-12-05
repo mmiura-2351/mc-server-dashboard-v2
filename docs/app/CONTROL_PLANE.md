@@ -158,7 +158,7 @@ a WARN that names the command kind and server id (never the payload):
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
 | `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
-| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale (tens of thousands of scratch directories on one Worker), not tenant-sized. |
+| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 95,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
@@ -406,8 +406,14 @@ Worker releases the reservation, so a replacement command's events follow it. A
 launch no resync reported gets no such report, as before: on an unbroken session the
 API settles it from the `CommandResult`. A reservation that changes no lifecycle
 state — a hydrate, a snapshot of a stopped server, the deleted-server scratch
-reclaim — is not reported. Each server is reported once: a live instance and a reservation never
-share an id, and a failed-stop orphan whose retry stop holds the reservation is
+reclaim — is not reported. So a hydrate still in flight from the previous
+session leaves an assigned, `desired=running` server `unknown`, and once its
+grace and any backoff have passed, the reconciler's re-sent start is refused
+`BUSY` on every tick until the hydrate releases the reservation, since `BUSY`
+adds no backoff (CONFIGURATION.md Section 5.6). This is an accepted residual
+(issue #3588): the reservation keeps the start out, so it costs refused
+re-sends and a row that reads `unknown` meanwhile, not a wrong state. Each
+server is reported once: a live instance and a reservation never share an id, and a failed-stop orphan whose retry stop holds the reservation is
 reported `SERVER_STATE_UNKNOWN`, since whether that process is gone is exactly what
 the Worker cannot say. The first such resync
 after a Worker **boot** also reports `STOPPED` for each server whose container the
@@ -595,6 +601,14 @@ server at rest clears its metrics. At most 1024 messages wait. Once that many
 do, the API stops reading the stream, heartbeats included, until one leaves the
 queue. During a hold only reports and command results can fill it, and none
 leaves until the hold ends.
+The bound counts messages, not bytes (issue #3363). A message can be as large
+as the limit in Section 3.1, so 1024 of the largest command results, such as
+`ReadFile` contents, hold about 4 GiB for one session. An honest Worker sends a
+result that large only in answer to a command the API sent, so only a Worker
+that holds the credential and floods the stream while the API's handling of
+its messages is stalled can come near it. The API's queue of commands to each
+Worker and the Worker's queue of commands for each server have no bound of
+either kind; each holds only what the API itself sent.
 
 The delivery guarantee: a report is applied at least once across transient
 database errors within a session; a report held when the session ends is lost;
@@ -872,9 +886,12 @@ Notes:
   reads the count a failed start of the old one read. The record of starts
   lives in the API process, so it is empty after an API restart: a start the
   previous process queued is not in it, and the convergence releases the
-  server, with only the `observed_at` check to cover that start. A restart's
-  relaunch is not noted either; in one process, the entry the server's own
-  start left still covers it (issue #3854). The count also tells a
+  server, with only the `observed_at` check to cover that start, and only if
+  that start's first report lands before the release. A restart's relaunch is
+  not noted either: in one process, the entry the server's own start left
+  still covers it, but after an API restart the record does not, while the
+  Worker reports `stopped` between a restart's two legs. Both are accepted
+  residuals (issue #3854). The count also tells a
   failed start's revert whether the intent is still its own (issue #3741).
   The revert undoes the intent only if the count is still the one the start
   read and the server is still `desired=running` on the start's Worker.
@@ -887,7 +904,11 @@ Notes:
   and a revert waiting behind them would give up. A revert adds to the count,
   also when its commit raises, so a re-sent start of the same intent that is
   not yet queued is not sent. It sends no stop, so a re-sent start already
-  queued when the revert lands still runs.
+  queued when the revert lands still runs, under the server the revert left
+  `desired=stopped` with no Worker. This too is an accepted residual (issue
+  #3854): the record of starts cannot tell that re-send from the failed
+  start's own send, and keeping the Worker assigned after every failed start
+  instead would answer the user's next start `409`.
   Every write of the intent (a start, a stop, a drain, a restart, a revert)
   checks, as it writes, that the server's `desired_state` and assigned Worker
   are still the ones it read (issue #3792). If either moved, it changes
@@ -1738,6 +1759,13 @@ nothing, and logs a mark only when it changed a server's state (issue #4144).
 A report the API drops — it comes from a Worker that no longer owns the server,
 or it is no fresher than the state already recorded, counted from the instant
 it arrived (Section 4.2) — is not relayed.
+
+A report dropped because its Worker does not own the server can still say that
+the Worker runs an instance of it: `STARTING`, `RUNNING` or `STOPPING`. When the
+server's desired state is `stopped`, the API then sends that Worker a
+`StopServer` for it, with the stop's own budget (issue #3740). The server is left
+as it is: the API assigns it no Worker and takes no final snapshot. While that
+stop is in flight, a further report from the Worker sends no other.
 
 Real-time delivery is best-effort end to end: if the control plane is down the
 API's REST endpoints still function and clients simply miss live updates

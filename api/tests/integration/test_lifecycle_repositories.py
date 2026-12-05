@@ -10,6 +10,7 @@ load (epic #7 obligation), driven through the :class:`ServersServerStateSink`.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 import uuid
@@ -27,8 +28,18 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.community.domain.value_objects import CommunityName
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.fleet.adapters.control_plane import (
+    ControlPlaneState,
+    GrpcControlPlane,
+)
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
+)
+from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
+from mc_server_dashboard_api.fleet.domain.control_plane import WorkerNotConnectedError
+from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
+from mc_server_dashboard_api.servers.adapters.control_plane import (
+    FleetControlPlaneAdapter,
 )
 from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
@@ -48,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     WorkerId,
 )
+from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeClock,
@@ -577,6 +589,66 @@ async def test_sink_drops_status_from_non_owning_worker(engine: AsyncEngine) -> 
     assert loaded is not None
     # Observed state is unchanged from its created default (the write was dropped).
     assert loaded.observed_state is ObservedState.STOPPED
+
+
+async def test_sink_stops_a_live_instance_of_an_unassigned_stopped_server(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #3740: a Worker reports a live instance of a desired=stopped server
+    # assigned to no Worker. The report is dropped, and nothing else would stop
+    # that instance, so the sink sends that Worker one stop and leaves the row
+    # unassigned. The Worker's next report, while the stop is in flight, sends
+    # no second stop.
+    community_id = await _seed_community(engine)
+    server_id = await _create_server(engine, community_id, "survival")
+    worker = uuid.uuid4()
+    fleet_worker = FleetWorkerId(str(worker))
+    factory = create_session_factory(engine)
+    state = ControlPlaneState()
+    outbound = state.open_session(fleet_worker, session=0)
+    sink = ServersServerStateSink(
+        factory,
+        clock=FakeClock(_NOW),
+        real_time_events=InProcessRealTimeEvents(),
+        stop_control_plane=FleetControlPlaneAdapter(
+            registry=InMemoryWorkerRegistry(
+                clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
+            ),
+            control_plane=GrpcControlPlane(
+                state, clock=FleetFakeClock(_NOW), timeout_seconds=5.0
+            ),
+        ),
+    )
+
+    applied = await sink.record_observed_state(
+        server_id=str(server_id.value),
+        worker_id=str(worker),
+        state="running",
+        observed_at=_NOW,
+    )
+
+    assert applied is False
+    stop = await asyncio.wait_for(outbound.get(), timeout=5.0)
+    assert stop.api_command.WhichOneof("command") == "stop"
+    assert stop.api_command.server_id == str(server_id.value)
+
+    await sink.record_observed_state(
+        server_id=str(server_id.value),
+        worker_id=str(worker),
+        state="stopping",
+        observed_at=_NEWER,
+    )
+    # A second stop would be queued by a task of its own: let it run first.
+    await asyncio.sleep(0)
+
+    assert outbound.empty()
+    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
+        loaded = await uow.servers.get_by_id(server_id)
+    assert loaded is not None
+    assert loaded.desired_state is DesiredState.STOPPED
+    assert loaded.assigned_worker_id is None
+    # The stop is never answered here; end it as the session's end would.
+    state.fail_worker_pending(fleet_worker, 0, WorkerNotConnectedError(str(worker)))
 
 
 async def test_sink_drops_stale_worker_report_racing_a_reassignment(

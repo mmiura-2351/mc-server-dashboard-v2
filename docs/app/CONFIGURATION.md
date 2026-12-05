@@ -605,7 +605,10 @@ stopped, or the Worker process and its containers are gone. The release in step
 1 stops nothing on that Worker. If it is merely unreachable and its instance is
 still alive, step 2 starts a second live instance of the same world elsewhere.
 Nothing fences the old one; the API only drops the old Worker's status reports
-for the server once that Worker no longer owns it (issue #3809).
+for the server once that Worker no longer owns it (issue #3809). If that Worker
+reports the instance while the server is still stopped, the API stops it there
+(issue #3740, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 6), but not once
+step 2 has started it again.
 
 1. **Stop it.** The stop answers `503 worker_unavailable` with
    `worker_state: "not_connected"` ([`AUTH_API.md`](AUTH_API.md) Section 2),
