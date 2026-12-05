@@ -10,13 +10,13 @@ import (
 const DefaultRCONPort = 25575
 
 // RCONPort resolves an rcon.port value to the port the Minecraft server listens
-// on, for both the RCON dial (rcon) and the port publication (containerdriver),
-// so the two cannot disagree. The server reads the value with Integer.parseInt
-// and takes the default when that throws, so a value that is not a 32-bit
-// decimal integer -- absent, or a backslash-continued line that folded the next
-// line (a password, say) into it -- is DefaultRCONPort (issue #3345). Java also
-// parses non-ASCII Unicode digits, which this does not; such a value takes the
-// default here.
+// on, for the port publication (containerdriver). RCON dials the port that
+// publication recorded at launch (issue #4513), so the two cannot disagree. The
+// server reads the value with Integer.parseInt and takes the default when that
+// throws, so a value that is not a 32-bit decimal integer -- absent, or a
+// backslash-continued line that folded the next line (a password, say) into it --
+// is DefaultRCONPort (issue #3345). Java also parses non-ASCII Unicode digits,
+// which this does not; such a value takes the default here.
 //
 // An integer outside 1-65535 is an error that does not repeat the value, as no
 // error built from server.properties text may: callers log and report it. Callers

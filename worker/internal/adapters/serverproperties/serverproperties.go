@@ -1,9 +1,10 @@
 // Package serverproperties reads a server's server.properties out of its working
-// set for the adapters that need values from it: the RCON credentials (rcon), the
-// container driver's published ports (containerdriver) and the tunnel's game port
-// (tunnel). It returns the file's bytes; parsing stays with
-// internal/javaproperties, in the charset each caller needs. RCONPort resolves
-// the one value two of them must agree on, rcon.port.
+// set for the adapters that need values from it: the RCON credentials (rcon) and
+// the container driver's published ports (containerdriver). The relay tunnel and
+// the RCON dial use the ports recorded at launch instead of reading the file
+// (issue #4513). It returns the file's bytes; parsing stays with
+// internal/javaproperties, in the charset each caller needs. GamePort and
+// RCONPort resolve the published ports as the Minecraft server reads them.
 //
 // The file sits in a working set the server's own code — which the operator does
 // not control — has bind-mounted and can rewrite at any moment, and under the
