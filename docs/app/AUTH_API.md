@@ -98,9 +98,9 @@ non-negative integer count of seconds — the `delta-seconds` form of
 
 Every other login `401` omits the header: a plain credential failure (unknown
 user, wrong password, deactivated account) has no throttle to report, and neither
-does the attempt that *crosses* a threshold and triggers the lock — the lock is
-applied after that response, so only the subsequent blocked attempts carry
-`Retry-After`. The header is likewise absent when brute-force protection is
+does the attempt that *crosses* a threshold and triggers the lock — that attempt
+is still verified and answered like any other, and only the attempts after it are
+blocked and carry `Retry-After`. The header is likewise absent when brute-force protection is
 disabled. `Retry-After` is unique to login: the `401`s from `/auth/refresh` and
 `/auth/session` never carry it.
 

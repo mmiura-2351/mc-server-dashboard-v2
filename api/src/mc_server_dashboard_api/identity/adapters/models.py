@@ -99,8 +99,10 @@ class RefreshTokenModel(Base):
 class LoginAttemptModel(Base):
     """Row of the ``login_attempt`` table (SECURITY.md Section 3).
 
-    Append-only record of each authentication attempt. The sliding-window counts
-    are ``COUNT`` queries over this table within the window bound; the
+    One row per authentication attempt, recorded as a failure before the
+    password is checked and then given its outcome (issue #4534). The
+    sliding-window counts are ``COUNT`` queries over this table within the
+    window bound; the
     ``(username, created_at)`` and ``(ip, created_at)`` indexes serve them. ``ip``
     is nullable because the per-IP path is skipped when no trustworthy client IP
     is available (SECURITY.md Section 4). ``failure_reason`` records why a failed
