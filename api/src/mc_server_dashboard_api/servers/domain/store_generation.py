@@ -12,7 +12,8 @@ working set it names on ``commit_snapshot``, so a Worker holding the prior
 generation can never satisfy ``held >= store`` and wrongly SKIP a hydrate it
 needs, which would roll the world back (#696-class data loss). The one held
 generation below the store that may skip is the one the store's stamp names as
-the base of that Worker's own publish (:func:`may_skip_hydrate`, issue #4005).
+the base of that Worker's own publish, recorded in the Worker's current
+registration (:func:`may_skip_hydrate`, issue #4005).
 
 The servers domain/application may not import the storage context (import-linter
 contract), so they depend on this narrow Port; the wiring binds it to a
@@ -46,7 +47,9 @@ class StoreStamp:
     base: int | None = None
 
 
-def may_skip_hydrate(held: int | None, store: StoreStamp, worker_id: WorkerId) -> bool:
+def may_skip_hydrate(
+    held: int | None, store: StoreStamp, worker_id: WorkerId, *, held_recorded: bool
+) -> bool:
     """Whether a start on ``worker_id`` may run on the working set it holds.
 
     True when the Worker holds a generation at least the store's (issue #763),
@@ -57,6 +60,14 @@ def may_skip_hydrate(held: int | None, store: StoreStamp, worker_id: WorkerId) -
     (a scratch a hydrate replaced since the pack), another Worker's publish, and a
     restore's or an edit's, which record no base.
 
+    The second case needs ``held_recorded``: the API recorded the held
+    generation in the Worker's current registration, so the process that packed
+    the tree still runs and the tree is still on its disk. A generation the
+    Worker advertised at registration never takes it. The Worker makes the
+    packed tree durable only once the publish's answer reaches it (#3999), so
+    after a restart, a host power loss among them, its scratch may be older than
+    the tree the store committed.
+
     A held 0 never matches a base: the Worker sends no base for its 0, so no
     stamp records one, and a held 0 is that unknown generation (issue #3349).
     """
@@ -65,6 +76,8 @@ def may_skip_hydrate(held: int | None, store: StoreStamp, worker_id: WorkerId) -
         return False
     if held >= store.generation:
         return True
+    if not held_recorded:
+        return False
     return store.publisher == str(worker_id.value) and store.base == held
 
 

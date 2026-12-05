@@ -432,18 +432,72 @@ def _kinds(cp: FakeControlPlane) -> list[str]:
 # 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
 @pytest.mark.timeout(14 * 10 + 30)
 @_BACKENDS
+def test_a_start_on_the_same_worker_hydrates_the_late_final_snapshot_it_waited_for(
+    tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
+) -> None:
+    # A published generations 1 and 2, and the acknowledgement of 2 was lost, so
+    # A's marker reads 1 and its working set is the tree it published 2 from. Its
+    # final snapshot declares base 1 (the lost-response allowance passes it). The
+    # snapshot answers at A's deadline while the API still commits it, and that
+    # answer releases A. A start places the server on A again: A holds 1, as
+    # its registration advertised, the store is at 2, so A hydrates. The start
+    # waits for the late commit, and the hydrate serves it.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    asyncio.run(_publish(storage, server, b"a-g2"))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = _WorkerServesHydrates(
+        storage,
+        place_to=_WORKER_A,
+        held={(_WORKER_A, server.id): 1},
+        outcomes={"snapshot": _DEADLINE},
+    )
+    uploads = _WatchedUploads()
+
+    resp, error = asyncio.run(
+        _upload_meets_start(
+            shared_app,
+            storage,
+            uow,
+            uploads,
+            server,
+            base=1,
+            before_start=lambda: _stop(uow, cp, server),
+            start=lambda: _start(uow, cp, storage, uploads)(
+                community_id=server.community_id, server_id=server.id
+            ),
+        )
+    )
+
+    assert error is None
+    assert resp.status_code == 204
+    assert _kinds(cp) == ["stop", "snapshot", "hydrate", "start"]
+    assert cp.served == [3]
+    assert uploads.held_at_wait == [False]
+    assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
+
+
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(21 * 10 + 30)
+@_BACKENDS
 def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydrate(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Issue #4005. A published generation 1, then 2 from base 1, and the
+    # Issue #4005. A published generation 1, which the API recorded as held
+    # from A's declaration. Then A published 2 from base 1, and the
     # acknowledgement of 2 was lost, so A's marker reads 1 and its working set is
     # the tree it published 2 from, or newer. Its final snapshot declares base 1
     # (the lost-response allowance passes it). The snapshot answers at A's
     # deadline while the API still commits it, and that answer releases A. A
-    # start places the server on A again: A holds 1, and the store's stamp says A
-    # published 2 from 1, so A's scratch descends from the store's working set.
-    # The start skips the hydrate, which would park that scratch aside, and does
-    # not wait. The late commit lands over the same lineage.
+    # start places the server on A again in the same registration: A holds 1,
+    # and the store's stamp says A published 2 from 1, so A's scratch descends
+    # from the store's working set. The start skips the hydrate, which would
+    # park that scratch aside, and does not wait. The late commit lands over the
+    # same lineage.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -455,11 +509,9 @@ def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydr
     resp = asyncio.run(_post_snapshot(shared_app, storage, uow, uploads, server))
     assert resp.status_code == 204
     cp = _WorkerServesHydrates(
-        storage,
-        place_to=_WORKER_A,
-        held={(_WORKER_A, server.id): 1},
-        outcomes={"snapshot": _DEADLINE},
+        storage, place_to=_WORKER_A, held={}, outcomes={"snapshot": _DEADLINE}
     )
+    cp.record_held_generation(worker_id=_WORKER_A, server_id=server.id, generation=1)
 
     resp, error = asyncio.run(
         _upload_meets_start(
@@ -487,6 +539,41 @@ def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydr
         str(_WORKER_A.value),
         1,
     )
+
+
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
+@_BACKENDS
+def test_a_start_after_the_worker_registers_again_hydrates_over_its_own_publish(
+    tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
+) -> None:
+    # Issue #4005, PR #4485 review. A's snapshot of 2 from base 1 commits, and
+    # the host loses power before A syncs the tree it packed and stamps its
+    # marker (#3999). A boots, and its registration advertises the marker it
+    # carries, 1, over a scratch that may be older than what the store
+    # committed. The store's stamp says A published 2 from 1, but the held 1
+    # came from the registration, not from a record in it, so the start does not
+    # take the scratch for that lineage. It hydrates the store's 2.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, on_a=True
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    uploads = _WatchedUploads()
+    resp = asyncio.run(_post_snapshot(shared_app, storage, uow, uploads, server))
+    assert resp.status_code == 204
+    cp = _WorkerServesHydrates(storage, held={(_WORKER_A, server.id): 1})
+
+    asyncio.run(
+        _start(uow, cp, storage, uploads).redispatch_start(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["hydrate", "start"]
+    assert cp.served == [2]
 
 
 # 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
@@ -844,11 +931,9 @@ def test_a_start_that_skips_the_hydrate_does_not_wait_and_the_late_commit_lands(
 def test_a_hydrate_that_fails_after_the_wait_leaves_the_late_commit_landed(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # Review probe A: the first test's start over a store whose generation 2
-    # records no base (stamped before issue #4005), so A hydrates. But A's
-    # hydrate fails once the pull was served, leaving A's tree as it was. The
-    # start compensates. The late commit landed before the hydrate, so the store
-    # holds what A packed.
+    # Review probe A: the first test's start, but A's hydrate fails once the
+    # pull was served, leaving A's tree as it was. The start compensates. The
+    # late commit landed before the hydrate, so the store holds what A packed.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -949,14 +1034,12 @@ def test_a_start_on_another_worker_does_not_wait_and_the_late_commit_lands_after
 def test_a_start_whose_wait_runs_out_keeps_its_worker_and_is_retried_there(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # The first test's start over a store whose generation 2 records no base
-    # (stamped before issue #4005), so A hydrates, with A's commit held past the
-    # hydrate budget the wait shares with the hydrate. The start sends no
-    # hydrate and keeps the server on A, observed unknown, which the reconciler
-    # retries. Once the commit has landed, that retry runs A without a hydrate
-    # and without placing the server again: the commit is A's own publish from
-    # the generation A holds (issue #4005). The budget is just over the command
-    # expiry margin, within which no hydrate is ever sent.
+    # The first test's start, with A's commit held past the hydrate budget the
+    # wait shares with the hydrate. The start sends no hydrate and keeps the
+    # server on A, observed unknown, which the reconciler retries. Once the
+    # commit has landed, that retry hydrates A with it, without placing the
+    # server again. The budget is just over the command expiry margin, within
+    # which no hydrate is ever sent.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -1008,8 +1091,8 @@ def test_a_start_whose_wait_runs_out_keeps_its_worker_and_is_retried_there(
         )
     )
 
-    assert _kinds(cp) == ["stop", "snapshot", "start"]
-    assert cp.served == []
+    assert _kinds(cp) == ["stop", "snapshot", "hydrate", "start"]
+    assert cp.served == [3]
     assert cp.reserved == [(_WORKER_A, server.id)]
 
 
@@ -1019,13 +1102,11 @@ def test_a_start_whose_wait_runs_out_keeps_its_worker_and_is_retried_there(
 def test_a_start_whose_intent_a_stop_withdrew_during_the_wait_sends_no_hydrate(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # The first test's start over a store whose generation 2 records no base
-    # (stamped before issue #4005), so A hydrates. But an operator stops the
-    # server while the start waits for A's late commit: the stop commits and
-    # releases the row before the commit lands. The start is no longer anybody's,
-    # so once the wait ends it answers the conflict and sends A no hydrate,
-    # rather than transferring the world to a Worker that no longer holds the
-    # server.
+    # The first test's start, but an operator stops the server while the start
+    # waits for A's late commit: the stop commits and releases the row before the
+    # commit lands. The start is no longer anybody's, so once the wait ends it
+    # answers the conflict and sends A no hydrate, rather than transferring the
+    # world to a Worker that no longer holds the server.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -1076,10 +1157,9 @@ def test_a_start_whose_intent_a_stop_withdrew_during_the_wait_sends_no_hydrate(
 def test_an_upload_that_gives_up_releases_the_start_waiting_for_it(
     tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
 ) -> None:
-    # The first test's start over a store whose generation 2 records no base
-    # (stamped before issue #4005), so A hydrates. But A's request ends before
-    # its body is whole, so the upload aborts. The start waiting for it goes on
-    # at once and hydrates what the store still holds.
+    # The first test's start, but A's request ends before its body is whole, so
+    # the upload aborts. The start waiting for it goes on at once and hydrates
+    # what the store still holds.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True

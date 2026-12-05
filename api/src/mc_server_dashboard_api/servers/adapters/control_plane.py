@@ -349,6 +349,13 @@ class FleetControlPlaneAdapter(ControlPlane):
             _fleet_worker(worker_id), str(server_id.value)
         )
 
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        return self._registry.held_generation_recorded(
+            _fleet_worker(worker_id), str(server_id.value)
+        )
+
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -371,6 +378,9 @@ class FleetControlPlaneAdapter(ControlPlane):
             self.held_generation(worker_id=worker_id, server_id=server_id),
             store,
             worker_id,
+            held_recorded=self.held_generation_recorded(
+                worker_id=worker_id, server_id=server_id
+            ),
         )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:

@@ -149,6 +149,15 @@ class WorkerRegistry(abc.ABC):
         """
 
     @abc.abstractmethod
+    def held_generation_recorded(self, worker_id: WorkerId, server_id: str) -> bool:
+        """Whether :meth:`record_held_generation` wrote the held entry (issue #4005).
+
+        True when the entry for ``server_id`` was recorded since ``worker_id`` last
+        registered. False for a generation the Worker advertised at registration,
+        and for no entry. :meth:`register` resets it with the map.
+        """
+
+    @abc.abstractmethod
     def record_heartbeat(
         self, worker_id: WorkerId, session: SessionToken, at: dt.datetime
     ) -> None:

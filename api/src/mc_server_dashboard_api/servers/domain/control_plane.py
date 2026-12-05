@@ -411,6 +411,20 @@ class ControlPlane(abc.ABC):
         """
 
     @abc.abstractmethod
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        """Whether the API recorded ``worker_id``'s held entry itself (issue #4005).
+
+        True when :meth:`record_held_generation` wrote the entry for
+        ``server_id`` in the Worker's current registration: from a hydrate the
+        API served or a snapshot on which the Worker declared what it holds.
+        False for a generation the Worker advertised at registration, and for no
+        entry. A re-registration resets it. :func:`may_skip_hydrate` takes the
+        store stamp's base only for a recorded entry.
+        """
+
+    @abc.abstractmethod
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -423,7 +437,8 @@ class ControlPlane(abc.ABC):
         only when the held generation is at least the authoritative store generation
         (the Worker's scratch is at least as fresh as the store, so hydrating would
         clobber the newer scratch with the last snapshot), or is the base the store's
-        stamp records for that Worker's own publish (issue #4005). ``None`` for a
+        stamp records for that Worker's own publish and was recorded in the
+        Worker's current registration (issue #4005). ``None`` for a
         disconnected/unknown Worker, and ``None`` once the Worker re-registers
         without that id (e.g. its scratch was wiped or GC'd) — so the start hydrates
         rather than booting an empty/absent working set. A held generation older than
@@ -440,10 +455,11 @@ class ControlPlane(abc.ABC):
         ``True`` exactly when :func:`may_skip_hydrate`, the test the lifecycle layer
         uses to skip the destructive hydrate on a same-worker restart (issues #763,
         #4005), holds for the held generation — i.e. the Worker reports holding a
-        generation at least as fresh as the authoritative store, or the one the
-        store's stamp names as the base of its own publish, so the start is
-        command-only (no hydrate). ``False`` when nothing is held
-        (``held_generation`` is ``None``) or the held generation is stale.
+        generation at least as fresh as the authoritative store, or, recorded in
+        its current registration, the one the store's stamp names as the base of
+        its own publish, so the start is command-only (no hydrate). ``False``
+        when nothing is held (``held_generation`` is ``None``) or the held
+        generation is stale.
 
         The reconciler consults this to pick the SHORT held-start grace for a
         ``redispatch_start`` that will skip hydrate, versus the full grace for one

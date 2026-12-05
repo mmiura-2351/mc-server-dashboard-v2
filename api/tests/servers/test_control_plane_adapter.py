@@ -993,18 +993,19 @@ _HELD_WORKER = uuid.uuid4()
 
 
 @pytest.mark.parametrize(
-    ("held", "store", "skips"),
+    ("held", "store", "registered_again", "skips"),
     [
-        (5, StoreStamp(5), True),
-        (5, StoreStamp(4), True),
-        (4, StoreStamp(5, str(_HELD_WORKER), 4), True),
-        (None, StoreStamp(0), False),
-        (None, StoreStamp(5, str(_HELD_WORKER), 4), False),
-        (4, StoreStamp(5, str(uuid.uuid4()), 4), False),
-        (4, StoreStamp(5, "api-edit", 4), False),
-        (4, StoreStamp(5, str(_HELD_WORKER)), False),
-        (3, StoreStamp(5, str(_HELD_WORKER), 4), False),
-        (4, StoreStamp(6), False),
+        (5, StoreStamp(5), False, True),
+        (5, StoreStamp(4), False, True),
+        (4, StoreStamp(5, str(_HELD_WORKER), 4), False, True),
+        (None, StoreStamp(0), False, False),
+        (None, StoreStamp(5, str(_HELD_WORKER), 4), False, False),
+        (4, StoreStamp(5, str(uuid.uuid4()), 4), False, False),
+        (4, StoreStamp(5, "api-edit", 4), False, False),
+        (4, StoreStamp(5, str(_HELD_WORKER)), False, False),
+        (3, StoreStamp(5, str(_HELD_WORKER), 4), False, False),
+        (4, StoreStamp(6), False, False),
+        (4, StoreStamp(5, str(_HELD_WORKER), 4), True, False),
     ],
     ids=[
         "held-at-store",
@@ -1017,25 +1018,37 @@ _HELD_WORKER = uuid.uuid4()
         "no-base",
         "base-is-not-held",
         "stale",
+        "own-publish-from-advertised",
     ],
 )
 def test_holds_fresh_working_set_skips_only_for_the_workers_own_publish_from_its_held_generation(  # noqa: E501
-    held: int | None, store: StoreStamp, skips: bool
+    held: int | None, store: StoreStamp, registered_again: bool, skips: bool
 ) -> None:
     # The skip-hydrate predicate the reconciler reuses for its short grace (#999),
     # read through the real registry. A held generation at least the store's
     # skips (#763). One below it skips only when the store's stamp says this
     # Worker published the store's generation from it (issue #4005): a lost
-    # publish response, whose scratch is the tree it packed, or newer.
+    # publish response, whose scratch is the tree it packed, or newer. Only an
+    # entry the API recorded in the Worker's current registration takes that:
+    # one the Worker advertised as it registered again may name a tree a power
+    # loss left older than what it packed.
     server_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(
-        make_worker(worker_id=str(_HELD_WORKER), at=_T0),
-        held_servers={} if held is None else {str(server_uuid): held},
-    )
+    worker = make_worker(worker_id=str(_HELD_WORKER), at=_T0)
+    registry.register(worker)
+    adapter = _registry_adapter(registry)
+    if held is not None:
+        adapter.record_held_generation(
+            worker_id=WorkerId(_HELD_WORKER),
+            server_id=ServerId(server_uuid),
+            generation=held,
+        )
+    if registered_again:
+        assert held is not None
+        registry.register(worker, held_servers={str(server_uuid): held})
 
     assert (
-        _registry_adapter(registry).holds_fresh_working_set(
+        adapter.holds_fresh_working_set(
             worker_id=WorkerId(_HELD_WORKER),
             server_id=ServerId(server_uuid),
             store=store,

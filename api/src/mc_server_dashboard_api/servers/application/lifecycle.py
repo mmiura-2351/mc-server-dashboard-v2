@@ -544,16 +544,20 @@ async def _load(
 
 
 def _skips_hydrate(
-    held: int | None, store: StoreStamp, worker_id: WorkerId, server_id: ServerId
+    held: int | None,
+    held_recorded: bool,
+    store: StoreStamp,
+    worker_id: WorkerId,
+    server_id: ServerId,
 ) -> bool:
     """:func:`may_skip_hydrate`, logging a skip below the store's generation.
 
     That skip is the Worker's own publish whose answer it never got (issue
     #4005): the store's stamp names it as the publisher, from the generation it
-    holds.
+    holds, which the API recorded in the Worker's current registration.
     """
 
-    skip = may_skip_hydrate(held, store, worker_id)
+    skip = may_skip_hydrate(held, store, worker_id, held_recorded=held_recorded)
     if skip and held is not None and held < store.generation:
         _LOG.info(
             "server %s: worker %s holds generation %s, behind the store's %s, which "
@@ -832,7 +836,8 @@ class StartServer:
         # hold a working set at least as fresh as the store (a same-worker
         # stop→start where the final snapshot published before this start ran),
         # or the lineage of the store's generation when it published that
-        # generation itself and lost the answer (issue #4005). Hydrating would
+        # generation itself and lost the answer, in the registration the API
+        # recorded its held generation in (issue #4005). Hydrating would
         # unpack the snapshot OVER the Worker's newer scratch, rolling back region
         # data while playerdata survives. Check the held generation exactly as
         # redispatch_start does (#763).
@@ -853,6 +858,9 @@ class StartServer:
             held_generation = self.control_plane.held_generation(
                 worker_id=worker_id, server_id=server_id
             )
+            held_recorded = self.control_plane.held_generation_recorded(
+                worker_id=worker_id, server_id=server_id
+            )
             store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
@@ -866,7 +874,9 @@ class StartServer:
             )
             raise
         jar_changed = provisioned.key != previous_key and previous_key is not None
-        skip_hydrate = _skips_hydrate(held_generation, store, worker_id, server_id)
+        skip_hydrate = _skips_hydrate(
+            held_generation, held_recorded, store, worker_id, server_id
+        )
         if skip_hydrate and jar_changed:
             # The JAR updated but the Worker holds a fresh working set (issue
             # #1676).  World safety wins: skipping hydrate avoids rolling back
@@ -1327,7 +1337,8 @@ class StartServer:
         # hydrate only when the Worker holds a generation at least as fresh as the
         # store (its scratch is at least as new as the last snapshot), or the one
         # the store's stamp names as the base of the Worker's own publish of the
-        # store's generation, whose answer it lost (issue #4005). Hydrate when
+        # store's generation, whose answer it lost, when the API recorded it in
+        # the Worker's current registration (issue #4005). Hydrate when
         # the Worker reports NOTHING held (None — a fresh/wiped/GC'd scratch, or a
         # Worker too old to report) OR holds a STALE generation (presence at an older
         # generation, e.g. an A->B->A leftover scratch B has since advanced past) —
@@ -1349,11 +1360,16 @@ class StartServer:
         held_generation = self.control_plane.held_generation(
             worker_id=worker_id, server_id=server_id
         )
+        held_recorded = self.control_plane.held_generation_recorded(
+            worker_id=worker_id, server_id=server_id
+        )
         if store is None:
             store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
-        skip_hydrate = _skips_hydrate(held_generation, store, worker_id, server_id)
+        skip_hydrate = _skips_hydrate(
+            held_generation, held_recorded, store, worker_id, server_id
+        )
         # The row as this start read it when its own mark changed it, so that a
         # hydrate that leaves the Worker's tree as it was can put the mark back.
         marked: Server | None = None
@@ -1494,8 +1510,9 @@ class StartServer:
         ``skip_hydrate`` SKIPS the hydrate and goes straight to start (issue #696).
         Both ``__call__`` and ``redispatch_start`` perform a generation-gated check
         (#763/#1007): when the placed Worker reports holding a generation at least as
-        fresh as the store, or the one the store's stamp names as the base of the
-        Worker's own publish of the store's generation (issue #4005), hydrating would
+        fresh as the store, or, recorded in its current registration, the one the
+        store's stamp names as the base of the Worker's own publish of the store's
+        generation (issue #4005), hydrating would
         unpack the last authoritative snapshot over the Worker's newer scratch and
         roll the world back. Only
         ``place_and_start`` (orphan re-placement) always hydrates — the Worker was
