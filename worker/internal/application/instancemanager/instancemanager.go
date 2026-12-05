@@ -447,10 +447,10 @@ type Manager struct {
 	saveOnSealed bool
 	// closingSaveOnTimeout bounds each save-on Close issues from pendingSaveOn, and
 	// for each running snapshot it cancels (issue #3176), which is the whole of the
-	// latency these restores can add to a shutdown. A field
-	// (not the const it defaults to) so a test can shrink it, mirroring
-	// fsckRetryDelay. Read only by Close, which has already set closed under mu, so
-	// it needs no synchronisation of its own.
+	// latency these restores can add to a shutdown. A field (not the const it
+	// defaults to) so a test can shrink it, mirroring fsckRetryDelay. Read only by
+	// Close, which has already set closed under mu, so it needs no synchronisation
+	// of its own.
 	closingSaveOnTimeout time.Duration
 	// closed records that Close has run, so a command still in flight during
 	// shutdown does not spawn a background goroutine nothing will ever join — a
