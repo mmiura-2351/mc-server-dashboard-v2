@@ -29,11 +29,12 @@ encoded into it either.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -43,11 +44,12 @@ _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
-# A JSON body up to this size is walked on the event loop, a larger one in a
-# worker thread. A 64 KiB body of tiny items holds the loop about 5 ms, a 1 MiB
-# one about 100 ms. It is also the anonymous body limit, so a login is never
-# offloaded.
-_WALK_ON_LOOP_MAX_BYTES = 64 * 1024
+# The thread a large JSON body is walked on. A pool of its own, as the password
+# KDF's is (issue #1696), so a storm of large bodies queues only behind itself:
+# asyncio's default executor runs the fs Storage and the sweep, and anyio's
+# limiter every route's sync dependencies, a login's included. One thread, so
+# the storm cannot take more of the GIL than one walk does.
+_WALK_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="request-text")
 
 _NUL = ("string_contains_nul", "String should not contain a NUL character")
 # Pydantic's own answer to a lone surrogate in a constrained string.
@@ -119,23 +121,30 @@ def _refuse_in_params(request: Request) -> None:
 
 
 class _TextCheckedRequest(Request):
+    def __init__(self, request: Request, on_loop_max_bytes: int) -> None:
+        super().__init__(request.scope, request.receive)
+        self._on_loop_max_bytes = on_loop_max_bytes
+
     async def json(self) -> Any:
         value = await super().json()
-        if len(await self.body()) <= _WALK_ON_LOOP_MAX_BYTES:
+        if len(await self.body()) <= self._on_loop_max_bytes:
             _refuse_in_json(value)
         else:
-            # Starlette's thread pool, on which FastAPI already runs every sync
-            # dependency; not asyncio's default executor, which the fs Storage
-            # and the sweep can fill (issue #1696).
-            await run_in_threadpool(_refuse_in_json, value)
+            await asyncio.get_running_loop().run_in_executor(
+                _WALK_EXECUTOR, _refuse_in_json, value
+            )
         return value
 
 
-def refusing_unstorable_text(handler: _Handler) -> _Handler:
-    """Wrap a route handler so it refuses unstorable request text (module doc)."""
+def refusing_unstorable_text(handler: _Handler, *, on_loop_max_bytes: int) -> _Handler:
+    """Wrap a route handler so it refuses unstorable request text (module doc).
+
+    A JSON body of up to ``on_loop_max_bytes`` is walked on the event loop, a
+    larger one on :data:`_WALK_EXECUTOR`.
+    """
 
     async def handle(request: Request) -> Response:
         _refuse_in_params(request)
-        return await handler(_TextCheckedRequest(request.scope, request.receive))
+        return await handler(_TextCheckedRequest(request, on_loop_max_bytes))
 
     return handle
