@@ -336,6 +336,8 @@ class _SpyReader(StoreGenerationReader):
         )
 
 
+# 18 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(18 * 10 + 30)
 @_BACKENDS
 async def test_a_failed_final_snapshot_holds_the_server_until_its_upload_commits(
     tmp_path: Path, make_storage: Callable[[Path], Storage]

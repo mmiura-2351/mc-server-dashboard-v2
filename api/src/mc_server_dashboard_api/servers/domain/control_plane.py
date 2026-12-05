@@ -109,7 +109,9 @@ class UnavailableWorkerState(enum.Enum):
 
     # Not connected at dispatch, or its session ended while the command waited.
     NOT_CONNECTED = "not_connected"
-    # Connected, but the command was not answered within its deadline.
+    # Connected, but the command was not answered within its deadline, or a
+    # final snapshot it answered as failed still had its upload committed when
+    # the deadline ran out (issue #4004).
     NO_ANSWER = "no_answer"
 
 
