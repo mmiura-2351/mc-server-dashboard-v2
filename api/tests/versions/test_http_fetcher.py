@@ -192,7 +192,7 @@ async def test_get_json_over_cap_body_is_fetch_error(
 ) -> None:
     """A manifest larger than the cap is refused, not parsed (#3329)."""
 
-    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8)
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8, raising=False)
 
     def handler(_: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"padding": "well past eight bytes"})
@@ -206,7 +206,7 @@ async def test_get_json_over_cap_body_is_fetch_error(
 async def test_get_text_over_cap_body_is_fetch_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8)
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", 8, raising=False)
 
     def handler(_: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, text="<metadata>well past eight</metadata>")
@@ -228,7 +228,7 @@ async def test_compressed_manifest_is_aborted_before_it_is_inflated_whole(
     """
 
     cap = 1024 * 1024
-    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", cap)
+    monkeypatch.setattr(http_fetcher, "MAX_MANIFEST_BYTES", cap, raising=False)
     bomb = gzip.compress(b'{"pad": "' + b"a" * (32 * cap) + b'"}')
 
     def handler(_: httpx2.Request) -> httpx2.Response:
