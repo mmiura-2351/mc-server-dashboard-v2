@@ -897,15 +897,18 @@ out the same entries: a region file the check skipped can be back in place by
 the time the snapshot reads it, and is packed unchecked. The API's publish gate,
 which judges every region file in the upload, is what refuses it if it is torn.
 The worker's own reads of `server.properties`
-— for the RCON password and port, the ports it publishes, and the port a relay
-tunnel dials — go through one reader that opens the file relative to the
-working-set root without following links or blocking, accepts only a regular
-file, and reads at most 4 MiB (the cap on a file edit, so a file the dashboard
-accepted is never refused for its size): a `server.properties` replaced by a link to
-another server's file is refused rather than read, so that server's RCON
-password is never sent to the container that planted the link, and the refusal
-fails the operation (a start, a tunnel dial, an RCON open) instead of falling
-back to a default port or password. That failure is reported as its own error
+— for the RCON password and the ports it publishes — go through one reader that
+opens the file relative to the working-set root without following links or
+blocking, accepts only a regular file, and reads at most 4 MiB (the cap on a
+file edit, so a file the dashboard accepted is never refused for its size): a
+`server.properties` replaced by a link to another server's file is refused
+rather than read, so that server's RCON password is never sent to the container
+that planted the link, and the refusal fails the operation (a start, an RCON
+open) instead of falling back to a default port or password. The ports are read
+once, at launch: the relay tunnel and every RCON connection dial the ports the
+container was published with, never a port the server's own code has since
+written to the file, which with no `driver.container.network` would reach any
+port on the Worker host's loopback (issue #4513). That failure is reported as its own error
 code, `SERVER_PROPERTIES_UNREADABLE` ([`CONTROL_PLANE.md`](CONTROL_PLANE.md)
 Section 7), which the API answers `409 server_properties_unreadable` without
 the message: the reason reaches the user, while the host path the message names

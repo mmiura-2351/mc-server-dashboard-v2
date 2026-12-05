@@ -1,0 +1,113 @@
+package containerdriver
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
+)
+
+// The relay tunnel and RCON dial the ports a server's launch container was
+// published with, also after the server's own code rewrites server.properties
+// while it runs: with no network configured, a dial that followed the file would
+// reach any port on the Worker host's loopback (issue #4513). The launch
+// container also carries its RCON port as a label, which the startup sweep dials
+// an orphan at once the Worker that recorded it is gone. Both launches record
+// them: a JAR server's at Start, a Forge server's after its install.
+func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// launch starts s1 from dir on d until it runs and returns the instance and
+		// the launch container's create spec.
+		launch func(t *testing.T, d func(dockerAPI) *Driver, dir string) (*Driver, execution.Instance, CreateSpec)
+	}{
+		{"jar launch at start", func(t *testing.T, d func(dockerAPI) *Driver, dir string) (*Driver, execution.Instance, CreateSpec) {
+			docker := newFakeDocker()
+			drv := d(docker)
+			s := spec()
+			s.WorkingDir = dir
+			inst, err := drv.Start(context.Background(), s)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			drainTo(t, inst.Events(), execution.StateRunning)
+			return drv, inst, docker.createSpec
+		}},
+		{"forge launch after its install", func(t *testing.T, d func(dockerAPI) *Driver, dir string) (*Driver, execution.Instance, CreateSpec) {
+			docker := newForgeFakeDocker()
+			drv := d(docker)
+			inst, err := drv.Start(context.Background(), forgeSpec(dir))
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			writeArgsfile(t, dir)
+			docker.exit("mcsd-s1-install", 0, nil)
+			drainTo(t, inst.Events(), execution.StateRunning)
+			return drv, inst, docker.createSpecs[1]
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var rconDials []string
+			newDriver := func(docker dockerAPI) *Driver {
+				return New(docker, images(), func(_ context.Context, _ execution.InstanceSpec, rconAddr string) (execution.ServerControl, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					rconDials = append(rconDials, rconAddr)
+					return nil, errors.New("no rcon")
+				}, Options{
+					WorkerID:         "w1",
+					StopTimeout:      50 * time.Millisecond,
+					GameBindIP:       "0.0.0.0",
+					ReadinessTimeout: 20 * time.Millisecond,
+				})
+			}
+			dir := t.TempDir()
+			writeProperties(t, dir, "server-port=26590\nrcon.port=26591\n")
+			d, inst, launch := tc.launch(t, newDriver, dir)
+
+			for _, published := range []PortMapping{
+				{ContainerPort: "26590", HostIP: "0.0.0.0", HostPort: "26590"},
+				{ContainerPort: "26591", HostIP: rconBindIP, HostPort: "26591"},
+			} {
+				if !slices.Contains(launch.Ports, published) {
+					t.Fatalf("launch Ports = %v, want %v published", launch.Ports, published)
+				}
+			}
+			if got := launch.Labels[labelRCONPort]; got != "26591" {
+				t.Errorf("launch label %s = %q, want the published 26591", labelRCONPort, got)
+			}
+
+			// The server's own code points both ports at other services on the
+			// Worker host's loopback.
+			writeProperties(t, dir, "server-port=5432\nrcon.port=6379\n")
+
+			if got, err := d.GamePort("s1"); got != 26590 || err != nil {
+				t.Errorf("tunnel game port = %d, %v, want the published 26590", got, err)
+			}
+			if got, err := d.RconAddr("s1"); got != "127.0.0.1:26591" || err != nil {
+				t.Errorf("RCON address = %q, %v, want the published 127.0.0.1:26591", got, err)
+			}
+			// The graceful stop's own RCON dial goes to the published port too.
+			go drainClosed(inst.Events())
+			if err := inst.Stop(context.Background(), true); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(rconDials) == 0 {
+				t.Fatal("the graceful stop dialed no RCON")
+			}
+			for _, addr := range rconDials {
+				if addr != "127.0.0.1:26591" {
+					t.Errorf("RCON dials = %v, want each at the published 127.0.0.1:26591", rconDials)
+					break
+				}
+			}
+		})
+	}
+}

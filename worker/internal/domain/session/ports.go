@@ -292,9 +292,9 @@ const (
 	CommandErrorCommandDropped
 	// CommandErrorServerPropertiesUnreadable marks a command that failed because the
 	// server's server.properties is not a regular file or is too large to read
-	// (issue #3347): a StartServer, a RestartServer's relaunch, a ServerCommand, a
-	// running SnapshotTrigger or a TunnelDial. Distinct from CommandErrorInternal so
-	// the user is told to restore a regular file.
+	// (issue #3347): a StartServer, a RestartServer's relaunch, a ServerCommand or a
+	// running SnapshotTrigger. Distinct from CommandErrorInternal so the user is
+	// told to restore a regular file.
 	CommandErrorServerPropertiesUnreadable
 	// CommandErrorExpired marks a command the session did not execute because its
 	// ExpiresAfter budget ran out while it waited in its lane or for a cap slot

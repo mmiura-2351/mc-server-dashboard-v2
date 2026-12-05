@@ -156,7 +156,8 @@ type Transfer interface {
 
 // TunnelDialer is the relay dial-back Port (RELAY.md Section 5): for one player
 // session it dials the relay's tunnel listener over TLS, presents the token, dials
-// the local server's loopback game port, and splices the two. Dial returns once
+// the local server's game port as its container was published with it, and
+// splices the two. Dial returns once
 // the splice is established (or with an error on dial/handshake failure); the
 // splice runs on the adapter's own long-lived context, off this command, and is
 // torn down on Worker shutdown.
@@ -164,15 +165,14 @@ type TunnelDialer interface {
 	Dial(ctx context.Context, spec TunnelSpec) error
 }
 
-// TunnelSpec carries everything one TunnelDial needs: the local server's working
-// dir (for its published game port) and the relay endpoint, token, and optional
-// CA bundle to dial back to (RELAY.md Section 5).
+// TunnelSpec carries everything one TunnelDial needs: the local server (whose
+// published game port the dialer resolves) and the relay endpoint, token, and
+// optional CA bundle to dial back to (RELAY.md Section 5).
 type TunnelSpec struct {
-	ServerID   string
-	WorkingDir string
-	Endpoint   string
-	Token      string
-	CAPEM      string
+	ServerID string
+	Endpoint string
+	Token    string
+	CAPEM    string
 }
 
 // BedrockTunneler is the Bedrock relay QUIC tunnel Port
@@ -4381,8 +4381,8 @@ func (m *Manager) handleServerCommand(ctx context.Context, cmd session.Command) 
 // handleTunnelDial opens a relay dial-back tunnel for one player session (RELAY.md
 // Section 5). The server must be running locally — a not-running server returns
 // SERVER_NOT_FOUND, a failed-stop orphan INVALID_STATE (issue #2466) — and the
-// dialer resolves its published loopback game port from the working dir, dials
-// the relay endpoint, presents the token, and splices the
+// dialer resolves the game port its container was published with (issue
+// #4513), dials the relay endpoint, presents the token, and splices the
 // two. It returns once the splice is established; the splice itself runs on the
 // dialer's own long-lived context, off this command, so it outlives the result. A
 // TunnelDial is a quick command: it bypasses the slow-lane cap (session layer) so
@@ -4406,13 +4406,12 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 	}
 
 	if err := m.tunnel.Dial(ctx, TunnelSpec{
-		ServerID:   cmd.ServerID,
-		WorkingDir: filepath.Join(m.scratchDir, cmd.ServerID),
-		Endpoint:   cmd.TunnelEndpoint,
-		Token:      cmd.TunnelToken,
-		CAPEM:      cmd.TunnelCAPEM,
+		ServerID: cmd.ServerID,
+		Endpoint: cmd.TunnelEndpoint,
+		Token:    cmd.TunnelToken,
+		CAPEM:    cmd.TunnelCAPEM,
 	}); err != nil {
-		return fail(cmd.CommandID, serverPropertiesErrorCode(err),
+		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: tunnel dial: %v", err))
 	}
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
