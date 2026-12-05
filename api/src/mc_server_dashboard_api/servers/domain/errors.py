@@ -236,6 +236,21 @@ class LifecycleLockLostError(ServerError):
     """
 
 
+class ServerDeleteIncompleteError(ServerError):
+    """A server delete failed after it began to remove Storage (issue #3961).
+
+    Its working-set prune got past its lock check, so the delete changed the
+    server's Storage, and then a step before the row delete's commit failed: the
+    row stays. The edge audits the attempt as an ``error``, as an attempt that
+    changed something, and answers as ``cause``, the failed step's own error,
+    would be answered.
+    """
+
+    def __init__(self, server_id: str, *, cause: Exception) -> None:
+        super().__init__(server_id)
+        self.cause = cause
+
+
 class StoreNotOwnedError(ServerError):
     """The store's owner marker does not name this database's installation.
 
@@ -579,6 +594,16 @@ class InvalidRetentionPolicyError(ServerError):
     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0) — never
     both, never neither. Raised on construction from API fields and on parsing
     a persisted JSON shape. The edge maps this to 422.
+    """
+
+
+class RetentionAlreadySetError(ServerError):
+    """A set-only-if-unset retention write found a policy already set (#4168).
+
+    The write asked to set the policy only while the server has none, and one
+    was set since the caller read the server, such as from another session.
+    Nothing is written and no prune starts. The edge maps this to 409
+    ``retention_already_set``.
     """
 
 

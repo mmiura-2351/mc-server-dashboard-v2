@@ -175,6 +175,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerBusyError,
     ServerCreationIncompleteError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -517,6 +518,10 @@ async def create_server(
 ) -> ServerResponse:
     """Create a server in the community.
 
+    **A name is at most 100 characters (issue #3915).** They are counted as code
+    points, once the name is trimmed. A longer name is 422
+    ``invalid_server_name``, the reason the rest of the server-name rule gives.
+
     **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
     whatever is sent is checked as the blob, so ``"config": null`` is refused
     with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
@@ -698,8 +703,8 @@ async def import_server(
     created; sending it again shortly is the remedy.
 
     **The name is checked first (issue #3988).** A ``name`` the server-name rule
-    refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-    is read.
+    refuses, one over 100 characters included (issue #3915), is 422
+    ``invalid_server_name``, before a slot is taken or the archive is read.
 
     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
     whose ``filename`` the plugin upload's rule refuses once sanitized, such as
@@ -1199,6 +1204,11 @@ async def update_server(
     scheduler (its own ``schedule:*`` surface), so that config key is retired
     (#1840).
 
+    **A name is at most 100 characters (issue #3915)**, counted as create counts
+    them; a longer one is 422 ``invalid_server_name``. The check is on the name
+    sent, even when it equals the stored one: a server stored with a longer name
+    keeps it, and a PATCH that leaves ``name`` out still edits the rest.
+
     **A null field is not sent (issue #3063).** Every field of this PATCH reads
     ``null`` as left out, so ``"config": null`` leaves the stored config
     unchanged; beside it, ``memory_limit_mb`` is 422
@@ -1375,20 +1385,48 @@ async def delete_server(
     use_case: Annotated[DeleteServer, Depends(get_delete_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case, recorder, ops.SERVER_DELETE, authorized, community_id, server_id
+    )
     await _record(recorder, ops.SERVER_DELETE, authorized, community_id, server_id)
 
 
 async def _delete(
-    use_case: DeleteServer, community_id: uuid.UUID, server_id: uuid.UUID
+    use_case: DeleteServer,
+    recorder: AuditRecorder,
+    operation: str,
+    authorized: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
 ) -> None:
-    """Run ``DeleteServer``, translating its refusals (member and admin routes)."""
+    """Run ``DeleteServer``, translating its refusals (member and admin routes).
+
+    A delete that failed after it began to remove Storage is audited as an
+    ``error`` of ``operation`` (issue #3961).
+    """
 
     try:
-        await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-        )
+        try:
+            await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+            )
+        except ServerDeleteIncompleteError as exc:
+            # The row stays, but the server's Storage changed, so the attempt is
+            # recorded. The recorder writes in its own transaction, outside the
+            # failed one and without the lifecycle lock. The failed step's error
+            # then answers, as it does when nothing was removed.
+            await recorder.record(
+                AuditEvent(
+                    operation=operation,
+                    outcome=Outcome.ERROR,
+                    actor_id=authorized.user_id.value,
+                    community_id=community_id,
+                    target_type=ops.TARGET_SERVER,
+                    target_id=server_id,
+                )
+            )
+            raise exc.cause
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:
@@ -1754,7 +1792,14 @@ async def admin_delete_server(
     ``server:admin_delete``.
     """
 
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case,
+        recorder,
+        ops.SERVER_ADMIN_DELETE,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+    )
     await _record(
         recorder,
         ops.SERVER_ADMIN_DELETE,

@@ -17,6 +17,8 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import logging
+import pathlib
 import uuid
 
 import pytest
@@ -106,9 +108,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
-    CommunityId as ServersCommunityId,
-)
-from mc_server_dashboard_api.servers.domain.value_objects import (
+    MAX_SERVER_NAME_LENGTH,
     CrashReason,
     DesiredState,
     FinalSnapshotFailure,
@@ -118,6 +118,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError,
@@ -809,6 +812,8 @@ def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -
     [
         pytest.param("a\x00b", "invalid_server_name", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
         # The body's ``min_length`` check refuses a lone surrogate as
         # ``string_unicode``, so FastAPI's validation answers first.
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
@@ -835,6 +840,41 @@ def test_create_refuses_a_server_name(name: str, reason: str) -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == reason
     assert uow.servers.by_id == {}
+
+
+def test_create_takes_a_name_of_100_characters() -> None:
+    # The longest name (issue #3915). It is counted in characters, not in UTF-8
+    # bytes, and once trimmed, as it is stored.
+    name = "\u3042" * 100
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=FakeUnitOfWork(),
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), "name": f" {name} "},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["name"] == name
+
+
+def test_the_web_ui_holds_the_server_name_limit() -> None:
+    # The Web UI stops a longer name before it sends it (issue #3915). The limit
+    # is not in the OpenAPI document, so the client mirrors it.
+    limits = pathlib.Path(__file__).resolve().parents[3] / "webui/src/api/limits.ts"
+
+    assert MAX_SERVER_NAME_LENGTH == 100
+    assert (
+        f"export const MAX_SERVER_NAME_LENGTH = {MAX_SERVER_NAME_LENGTH};"
+        in limits.read_text()
+    )
 
 
 def test_create_game_port_out_of_schema_bound_is_422() -> None:
@@ -1333,6 +1373,8 @@ def test_update_empty_body_requires_server_update_403() -> None:
     [
         pytest.param("a\x00b", id="nul"),
         pytest.param("a\x1b[2Jb", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, id="101-characters"),
         # The rename body sets no bound, so a lone surrogate reaches the name.
         pytest.param("a\ud800b", id="lone-surrogate"),
     ],
@@ -1522,17 +1564,113 @@ def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
     uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 0
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
         delete=DeleteServer(
             uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
         ),
+        recorder=recorder,
     )
     client = _client(app)
     resp = client.delete(f"/api/communities/{community}/servers/{server_id}")
     assert resp.status_code == 503
     assert resp.json()["reason"] == "lifecycle_lock_lost"
+    # Lost in the prune's fence, before anything was removed: the attempt changed
+    # nothing, so it is not audited (issue #3961).
+    assert recorder.events == []
+
+
+class _ArchiveDeleteUnavailableStore(FakeBackupArchiveStore):
+    """A store that goes down at the archive deletes, after the prune."""
+
+    async def delete(
+        self, *, community_id: ServersCommunityId, server_id: ServerId, storage_ref: str
+    ) -> None:
+        raise BackupStorageUnavailableError(str(server_id.value))
+
+
+def _delete_failure_warning(caplog: pytest.LogCaptureFixture) -> str:
+    [record] = [
+        r
+        for r in caplog.records
+        if r.name == "mc_server_dashboard_api.servers.application.manage_server"
+    ]
+    assert record.levelno == logging.WARNING
+    return record.getMessage()
+
+
+def test_delete_that_fails_after_its_prune_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The store failed after the working set was pruned and before the row
+    # delete (issue #3961): Storage changed and the row stays, so the attempt is
+    # audited as an error, and the response is the one the failure always had.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = _ArchiveDeleteUnavailableStore()
+    store.archives.add("old")
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert store.pruned == [ServerId(server_id)]
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    # The row has no detail column, so the steps the delete completed are logged.
+    assert "after: working-set prune started, working-set prune finished;" in (
+        _delete_failure_warning(caplog)
+    )
+
+
+def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The lock was lost after the archive deletes and before the row delete
+    # (issue #3961): recorded as the same error, and answered 503 as before.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = FakeBackupArchiveStore()
+    store.archives.update({"a", "b"})
+    lock = FakeLifecycleLock()
+    # The prune's fence and one check per archive pass; the row delete's fails.
+    lock.checks_before_loss = 3
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store, lifecycle_lock=lock),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "lifecycle_lock_lost"
+    assert store.archives == set()
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    assert (
+        "after: working-set prune started, working-set prune finished, "
+        "archive a deleted, archive b deleted;"
+    ) in _delete_failure_warning(caplog)
 
 
 def test_read_server_carries_backup_retention_policy() -> None:

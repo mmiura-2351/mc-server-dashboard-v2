@@ -733,6 +733,29 @@ describe("create error surfacing", () => {
   });
 });
 
+describe("Step 2 — server name length (#3915)", () => {
+  // The API takes a name of at most 100 characters, counted as code points, so
+  // an emoji counts once (an input's maxLength would count it twice).
+  it("blocks submit on a name over 100 characters", async () => {
+    renderPage();
+    await reachConfigStep("\u{1F600}".repeat(100));
+    const create = screen.getByRole("button", {
+      name: t("serverCreate.create"),
+    });
+    const tooLong = t("serverCreate.nameTooLong", { max: 100 });
+    expect(create).toBeEnabled();
+    expect(screen.queryByText(tooLong)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByText(tooLong)).toBeInTheDocument();
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(mockApi.post).not.toHaveBeenCalled();
+  });
+});
+
 describe("Step 2 — join address name (slug) field (issue #981, gated on relay #1006)", () => {
   // The slug field is only shown when relay is enabled (#1006).
   function relayGet(path: string) {
@@ -878,6 +901,21 @@ describe("import tab", () => {
     const form = mockPostFormWithProgress.mock.calls[0][1] as FormData;
     expect(form.get("name")).toBe("restored");
     expect(form.get("file")).toBeInstanceOf(File);
+  });
+
+  it("blocks the import of a name over 100 characters (#3915)", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "a".repeat(101) } },
+    );
+    expect(
+      screen.getByText(t("serverCreate.nameTooLong", { max: 100 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("serverCreate.import.submit") }),
+    ).toBeDisabled();
   });
 
   it("resets upload progress on successful import (#1984)", async () => {

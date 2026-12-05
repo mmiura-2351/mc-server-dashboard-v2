@@ -28,6 +28,23 @@ export const MAX_EDIT_BYTES = 4 * 1024 * 1024;
  */
 export const ANONYMOUS_MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
+/**
+ * The longest server name, in characters (issue #3915). It mirrors the API's
+ * `MAX_SERVER_NAME_LENGTH` (`servers/domain/value_objects.py`), which the
+ * server-name rule checks and the OpenAPI document does not declare;
+ * `api/tests/servers/test_server_endpoints.py` pins the two together.
+ */
+export const MAX_SERVER_NAME_LENGTH = 100;
+
+/**
+ * Whether `name` fits {@link MAX_SERVER_NAME_LENGTH} as the API counts it: in
+ * code points, once trimmed. An input's `maxLength` counts UTF-16 code units,
+ * so it would take an emoji as two.
+ */
+export function serverNameFits(name: string): boolean {
+  return [...name.trim()].length <= MAX_SERVER_NAME_LENGTH;
+}
+
 /** The size of `text` as the API measures it: its UTF-8 encoding, in bytes. */
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;

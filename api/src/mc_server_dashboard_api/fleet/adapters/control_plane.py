@@ -292,13 +292,15 @@ class ControlPlaneState:
         session supersedes the old one, and ``fail_worker_pending`` is
         session-guarded, so the old session's delayed teardown skips it on a fast
         reconnect. Its commands' results can no longer arrive — the old stream is
-        gone and its uploads died with its ctx — so their waiting callers fail now
-        with :class:`WorkerNotConnectedError`, and their snapshot records go with
-        them: an in-flight one can then never be promoted to a late-snapshot record
-        nothing would consume, which would hold the server's stop convergence in
-        flight for as long as the new session lives. Every command still tracked
-        for the worker at this point belongs to a prior session, because a dispatch
-        reads the current queue and registers its command without yielding.
+        gone and its Worker-side transfers died with its ctx, though the data plane
+        may still commit a body it already holds (issue #4004) — so their waiting
+        callers fail now with :class:`WorkerNotConnectedError`, and their snapshot
+        records go with them: an in-flight one can then never be promoted to a
+        late-snapshot record nothing would consume, which would hold the server's
+        stop convergence in flight for as long as the new session lives. Every
+        command still tracked for the worker at this point belongs to a prior
+        session, because a dispatch reads the current queue and registers its
+        command without yielding.
         """
 
         if session < self._latest_opened.get(worker_id, session):

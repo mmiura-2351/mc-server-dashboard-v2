@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortOutOfRangeError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -1121,60 +1122,87 @@ class DeleteServer:
                     raise ServerNotStoppedError(str(server_id.value))
                 if server.assigned_worker_id is not None:
                     raise ServerAssignedError(str(server_id.value))
-            # Pack the working set into the retained final tar.gz first. This is
-            # mandatory and fail-closed (#777): if it raises, the row is untouched
-            # and the whole delete fails rather than dropping the latest state. The
-            # prune advances the store generation, never lowers it (#3434; the
-            # adapters' prune_to_final_snapshot guarantees it), so if the commit
-            # below fails the surviving row's next publish still mints a generation
-            # above any scratch a Worker holds.
-            #
-            # The store confirms the lock after the pack and before it removes
-            # anything, under its own per-server lock (issue #3927): a check here
-            # would leave the whole pack unguarded.
-            await self.backup_store.prune_to_final_snapshot(
-                community_id=community_id,
-                server_id=server_id,
-                fence=lock.ensure_held,
-            )
-            async with self.uow:
-                # Re-check at-rest in the final transaction as belt-and-suspenders:
-                # the lifecycle lock already blocks a concurrent start for the whole
-                # delete, so this cannot fire in normal operation, but it keeps the
-                # never-delete-a-running-server invariant if the lock is ever
-                # mis-wired (e.g. a NullLifecycleLock), independent of the lock.
-                server = await self.uow.servers.get_by_id(server_id)
-                if server is None or server.community_id != community_id:
-                    raise ServerNotFoundError(str(server_id.value))
-                if not server.is_at_rest():
-                    raise ServerNotStoppedError(str(server_id.value))
-                if server.assigned_worker_id is not None:
-                    raise ServerAssignedError(str(server_id.value))
-                # Filesystem-driven archive prune (#1707): list every archive
-                # ref that physically exists on storage, regardless of whether a
-                # metadata row tracks it. This catches both row-tracked archives
-                # and orphans (archives written before their row committed, or
-                # whose row commit failed). The newest DB row's ref is the
-                # retained head; every other physical archive is deleted.
-                backups = await self.uow.backups.list_for_server(server_id)
-                head_ref = backups[0].storage_ref if backups else None
-                all_refs = await self.backup_store.list_archive_refs(
-                    community_id=community_id, server_id=server_id
-                )
-                # Each archive delete and the row delete rely on the lock (issue
-                # #3927).
-                for ref in all_refs:
-                    if ref != head_ref:
-                        await lock.ensure_held()
-                        await self.backup_store.delete(
-                            community_id=community_id,
-                            server_id=server_id,
-                            storage_ref=ref,
-                        )
+            # What this delete has changed in Storage, for a failure before its row
+            # delete commits (issue #3961). The audit row has no column for it, so
+            # the steps are logged.
+            done: list[str] = []
+
+            async def fence() -> None:
                 await lock.ensure_held()
-                # The server's resource grants cascade from the row (Section 10).
-                await self.uow.servers.delete(server_id)
-                await self.uow.commit()
+                done.append("working-set prune started")
+
+            try:
+                # Pack the working set into the retained final tar.gz first. This is
+                # mandatory and fail-closed (#777): if it raises, the row is untouched
+                # and the whole delete fails rather than dropping the latest state. The
+                # prune advances the store generation, never lowers it (#3434; the
+                # adapters' prune_to_final_snapshot guarantees it), so if the commit
+                # below fails the surviving row's next publish still mints a generation
+                # above any scratch a Worker holds.
+                #
+                # The store confirms the lock after the pack and before it removes
+                # anything, under its own per-server lock (issue #3927): a check here
+                # would leave the whole pack unguarded.
+                await self.backup_store.prune_to_final_snapshot(
+                    community_id=community_id,
+                    server_id=server_id,
+                    fence=fence,
+                )
+                done.append("working-set prune finished")
+                async with self.uow:
+                    # Re-check at-rest in the final transaction as belt-and-suspenders:
+                    # the lifecycle lock already blocks a concurrent start for the whole
+                    # delete, so this cannot fire in normal operation, but it keeps the
+                    # never-delete-a-running-server invariant if the lock is ever
+                    # mis-wired (e.g. a NullLifecycleLock), independent of the lock.
+                    server = await self.uow.servers.get_by_id(server_id)
+                    if server is None or server.community_id != community_id:
+                        raise ServerNotFoundError(str(server_id.value))
+                    if not server.is_at_rest():
+                        raise ServerNotStoppedError(str(server_id.value))
+                    if server.assigned_worker_id is not None:
+                        raise ServerAssignedError(str(server_id.value))
+                    # Filesystem-driven archive prune (#1707): list every archive
+                    # ref that physically exists on storage, regardless of whether a
+                    # metadata row tracks it. This catches both row-tracked archives
+                    # and orphans (archives written before their row committed, or
+                    # whose row commit failed). The newest DB row's ref is the
+                    # retained head; every other physical archive is deleted.
+                    backups = await self.uow.backups.list_for_server(server_id)
+                    head_ref = backups[0].storage_ref if backups else None
+                    all_refs = await self.backup_store.list_archive_refs(
+                        community_id=community_id, server_id=server_id
+                    )
+                    # Each archive delete and the row delete rely on the lock (issue
+                    # #3927).
+                    for ref in all_refs:
+                        if ref != head_ref:
+                            await lock.ensure_held()
+                            await self.backup_store.delete(
+                                community_id=community_id,
+                                server_id=server_id,
+                                storage_ref=ref,
+                            )
+                            done.append(f"archive {ref} deleted")
+                    await lock.ensure_held()
+                    # The server's resource grants cascade from the row (Section 10).
+                    await self.uow.servers.delete(server_id)
+                    await self.uow.commit()
+            except Exception as exc:
+                if not done:
+                    # Nothing was removed: the delete failed as it always did.
+                    raise
+                # The prune got past its lock check, so Storage changed while the
+                # row stays: the edge audits the attempt (issue #3961).
+                _logger.warning(
+                    "deleting the server failed before its row delete, after: %s; "
+                    "the row stays",
+                    ", ".join(done),
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise ServerDeleteIncompleteError(
+                    str(server_id.value), cause=exc
+                ) from exc
         # Forget the deleted server's Bedrock tunnel credential (issue #1544).
         # After the commit and outside the lock: the row is gone, so an at-rest
         # server that had a lingering entry (e.g. left at observed=unknown) can
