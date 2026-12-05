@@ -960,25 +960,28 @@ describe("ServerFilesTab operations", () => {
     expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
   });
 
-  // Open a.txt beside b.txt, tick its checkbox, and return its editor. Every
-  // delete and rename succeeds.
+  // Open a.txt beside b.txt and the folder world2 (which holds x.txt), tick
+  // its checkbox, and return its editor. Every delete and rename succeeds.
   async function openAndSelectA() {
-    mockApi.get.mockImplementation((path: string) => {
-      if (path.includes("/files?path=") && !path.includes("list=")) {
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+      if (!url.includes("list=")) {
         return Promise.resolve({
-          path: "a.txt",
-          content_base64: encodeUtf8Base64("current"),
+          path,
+          content_base64: encodeUtf8Base64(`text of ${path}`),
         });
       }
-      if (path.includes("/files?path=")) {
-        return Promise.resolve(
-          listing([
-            { name: "a.txt", kind: "file" },
-            { name: "b.txt", kind: "file" },
-          ]),
-        );
+      if (path === "world2") {
+        return Promise.resolve(listing([{ name: "x.txt", kind: "file" }]));
       }
-      return Promise.resolve(server());
+      return Promise.resolve(
+        listing([
+          { name: "a.txt", kind: "file" },
+          { name: "b.txt", kind: "file" },
+          { name: "world2", kind: "directory" },
+        ]),
+      );
     });
     mockApi.delete.mockResolvedValue(undefined);
     mockApi.post.mockResolvedValue(undefined);
@@ -1068,6 +1071,75 @@ describe("ServerFilesTab operations", () => {
     moveToArchive();
 
     await expectViewerClosed();
+  });
+
+  // Open a.txt and bulk-delete it, with the delete held until the returned
+  // `release` runs, so the test can act in the tab while it is in flight.
+  async function bulkDeleteTheOpenFileHeld() {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAndSelectA();
+    mockApi.delete.mockImplementation(() => held);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    return async () => {
+      await act(async () => release());
+      await screen.findByText(t("files.bulk.delete.done", { done: 1 }));
+    };
+  }
+
+  it("keeps another file and its draft opened while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.click(screen.getByText(/b\.txt/));
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+        "text of b.txt",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT-B" },
+    });
+    await release();
+
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+      "DRAFT-B",
+    );
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stays in the folder entered while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.click(screen.getByText(/world2/));
+    await screen.findByText(/x\.txt/);
+    await release();
+
+    expect(screen.getByText(/x\.txt/)).toBeInTheDocument();
+    expect(screen.queryByText(/b\.txt/)).not.toBeInTheDocument();
+  });
+
+  it("asks before it drops a draft typed while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+    await release();
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
   });
 
   it("says a delete the store stopped answering may have landed, and lists again (#3317)", async () => {
