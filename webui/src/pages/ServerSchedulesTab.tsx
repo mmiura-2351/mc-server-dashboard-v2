@@ -864,25 +864,25 @@ function ScheduleDialog({
       try {
         // The policy shown came from the cached server, which the status
         // frame of one set from another session may not have reached yet
-        // (#4169): read it afresh and leave a policy that now exists in place.
-        const current = await api.get(
-          apiPath("/api/communities/{community_id}/servers/{server_id}", {
-            community_id: communityId,
-            server_id: serverId,
-          }),
-        );
-        if (current.backup_retention != null) {
-          return { saved, retention: "kept" };
-        }
+        // (#4169): the PUT sets the policy only while none is set, and a
+        // policy that now exists is left in place (#4168).
         await api.put(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/backups/retention",
             { community_id: communityId, server_id: serverId },
           ),
-          { body: JSON.stringify({ keep_last: keepLastN }) },
+          {
+            body: JSON.stringify({ keep_last: keepLastN, only_if_unset: true }),
+          },
         );
         return { saved, retention: "set" };
       } catch (error) {
+        if (
+          error instanceof ApiError &&
+          error.reason === "retention_already_set"
+        ) {
+          return { saved, retention: "kept" };
+        }
         // A 403 means the cached capabilities are stale (WEBUI_SPEC.md 7.3).
         onForbidden(error);
         return { saved, retention: "failed" };

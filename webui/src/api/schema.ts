@@ -845,7 +845,9 @@ export interface paths {
          *     `backup:set_retention` with the acting user, so the causal actor behind
          *     those actor-less prune rows stays recoverable. The policy is readable as
          *     `backup_retention` on the server read. An invalid shape is 422
-         *     `invalid_retention_policy`.
+         *     `invalid_retention_policy`. With `only_if_unset` (issue #4168) the policy
+         *     is set only while the server has none: a server that has one by then
+         *     answers 409 `retention_already_set`, and nothing is written or pruned.
          */
         put: operations["set_backup_retention_api_communities__community_id__servers__server_id__backups_retention_put"];
         post?: never;
@@ -4737,6 +4739,29 @@ export interface components {
             side: string;
         };
         /**
+         * SetRetentionPolicyRequest
+         * @description The retention policy to set, and whether to set it only while unset.
+         *
+         *     ``only_if_unset`` (issue #4168) sets the policy only while the server has
+         *     none: when one is set by then, such as from another session, the write is
+         *     refused with 409 ``retention_already_set`` and changes nothing.
+         */
+        SetRetentionPolicyRequest: {
+            /** Daily */
+            daily?: number | null;
+            /** Keep Last */
+            keep_last?: number | null;
+            /** Monthly */
+            monthly?: number | null;
+            /**
+             * Only If Unset
+             * @default false
+             */
+            only_if_unset: boolean;
+            /** Weekly */
+            weekly?: number | null;
+        };
+        /**
          * TokenResponse
          * @description An issued access + refresh pair. ``token_type`` is the OAuth2 bearer hint.
          */
@@ -7552,7 +7577,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RetentionPolicyBody"];
+                "application/json": components["schemas"]["SetRetentionPolicyRequest"];
             };
         };
         responses: {

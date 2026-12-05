@@ -142,15 +142,10 @@ function run(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// Route api.get by path: run history, the backups list and server read the
-// create dialog's retention step makes, and the schedule list.
+// Route api.get by path: run history, the backups list the create dialog's
+// retention step reads, and the schedule list.
 function routeGet(
-  opts: {
-    schedules?: object[];
-    runs?: object[];
-    backups?: object[];
-    srv?: object;
-  } = {},
+  opts: { schedules?: object[]; runs?: object[]; backups?: object[] } = {},
 ) {
   mockApi.get.mockImplementation((path: string) => {
     if (path.endsWith("/runs")) {
@@ -158,11 +153,6 @@ function routeGet(
     }
     if (path.endsWith("/backups")) {
       return Promise.resolve({ backups: opts.backups ?? [] });
-    }
-    // The retention step's read before its PUT: by default still keep-all,
-    // as the keep-all server a test renders for the step.
-    if (path.endsWith(`/servers/${SID}`)) {
-      return Promise.resolve(opts.srv ?? server({ backup_retention: null }));
     }
     return Promise.resolve(opts.schedules ?? [schedule()]);
   });
@@ -1508,7 +1498,10 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     const [path, init] = mockApi.put.mock.calls[0];
     expect(path).toBe(RETENTION_PATH);
-    expect(JSON.parse(init.body)).toEqual({ keep_last: 7 });
+    expect(JSON.parse(init.body)).toEqual({
+      keep_last: 7,
+      only_if_unset: true,
+    });
     // The schedule is created first; the retention follows it.
     expect(createCalls().length).toBe(1);
     const createOrder =
@@ -1534,6 +1527,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
       keep_last: 3,
+      only_if_unset: true,
     });
   });
 
@@ -1599,9 +1593,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/backups")) {
         return Promise.resolve({ backups: [] });
-      }
-      if (path.endsWith(`/servers/${SID}`)) {
-        return Promise.resolve(server({ backup_retention: null }));
       }
       return Promise.resolve(schedules);
     });
@@ -1722,6 +1713,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
       keep_last: 7,
+      only_if_unset: true,
     });
   });
 
@@ -2213,12 +2205,13 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   });
 
   it("leaves a policy that was set after the dialog read the server", async () => {
-    // Another session set a tiered policy; the cached server still reads none.
-    routeGet({
-      schedules: [],
-      srv: server({ backup_retention: { daily: 7, weekly: 4, monthly: 0 } }),
-    });
+    // Another session set a policy; the cached server still reads none. The
+    // PUT sets the policy only while none is set, so it is refused (#4168).
+    routeGet({ schedules: [] });
     routePost({ create: schedule() });
+    mockApi.put.mockRejectedValue(
+      new ApiError(409, { reason: "retention_already_set" }),
+    );
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     renderTab(CAN_COUNT, server({ backup_retention: null }));
 
@@ -2231,7 +2224,12 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(t("schedules.created"))).not.toBeInTheDocument();
     expect(createCalls().length).toBe(1);
-    expect(mockApi.put).not.toHaveBeenCalled();
+    expect(mockApi.put).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
+      keep_last: 7,
+      only_if_unset: true,
+    });
+    expect(mockApi.delete).not.toHaveBeenCalled();
     expect(
       screen.queryByText(t("schedules.error.retentionNotSet")),
     ).not.toBeInTheDocument();
@@ -2240,31 +2238,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
       invalidate.mock.calls.map(([filters]) => filters?.queryKey),
     ).toContainEqual(["server", CID, SID]);
     invalidate.mockRestore();
-  });
-
-  it("keeps the schedule when the server cannot be read before the write", async () => {
-    routeGet({ schedules: [] });
-    const get = mockApi.get.getMockImplementation() as (
-      path: string,
-    ) => Promise<unknown>;
-    mockApi.get.mockImplementation((path: string) =>
-      path.endsWith(`/servers/${SID}`)
-        ? Promise.reject(new ApiError(503, { reason: "db_unavailable" }))
-        : get(path),
-    );
-    routePost({ create: schedule() });
-    renderTab(CAN_COUNT, server({ backup_retention: null }));
-
-    await openBackupCreate();
-    await submitCreate();
-
-    expect(
-      await screen.findByText(t("schedules.error.retentionNotSet")),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: t("schedules.dialog.create") }),
-    ).not.toBeInTheDocument();
-    expect(mockApi.put).not.toHaveBeenCalled();
   });
 
   it("refreshes the server list, backups list and statistics after the policy prunes", async () => {
