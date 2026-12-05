@@ -519,7 +519,7 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
   });
 });
 
-describe("ServerBackupsTab restore (stopped-only two-step)", () => {
+describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   it("blocks restore while running and offers a stop button", async () => {
     routeGet({ srv: { observed_state: "running" } });
     mockApi.post.mockResolvedValue(undefined);
