@@ -273,11 +273,12 @@ _MAX_CONCURRENT_RUNS = 4
 # clock read). The warning pass runs beside the tick, so a long action does not
 # delay it (issue #4531). A warning pass that itself runs long, on a Worker slow
 # to answer a ``say``, still delays its later sends and the next pass. A step
-# whose whole send window nonetheless passes unsent — an offset smaller than a
-# coarse tick, or a schedule created/enabled after the warn instant — is
-# consumed and logged instead of broadcast late: a warning that missed its
-# moment is worthless, unlike the occurrence it heralds (LATE_RUN_GRACE). The
-# in-memory sent-state makes each step fire once.
+# due while its server is mid-transition waits for it to run again, within the
+# grace (issue #4551). A step whose whole send window nonetheless passes unsent
+# — an offset smaller than a coarse tick, or a schedule created/enabled after
+# the warn instant — is consumed and logged instead of broadcast late: a
+# warning that missed its moment is worthless, unlike the occurrence it heralds
+# (LATE_RUN_GRACE). The in-memory sent-state makes each step fire once.
 WARNING_GRACE_FLOOR = dt.timedelta(seconds=60)
 
 
@@ -1186,8 +1187,9 @@ class RunScheduleTick:
         arrived, as the fixed ``say <message>`` form through
         :class:`SendServerCommand`. Best-effort — an offline server or a failed
         dispatch is logged and skipped, never a run row and never touching the
-        occurrence at T. The in-memory sent-state fires each step once; the tick
-        prunes the entries of the occurrences it has handled.
+        occurrence at T; a server mid-transition holds the step for a later pass
+        within the grace (issue #4551). The in-memory sent-state fires each step
+        once; the tick prunes the entries of the occurrences it has handled.
 
         The schedule loop runs it in a task of its own, beside :meth:`tick`, on
         its own clock read (issue #4531): an action that runs for minutes on any
@@ -1225,9 +1227,10 @@ class RunScheduleTick:
                 continue  # not yet due
             if now - warn_at > self.warning_grace:
                 # The whole send window passed unsent — the schedule was created
-                # or enabled after the warn instant, or the runner was down
-                # across the window. Consume the step and log once: best-effort
-                # means observable, and a warning never broadcasts this late.
+                # or enabled after the warn instant, the runner was down across
+                # the window, or the server stayed mid-transition through it.
+                # Consume the step and log once: best-effort means observable,
+                # and a warning never broadcasts this late.
                 self._warned.add(key)
                 self._log_missed_step(schedule, step)
                 continue
@@ -1236,9 +1239,17 @@ class RunScheduleTick:
             return
         async with self.warning_uow:
             server = await self.warning_uow.servers.get_by_id(schedule.server_id)
+        if server is not None and not _is_running(server) and not server.is_at_rest():
+            # Mid-transition (another schedule's restart of the server in flight,
+            # say): leave the steps pending, so a later pass sends them once the
+            # server runs again, or the grace check above consumes them (#4551).
+            _LOG.debug(
+                "schedule %s warnings held: server transitional", schedule.id.value
+            )
+            return
         # Consume each due step up front (whether it broadcasts or is skipped) so a
-        # transient offline server or a failed dispatch is never retried — a warning
-        # that missed its moment is worthless.
+        # server at rest or a failed dispatch is never retried — a warning that
+        # missed its moment is worthless.
         for step in due:
             self._warned.add((schedule.id, occurrence, step.offset_minutes))
         if server is None or not _is_running(server):

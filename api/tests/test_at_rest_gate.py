@@ -102,6 +102,11 @@ _ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         "a pre-check only: StartServer and CreateBackup refuse an assigned row "
         "themselves, and the runner defers the backup",
     ),
+    ("servers/application/schedule_runner.py", "RunScheduleTick._warn_schedule"): (
+        1,
+        "holds or drops a player warning: it writes nothing to the working set, "
+        "and sends only to a running server",
+    ),
 }
 
 
