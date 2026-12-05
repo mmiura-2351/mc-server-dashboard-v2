@@ -531,7 +531,8 @@ services:
     # Covers Manager.Close's own worst case, which is 550 s (issue #2934, owner
     # decision 2026-09-23; lengthened by the progress-aware stop, issue #3436).
     # SIGTERM ends the control-plane session and then runs Close, which JOINS the
-    # manager's background goroutines; Docker's 10 s default cut that join, and
+    # manager's background goroutines and every stop already executing (#3168);
+    # Docker's 10 s default cut that join, and
     # the code-level bound is far longer: 90 s flush + 370 s escalation (the
     # stop's 360 s cap + 10 s) + 30 s kill call + 30 s exit confirmation + 30 s
     # save-on restore, at the containerdriver defaults. The last three each run
@@ -565,8 +566,9 @@ services:
     #
     # The cost is bounded and rarely paid: the timer is a CEILING, not a wait, so
     # a Close that finds nothing in flight still exits in milliseconds. The full
-    # ~9 min is only reachable while a converger is inside a retry stop against a
-    # wedged daemon or a server that keeps writing until the stop's cap.
+    # ~9 min is only reachable while a stop is executing against a wedged daemon
+    # or a server that keeps writing until the stop's cap: a converger's retry
+    # stop, or a StopServer or a restart's stop leg, which Close joins too (#3168).
     stop_grace_period: 600s
     environment:
       MCD_WORKER_API_GRPC_ENDPOINT: api:50051

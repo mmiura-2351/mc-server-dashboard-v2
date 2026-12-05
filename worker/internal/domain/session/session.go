@@ -236,6 +236,13 @@ const maxConcurrentLanes = 4
 // lanes and the inline path) flow back through the results channel so all
 // transport Sends happen on this one goroutine (a gRPC stream is not safe for
 // concurrent Send).
+//
+// serve joins no lane when it returns, at a Worker shutdown as at a dropped
+// stream (issue #3168). A command still queued is discarded (runLane). A stop
+// already executing, a StopServer or a RestartServer's stop leg, is waited for by
+// the handler instead: the instance manager's Close joins it before the Worker
+// exits. Every other command already executing is abandoned at a shutdown, a
+// hydrate or a snapshot by design, since its blocked I/O cannot be interrupted.
 func (r *Runner) serve(ctx context.Context, transport Transport, interval time.Duration) error {
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
