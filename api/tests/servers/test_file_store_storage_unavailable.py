@@ -38,8 +38,10 @@ one exact call of a multi-call operation.
 from __future__ import annotations
 
 import asyncio
+import errno
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -58,6 +60,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
@@ -71,12 +74,20 @@ from tests.storage.helpers import drain, tar_stream
 
 
 class _Rig:
-    """One published server behind the seam, with the outage switch exposed."""
+    """One published server behind the seam, with the outage switch exposed.
 
-    def __init__(self) -> None:
+    On the object stub unless ``fs_root`` is given; ``faults`` drives only the
+    object backend.
+    """
+
+    def __init__(self, fs_root: Path | None = None) -> None:
         self.backing = FakeS3Store()
         self.faults = Faults()
-        self.storage = ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+        self.storage: ObjectStorage | FsStorage = (
+            ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+            if fs_root is None
+            else FsStorage(fs_root)
+        )
         self.seam = StorageFileStoreAdapter(storage=self.storage)
         self.community = CommunityId(uuid.uuid4())
         self.server = ServerId(uuid.uuid4())
@@ -126,8 +137,8 @@ def _file_put(op: str, key: str) -> bool:
     return op == "put_object" and key.endswith("/server.properties")
 
 
-async def _published() -> _Rig:
-    rig = _Rig()
+async def _published(fs_root: Path | None = None) -> _Rig:
+    rig = _Rig(fs_root)
     await rig.publish(
         {
             "server.properties": b"motd=old\n",
@@ -436,10 +447,12 @@ async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees(
 _RING = 10
 
 
-async def _with_a_full_ring() -> tuple[_Rig, list[str]]:
+async def _with_a_full_ring(
+    fs_root: Path | None = None,
+) -> tuple[_Rig, list[str]]:
     """A published server whose ``server.properties`` ring is full, newest first."""
 
-    rig = await _published()
+    rig = await _published(fs_root)
     for n in range(_RING):
         await rig.seam.write_file(
             **rig.scope, rel_path="server.properties", content=b"motd=%d\n" % n
@@ -539,6 +552,50 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat
     with pytest.raises(ServerFileNotFoundError):
         await _rollback()
     assert await rig.generation() == before + 1
+
+
+@pytest.mark.parametrize("backend", ["object", "fs"])
+async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #4475: the rollback's write captures the current file, then fails
+    at the generation bump, before anything changes. The ring is pruned only
+    once an edit has landed, so the version being rolled back to is still
+    there, and the repeat restores it."""
+
+    rig, versions = await _with_a_full_ring(tmp_path if backend == "fs" else None)
+    oldest = versions[-1]
+    unchanged = await rig.read("server.properties")
+    restored = await rig.seam.read_version(
+        **rig.scope, rel_path="server.properties", version_id=oldest
+    )
+    if backend == "fs":
+
+        def _write_marker(*_: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(rig.storage, "_write_marker", _write_marker)
+    else:
+        rig.faults.when = _generation_bump
+
+    async def _rollback() -> None:
+        await rig.seam.rollback(
+            **rig.scope, rel_path="server.properties", version_id=oldest
+        )
+
+    with pytest.raises(ServerFileStorageUnavailableError):
+        await _rollback()
+
+    monkeypatch.undo()
+    rig.faults.clear()
+    assert await rig.read("server.properties") == unchanged
+    assert oldest in await rig.seam.list_versions(
+        **rig.scope, rel_path="server.properties"
+    )
+
+    await _rollback()
+
+    assert await rig.read("server.properties") == restored
 
 
 # --- 3. a closed stream holds nothing (issue #3234) --------------------------
