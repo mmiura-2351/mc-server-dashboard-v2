@@ -2024,10 +2024,12 @@ class FsStorage(Storage):
 
         ``on_attempt`` is called with the new snapshot's name immediately before
         the replace of ``current``, and ``on_flip`` once that replace has returned
-        (issue #3564). A replace that returned flipped ``current``, so a later
-        failure leaves it published. One that raised may still have renamed (a
-        remote filesystem such as NFS can apply a rename and report it failed,
-        rename(2) BUGS), so only a read of the link can tell.
+        (issue #3564). A commit writes its generation marker in ``on_attempt``
+        (issue #4495), so it can raise there, with nothing replaced; the moved
+        snapshot is then left to the sweep. A replace that returned flipped
+        ``current``, so a later failure leaves it published. One that raised may
+        still have renamed (a remote filesystem such as NFS can apply a rename and
+        report it failed, rename(2) BUGS), so only a read of the link can tell.
         """
 
         server_root = self._server_root(community_id, server_id)
