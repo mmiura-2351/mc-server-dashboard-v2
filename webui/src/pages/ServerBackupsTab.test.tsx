@@ -706,7 +706,8 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   });
 
   // The stop's failures are a stop's, worded as the header and the dashboard
-  // word them, not as a backup's (#4156).
+  // word them, not as a backup's (#4156). A held server's offline stop is
+  // worded apart (#4057).
   it.each([
     {
       name: "busy",
@@ -719,6 +720,20 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
       srv: { observed_state: "running" },
       error: new ApiError(503, { reason: "worker_unavailable" }),
       key: "dashboard.lifecycle.stopUnconfirmed",
+    },
+    {
+      name: "held, its Worker gone",
+      srv: {
+        observed_state: "stopping",
+        desired_state: "stopped",
+        assigned_worker_id: "worker-a",
+        final_snapshot_refusal: "busy",
+      },
+      error: new ApiError(503, {
+        reason: "worker_unavailable",
+        worker_state: "not_connected",
+      }),
+      key: "dashboard.lifecycle.stopHeldWorkerOffline",
     },
     {
       name: "final snapshot refused",
