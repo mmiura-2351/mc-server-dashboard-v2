@@ -2187,7 +2187,7 @@ export const en = {
   "plugins.error.workerUnavailable":
     "The server agent is disconnected. Please try again later.",
   "plugins.error.storageUnavailable":
-    "Storage is unavailable right now, so nothing was changed. Please try again shortly.",
+    "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",

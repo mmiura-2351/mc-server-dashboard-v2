@@ -399,6 +399,7 @@ class FleetControlPlaneAdapter(ControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         return await self._dispatch(
             worker_id,
@@ -411,6 +412,7 @@ class FleetControlPlaneAdapter(ControlPlane):
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
                 edits_before_launch=_edit_commands(edits),
+                server_properties_seed=server_properties_seed,
             ),
         )
 

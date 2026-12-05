@@ -121,7 +121,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
@@ -205,6 +205,10 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 )
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     memory_limit_from_config,
+)
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    new_rcon_password,
+    new_server_properties,
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
@@ -669,6 +673,9 @@ class StartServer:
     # production, shared with the snapshot scheduler and every StopServer; the
     # private default only serves the call sites (unit tests) that read no mark.
     nothing_held: NothingHeld = field(default_factory=NothingHeld)
+    # The RCON password of the server.properties seed each start carries (issue
+    # #2826, ``_launch``).
+    token_generator: Callable[[], str] = field(default=new_rcon_password)
 
     async def __call__(
         self,
@@ -1694,6 +1701,18 @@ class StartServer:
         # carry it as-is on the wire (#723). Unset -> 0, so the Worker driver applies
         # its default weight. No derivation (unlike the memory -> -Xmx path).
         cpu_millis = cpu_allocation_from_config(server.config) or 0
+        # The server.properties a new server is seeded with, from the row's
+        # assigned game port and a fresh RCON password (issue #2826). The Worker
+        # writes it only when the working set has none, which would otherwise
+        # launch on Minecraft's 25565 with RCON off. A row with no assigned port
+        # (#310) has nothing to seed.
+        seed = (
+            new_server_properties(
+                game_port=current.game_port, rcon_password=self.token_generator()
+            )
+            if current.game_port is not None
+            else b""
+        )
         # Noted as it is enqueued, for a stop convergence to see (issue #3766).
         self.stop_intents.start_sent(server_id)
         # The Worker may hold a working set again once it runs this start, even
@@ -1708,6 +1727,7 @@ class StartServer:
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=seed,
         )
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was

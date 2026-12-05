@@ -2002,7 +2002,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.workerUnavailable":
     "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
   "plugins.error.storageUnavailable":
-    "現在ストレージを利用できないため、変更は行われていません。しばらくしてから再度お試しください。",
+    "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",

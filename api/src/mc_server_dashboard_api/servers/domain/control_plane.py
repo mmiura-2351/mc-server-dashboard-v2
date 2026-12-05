@@ -491,6 +491,7 @@ class ControlPlane(abc.ABC):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         """Dispatch StartServer to ``worker_id`` and await the result (FR-SRV-2).
 
@@ -506,6 +507,11 @@ class ControlPlane(abc.ABC):
 
         ``edits`` are written into the working set right before the launch, and a
         write that fails fails the start without launching (issue #3271).
+
+        ``server_properties_seed`` is written before the launch only when the
+        working set has no ``server.properties``, and by a restart's relaunch on
+        the same terms (issue #2826). Empty writes nothing. It holds the RCON
+        password and is never logged.
 
         The command is queued for the Worker before the first suspension. The
         start's last check is synchronous with that enqueue, so a stop sent later

@@ -910,9 +910,11 @@ as an update can keep its file's name. Enable, disable and side change check
 the clean path, the name the server loads, or the `.disabled` path when the
 step leaves the clean one alone. A step that landed keeps its row, and the
 request succeeds. One that did not, or whose read-back fails too, is written
-back as above, so a repeat converges. An
-update removes its old file after that step, outside the undo: a failure there
-leaves the new version recorded and the old file in place. A path the store
+back as above, so a repeat converges, and the route answers the outage `503
+storage_unavailable` (#3317). An update removes its old file after that step,
+in an undo of its own (#4472): a failure there puts the row back on the old
+version and leaves the new file beside the old one, and a repeat writes the new
+file again and removes the old one. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
 is a regular file answers `409 destination_exists` (#4233), on either backend
@@ -922,6 +924,14 @@ The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
 Section 9).
+
+**A removal deletes the jar first, then the row** (#3317), the reverse of the
+order above, so it never leaves a jar that no row describes. A store outage on
+the delete is read back: when the jar is gone the row is deleted and the
+removal succeeds; otherwise nothing is committed, and the route answers `503
+storage_unavailable` with the row and the jar in place. A failed commit after
+the delete leaves the row without its jar until a repeat, which finds the jar
+gone and deletes the row.
 
 A server whose plugin set carries Geyser is what drives `server.bedrock_port`
 allocation (Section 7): the port is allocated on detection and released on

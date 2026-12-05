@@ -615,6 +615,7 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 		out.MemoryLimitBytes = c.Start.GetMemoryLimitBytes()
 		out.CPUMillis = c.Start.GetCpuMillis()
 		out.LaunchEdits = toFileEdits(c.Start.GetEditsBeforeLaunch())
+		out.PropertiesSeed = c.Start.GetServerPropertiesSeed()
 	case *controlplanev1.ApiCommand_Stop:
 		out.Force = c.Stop.GetForce()
 	case *controlplanev1.ApiCommand_Restart:
