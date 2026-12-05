@@ -261,12 +261,13 @@ services:
         # -s3.port.lance=0 drops the Lance Namespace listener (9101) the same way
         # (issue #4207); nothing in this deployment uses it either.
         # -s3.allowBackslashInKey keeps a `\` in an object key as an ordinary
-        # character, as fs keeps it in a file name and as the API reads it
-        # (issues #4499, #4500). Without it SeaweedFS rewrites `\` to `/`: an
-        # imported `\server.properties` landed on the root server.properties,
-        # and a backup holding `world\..\x.dat` could never be restored. It
-        # rewrites no stored key, so a key stored before it keeps its `/`
-        # (docs/dev/DEPLOYMENT.md Section 5, "A backslash in an object key").
+        # character, as storage reads it in a name and fs keeps it in a file
+        # name (issues #4499, #4500). Without it SeaweedFS rewrites `\` to
+        # `/`: an imported `\server.properties` landed on the root
+        # server.properties, and a backup holding `world\..\x.dat` could
+        # never be restored. It rewrites no stored key, so a key stored before
+        # it keeps its `/` (docs/dev/DEPLOYMENT.md Section 5, "A backslash in
+        # an object key").
         # -volume.minFreeSpace=5 (a percent) makes every volume read-only while
         # less than 5% of /data's filesystem is free, instead of SeaweedFS's 1%
         # default. On a single host that filesystem is usually the root one, which

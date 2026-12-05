@@ -417,10 +417,11 @@ container on the pinned image with or before the API upgrade.
 
 `compose.yaml` starts SeaweedFS with `-s3.allowBackslashInKey`, and the
 `live-s3` job runs its copy of the command line with it too (issues #4499,
-#4500). The API reads a `\` in a file or archive member name as an ordinary
-character, and the fs backend keeps it in the file name. Without the flag,
-SeaweedFS rewrites `\` in a key to `/`, so such a name was stored somewhere
-else:
+#4500). Storage reads a `\` in a name as an ordinary character, and the fs
+backend keeps it in the file name. The files API refuses to write such a
+name, but a server import, a backup upload or restore, and a snapshot of what
+a running server wrote can carry one. Without the flag, SeaweedFS rewrites `\` in a key
+to `/`, so such a name was stored somewhere else:
 
 - A server import whose archive held a `\server.properties` member wrote it
   over the root `server.properties`, the file the import gives the server's
