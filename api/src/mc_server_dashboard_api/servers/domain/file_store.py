@@ -324,6 +324,8 @@ class FileStore(abc.ABC):
     ) -> None:
         """Restore a file to a retained version (file:rollback, FR-FILE-3).
 
-        Raises :class:`ServerFileNotFoundError` for an unknown path/version and
-        :class:`InvalidVersionIdError` for a malformed ``version_id``.
+        Raises :class:`ServerFileNotFoundError` for an unknown path/version,
+        :class:`InvalidVersionIdError` for a malformed ``version_id``, and
+        :class:`FileAlreadyExistsError` when a file now occupies a component the
+        path needs as a directory (issue #4318).
         """

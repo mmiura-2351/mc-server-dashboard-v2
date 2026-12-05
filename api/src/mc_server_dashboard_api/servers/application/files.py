@@ -1261,15 +1261,15 @@ async def _refuse_unwritable_targets(
     """Refuse an extract whose member the store would refuse, before any write.
 
     The store refuses a file written onto the root or an existing directory
-    (``invalid_path``), and fs one below an existing file (``destination_exists``),
-    only when the write reaches that member, after the members before it were
-    written (issue #4317). Judged here against the store as it stands, and
-    against what the members before it write, one such member refuses the whole
-    extract with nothing written (issue #269): a member onto a directory an
-    earlier one implies answers as onto an existing directory, one below an
-    earlier member's file as below an existing file. A target below a file is
-    refused on either backend. Duplicate members stay admitted (the last one
-    wins). Each path is probed once, however many members share it.
+    (``invalid_path``), and one below an existing file (``destination_exists``,
+    issue #4318), only when the write reaches that member, after the members
+    before it were written (issue #4317). Judged here against the store as it
+    stands, and against what the members before it write, one such member refuses
+    the whole extract with nothing written (issue #269): a member onto a directory
+    an earlier one implies answers as onto an existing directory, one below an
+    earlier member's file as below an existing file. Duplicate members stay
+    admitted (the last one wins). Each path is probed once, however many members
+    share it.
     """
 
     # True for a directory, False for anything else, None when nothing is there.
