@@ -214,14 +214,20 @@ _KEEPALIVE_TIMEOUT_MS = 20_000
 
 # Shutdown budget for the Session teardowns (issue #3555): the wait for every
 # handler to reach its teardown and for those teardowns to finish. A normal
-# mark-unknown write takes milliseconds, so this is wide headroom; past it the
-# drain cancels what is left. The engine's statement bound,
+# mark-unknown write takes milliseconds, so this is still wide headroom; past it
+# the drain cancels what is left. The engine's statement bound,
 # ``database.statement_timeout_seconds``, is far longer, so without this a held
-# row lock would block shutdown for minutes.
-_TEARDOWN_DRAIN_SECONDS = 10.0
+# row lock would block shutdown for minutes. It is this short so that the API's
+# shutdown fits Docker's 10 s stop default, since the api service has no
+# stop_grace_period (issue #4185): this 1 s and the settle's 2 s follow up to 5 s
+# for a backup the schedule drain cancels, which leaves 2 s for uvicorn's own
+# steps and a margin (CONFIGURATION.md Section 5.14).
+_TEARDOWN_DRAIN_SECONDS = 1.0
 
 # Bound on the wait for cancelled teardowns to settle once the budget is spent,
-# in case a DB driver does not honour the cancel promptly.
+# in case a DB driver does not honour the cancel promptly. A statement cancelled
+# on a stalled connection returns once SQLAlchemy has given that connection 2 s
+# to close, so a shorter settle would give up on a teardown still closing it.
 _TEARDOWN_SETTLE_SECONDS = 2.0
 
 # Floor on how often the server accepts client keepalive PINGs. The Worker
