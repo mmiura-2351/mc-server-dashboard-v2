@@ -201,6 +201,7 @@ from mc_server_dashboard_api.servers.api import servers
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     PruneScheduledBackups,
+    RetentionPrunes,
 )
 from mc_server_dashboard_api.servers.application.bedrock_sweep import (
     SweepBedrockPorts,
@@ -826,6 +827,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one in it, and every start that hydrates a Worker waits in it for that
         # Worker's uploads first, so each start below reads it from here.
         app.state.snapshot_uploads = SnapshotUploads()
+        # The retention prunes policy writes start after they commit (issue
+        # #4168), cancelled at shutdown below.
+        retention_prunes = RetentionPrunes()
+        app.state.retention_prunes = retention_prunes
         app.state.resource_pack_store = resource_pack_store
         app.state.plugin_cache_store = plugin_cache_store
         app.state.version_catalog = version_catalog
@@ -1622,6 +1627,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 snapshot_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await snapshot_task
+            # A policy write's prune still running is cancelled, not drained:
+            # the next run deletes what it left (issue #4168).
+            await retention_prunes.aclose()
             if grpc_server is not None:
                 await grpc_server.stop(grace=None)
                 # Drop the stopped server (issue #3775): grpc.aio keeps its

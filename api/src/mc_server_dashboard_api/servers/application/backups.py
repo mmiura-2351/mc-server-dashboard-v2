@@ -1565,20 +1565,77 @@ class DeleteDanglingBackups:
         )
 
 
+class RetentionPrunes:
+    """The retention prunes policy writes start, run in the background (#4168).
+
+    One per process, on app state. A policy write starts its prune here once
+    its commit is done and answers without waiting for it, since a prune of a
+    long backlog can outlive a proxy's timeout. Each prune takes the per-server
+    lifecycle lock as it would inline, so a second write's prune of the same
+    server waits for the first's, and gives up as the lock's bounded wait does.
+    A prune that fails is logged with its server, and the next successful
+    scheduled backup run prunes again. ``aclose`` cancels the prunes still
+    running, at shutdown: each one's later deletions are left for the next run.
+    """
+
+    def __init__(self) -> None:
+        # Holding each task keeps it from the GC until it ends.
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def start(
+        self,
+        prune: PruneScheduledBackups,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+    ) -> None:
+        task = asyncio.create_task(
+            self._run(prune, community_id=community_id, server_id=server_id)
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    @staticmethod
+    async def _run(
+        prune: PruneScheduledBackups,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+    ) -> None:
+        try:
+            await prune(community_id=community_id, server_id=server_id)
+        except Exception:  # noqa: BLE001 - best-effort: the policy write landed
+            _LOG.exception(
+                "retention prune after policy write failed for server %s",
+                server_id.value,
+            )
+
+    async def aclose(self) -> None:
+        """Cancel the prunes still running and wait for them to end."""
+
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 @dataclass(frozen=True)
 class SetBackupRetention:
     """Set a server's backup retention policy (backup:schedule, issue #1841).
 
     Validates the policy fields into a :class:`RetentionPolicy`
     (:class:`InvalidRetentionPolicyError` -> 422 at the edge), persists the
-    canonical JSON shape on the server row, then prunes immediately (owner
-    spec: prune on policy write). The prune is best-effort — the policy write
-    is the operation, so a prune failure is logged, not raised; the next
-    successful scheduled backup run re-prunes.
+    canonical JSON shape on the server row, then starts a prune at once (owner
+    spec: prune on policy write). The prune runs in the background
+    (:class:`RetentionPrunes`, issue #4168), so the write answers once its
+    commit is done, before the prune ends. The prune is best-effort — the
+    policy write is the operation, so a prune failure is logged, not raised;
+    the next successful scheduled backup run re-prunes.
     """
 
     uow: UnitOfWork
     prune: PruneScheduledBackups
+    prunes: RetentionPrunes
 
     async def __call__(
         self,
@@ -1597,13 +1654,7 @@ class SetBackupRetention:
             await _load(self.uow, community_id, server_id)
             await self.uow.servers.update_backup_retention(server_id, policy.to_json())
             await self.uow.commit()
-        try:
-            await self.prune(community_id=community_id, server_id=server_id)
-        except Exception:  # noqa: BLE001 - best-effort: the policy write landed
-            _LOG.exception(
-                "retention prune after policy write failed for server %s",
-                server_id.value,
-            )
+        self.prunes.start(self.prune, community_id=community_id, server_id=server_id)
         return policy
 
 
