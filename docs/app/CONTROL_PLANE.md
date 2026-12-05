@@ -1315,7 +1315,12 @@ the publish when that response is lost. Publication is therefore unconfirmed whe
 final-snapshot failure, in time or late, releases its held assignment. That release
 records the failure's code and the Worker on the server (`final_snapshot_failure`,
 DATABASE.md Section 7; issue #3977), so whoever opens the server later sees it; the
-Worker's message is in the API log only. A later cross-worker
+Worker's message is in the API log only. A failure the API can confirm
+published is recorded as published instead (issue #4493): once no upload of the
+server from that Worker is in flight (below), the store's stamp shows the
+generation advanced past the one the API recorded the Worker holding, by that
+Worker's own publish from it, the lost answer the skip-hydrate test below takes
+(issue #4005). A later cross-worker
 re-placement may lose progression since the last periodic snapshot (#845/#847), while
 a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
