@@ -33,7 +33,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId as ServersWorkerId,
 )
-from tests.servers.fakes import FakeClock, FakeUnitOfWork
+from tests.servers.fakes import FakeClock, FakeControlPlane, FakeUnitOfWork
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _WORKER_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -61,7 +61,9 @@ def _server(*, worker_uuid: uuid.UUID | None) -> Server:
 
 def _stopper(uow: FakeUnitOfWork) -> ServersAssignedServerStopper:
     return ServersAssignedServerStopper(
-        stop_servers=StopServersAssignedToWorker(uow=uow, clock=FakeClock(_T0))
+        stop_servers=StopServersAssignedToWorker(
+            uow=uow, clock=FakeClock(_T0), control_plane=FakeControlPlane()
+        )
     )
 
 

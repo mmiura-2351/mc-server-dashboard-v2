@@ -1525,6 +1525,9 @@ async def release_server_without_snapshot(
 ) -> ServerResponse:
     """Release a server its Worker holds after refusing the final snapshot (#4055).
 
+    Or one whose final snapshot keeps meeting the end of the Worker's session
+    (``final_snapshot_failure`` = ``session_ended``, #4007).
+
     Not a ``/stop`` parameter: ``force`` means "kill now" only, and this gives up
     the progression since the last snapshot, so it has its own route, audit
     operation and confirmation. It sends the Worker nothing.
