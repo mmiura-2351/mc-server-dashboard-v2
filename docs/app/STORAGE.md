@@ -164,19 +164,22 @@ Notes:
   backup anyway. The snapshot upload guard takes its base with
   `settled_generation`, under the per-server lock, so it never observes a restore
   (or any other mutation) half done (#3564). An **in-place authoritative
-  file edit** (`write_file` / `delete_file` / `delete_dir` / `make_dir` /
-  `rollback_file`) instead mutates `current/` itself rather than flipping a
-  fresh pointer, so its mutate→bump crash window is **not** the safe direction: a
-  crash after the mutation but before the bump leaves the edited world live at the
-  OLD generation. Multi-member edits (`delete_dir` on fs uses `rmtree` —
+  file edit** (`write_file` / `delete_file` / `delete_dir` / `rename_file` /
+  `rename_dir` / `make_dir` / `rollback_file`, and the first file of a
+  never-published server, whose publish flips a fresh pointer) writes it
+  **before** its mutation too (#3279), once its refusals have passed. A failure
+  after the mutation (its answer lost, the pointer rewrite, the parent-dir fsync)
+  or partway through a multi-member one (`delete_dir` on fs uses `rmtree` —
   per-member unlinks; on object backends `delete_dir` / `rename_dir` /
-  `rename_file` are per-object loops) additionally have a **mid-mutation window**:
-  a crash partway through the loop leaves `current/` partially mutated at a stale
-  generation (see Section 4.4 accepted gap). A same-Worker scratch with
-  `held == store` would then skip the post-edit hydrate and boot the PRE-edit
-  world — the very staleness the bump exists to prevent — for that edit until the
-  next bump. To keep that window crash-recoverable rather
-  than racy against a concurrent publish, the edit's mutate+bump — and a
+  `rename_file` are per-object loops, Section 4.4 accepted gap) leaves whatever
+  landed live at the advanced generation, so every holder of the old one hydrates
+  it. Written after the mutation, as it was before #3279, the marker left such a
+  change live at the OLD generation: a same-Worker scratch with `held == store`
+  skipped the post-edit hydrate and booted the PRE-edit world, and a repeat of
+  the edit that found nothing left to write never bumped it. A failure between
+  the bump and the mutation over-states by one, the cost a restore's failed flip
+  has. To keep these windows crash-recoverable rather
+  than racy against a concurrent publish, the edit's bump+mutate — and a
   `commit_snapshot`'s stale re-check + flip + bump — run under a per-server
   lock so a concurrent publish/edit cannot interleave between the two steps. An edit
   resolves its read-set (the live pointer / `current` symlink) **inside** that
@@ -191,8 +194,10 @@ Notes:
   would need a shared lock. After any successful publish/edit return the pointer,
   generation, and publisher are in agreement. A publish that declared no
   Worker id omits line 2 (no publisher claim, so the guard stays permissive). A
-  server with no published snapshot has no `generation` marker; reading it in that
-  state returns generation 0 / no publisher. On object backends it is a single key
+  server that was never published has no `generation` marker; reading it in that
+  state returns generation 0 / no publisher. A first publish that failed after its
+  bump (a restore's or a first file's) leaves a marker with no pointer, the
+  shape a prune leaves too. On object backends it is a single key
   `generation` under the server prefix. The post-delete prune (Section 2.1)
   **advances** it rather than removing it, so nothing ever lowers the generation:
   `DeleteServer` commits its row delete only after the prune, and a row that
@@ -310,7 +315,7 @@ authoritative-side stream and the atomic-publish handshake.
 | `commit_snapshot(handle, *, publisher=None, expected_base=None, publisher_fence=None) -> int` | Atomically publish the staged snapshot as the new authoritative copy; return the new generation | Atomic publish (Section 4). After return, `current/` reflects the complete transfer or the prior copy — never a partial. Bumps and returns the working-set generation counter (the new integer the Worker records as the generation its scratch is at) and records `publisher` (the producing Worker's id) alongside it in one atomic marker, read back via `current_publisher`. A `None` publisher records no id (the guard stays permissive). `expected_base` is the commit-time stale re-check: the generation the data-plane publish guard validated against before the upload stream (what `current` was at guard time). The commit re-reads the generation under the per-server publish/edit lock (Section 2 generation marker) and refuses with `StaleGenerationError` when it advanced past `expected_base` — an at-rest edit or restore that landed DURING the (multi-minute) upload window — so the just-bumped `current` is not clobbered; `None` skips the re-check (no base claim). `publisher_fence` is the caller's async check that the publisher may still publish, awaited once under the same lock immediately before the publish; `False` refuses with `PublisherFencedError`. The data plane passes its assignment fence here, because the commit's slow steps before the lock (the fs staging fsync, the object copy) can outlast a release and re-placement. The fence runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. Refuses with `IncompleteTransferError` if the transfer was not signalled complete. Refuses with `IntegrityCheckError` if the staged set contains corrupt `.mca` region files, using the single region rule set (Section 8): a non-4096-aligned tail is the normal on-disk shape of a 26.x world, not a tear, on any source — the byte-precise check catches realistic tears. Refuses with `MissingRegionsError` if the staged set dropped some-but-not-all `.mca` files of a still-live dimension (the partial-loss corruption signature) — a full-dimension delete (ALL regions of a dir gone) is allowed, only a partial loss is refused; the error carries the per-directory lost names (recovery in Section 4.5). Refused publishes do NOT bump the generation; the staging is discarded. |
 | `abort_snapshot(handle)` | Discard an incomplete/failed transfer | Deletes the staging area; `current/` is untouched. Also the cleanup path for crash recovery (Section 4.3). |
 | `current_generation(community_id, server_id) -> int` | Return the current authoritative working-set generation | The counter `commit_snapshot` bumps, read back so the hydrate data plane can stamp the generation it serves (Section 8). Returns 0 when no snapshot has been published. |
-| `settled_generation(community_id, server_id) -> int` | Return the generation once no publish is in progress | `current_generation` read under the per-server publish/edit lock, so it waits for a `commit_snapshot` that has passed its `publisher_fence` and not yet bumped. A caller that commits a state the fence refuses (another Worker assigned) before this read therefore sees every publish the fence let through. The servers context's skip-hydrate decision reads the generation this way: a final snapshot that failed at the Worker's deadline releases the hold while its upload may still be committing, and its fence passes while nobody is assigned. The snapshot upload guard reads its base this way too (#3564). Every mutation of the published working set runs whole under that lock: a commit's flip and bump, a restore's bump and flip, an at-rest edit's write and bump (rollback and first-file seeding included), and a prune. So the guard sees each one either not started or complete, and one completing after the read advances the generation, which `commit_snapshot`'s `expected_base` re-check refuses. |
+| `settled_generation(community_id, server_id) -> int` | Return the generation once no publish is in progress | `current_generation` read under the per-server publish/edit lock, so it waits for a `commit_snapshot` that has passed its `publisher_fence` and not yet bumped. A caller that commits a state the fence refuses (another Worker assigned) before this read therefore sees every publish the fence let through. The servers context's skip-hydrate decision reads the generation this way: a final snapshot that failed at the Worker's deadline releases the hold while its upload may still be committing, and its fence passes while nobody is assigned. The snapshot upload guard reads its base this way too (#3564). Every mutation of the published working set runs whole under that lock: a commit's flip and bump, a restore's bump and flip, an at-rest edit's bump and write (rollback and first-file seeding included), and a prune. So the guard sees each one either not started or complete, and one completing after the read advances the generation, which `commit_snapshot`'s `expected_base` re-check refuses. |
 | `current_publisher(community_id, server_id) -> str \| None` | Return the Worker id that published `current` | Read back from the combined `generation` marker so the publish-time generation guard (Section 8) can allow a same-Worker re-publish (lost-response self-heal) while refusing a different-Worker stale publish (A→B→A). `None` when no snapshot has been published, or the last publish declared no id (a Worker that sent no `X-Worker-Id`) — in which case the guard cannot prove a foreign publisher and stays permissive. |
 | `check_current_health(community_id, server_id) -> WorkingSetReport \| None` | Structurally fsck the on-disk authoritative snapshot | Walk `current/` for corrupt `.mca` region files. Read-only — never mutates `current/`. Raises `NotFoundError` if no snapshot has been published. `None` means the backend **examined nothing** — the answer of an adapter with no local working set to walk (object, the Section 7.3 limitation), deliberately not a healthy report, so the sweep can tell "nothing was looked at" from "looked at and clean". A backend answering `None` answers it for every server, published or not, since it reads nothing that would tell the two apart; the `NotFoundError` clause is the contract of an adapter that does examine. |
 | `prune_to_final_snapshot(community_id, server_id, *, fence=None)` | Collapse the working set to one retained `final.tar.gz` and drop the tree | The `DeleteServer` reclaim path (Section 2.1). Packs `current/` then removes `snapshots/`, `incoming/`, `versions/`, and the `current` pointer; advances the generation before the pointer goes, so the generation never goes down even when the caller's row delete then fails — carrying the current publisher forward until the pointer is gone, so a pointer that survives a failed prune keeps the publish-time guard refusing a stale different-publisher upload, and clearing it afterwards; leaves `backups/`. The pointer/symlink is invalidated the instant `final.tar.gz` is durable, so a crash-retry is idempotent and never re-packs over a good final. Fail-closed on a pack failure; bypasses the `.mca` gate so a corrupt server stays deletable; no-op if nothing is published. `fence` is the caller's async check that it still holds the exclusion it started under (`DeleteServer` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after `final.tar.gz` is durable and before the generation advance, or before the GC when nothing is published; what it raises propagates with nothing removed or advanced. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
@@ -711,7 +716,7 @@ paths are not part of this Port.
 | `list_dir(community_id, server_id, rel_path) -> [entry]` | Browse a directory in `current/` | Same path validation. |
 | `write_file(community_id, server_id, rel_path, bytes \| BinaryIO)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the temp sibling, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_file(community_id, server_id, rel_path)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
-| `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at a stale generation (Section 4.4 accepted gap). |
+| `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
 | `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
 | `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
 | `make_dir(community_id, server_id, rel_path)` | Create an (empty) directory in `current/` | Backend-dependent (see note). Idempotent. **Requires a published snapshot** — a never-snapshotted server has no live `current/` to create the directory under, so `make_dir` raises `NotFoundError` on both adapters. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4), uniformly with the other edits. On object backends it also writes a zero-byte `.dir` marker object under the prefix so the otherwise-empty directory is visible in listings (see note). |
@@ -1288,6 +1293,27 @@ creates an empty directory — a real one on `fs`, a zero-byte `.dir` marker on
 object backends) bumps, so the staleness reasoning never special-cases
 which edit "really" changed the world.
 
+**The bump comes first** (issue #3279). Every edit writes the marker once its
+refusals have passed and before it changes `current/`. So a failure after the
+bump may leave the edit applied, in part or in whole, and then at the advanced
+generation, which the Worker that held the old one hydrates. A failure before
+the mutation leaves only the generation advanced: holders hydrate the same
+world again. A caller above the Port must not read a failed edit as "nothing
+happened" (the servers `FileStore` port). The bump matters most to a caller
+that writes only when the file does not already say what it needs, such as a
+start's owed player files or a game-port change: its repeat writes nothing, so
+only the failed attempt's bump tells the Worker. Where a repeat does not
+converge (a file delete, rename or rollback, a plugin removal) the route keeps
+its 500 (#3317), and a plugin change takes its row back even when its jar
+landed (#4231).
+A refusal does not bump. The object backend makes its checks before the bump.
+On fs, a directory at a `rename_file` destination and a file in the way of
+`make_dir` are probed before it rather than left to the kernel's answer at the
+mutation. fs `rename_dir` still leaves an occupied destination to the kernel,
+after the bump; the files API refuses one before the Port. The parent
+directories a write or a rename creates on fs come before the bump, so a failed
+bump can leave them, empty, at the old generation.
+
 A single-file `write_file` and a whole-working-set publish/restore are never
 issued concurrently for the same server: they are serialized at the application
 layer per the state-branching policy (REQUIREMENTS.md Section 6.9, Section 9
@@ -1301,7 +1327,7 @@ the application layer is responsible for not issuing them concurrently.
 **Accepted gap: multi-member edits are not crash-atomic.**
 Single-file mutations (`write_file`, `delete_file`) are atomic at file
 granularity (temp-sibling rename on fs, single-object PUT on object), but
-multi-member edits span several non-atomic steps before the generation bump:
+multi-member edits span several non-atomic steps after the generation bump:
 
 - **fs `delete_dir`:** `shutil.rmtree` — per-member unlinks.
 - **fs `rename_dir` / `rename_file`:** a single `rename(2)` — **atomic**.
@@ -1311,7 +1337,7 @@ multi-member edits span several non-atomic steps before the generation bump:
 - **object `delete_file`:** the version-capture step is a single-object PUT
   (atomic), but the content `delete_object` is a separate step.
 
-A crash mid-loop leaves `current/` partially mutated at a stale generation.
+A crash mid-loop leaves `current/` partially mutated at the advanced generation.
 Because the missing-region gate (Section 4.5) runs only at publish time, a
 partially-deleted world hydrates silently on the next start — the gate does not
 re-check `current/` on hydrate.
@@ -1324,7 +1350,8 @@ large worlds for a narrow window (requires a crash during a manual at-rest file
 op on a stopped server).
 
 **Recovery:** the operator sees the request fail. Re-running the same edit
-converges (the remaining members are deleted/renamed, then the generation bumps),
+converges (the generation bumps again, then the remaining members are
+deleted/renamed),
 or a backup restore (Section 3.3) replaces the torn `current/` wholesale.
 
 ### 4.5 Recovering from a refused `working_set_incomplete` publish
