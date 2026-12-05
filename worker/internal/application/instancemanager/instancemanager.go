@@ -3287,6 +3287,26 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 				"skipped for a working set this Worker does not hold", workingDir))
 	}
 
+	// Seed server.properties when the working set has none (issue #2826): the
+	// seed is what the API gives a newly created server, its assigned game port
+	// and the RCON triple. Without it the driver resolves the ports from
+	// Minecraft's defaults, 25565 and 25575, and the file the server then
+	// generates has RCON off, so the server either collides with the relay's
+	// port or runs with no console. It is written past the guard above, so only
+	// into a working set the Worker holds, and as an EditFile is. Anything at the
+	// name, a link or a FIFO included, is left for the driver to judge. A write
+	// that fails fails the launch, as a failed edit does. The seed holds the
+	// RCON password, so the log line names the server only.
+	if len(cmd.PropertiesSeed) > 0 && serverPropertiesAbsent(workingDir) {
+		if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, cmd.PropertiesSeed); !res.Success {
+			m.releaseFailedLaunch(ctx, cmd.ServerID)
+			res.ErrorMessage = fmt.Sprintf("instancemanager: start refused: writing the %s seed before the launch: %s",
+				serverPropertiesFile, res.ErrorMessage)
+			return res
+		}
+		m.logger.Warn("launch seeded server.properties: the working set had none", "server_id", cmd.ServerID)
+	}
+
 	// Write the launch's edits (issue #3271): the player-group files the API
 	// regenerated for a change made while the server ran. The reservation rules
 	// out a running instance of the server, which could write the files from its
@@ -3344,6 +3364,25 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 	m.startPumps(cmd.ServerID, inst)
 
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
+}
+
+// serverPropertiesFile is the server's own config file in the root of its
+// working set (serverproperties.FileName, an adapter this layer does not import).
+const serverPropertiesFile = "server.properties"
+
+// serverPropertiesAbsent reports whether nothing at all is at server.properties
+// in workingDir, judged without following a link: the one case in which the
+// driver takes Minecraft's default ports instead of reading the file (issue
+// #2826). A link, dangling or not, a FIFO, a directory and a file are all
+// something, and so is a name that cannot be looked at.
+func serverPropertiesAbsent(workingDir string) bool {
+	dirFd, err := nofollow.OpenDir(workingDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(dirFd) }()
+	var st unix.Stat_t
+	return errors.Is(unix.Fstatat(dirFd, serverPropertiesFile, &st, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
 }
 
 // startPumps launches the per-instance fan-in goroutines for an instance:
