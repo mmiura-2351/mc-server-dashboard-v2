@@ -372,7 +372,7 @@ export const en = {
   // nothing fences an instance still alive there. The copy carries the steps
   // and the precondition itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it now, without that snapshot, then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
   // (#4111): the stop releases nothing, so "stop again to release" is wrong
   // there. The copy names what does release it instead (#4057).
@@ -550,7 +550,7 @@ export const en = {
   "serverDetail.snapshotFailed.sessionEnded.title":
     "The final save keeps failing",
   "serverDetail.snapshotFailed.sessionEnded.body":
-    "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or at once when someone stops it again. This notice clears once a save succeeds or the server is released.",
+    "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip).

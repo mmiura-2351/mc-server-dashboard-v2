@@ -76,8 +76,10 @@ class WorkerUnavailableError(ServerError):
     the command awaited its answer: it may have reached the Worker and run, or
     still sat queued, unsent; the API cannot tell. ``False`` means the Worker was
     not connected at dispatch, so nothing was queued, or the cause was a timeout.
-    Its upload, if any, died with the session either way, so ``upload_may_be_live``
-    stays ``False`` for it.
+    Either way the Worker's transfer, if any, ended with the session, so
+    ``upload_may_be_live`` stays ``False`` for it. A body the data plane already
+    holds may still be committed: the data plane's count of uploads tracks that,
+    not this flag (issue #4004).
 
     ``worker_state`` is what the lifecycle routes tell the client about the
     Worker (issue #3820), set by whoever knows the cause: never inferred from the

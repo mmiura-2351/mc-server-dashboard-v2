@@ -670,7 +670,7 @@ once its Worker drops, it waits the same full grace from the drop, a Worker back
 within it gets the snapshot retried, and past it the server is released without
 the snapshot (issue #3697). A stop's final snapshot that a reconnect retires
 while the Worker is back is held too, but there is no drop to wait from and
-nothing of it is in flight, so the reconciler retries it once
+the Worker sends nothing more of it, so the reconciler retries it once
 `reconciler.refused_stop_grace_seconds` has passed (CONFIGURATION.md Section
 5.6, issue #4007). The reconciler does not restart a
 `desired=running` server until the Worker reconnects. If it does not come back, an
@@ -950,7 +950,8 @@ Notes:
   the write landed. If the failed write was the server's first refusal, it
   held none, so the release without the snapshot refuses it unless the server
   records `session_ended` (issue #4007), and a stop while its Worker is not
-  connected releases it at once. A write whose COMMIT lands
+  connected releases it at once, once no upload of it from that Worker is in
+  flight (Section 5.1). A write whose COMMIT lands
   with its answer lost has recorded the refusal but published no
   `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
   failed, and the next refused retry, answered in time or late, writes the
@@ -1340,6 +1341,16 @@ release without the snapshot of a server that also records a refusal or
 reconciler's stale-stop arm takes the snapshot again once its grace lapses,
 about 11 minutes at stock values. The data plane counts only an upload that
 names its Worker, as for a start's wait (Section 5).
+
+A release while the Worker is not connected takes no final snapshot: the
+reconciler's once a full grace has passed since the drop (Section 4.4), or an
+operator's stop at once. It follows the same rule (issue #4483). The data plane
+goes on committing an upload whose body it holds after the Worker's session has
+ended, so while one of the server from that Worker is in flight, the release
+writes nothing and the server stays assigned. The stop answers
+`409 transition_conflict`, as when another stop of the server is in flight, and
+the reconciler skips the server for that tick without counting a failure. The
+next stop, or the next tick, releases the server once the upload has settled.
 
 Before attempting recovery, an operator can inspect authoritative Storage's current
 snapshot to establish what progression it contains. The combined generation/publisher
