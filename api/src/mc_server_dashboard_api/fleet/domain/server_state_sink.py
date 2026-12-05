@@ -66,7 +66,11 @@ class ServerStateSink(abc.ABC):
         ``worker_id`` is the reporting worker; the adapter applies the write
         only when it is the server's assigned worker, so a stale or misrouted
         report from a worker that no longer owns the server cannot overwrite
-        authoritative state (defense-in-depth).
+        authoritative state (defense-in-depth). When a dropped report says the
+        worker runs the server (starting, running or stopping) and the server's
+        desired state is stopped, the adapter sends that worker a stop for it,
+        at most one in flight per worker and server, and leaves the row as it
+        is (issue #3740).
         """
 
     @abc.abstractmethod

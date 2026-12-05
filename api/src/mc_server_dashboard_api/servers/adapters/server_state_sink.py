@@ -30,6 +30,7 @@ the API-side writes.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import uuid
@@ -51,14 +52,19 @@ from mc_server_dashboard_api.servers.adapters.repositories import (
     commit_and_publish,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
+from mc_server_dashboard_api.servers.domain.control_plane import ControlPlane
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CrashReason,
+    DesiredState,
     ObservedState,
     ServerId,
     WorkerId,
 )
 
 _LOG = logging.getLogger(__name__)
+
+# Reported states that say the reporting Worker runs an instance of the server.
+_LIVE = (ObservedState.STARTING, ObservedState.RUNNING, ObservedState.STOPPING)
 
 
 def _parse_id(value: str, *, kind: str) -> uuid.UUID | None:
@@ -94,9 +100,16 @@ class ServersServerStateSink(ServerStateSink):
         relay_registration: RelayRegistration | None = None,
         bedrock_tunnel_table: BedrockTunnelTable | None = None,
         bedrock_tunnel_port: int = 0,
+        stop_control_plane: ControlPlane | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._clock = clock
+        # Stops a live instance on a Worker that does not own its stopped
+        # server (issue #3740). Left unset, no such stop is sent.
+        self._stop_control_plane = stop_control_plane
+        # Those stops in flight, at most one per Worker and server; each entry
+        # also holds its task until the task ends.
+        self._stray_stops: dict[tuple[WorkerId, ServerId], asyncio.Task[None]] = {}
         # The bus the committed writes are published on. Optional only for a
         # caller that never lands a write (the parse-failure guards): a write
         # that would commit without it raises ``StatusEventsNotWiredError``.
@@ -160,6 +173,8 @@ class ServersServerStateSink(ServerStateSink):
                         ),
                     },
                 )
+                if server.desired_state is DesiredState.STOPPED and observed in _LIVE:
+                    self._stop_stray(WorkerId(parsed_worker), ServerId(parsed))
                 return False
             # The sink NEVER unassigns from a status report (issue #847). The old
             # #217 sink-unassign (clear the assignment when the owning worker
@@ -208,6 +223,54 @@ class ServersServerStateSink(ServerStateSink):
                     running=observed is ObservedState.RUNNING,
                 )
             return applied
+
+    def _stop_stray(self, worker_id: WorkerId, server_id: ServerId) -> None:
+        """Stop the live instance ``worker_id`` reports of a stopped server it
+        does not own (issue #3740).
+
+        Nothing else would: the guard drops its reports, and the reconciler
+        acts only through the assigned Worker. The row is left as it is, with
+        no assignment taken and no final snapshot. The stop runs in a task of
+        its own, since its answer arrives on the stream whose handling awaits
+        this report, and while one is in flight for the Worker and server, a
+        further report sends no other.
+        """
+
+        key = (worker_id, server_id)
+        if self._stop_control_plane is None or key in self._stray_stops:
+            return
+        _LOG.warning(
+            "stopping a live instance on a worker its stopped server is not "
+            "assigned to",
+            extra={
+                "server_id": str(server_id.value),
+                "reporting_worker_id": str(worker_id.value),
+            },
+        )
+        self._stray_stops[key] = asyncio.create_task(
+            self._send_stray_stop(self._stop_control_plane, key)
+        )
+
+    async def _send_stray_stop(
+        self, control_plane: ControlPlane, key: tuple[WorkerId, ServerId]
+    ) -> None:
+        worker_id, server_id = key
+        extra = {
+            "server_id": str(server_id.value),
+            "reporting_worker_id": str(worker_id.value),
+        }
+        try:
+            outcome = await control_plane.stop(worker_id=worker_id, server_id=server_id)
+        except Exception:
+            _LOG.warning("the stray instance's stop failed", extra=extra, exc_info=True)
+            return
+        finally:
+            del self._stray_stops[key]
+        if not outcome.success:
+            _LOG.warning(
+                "the worker did not confirm the stray instance's stop",
+                extra={**extra, "status": outcome.status.value},
+            )
 
     async def mark_worker_servers_unknown(
         self, *, worker_id: str, observed_at: dt.datetime | None = None
