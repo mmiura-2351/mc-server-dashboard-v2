@@ -344,7 +344,7 @@ Sweeping first makes an interruption **anywhere** in the
 per-id body recoverable — at any shutdown budget, and for a crash or a power loss
 too. That is why this leg needs no budget of its own: the Worker's
 `stop_grace_period` (`compose.yaml`, 600 s) is sized for `Manager.Close`'s
-retry-stop leg, not for this one. The list is
+stop leg, not for this one. The list is
 fail-safe: a DB error on the API side yields an empty list rather than misclassifying
 a live server as deleted.
 A refusal never rides in the ack: `RegisterAck` carries no accept/reject flag —
@@ -697,6 +697,10 @@ yet reached the tunneler then does nothing, and a step bound to that context,
 such as a `TunnelDial`'s dial, is cut short. A discarded command never runs after the
 reconnect, so a stale `OpenBedrockTunnel` or `CloseBedrockTunnel` cannot undo
 one the new session sent (issue #3658).
+A Worker shutdown ends the session the same way, with one difference: the
+Worker does not exit before a stop already executing, a `StopServer` or a
+`RestartServer`'s stop leg, has ended (issue #3168). A stop still waiting in a
+server's order is discarded like any other command.
 
 The Worker cancels the old session's context before it dials the new one, but
 it does not wait for that session's executing commands. The Bedrock tunnel
