@@ -102,6 +102,7 @@ from mc_server_dashboard_api.servers.application.files import (
     DeleteFile,
     DirListing,
     DownloadFile,
+    MakeDir,
     ReadFile,
     RenameFile,
     RollbackFile,
@@ -2295,6 +2296,34 @@ def test_mkdir_success_records_audit() -> None:
     )
     assert resp.status_code == 204
     assert [e.operation for e in recorder.events] == [ops.FILE_MKDIR]
+
+
+@pytest.mark.parametrize("path", ["plugins/Foo.jar", "plugins/Foo.jar/sub"])
+def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
+    path: str,
+) -> None:
+    # A folder at a managed jar's name -- made directly, or as the missing parent
+    # of a deeper one -- could be made but then neither deleted nor renamed,
+    # since both refuse that name (issue #4557). Through the real route and
+    # MakeDir.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    paper = _stopped_server(community, server)
+    paper.server_type = ServerType.PAPER
+    uow = FakeUnitOfWork()
+    uow.servers.seed(paper)
+    file_store = FakeFileStore()
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_make_dir] = lambda: MakeDir(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/directories"), params={"path": path}
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "content_dir_protected"
+    assert "make-dir" not in [op for _, op in file_store.events]
 
 
 # --- search (issue #259) ---------------------------------------------------

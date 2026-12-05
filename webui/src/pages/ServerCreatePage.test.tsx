@@ -739,6 +739,32 @@ describe("create error surfacing", () => {
       await screen.findByText(t("common.fieldError.tooShort")),
     ).toBeInTheDocument();
   });
+
+  // A port the schema bounds refuse lands on the port field (issue #4544).
+  it("maps a structural validation_error on game_port to the port field", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(422, {
+        reason: "validation_error",
+        errors: [
+          {
+            loc: ["body", "game_port"],
+            msg: "Input should be less than or equal to 65535",
+            type: "less_than_equal",
+          },
+        ],
+      }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    const alert = await screen.findByText(t("common.fieldError.tooLarge"));
+    expect(alert.closest(".field")).toContainElement(
+      screen.getByLabelText(t("serverCreate.portLabel")),
+    );
+    expect(document.querySelector(".toast")).toBeNull();
+  });
 });
 
 describe("Step 2 — server name length (#3915)", () => {

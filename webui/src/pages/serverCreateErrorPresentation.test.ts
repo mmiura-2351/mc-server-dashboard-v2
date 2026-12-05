@@ -20,6 +20,10 @@ describe("serverCreateErrorPresentation", () => {
     ["invalid_cpu_allocation", "serverCreate.error.invalid_cpu_allocation"],
     ["config_too_large", "serverCreate.error.config_too_large"],
     ["config_lone_surrogate", "serverCreate.error.config_lone_surrogate"],
+    // A retry does not help these three, or helps only later (issue #4544).
+    ["port_range_exhausted", "serverCreate.error.port_range_exhausted"],
+    ["retired_config_key", "serverCreate.error.retired_config_key"],
+    ["catalog_unavailable", "serverCreate.error.catalog_unavailable"],
   ] as const)("toasts %s with its specific message", (reason, key) => {
     expect(serverCreateErrorPresentation(reason)).toEqual({
       target: "toast",

@@ -1222,7 +1222,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   message says the backup was restored and asks the user to retry the restore.
   A restore answering 503 `publish_unknown` (the store could not confirm whether
   it published, #3564) says the backup may have been restored and asks the user
-  to retry.
+  to retry. A restore answering 500 `working_set_corrupt` (the backup's world
+  is damaged; the API marked it `quarantined`) says the backup was not
+  restored because it is damaged, reads the list again, and turns the open
+  dialog to the force-acknowledge `?force=true` restore (#4547).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list
@@ -1233,7 +1236,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (the server's files would make an archive past the 8 GiB backup cap, #3859,
   or of more than 1,000,000 files and folders, #3932) wrote nothing; its
   message names both limits and asks the user to make the server's files
-  fewer or smaller, since retrying as they are fails the same way. An
+  fewer or smaller, since retrying as they are fails the same way. A create
+  answering 409 `command_expired` (the busy host did not get to the running
+  server's snapshot in time) says the backup was not taken and asks the user
+  to try again (#4547). An
   upload answering 503 `upload_busy` (too many archive uploads being checked
   at once, #3843) was not stored; its message asks the user to try again
   shortly rather than naming a server host. An upload answering 422

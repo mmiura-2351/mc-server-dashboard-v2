@@ -670,10 +670,12 @@ export interface paths {
          *     root, ``.`` say (issue #4002), or one below a path another member is the file
          *     at, ``a/b`` beside ``a`` (issue #4255).
          *
-         *     A racer taking the auto-assigned game port or slug between the assignment and
-         *     the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
-         *     exhausted slug retry budget is 503 ``slug_exhausted`` (issue #3022) — the same
-         *     answers create gives for the same conditions.
+         *     A racer taking the auto-assigned game port between the assignment and the
+         *     commit that inserts the row makes the import pick a port again, once (issue
+         *     #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
+         *     409 ``slug_taken``, and an exhausted slug retry budget is 503
+         *     ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
+         *     conditions.
          *
          *     **Only a few archive uploads at a time (issue #3912).** This route reads the
          *     archive on the small pool the backup upload and the files upload's extract
@@ -1529,6 +1531,11 @@ export interface paths {
          *     generation marker — or a path under one is 422 ``reserved_name`` (issue
          *     #3433); a same-named directory deeper in the tree is ordinary user data.
          *
+         *     The content directory's own name, a managed jar in it -- a ``.jar`` or
+         *     ``.jar.disabled`` at its top level -- or a path below such a name is 409
+         *     ``content_dir_protected`` (issue #4557), as a write of it is: the Plugin API
+         *     alone manages it.
+         *
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a
@@ -1790,9 +1797,10 @@ export interface paths {
          *     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
          *     file still there rolls back in place whatever its name.
          *
-         *     The content directory's own name, or a managed jar in it -- a ``.jar`` or
-         *     ``.jar.disabled`` at its top level -- is 409 ``content_dir_protected``
-         *     (issue #4542), as a write of it is: the Plugin API alone manages it.
+         *     The content directory's own name, a managed jar in it -- a ``.jar`` or
+         *     ``.jar.disabled`` at its top level -- or a path below such a name (issue
+         *     #4557) is 409 ``content_dir_protected`` (issue #4542), as a write of it is:
+         *     the Plugin API alone manages it.
          *
          *     **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
          *     may already hold the restored bytes. A failed edit evicts no version (issue

@@ -730,7 +730,12 @@ async def test_create_server_reports_a_concurrent_community_delete_as_not_found(
 
 
 async def _insert_racer(
-    engine: AsyncEngine, community_id: uuid.UUID, *, game_port: int, slug: str
+    engine: AsyncEngine,
+    community_id: uuid.UUID,
+    *,
+    game_port: int,
+    slug: str,
+    name: str = "racer",
 ) -> None:
     """Commit a rival server row holding *game_port* / *slug* on its own connection."""
 
@@ -741,13 +746,14 @@ async def _insert_racer(
                 "(id, community_id, name, mc_edition, mc_version, server_type, "
                 "config, game_port, slug, desired_state, "
                 "observed_state, created_at, updated_at) VALUES "
-                "(:id, :community_id, 'racer', 'java', '1.21.1', 'vanilla', "
+                "(:id, :community_id, :name, 'java', '1.21.1', 'vanilla', "
                 "'{}', :game_port, :slug, "
                 "'stopped', 'stopped', now(), now())"
             ),
             {
                 "id": uuid.uuid4(),
                 "community_id": community_id,
+                "name": name,
                 "game_port": game_port,
                 "slug": slug,
             },
@@ -787,15 +793,24 @@ async def test_import_racing_a_taken_game_port_reports_port_taken(
     # exists for; hooking the repository's ``add`` is how a single-threaded test
     # lands inside it, and it also gives the racer the very port this create just
     # picked. The racer's slug carries a hyphen, which generate_slug's
-    # ``[a-z0-9]{6}`` alphabet cannot produce, so only the port can collide.
+    # ``[a-z0-9]{6}`` alphabet cannot produce, so only the port can collide. A
+    # create that chose no port picks again once (issue #4544), so the racer
+    # takes the second pick too, and the typed error reaches the route only then.
     community_id = await _seed_community(engine)
     factory = create_session_factory(engine)
     original_add = SqlAlchemyServerRepository.add
+    racers = 0
 
     async def racing_add(self: SqlAlchemyServerRepository, server: Server) -> None:
+        nonlocal racers
+        racers += 1
         assert server.game_port is not None
         await _insert_racer(
-            engine, community_id, game_port=server.game_port, slug="racer-slug"
+            engine,
+            community_id,
+            game_port=server.game_port,
+            slug=f"racer-slug-{racers}",
+            name=f"racer-{racers}",
         )
         await original_add(self, server)
 
@@ -807,6 +822,7 @@ async def test_import_racing_a_taken_game_port_reports_port_taken(
             name="imported",
             content=io.BytesIO(_export_archive()),
         )
+    assert racers == 2
 
 
 async def test_import_racing_a_taken_slug_reports_slug_taken(

@@ -724,6 +724,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
     "バックアップが復元された可能性がありますが、復元は完了しませんでした。もう一度復元してください。",
+  "backups.error.restoreCorrupt":
+    "復元されませんでした: このバックアップのデータは破損しています。このバックアップは「破損」として記録されました。それでも復元する場合は、復元ダイアログでリスクを了承してください。",
   "backups.error.unsettled":
     "サーバーが起動／停止の途中です。完全に停止または稼働してから再度お試しください。",
   "backups.error.invalidArchive":
@@ -743,6 +745,8 @@ export const ja: Record<TranslationKey, string> = {
     "別の操作が進行中です。完了するまでお待ちください。",
   "backups.error.serverPropertiesUnreadable":
     "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、稼働中のワールドの保存を一時停止できません。停止中のサーバーはバックアップできます。再度起動する前に、通常の server.properties に戻してください。",
+  "backups.error.commandExpired":
+    "バックアップを取得できませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   "backups.error.tooLarge":
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
@@ -1258,6 +1262,12 @@ export const ja: Record<TranslationKey, string> = {
     "上書きのキーまたは値に壊れた文字（途中で欠けた絵文字など）が含まれています。該当の文字を入力し直すか削除してください。",
   "serverCreate.error.seed_failed":
     "サーバーは作成されましたが、作成が完了しなかったため起動できません。サーバーを削除してから、もう一度作成してください。",
+  "serverCreate.error.port_range_exhausted":
+    "許可された範囲のゲームポートはすべて使用中です。不要なサーバーを削除するか、プラットフォーム管理者にポート範囲の拡大を依頼してください。",
+  "serverCreate.error.retired_config_key":
+    "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
+  "serverCreate.error.catalog_unavailable":
+    "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.

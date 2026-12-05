@@ -2,8 +2,9 @@
 
 Part 1: Files API write/delete/rename/upload targeting the server's content
 directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper) itself, or a
-top-level ``*.jar`` / ``*.jar.disabled`` in it (any case), is rejected with
-``ContentDirProtectedError``. Folders and other entries under it pass (issues
+top-level ``*.jar`` / ``*.jar.disabled`` in it (any case), or a path at any
+depth below such a name (issue #4557), is rejected with
+``ContentDirProtectedError``. Other folders and entries under it pass (issues
 #1670, #4541). Vanilla servers are unguarded.
 
 Part 2: ``_reconcile_working_set`` falls back to materializing from the
