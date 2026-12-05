@@ -13,9 +13,10 @@ What is checked:
 
 * every query and path parameter value, before the route's dependencies run;
 * every key and string value of a JSON body, at any depth, as FastAPI parses
-  the body: the route's handler gets a request whose ``json()`` checks what it
-  parsed (FastAPI's documented "Custom Request and APIRoute class", which
-  relies on FastAPI parsing a JSON body with ``Request.json()``).
+  the body: the route's handler gets a request whose ``json()`` parses the body
+  as Starlette's does (``json.loads``) and checks what it parsed (FastAPI's
+  documented "Custom Request and APIRoute class", which relies on FastAPI
+  parsing a JSON body with ``Request.json()``).
 
 A multipart or binary body is never parsed as JSON, so it is never checked: an
 upload's bytes, an archive to extract, and an edit's ``content_base64`` (base64
@@ -30,6 +31,7 @@ encoded into it either.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -44,11 +46,13 @@ _Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
-# The thread a large JSON body is walked on. A pool of its own, as the password
-# KDF's is (issue #1696), so a storm of large bodies queues only behind itself:
-# asyncio's default executor runs the fs Storage and the sweep, and anyio's
-# limiter every route's sync dependencies, a login's included. One thread, so
-# the storm cannot take more of the GIL than one walk does.
+# The thread a large JSON body is parsed and walked on (issue #4572). A pool of
+# its own, as the password KDF's is (issue #1696), so a storm of large bodies
+# queues only behind itself: asyncio's default executor runs the fs Storage and
+# the sweep, and anyio's limiter every route's sync dependencies, a login's
+# included. One thread, so the storm cannot take more of the GIL than one body
+# does. The parse holds the GIL throughout, so the loop still waits out the
+# parse in hand, but it runs between two bodies rather than behind all of them.
 _WALK_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="request-text")
 
 _NUL = ("string_contains_nul", "String should not contain a NUL character")
@@ -120,27 +124,31 @@ def _refuse_in_params(request: Request) -> None:
                 _refuse((where, name), (value,))
 
 
+def _parse_checked(body: bytes) -> Any:
+    value = json.loads(body)
+    _refuse_in_json(value)
+    return value
+
+
 class _TextCheckedRequest(Request):
     def __init__(self, request: Request, on_loop_max_bytes: int) -> None:
         super().__init__(request.scope, request.receive)
         self._on_loop_max_bytes = on_loop_max_bytes
 
     async def json(self) -> Any:
-        value = await super().json()
-        if len(await self.body()) <= self._on_loop_max_bytes:
-            _refuse_in_json(value)
-        else:
-            await asyncio.get_running_loop().run_in_executor(
-                _WALK_EXECUTOR, _refuse_in_json, value
-            )
-        return value
+        body = await self.body()
+        if len(body) <= self._on_loop_max_bytes:
+            return _parse_checked(body)
+        return await asyncio.get_running_loop().run_in_executor(
+            _WALK_EXECUTOR, _parse_checked, body
+        )
 
 
 def refusing_unstorable_text(handler: _Handler, *, on_loop_max_bytes: int) -> _Handler:
     """Wrap a route handler so it refuses unstorable request text (module doc).
 
-    A JSON body of up to ``on_loop_max_bytes`` is walked on the event loop, a
-    larger one on :data:`_WALK_EXECUTOR`.
+    A JSON body of up to ``on_loop_max_bytes`` is parsed and walked on the event
+    loop, a larger one on :data:`_WALK_EXECUTOR`.
     """
 
     async def handle(request: Request) -> Response:
