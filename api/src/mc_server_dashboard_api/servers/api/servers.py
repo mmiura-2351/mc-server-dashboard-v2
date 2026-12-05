@@ -701,10 +701,12 @@ async def import_server(
     root, ``.`` say (issue #4002), or one below a path another member is the file
     at, ``a/b`` beside ``a`` (issue #4255).
 
-    A racer taking the auto-assigned game port or slug between the assignment and
-    the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
-    exhausted slug retry budget is 503 ``slug_exhausted`` (issue #3022) — the same
-    answers create gives for the same conditions.
+    A racer taking the auto-assigned game port between the assignment and the
+    commit that inserts the row makes the import pick a port again, once (issue
+    #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
+    409 ``slug_taken``, and an exhausted slug retry budget is 503
+    ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
+    conditions.
 
     **Only a few archive uploads at a time (issue #3912).** This route reads the
     archive on the small pool the backup upload and the files upload's extract
@@ -786,8 +788,9 @@ async def import_server(
         # taken-set read inside the create transaction while the INSERT lands at
         # the commit, so a racer taking that port in between violates
         # uq_server_game_port (issue #3022). It is the same race create's own
-        # auto-assign path runs, hence the same 409: a retry picks another free
-        # port, where 503 would claim the deployment has none left.
+        # auto-assign path runs, which picks again once (issue #4544), hence the
+        # same 409 when that loses too: a retry picks another free port, where 503
+        # would claim the deployment has none left.
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         raise _service_unavailable("port_range_exhausted") from exc

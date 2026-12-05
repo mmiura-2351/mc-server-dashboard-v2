@@ -670,10 +670,12 @@ export interface paths {
          *     root, ``.`` say (issue #4002), or one below a path another member is the file
          *     at, ``a/b`` beside ``a`` (issue #4255).
          *
-         *     A racer taking the auto-assigned game port or slug between the assignment and
-         *     the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
-         *     exhausted slug retry budget is 503 ``slug_exhausted`` (issue #3022) — the same
-         *     answers create gives for the same conditions.
+         *     A racer taking the auto-assigned game port between the assignment and the
+         *     commit that inserts the row makes the import pick a port again, once (issue
+         *     #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
+         *     409 ``slug_taken``, and an exhausted slug retry budget is 503
+         *     ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
+         *     conditions.
          *
          *     **Only a few archive uploads at a time (issue #3912).** This route reads the
          *     archive on the small pool the backup upload and the files upload's extract

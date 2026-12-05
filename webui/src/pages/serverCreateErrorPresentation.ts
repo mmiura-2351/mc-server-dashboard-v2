@@ -7,9 +7,10 @@
  * names where the message lands as well as which message it is, and each tab
  * only ever receives a target it can display.
  *
- * A structural `validation_error` on `name` is worded by its validator type
- * (`fieldErrorsFromValidation`, #4532), not by a reason this mapper knows, so
- * the component surfaces it before asking this mapper. The page has no 403
+ * A structural `validation_error` on `name` (or, on the new-server tab, on
+ * `game_port`) is worded by its validator type (`fieldErrorsFromValidation`,
+ * #4532, #4544), not by a reason this mapper knows, so the component surfaces
+ * it before asking this mapper. The page has no 403
  * glue: `server:create` gates the whole page.
  */
 
@@ -26,9 +27,8 @@ export interface ImportErrorPresentation {
   key: TranslationKey;
 }
 
-// Create-path problem reasons that map to a specific inline/toast message. A
-// 409 `port_taken` is surfaced specifically (issue requirement); everything else
-// falls back to the generic toast.
+// Create-path problem reasons that map to a specific inline/toast message;
+// any other reason falls back to the generic toast.
 const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   port_taken: "serverCreate.error.port_taken",
   port_out_of_range: "serverCreate.error.port_out_of_range",
@@ -50,6 +50,11 @@ const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   // The row committed but its creation did not finish (issue #4068): the
   // server exists and cannot start, so a retry would meet its name.
   seed_failed: "serverCreate.error.seed_failed",
+  // The generic toast's "try again" does not help these, or only later (issue
+  // #4544).
+  port_range_exhausted: "serverCreate.error.port_range_exhausted",
+  retired_config_key: "serverCreate.error.retired_config_key",
+  catalog_unavailable: "serverCreate.error.catalog_unavailable",
 };
 
 // Mapped reasons answered inline against the field the user typed;
