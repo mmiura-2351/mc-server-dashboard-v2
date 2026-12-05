@@ -688,10 +688,12 @@ export const en = {
     "The memory limit must be a whole number between 512 and 1048576 MiB.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
-  // The config-blob guard (issue #94). All four of its reasons are reachable
-  // from this editor because it reads every value as JSON (`settings.configHint`):
-  // a typed `null`, a deeply nested literal, an oversized paste and an unpaired
-  // surrogate escape each survive the round trip to the API. Each string names
+  // The config-blob guard (issue #94), and the API's refusal of an unpaired
+  // surrogate escape as a `validation_error` (issue #4520). All four are
+  // reachable from this editor because it reads every value as JSON
+  // (`settings.configHint`): a typed `null`, a deeply nested literal, an
+  // oversized paste and an unpaired surrogate escape each survive the round
+  // trip to the API. Each string names
   // the rule and its limit rather than the reason code, which is what the user
   // needs in order to fix the row.
   "serverDetail.error.configTooLarge":
@@ -1408,12 +1410,14 @@ export const en = {
     "That join address name is not valid. Use lowercase letters, digits and hyphens only.",
   "serverCreate.error.slug_taken":
     "That join address name is already in use. Choose another.",
-  // The config-blob guard (issue #94). Only two of its four reasons are
-  // reachable from this wizard: it posts a flat object whose values are the raw
-  // override strings plus the two range-checked numbers, so no value can be
-  // `null` and nothing nests — `config_null_value` and `config_invalid_shape`
-  // need a JSON-typed value, which only the Settings tab's editor parses. Size
-  // and lone surrogates ride through verbatim from what was typed or pasted.
+  // The config-blob guard (issue #94), and the API's refusal of a lone
+  // surrogate as a `validation_error` (issue #4520). Only the size ceiling of
+  // the former is reachable from this wizard: it posts a flat object whose
+  // values are the raw override strings plus the two range-checked numbers, so
+  // no value can be `null` and nothing nests — `config_null_value` and
+  // `config_invalid_shape` need a JSON-typed value, which only the Settings
+  // tab's editor parses. Size and lone surrogates ride through verbatim from
+  // what was typed or pasted.
   "serverCreate.error.config_too_large":
     "The server.properties overrides are too large. Keep them under 64 KiB in total — shorten or remove some values.",
   "serverCreate.error.config_lone_surrogate":
