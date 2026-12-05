@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import io
+import os
 import tarfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -72,6 +74,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.errors import (
+    ObjectStoreUnavailableError,
+    StorageUnavailableError,
+)
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
     RESTORE_PUBLISHER,
@@ -1254,3 +1260,120 @@ def test_a_start_after_a_restore_or_edit_hydrates_instead_of_skipping(
     assert _kinds(cp) == ["hydrate", "start"]
     assert cp.served == [3]
     assert asyncio.run(_live(storage, server)) == (3, b"a-g1")
+
+
+def _fail_the_flip(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next write of the live pointer fail without landing."""
+
+    if isinstance(storage, FsStorage):
+        real_replace = os.replace
+
+        def _replace(src: str | Path, dst: str | Path) -> None:
+            if Path(dst).name == "current":
+                raise OSError(errno.EIO, "Input/output error")
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", _replace)
+        return
+
+    async def _write_pointer(*_: object) -> None:
+        raise ObjectStoreUnavailableError("injected outage: put_object")
+
+    monkeypatch.setattr(storage, "_write_pointer", _write_pointer)
+
+
+async def _a_publish_whose_flip_fails(
+    storage: Storage, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A's snapshot of 2 from base 1, committed as the snapshot route commits
+    it. The generation is bumped, and then the flip fails, so the store still
+    holds generation 1's world."""
+
+    handle = await storage.begin_snapshot(*_scope(server))
+
+    async def _stream() -> AsyncIterator[bytes]:
+        yield _tar(b"packed-by-a")
+
+    await storage.write_snapshot(handle, _stream(), expected_base=1)
+    _fail_the_flip(storage, monkeypatch)
+    with pytest.raises(StorageUnavailableError):
+        await storage.commit_snapshot(
+            handle,
+            publisher=str(_WORKER_A.value),
+            expected_base=1,
+            declared_base=1,
+        )
+    monkeypatch.undo()
+    await storage.abort_snapshot(handle)
+
+
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(13 * 10 + 30)
+@_BACKENDS
+def test_a_start_on_the_worker_whose_flip_failed_after_its_bump_skips_the_hydrate(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #4495. A published generation 1, which the API recorded as held.
+    # A's snapshot of 2 from base 1 bumps the generation, and its flip fails:
+    # the store keeps generation 1's world under A's stamp of 2 from base 1. A's
+    # scratch is the tree it packed, newer than that world, so a start on A in
+    # the same registration runs it instead of hydrating the older world over it.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, on_a=False
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    asyncio.run(_a_publish_whose_flip_fails(storage, server, monkeypatch))
+    stamp = asyncio.run(storage.settled_stamp(*_scope(server)))
+    assert (stamp.generation, stamp.publisher, stamp.base) == (
+        2,
+        str(_WORKER_A.value),
+        1,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = _WorkerServesHydrates(storage, place_to=_WORKER_A, held={})
+    cp.record_held_generation(worker_id=_WORKER_A, server_id=server.id, generation=1)
+
+    asyncio.run(
+        _start(uow, cp, storage, _WatchedUploads())(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["start"]
+
+
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(13 * 10 + 30)
+@_BACKENDS
+def test_a_start_on_another_worker_after_a_flip_failed_past_its_bump_hydrates(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #4495. The same failed publish of A's. B holds generation 1, which
+    # the store's generation 2 has passed, and A published it, so a start on B
+    # hydrates whatever the store holds at 2.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, on_a=False
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    asyncio.run(_a_publish_whose_flip_fails(storage, server, monkeypatch))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = _WorkerServesHydrates(
+        storage, place_to=_WORKER_B, held={(_WORKER_B, server.id): 1}
+    )
+
+    asyncio.run(
+        _start(uow, cp, storage, _WatchedUploads())(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["hydrate", "start"]
+    assert cp.served == [2]
