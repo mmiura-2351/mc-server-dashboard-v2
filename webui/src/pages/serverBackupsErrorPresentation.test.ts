@@ -27,6 +27,8 @@ describe("backupErrorPresentation", () => {
       "server_properties_unreadable",
       "backups.error.serverPropertiesUnreadable",
     ],
+    // A running server's backup the busy Worker did not get to (issue #4547).
+    [409, "command_expired", "backups.error.commandExpired"],
     [422, "invalid_archive", "backups.error.invalidArchive"],
     [422, "platform_managed_path", "backups.error.platformManagedPath"],
     // A member at the Worker's generation-marker name (issue #3433).

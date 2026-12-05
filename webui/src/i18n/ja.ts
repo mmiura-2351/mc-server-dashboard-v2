@@ -724,6 +724,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
     "バックアップが復元された可能性がありますが、復元は完了しませんでした。もう一度復元してください。",
+  "backups.error.restoreCorrupt":
+    "復元されませんでした: このバックアップのデータは破損しています。このバックアップは「破損」として記録されました。それでも復元する場合は、復元ダイアログでリスクを了承してください。",
   "backups.error.unsettled":
     "サーバーが起動／停止の途中です。完全に停止または稼働してから再度お試しください。",
   "backups.error.invalidArchive":
@@ -743,6 +745,8 @@ export const ja: Record<TranslationKey, string> = {
     "別の操作が進行中です。完了するまでお待ちください。",
   "backups.error.serverPropertiesUnreadable":
     "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、稼働中のワールドの保存を一時停止できません。停止中のサーバーはバックアップできます。再度起動する前に、通常の server.properties に戻してください。",
+  "backups.error.commandExpired":
+    "バックアップを取得できませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   "backups.error.tooLarge":
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":

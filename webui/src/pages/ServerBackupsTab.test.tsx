@@ -922,6 +922,64 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     ).not.toBeInTheDocument();
     expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
   });
+
+  // The API refuses an unverified backup whose world is corrupt and marks it
+  // quarantined, and ?force=true restores it anyway (#4547).
+  it("re-reads the list and offers the forced restore when the backup is corrupt", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({ srv: stopped, backups: [backup({ health: "unknown" })] });
+    mockApi.post
+      .mockImplementationOnce(() => {
+        routeGet({
+          srv: stopped,
+          backups: [backup({ health: "quarantined" })],
+        });
+        return Promise.reject(
+          new ApiError(500, { reason: "working_set_corrupt" }),
+        );
+      })
+      .mockResolvedValueOnce(undefined);
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.restoreCorrupt"))).closest(
+        ".toast",
+      ),
+    ).not.toBeNull();
+    expect(
+      await screen.findByText(t("backups.health.quarantined")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(t("backups.restoreDialog.damagedWarning")),
+    ).toBeInTheDocument();
+    const confirm = screen.getByRole("button", {
+      name: t("backups.restoreDialog.damagedConfirm"),
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenLastCalledWith(
+        `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore?force=true`,
+      ),
+    );
+  });
 });
 
 // A stop holds its Worker until the final snapshot settles, and the API

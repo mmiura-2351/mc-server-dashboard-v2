@@ -836,6 +836,10 @@ export const en = {
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
     "The backup may have been restored, but the restore did not complete. Please retry the restore.",
+  // A 500 working_set_corrupt on restore (#4547): the API marked the backup
+  // quarantined, and the dialog now offers the forced restore.
+  "backups.error.restoreCorrupt":
+    "Not restored: this backup's data is damaged. It is now marked Damaged. To restore it anyway, accept the risk in the restore dialog.",
   "backups.error.unsettled":
     "The server is starting or stopping — try again once it is fully stopped or running.",
   "backups.error.invalidArchive": "That file is not a valid backup archive.",
@@ -861,6 +865,9 @@ export const en = {
   "backups.error.serverBusy": "Another operation is in progress. Please wait.",
   "backups.error.serverPropertiesUnreadable":
     "Backup not taken: the server's server.properties is not a regular file (for example, a symbolic link) or is larger than 4 MiB, so the running world could not be paused for the backup. A stopped server can be backed up; restore a regular server.properties before starting it again.",
+  // 409 command_expired (#4547): the host never took the backup, so retry.
+  "backups.error.commandExpired":
+    "Backup not taken: the server host was busy with other work and did not get to it in time. Try again.",
   "backups.error.tooLarge": "That file exceeds the 8 GiB upload limit.",
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
