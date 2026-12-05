@@ -1219,9 +1219,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   A restore answering 503 `publish_unknown` (the store could not confirm whether
   it published, #3564) says the backup may have been restored and asks the user
   to retry.
-- A delete or restore answering 404 `not_found` (the backup is gone, such as
-  one a keep-last prune deleted after the list was read) says the backup no
-  longer exists, closes the restore dialog, and reads the list again (#4530).
+- A download, delete or restore answering 404 `not_found` (the backup is
+  gone, such as one a keep-last prune deleted after the list was read) says
+  the backup no longer exists, closes the restore dialog, and reads the list
+  again (#4530).
 - Create backup button (works on running servers — on-demand snapshot path;
   held with the release reason while a server at rest still has a Worker
   assigned, 6.4); upload backup (file picker). A create answering 409 `working_set_too_large`

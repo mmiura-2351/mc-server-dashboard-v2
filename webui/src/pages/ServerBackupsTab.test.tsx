@@ -491,6 +491,26 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
       ).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     });
+
+    // The same stale row as a delete's (#4530).
+    it("re-reads the list and says so when the backup is gone", async () => {
+      routeGet();
+      mockApi.post.mockImplementation(() => {
+        routeGet({ backups: [] });
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      });
+      await openBackups();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.download") }),
+      );
+
+      expect(
+        (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+      ).not.toBeNull();
+      expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+      expect(clicks).toHaveLength(0);
+    });
   });
 
   it("deletes after typed confirm with a DELETE to the backup", async () => {

@@ -184,6 +184,18 @@ export function ServerBackupsTab({
     });
   };
 
+  // A backup the API no longer has, such as one a keep-last prune deleted after
+  // the list was read (#4494): no retry can reach it, so the list is read again
+  // (#4530).
+  const onRowError = (error: unknown) => {
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("backups.error.gone"), "error");
+      refresh();
+      return;
+    }
+    onError(error);
+  };
+
   const create = useMutation({
     mutationFn: () =>
       api.post(
@@ -245,7 +257,7 @@ export function ServerBackupsTab({
       );
       saveUrlAs(grant.download_url, `${backup.id}.tar.gz`);
     },
-    onError,
+    onError: onRowError,
   });
 
   const remove = useMutation({
@@ -264,17 +276,7 @@ export function ServerBackupsTab({
       showToast(t("backups.deleted"), "success");
       refresh();
     },
-    onError: (error) => {
-      // A backup the API no longer has, such as one a keep-last prune deleted
-      // after the list was read (#4494): no retry can delete it, so the list is
-      // read again (#4530).
-      if (error instanceof ApiError && error.reason === "not_found") {
-        showToast(t("backups.error.gone"), "error");
-        refresh();
-        return;
-      }
-      onError(error);
-    },
+    onError: onRowError,
   });
 
   if (!canRead) {
