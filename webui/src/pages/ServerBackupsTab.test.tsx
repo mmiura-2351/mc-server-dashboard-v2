@@ -547,36 +547,41 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
     );
   });
 
-  it("restores after typed confirm when stopped", async () => {
-    routeGet({
-      srv: {
-        observed_state: "stopped",
-        desired_state: "stopped",
-        assigned_worker_id: null,
-      },
-    });
-    mockApi.post.mockResolvedValue(undefined);
-    await openBackups();
+  // The API takes a restore from any server at rest and released, and a
+  // server that crashed and was then stopped is one (#4546).
+  it.each(["stopped", "crashed"])(
+    "restores after typed confirm when %s under a stopped intent",
+    async (observed) => {
+      routeGet({
+        srv: {
+          observed_state: observed,
+          desired_state: "stopped",
+          assigned_worker_id: null,
+        },
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      await openBackups();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: t("backups.restore") }),
-    );
-    const confirm = screen.getByRole("button", {
-      name: t("backups.restoreDialog.confirm"),
-    });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(
-      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
-      { target: { value: "RESTORE" } },
-    );
-    fireEvent.click(confirm);
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.restore") }),
+      );
+      const confirm = screen.getByRole("button", {
+        name: t("backups.restoreDialog.confirm"),
+      });
+      expect(confirm).toBeDisabled();
+      fireEvent.change(
+        screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+        { target: { value: "RESTORE" } },
+      );
+      fireEvent.click(confirm);
 
-    await waitFor(() =>
-      expect(mockApi.post).toHaveBeenCalledWith(
-        `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore`,
-      ),
-    );
-  });
+      await waitFor(() =>
+        expect(mockApi.post).toHaveBeenCalledWith(
+          `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore`,
+        ),
+      );
+    },
+  );
 
   it("gates a quarantined restore behind acknowledgement and sends force=true (#745)", async () => {
     routeGet({
@@ -701,8 +706,7 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
   });
 
   // The stop's failures are a stop's, worded as the header and the dashboard
-  // word them, not as a backup's (#4156). A held server's offline stop is
-  // worded apart (#4057).
+  // word them, not as a backup's (#4156).
   it.each([
     {
       name: "busy",
@@ -715,20 +719,6 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
       srv: { observed_state: "running" },
       error: new ApiError(503, { reason: "worker_unavailable" }),
       key: "dashboard.lifecycle.stopUnconfirmed",
-    },
-    {
-      name: "held, its Worker gone",
-      srv: {
-        observed_state: "unknown",
-        desired_state: "stopped",
-        assigned_worker_id: "worker-a",
-        final_snapshot_refusal: "busy",
-      },
-      error: new ApiError(503, {
-        reason: "worker_unavailable",
-        worker_state: "not_connected",
-      }),
-      key: "dashboard.lifecycle.stopHeldWorkerOffline",
     },
     {
       name: "final snapshot refused",

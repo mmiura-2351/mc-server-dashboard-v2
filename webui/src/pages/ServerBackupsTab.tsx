@@ -117,18 +117,20 @@ export function ServerBackupsTab({
   // on server:stop. Without it the user must ask an operator to stop the server.
   const canStop = can("server:stop", { serverId });
 
-  const stopped = normalizeState(server.observed_state) === "stopped";
+  const writeRefusal = atRestWriteRefusal(
+    normalizeState(server.observed_state),
+    normalizeState(server.desired_state),
+    server.assigned_worker_id !== null,
+  );
+  // The API takes a restore from a server at rest under a stopped intent,
+  // crashed or unknown as well as stopped (#4546).
+  const stopped = writeRefusal !== "not_at_rest";
   // A stop holds its Worker until the final snapshot settles, and the API
   // refuses a restore and a manual backup until the release (409
   // server_assigned, #3998): the server reads stopped by then, so the dialog
   // holds its confirm and the toolbar holds Create (#4146). A running server's
   // Create stays offered: it takes the snapshot path.
-  const held =
-    atRestWriteRefusal(
-      normalizeState(server.observed_state),
-      normalizeState(server.desired_state),
-      server.assigned_worker_id !== null,
-    ) === "server_assigned";
+  const held = writeRefusal === "server_assigned";
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const createHeldId = useId();
 
