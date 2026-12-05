@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import logging
 import uuid
 
 import pytest
@@ -1522,17 +1523,113 @@ def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
     uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 0
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
         delete=DeleteServer(
             uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
         ),
+        recorder=recorder,
     )
     client = _client(app)
     resp = client.delete(f"/api/communities/{community}/servers/{server_id}")
     assert resp.status_code == 503
     assert resp.json()["reason"] == "lifecycle_lock_lost"
+    # Lost in the prune's fence, before anything was removed: the attempt changed
+    # nothing, so it is not audited (issue #3961).
+    assert recorder.events == []
+
+
+class _ArchiveDeleteUnavailableStore(FakeBackupArchiveStore):
+    """A store that goes down at the archive deletes, after the prune."""
+
+    async def delete(
+        self, *, community_id: ServersCommunityId, server_id: ServerId, storage_ref: str
+    ) -> None:
+        raise BackupStorageUnavailableError(str(server_id.value))
+
+
+def _delete_failure_warning(caplog: pytest.LogCaptureFixture) -> str:
+    [record] = [
+        r
+        for r in caplog.records
+        if r.name == "mc_server_dashboard_api.servers.application.manage_server"
+    ]
+    assert record.levelno == logging.WARNING
+    return record.getMessage()
+
+
+def test_delete_that_fails_after_its_prune_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The store failed after the working set was pruned and before the row
+    # delete (issue #3961): Storage changed and the row stays, so the attempt is
+    # audited as an error, and the response is the one the failure always had.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = _ArchiveDeleteUnavailableStore()
+    store.archives.add("old")
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert store.pruned == [ServerId(server_id)]
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    # The row has no detail column, so the steps the delete completed are logged.
+    assert "after: working-set prune started, working-set prune finished;" in (
+        _delete_failure_warning(caplog)
+    )
+
+
+def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The lock was lost after the archive deletes and before the row delete
+    # (issue #3961): recorded as the same error, and answered 503 as before.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = FakeBackupArchiveStore()
+    store.archives.update({"a", "b"})
+    lock = FakeLifecycleLock()
+    # The prune's fence and one check per archive pass; the row delete's fails.
+    lock.checks_before_loss = 3
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store, lifecycle_lock=lock),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "lifecycle_lock_lost"
+    assert store.archives == set()
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    assert (
+        "after: working-set prune started, working-set prune finished, "
+        "archive a deleted, archive b deleted;"
+    ) in _delete_failure_warning(caplog)
 
 
 def test_read_server_carries_backup_retention_policy() -> None:

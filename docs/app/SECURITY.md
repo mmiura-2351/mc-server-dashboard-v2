@@ -1187,7 +1187,7 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    |---|---|---|---|
    | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal` | none (a read) |
    | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same six fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
-   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success` |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
 
    They run the member routes' use cases and give the member routes' answers.
    A delete needs the server at rest with no Worker still holding it (`409

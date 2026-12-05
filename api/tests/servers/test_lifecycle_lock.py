@@ -82,6 +82,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupRestoreIncompleteError,
     LifecycleLockLostError,
+    ServerDeleteIncompleteError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.groups import (
@@ -1025,9 +1026,17 @@ async def test_delete_server_that_loses_the_lock_stops_before_the_next_write(
     server, repo, archive, delete, lock = _delete_server_case()
     lock.checks_before_loss = checks_before_loss
 
-    with pytest.raises(LifecycleLockLostError):
+    with pytest.raises(
+        (LifecycleLockLostError, ServerDeleteIncompleteError)
+    ) as exc_info:
         await delete(community_id=_COMMUNITY, server_id=server.id)
 
+    lost: Exception = exc_info.value
+    if pruned:
+        # Past the prune's fence, the delete changed Storage (issue #3961).
+        assert isinstance(lost, ServerDeleteIncompleteError)
+        lost = lost.cause
+    assert isinstance(lost, LifecycleLockLostError)
     assert (archive.pruned == [server.id]) is pruned
     assert archive.archives == archives_left
     assert server.id in repo.by_id
