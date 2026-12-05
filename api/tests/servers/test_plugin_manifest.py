@@ -584,6 +584,50 @@ class TestUnknownAndGarbled:
         meta = parse_manifest(jar, server_type="fabric")
         assert meta.mod_identifier == ""
 
+    # A huge integer raises ``ValueError`` and deep nesting ``RecursionError``
+    # from the JSON and TOML parsers, not their decode errors (issue #4502).
+    @pytest.mark.parametrize(
+        ("server_type", "member", "body"),
+        [
+            pytest.param(
+                "fabric",
+                "fabric.mod.json",
+                '{"id": "x", "v": ' + "9" * 5000 + "}",
+                id="fabric-huge-int",
+            ),
+            pytest.param(
+                "fabric", "fabric.mod.json", "[" * 200_000, id="fabric-deep-nesting"
+            ),
+            pytest.param(
+                "fabric",
+                "quilt.mod.json",
+                '{"quilt_loader": {"id": "x"}, "v": ' + "9" * 5000 + "}",
+                id="quilt-huge-int",
+            ),
+            pytest.param(
+                "fabric", "quilt.mod.json", "[" * 200_000, id="quilt-deep-nesting"
+            ),
+            pytest.param(
+                "forge",
+                "META-INF/mods.toml",
+                "v = " + "9" * 5000 + "\n",
+                id="forge-huge-int",
+            ),
+            pytest.param(
+                "forge",
+                "META-INF/mods.toml",
+                "v = " + "[" * 200_000 + "\n",
+                id="forge-deep-nesting",
+            ),
+        ],
+    )
+    def test_manifest_the_parser_cannot_hold_returns_empty(
+        self, server_type: str, member: str, body: str
+    ) -> None:
+        jar = _make_jar({member: body})
+        meta = parse_manifest(jar, server_type=server_type)
+        assert meta == ParsedManifest.empty()
+
 
 class TestInvalidJar:
     def test_non_zip_bytes_raise(self) -> None:

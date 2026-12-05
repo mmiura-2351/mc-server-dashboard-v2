@@ -220,11 +220,16 @@ def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:
 # Each returns None when its manifest is garbled or lacks an identity, so the
 # caller can fall through to the next descriptor for the family.
 
+# What ``json.loads`` / ``tomllib.loads`` raise for a garbled manifest:
+# ``ValueError`` covers a decode error and an integer past the digit limit;
+# ``RecursionError`` covers deep nesting (issue #4502).
+_UNPARSABLE = (ValueError, RecursionError)
+
 
 def _parse_fabric(raw: str) -> ParsedManifest | None:
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except _UNPARSABLE:
         return None
     if not isinstance(data, dict):
         return None
@@ -264,7 +269,7 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
 def _parse_quilt(raw: str) -> ParsedManifest | None:
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except _UNPARSABLE:
         return None
     loader = data.get("quilt_loader") if isinstance(data, dict) else None
     if not isinstance(loader, dict):
@@ -314,7 +319,7 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
 def _parse_forge_like(raw: str) -> ParsedManifest | None:
     try:
         data = tomllib.loads(raw)
-    except tomllib.TOMLDecodeError:
+    except _UNPARSABLE:
         return None
     mods = data.get("mods")
     if not isinstance(mods, list) or not mods or not isinstance(mods[0], dict):
