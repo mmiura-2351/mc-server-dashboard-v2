@@ -422,8 +422,9 @@ func driveRow(t *testing.T, row contractRow) session.CommandResult {
 	case "server_properties_unreadable":
 		// The server's server.properties is refused by the no-follow reader (issue
 		// #3347). Every collaborator that reads it fails the way the adapters do:
-		// the driver's Start (the relaunch, for a restart), the RCON open and the
-		// tunnel dial each return an error wrapping the sentinel.
+		// the driver's Start (the relaunch, for a restart) and the RCON open each
+		// return an error wrapping the sentinel. The tunnel dial does not read it
+		// (issue #4513).
 		refused := fmt.Errorf("serverproperties: /scratch/%s/server.properties is a symbolic link; refusing to follow it: %w",
 			serverID, execution.ErrServerPropertiesUnreadable)
 		var d execution.ExecutionDriver = &fakeDriver{startErr: refused}
@@ -432,7 +433,7 @@ func driveRow(t *testing.T, row contractRow) session.CommandResult {
 		}
 		m := newManager(t, d, nil).
 			WithTransfer(&fakeTransfer{}).
-			WithTunnelDialer(&fakeTunnelDialer{err: fmt.Errorf("tunnel: %w", refused)}).
+			WithTunnelDialer(&fakeTunnelDialer{}).
 			WithBedrockTunneler(&fakeBedrockTunneler{})
 		m.openControl = func(context.Context, string, string, string) (execution.ServerControl, error) {
 			return nil, fmt.Errorf("rcon: read server.properties: %w", refused)

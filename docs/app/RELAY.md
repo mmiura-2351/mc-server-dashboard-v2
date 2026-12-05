@@ -210,15 +210,15 @@ player        relay              api                worker            mc server
    and presents the token (Section 5). The relay matches it to the waiting
    player connection. If no dial-back arrives within 10 s, the relay
    disconnects the player with an in-protocol reason.
-5. The Worker connects its other end to the server's game port, the
-   `server-port` it reads from the server's `server.properties` at each dial.
-   With `driver.container.network` set, as under compose, it dials the
-   container by name over that network (`<container>:<port>`, issue #979).
-   Without one, it dials that port on loopback (`127.0.0.1:<port>`; when
-   `driver.container.game_bind_ip` is `0.0.0.0` the loopback dial still works,
-   and a specific bind IP is dialed itself). That is the port the container
-   published at launch unless the server has changed the file since, which
-   issue #4513 tracks.
+5. The Worker connects its other end to the server's game port, the one its
+   container was published with at launch. It never reads the port from
+   `server.properties` at the dial: the server's own code can rewrite that
+   file while it runs (issue #4513). With `driver.container.network` set, as
+   under compose, it dials the container by name over that network
+   (`<container>:<port>`, issue #979). Without one, it dials that port on
+   loopback (`127.0.0.1:<port>`; when `driver.container.game_bind_ip` is
+   `0.0.0.0` the loopback dial still works, and a specific bind IP is dialed
+   itself).
 6. The relay replays the buffered handshake + Login Start bytes into the
    tunnel, so the Minecraft server sees a pristine client byte stream.
 7. From here both directions are spliced verbatim. Minecraft's own encryption
@@ -256,7 +256,7 @@ stream (CONTROL_PLANE.md Section 5):
 
 | Field | Meaning |
 |---|---|
-| `server_id` | Which local server the session is for. The Worker resolves it to the running instance's game port, read from its `server.properties` at the dial and reached as Section 4 step 5 says (issue #4513); if the server is not running locally, it returns a `CommandResult` error. |
+| `server_id` | Which local server the session is for. The Worker resolves it to the running instance's game port, the one its container was published with at launch, reached as Section 4 step 5 says (issue #4513); if the server is not running locally, it returns a `CommandResult` error. |
 | `endpoint` | The relay tunnel endpoint to dial, `host:port` (from the relay's registration, Section 6). |
 | `token` | The single-use session token to present. |
 | `tls_ca_pem` | Optional PEM bundle to verify the relay's tunnel certificate against; empty means system roots (public CA). Delivered in-band so the **Worker needs zero relay configuration** — it already trusts the API over the authenticated control channel. |

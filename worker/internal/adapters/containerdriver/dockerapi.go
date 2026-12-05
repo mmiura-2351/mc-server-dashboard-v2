@@ -41,6 +41,11 @@ const (
 	// -- and so its RCON password -- is read in (issue #3116), and the crash took
 	// the StartServer command that carried it (issue #1710).
 	labelMCVersion = "mcsd.mc.version"
+	// labelRCONPort records the RCON port a launch container was created with,
+	// for the same reason: the startup sweep dials a crashed Worker's orphan
+	// there, not at the rcon.port its server.properties names now, which the
+	// server's own code can rewrite while it runs (issue #4513).
+	labelRCONPort = "mcsd.rcon.port"
 )
 
 // containerNamePrefix prefixes every container name so the deterministic name is
