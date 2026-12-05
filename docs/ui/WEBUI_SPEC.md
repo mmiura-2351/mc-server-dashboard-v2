@@ -324,12 +324,16 @@ attempt left:
 | Route | What the interrupted attempt can leave | The repeat answers |
 |---|---|---|
 | `DELETE …/files` (a file or a directory) | nothing deleted, part of a directory, or all of it | `204`, or `404` once all of it is gone |
-| `…/files/rename` (a file or a directory) | nothing moved; the move done; or, on the object backend, which copies and then deletes, both names, the destination directory perhaps only in part | `204`, `409 destination_exists` while both names stand, or `404` once the source is gone |
+| `…/files/rename` (a file or a directory) | nothing moved; the move done; or, on the object backend, which copies and then deletes, files under both names. For a directory, the destination can be complete while the source is partial, or the reverse | `204`, `409 destination_exists` while both names stand, or `404` once the source is gone |
 | `…/files/rollback` | the file unchanged, or holding the restored content | `204`: a failed edit evicts no version, so the version is still there to restore ([`STORAGE.md`](../app/STORAGE.md) Section 5, #4475) |
 
-On the filesystem backend a rename is one `rename(2)`, so it never leaves both
-names. The Files tab says that the change may have been applied, and fetches
-the listing again, and a rollback's history, so the user sees what stands.
+After a failed directory rename, check both names before deleting either:
+either one can hold the only copy of some files. On the filesystem backend a
+rename is one `rename(2)`, so it never leaves both names. The Files tab says
+that the change may have been applied and fetches the listing again, so the
+user sees what stands. After a rollback it also fetches the history and the
+open file again. A delete or rename that closes the open file on success
+closes it here too.
 
 `PATCH …/{sid}` answers the generic **500** when the store fails while a port
 change reads `server.properties` before its commit. Once

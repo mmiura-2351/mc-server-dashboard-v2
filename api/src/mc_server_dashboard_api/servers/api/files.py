@@ -1272,9 +1272,10 @@ async def rename_file(
     before the rule can be renamed to one it admits.
 
     **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
-    may have been applied, in part or in whole: on the object backend it copies
-    the source, then deletes it, so both names, or part of the destination
-    directory, can stand. A repeat finishes it, or answers 409
+    may have been applied, in part or in whole. On the object backend it copies
+    the source, then deletes it, so both names can stand. For a directory, the
+    destination can be complete while the source is partial, or the reverse, so
+    check both before deleting either. A repeat finishes it, or answers 409
     ``destination_exists`` while both names stand and 404 once the source is
     gone.
     """
