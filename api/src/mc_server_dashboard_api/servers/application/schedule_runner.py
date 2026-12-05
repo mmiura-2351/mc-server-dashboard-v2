@@ -268,13 +268,16 @@ _MAX_CONCURRENT_RUNS = 4
 # The floor of the warning-send grace: how late a due player warning may still
 # broadcast (issue #1839). The effective grace is derived at wiring time as
 # max(floor, tick_seconds) — see :func:`effective_warning_grace` — so a step
-# whose offset exceeds the tick always fires: at worst one tick late, and always
-# strictly before the occurrence (the look-ahead only surfaces still-future
-# occurrences). A step whose whole send window nonetheless passes unsent — an
-# offset smaller than a coarse tick, or a schedule created/enabled after the
-# warn instant — is consumed and logged instead of broadcast late: a warning
-# that missed its moment is worthless, unlike the occurrence it heralds
-# (LATE_RUN_GRACE). The in-memory sent-state makes each step fire once.
+# whose offset exceeds the tick fires at worst one tick late, and strictly before
+# the occurrence (the look-ahead only surfaces still-future occurrences). The
+# warning pass runs beside the tick, so a long action does not delay it (issue
+# #4531); a warning pass that itself runs long, on a Worker slow to answer a
+# ``say``, can still delay the next one. A step whose whole send window
+# nonetheless passes unsent — an offset smaller than a coarse tick, or a
+# schedule created/enabled after the warn instant — is consumed and logged
+# instead of broadcast late: a warning that missed its moment is worthless,
+# unlike the occurrence it heralds (LATE_RUN_GRACE). The in-memory sent-state
+# makes each step fire once.
 WARNING_GRACE_FLOOR = dt.timedelta(seconds=60)
 
 
@@ -665,6 +668,9 @@ class RunScheduleTick:
     uow: UnitOfWork
     make_execute: Callable[[], ExecuteScheduleAction]
     send_command: SendServerCommand
+    # The warning pass's own unit of work: it runs beside the tick (issue
+    # #4531), and a unit of work holds one session at a time.
+    warning_uow: UnitOfWork
     calculator: NextRunCalculator
     audit: AuditRecorder
     notifier: ServerNotifier
@@ -800,11 +806,11 @@ class RunScheduleTick:
                 _LOG.exception(
                     "schedule %s retry failed; continuing", schedule_id.value
                 )
-        # Broadcast any player warnings whose moment has arrived for still-upcoming
-        # stop/restart occurrences. Independent of the due poll above: the two
-        # never overlap (a warning fires while now < T, the occurrence while
-        # now >= T), so ordering does not matter.
-        await self._send_warnings(now)
+        # Drop the sent-state of the occurrences this tick has handled, so it
+        # stays bounded. Here rather than in the warning pass, which runs beside
+        # the tick (issue #4531): pruned there, an occurrence still waiting for
+        # its run would read its sent steps as missed.
+        self._warned = {key for key in self._warned if key[1] > now}
 
     async def _run_due(
         self,
@@ -1171,7 +1177,7 @@ class RunScheduleTick:
                 schedule.id.value,
             )
 
-    async def _send_warnings(self, now: dt.datetime) -> None:
+    async def send_warnings(self) -> None:
         """Broadcast due player warnings for still-upcoming stop/restart runs (#1839).
 
         The look-ahead sibling of the due poll: for each enabled stop/restart
@@ -1180,17 +1186,24 @@ class RunScheduleTick:
         arrived, as the fixed ``say <message>`` form through
         :class:`SendServerCommand`. Best-effort — an offline server or a failed
         dispatch is logged and skipped, never a run row and never touching the
-        occurrence at T. The in-memory sent-state fires each step once; stale
-        entries (occurrences now in the past) are pruned so it stays bounded.
+        occurrence at T. The in-memory sent-state fires each step once; the tick
+        prunes the entries of the occurrences it has handled.
+
+        The schedule loop runs it in a task of its own, beside :meth:`tick`, on
+        its own clock read (issue #4531): an action that runs for minutes on any
+        server neither delays another server's warning nor lets its send window
+        pass.
         """
 
-        self._warned = {key for key in self._warned if key[1] > now}
+        now = self.clock.now()
         until = now + dt.timedelta(minutes=MAX_WARNING_OFFSET_MINUTES)
-        async with self.uow:
-            candidates = await self.uow.schedules.list_warning_candidates(now, until)
+        async with self.warning_uow:
+            candidates = await self.warning_uow.schedules.list_warning_candidates(
+                now, until
+            )
             # Commit the poll transaction so a corrupt row quarantined by the
             # look-ahead is persisted rather than rolled back (issue #2150).
-            await self.uow.commit()
+            await self.warning_uow.commit()
         for schedule in candidates:
             try:
                 await self._warn_schedule(schedule, now)
@@ -1221,8 +1234,8 @@ class RunScheduleTick:
             due.append(step)
         if not due:
             return
-        async with self.uow:
-            server = await self.uow.servers.get_by_id(schedule.server_id)
+        async with self.warning_uow:
+            server = await self.warning_uow.servers.get_by_id(schedule.server_id)
         # Consume each due step up front (whether it broadcasts or is skipped) so a
         # transient offline server or a failed dispatch is never retried — a warning
         # that missed its moment is worthless.

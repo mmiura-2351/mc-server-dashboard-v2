@@ -1314,6 +1314,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     uow=ServersUnitOfWork(create_session_factory(engine)),
                     control_plane=schedule_control_plane,
                 ),
+                # The warning pass runs beside the tick (issue #4531), so it
+                # reads the schedules through a unit of work of its own.
+                warning_uow=ServersUnitOfWork(create_session_factory(engine)),
                 make_execute=_make_schedule_execute,
                 calculator=CronsimNextRunCalculator(),
                 audit=LoggingAuditRecorder(
