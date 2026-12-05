@@ -559,9 +559,9 @@ func TestCloseIssuesNoSaveOnOnceTheStopResolved(t *testing.T) {
 //
 // The parked stop CONFIRMS termination once released, so the failure-path restore
 // never runs: the save-on this test sees can only be the shutdown's. And the
-// release waits for the shutdown context to be cancelled, which happens after
-// Close's drain has already read this id — without that anchor the stop could
-// resolve first and forget the debt.
+// release waits for that save-on to be on the wire. Close cancels the shutdown
+// context before its drain reads the ledger, so an anchor on the context alone
+// lets the stop resolve in between and forget the debt.
 func TestCloseRestoresSaveOnWhenTheFlushSaveOffReportedFailure(t *testing.T) {
 	rec := &saveOnRecorder{failLines: map[string]error{"save-off": errors.New("rcon read timeout")}}
 	m := newSaveOnManager(t, &fakeDriver{}, rec.open)
@@ -575,20 +575,13 @@ func TestCloseRestoresSaveOnWhenTheFlushSaveOffReportedFailure(t *testing.T) {
 
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
-	select {
-	case <-m.shutdown.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not cancel the shutdown context")
-	}
+	awaitLine(t, rec, "save-on",
+		"a save-off whose reply timed out may still have landed")
 	inst.releaseStop()
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return once the parked retry stop finished")
-	}
-
-	if !rec.has("save-on") {
-		t.Fatalf("rcon lines = %v, want save-on: a save-off whose reply timed out may still have landed", rec.all())
 	}
 }
 
