@@ -1,8 +1,9 @@
 // Package tunnel implements the Worker side of the relay dial-back tunnel
 // (RELAY.md Section 5): for one player session it dials the relay's tunnel
 // listener over TLS, presents a single-use token, dials the local server's
-// loopback game port, and splices the two connections verbatim so the player's
-// byte stream reaches the Minecraft server end to end.
+// game port as its container was published with it, and splices the two
+// connections verbatim so the player's byte stream reaches the Minecraft server
+// end to end.
 //
 // There is no persistent Worker↔relay connection: one dial-back per join, owned
 // by the Worker process. The splice goroutines run on the Dialer's base context
@@ -14,19 +15,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/serverproperties"
-	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/javaproperties"
 )
 
 // handshakePreamble is the line the Worker sends before the token, identifying
@@ -64,6 +60,12 @@ type Dialer struct {
 	// the no-network / non-container case, where dialHost falls back to the
 	// gameBindIP-derived loopback. Never nil: New installs a stub returning empty.
 	gameHost func(serverID string) string
+	// gamePort resolves the per-server game port: the one the server's launch
+	// container was created with, never the server-port its server.properties
+	// names at the dial. The server's own code can rewrite that file while it
+	// runs, and with no network configured a dial that followed it would splice
+	// the player to any port on the Worker host's loopback (issue #4513).
+	gamePort func(serverID string) (int, error)
 	logger   *slog.Logger
 	// tlsDial opens a TLS connection to addr verifying against cfg; injectable so
 	// tests drive a fake relay listener without real certificate plumbing.
@@ -76,14 +78,12 @@ type Dialer struct {
 }
 
 // Spec is everything one TunnelDial needs (RELAY.md Section 5): the local
-// server's working dir (for its game port), and the relay endpoint, token, and
-// optional CA the Worker dials back to.
+// server, and the relay endpoint, token, and optional CA the Worker dials back
+// to.
 type Spec struct {
-	// ServerID is the target server, used only for logging.
+	// ServerID is the target server, whose game dial host and port the Dialer
+	// resolves.
 	ServerID string
-	// WorkingDir is the server's working-set root; the game port is read from its
-	// server.properties (server-port).
-	WorkingDir string
 	// Endpoint is the relay tunnel endpoint to dial, host:port.
 	Endpoint string
 	// Token is the single-use session token presented after the TLS handshake.
@@ -98,7 +98,9 @@ type Spec struct {
 // gameHost resolves the per-server game dial host (the container name over a
 // user-defined network, else empty for the gameBindIP loopback fallback — issue
 // #979). A nil gameHost is treated as the no-network case (always loopback).
-func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID string) string, logger *slog.Logger) *Dialer {
+// gamePort resolves the per-server game port the server's launch container was
+// created with (issue #4513).
+func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID string) string, gamePort func(serverID string) (int, error), logger *slog.Logger) *Dialer {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -109,6 +111,7 @@ func New(baseCtx context.Context, gameBindIP string, gameHost func(serverID stri
 		baseCtx:    baseCtx,
 		gameBindIP: gameBindIP,
 		gameHost:   gameHost,
+		gamePort:   gamePort,
 		logger:     logger,
 		conns:      map[net.Conn]struct{}{},
 	}
@@ -154,10 +157,10 @@ func (d *Dialer) Dial(ctx context.Context, spec Spec) error {
 		return err
 	}
 
-	port, err := gamePort(spec.WorkingDir)
+	port, err := d.gamePort(spec.ServerID)
 	if err != nil {
 		_ = relayConn.Close()
-		return err
+		return fmt.Errorf("tunnel: %w", err)
 	}
 	gameAddr := net.JoinHostPort(d.dialHost(spec.ServerID), strconv.Itoa(port))
 	// Dial under setupCtx so a blackholing non-loopback game_bind_ip fails fast
@@ -337,38 +340,4 @@ func (d *Dialer) closeAll() {
 	for _, c := range conns {
 		_ = c.Close()
 	}
-}
-
-// gamePort reads server-port from the server's working-dir server.properties,
-// falling back to the Minecraft default when the file is absent or the key is
-// unset or not an integer (an out-of-range one is an error) — mirroring the container driver's published-port resolution, which
-// reads the same file through the same parser (containerdriver.ports). Keep the
-// two resolutions in sync: if the driver ever maps a host port that differs from
-// the container port, the tunnel must dial the host port, not server-port.
-//
-// An unreadable (as opposed to absent) file is an error rather than a silent
-// fallback: the fallback is 25565, the relay's own port, so a tunnel that dialed
-// it would splice the player into the relay instead of the server while the
-// driver refuses to start that same server at all (issues #2621, #2792). Only an
-// ABSENT file still takes the default. A file the shared no-follow reader
-// (adapters/serverproperties) refuses — a symlink, dangling or not, a FIFO or
-// other non-regular file, an oversized one (issue #3335) — is unreadable, not
-// absent.
-//
-// The file is parsed with the shared Java-compatible parser
-// (internal/javaproperties), so the port dialed is the one the Minecraft server
-// bound even when the file spells it "server-port:25599" or "server-port 25599"
-// (issue #2811). The value is resolved by serverproperties.GamePort, as the
-// driver resolves it, and the dial address is built from the number: the value
-// read can carry the next line of the file (issue #3417).
-func gamePort(workingDir string) (int, error) {
-	data, err := serverproperties.Read(workingDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, fmt.Errorf("tunnel: %w", err)
-	}
-	port, err := serverproperties.GamePort(javaproperties.Parse(data)["server-port"])
-	if err != nil {
-		return 0, fmt.Errorf("tunnel: %w", err)
-	}
-	return port, nil
 }

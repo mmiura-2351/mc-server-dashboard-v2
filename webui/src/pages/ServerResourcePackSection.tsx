@@ -48,10 +48,10 @@ function resourcePackErrorMessage(
       return "serverDetail.error.notStopped";
     // A change the stop's Worker still holds the server for (#3998, #4003).
     if (error.reason === "server_assigned") return "common.serverAssigned";
-    // Reading or writing server.properties failed before the assignment
-    // changed, so the same action is safe to retry (#3278): seed_failed for
-    // the assign's write, storage_unavailable for the reads and the
-    // unassign's write.
+    // Writing or reading server.properties failed, and the same action is
+    // safe to retry (#3278): seed_failed for the assign's write, after the
+    // assignment committed (#4496), storage_unavailable for the reads and the
+    // unassign's write, before the assignment changed.
     if (
       error.reason === "seed_failed" ||
       error.reason === "storage_unavailable"
@@ -391,6 +391,7 @@ function AssignDialog({
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
+  const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialPackId ?? "");
   const [requirePack, setRequirePack] = useState(initialRequire ?? false);
   const [prompt, setPrompt] = useState(initialPrompt ?? "");
@@ -422,6 +423,12 @@ function AssignDialog({
       if (onForbidden(error)) {
         onClose();
         return;
+      }
+      if (error instanceof ApiError && error.reason === "seed_failed") {
+        // The assignment committed before the write failed (#4496): show it.
+        queryClient.invalidateQueries({
+          queryKey: assignmentKey(communityId, serverId),
+        });
       }
       showToast(
         t(

@@ -3,7 +3,6 @@ package rcon
 import (
 	"context"
 	"fmt"
-	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,24 +11,18 @@ import (
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/javaproperties"
 )
 
-// defaultRCONHost is the dial host when the caller passes an empty host: the host
-// loopback, preserving the historical bare-metal behavior.
-const defaultRCONHost = "127.0.0.1"
-
-// OpenFromWorkingDir dials RCON for a server using the rcon.port and
-// rcon.password from its working-dir server.properties (the canonical source of
-// a server's RCON settings) at the given host. An empty host dials the loopback
-// (127.0.0.1), the historical behavior; the container driver passes the MC
-// container's name when its containers run on a user-defined network, so RCON is
-// reached over that network instead of the unreachable host loopback (issue
-// #218). mcVersion is the server's Minecraft version, which decides the charset
-// the file is read in (issue #3116). rcon.port is resolved as the server resolves
-// it (serverproperties.RCONPort): missing or not an integer dials the default
-// port, an integer outside 1-65535 is an error. It errors when RCON is not
-// enabled/configured; the graceful-stop path then falls back to signals. No error
-// carries a value read from the file, because the container driver logs them
-// (issue #3345).
-func OpenFromWorkingDir(ctx context.Context, workingDir, host, mcVersion string) (*Client, error) {
+// OpenFromWorkingDir dials RCON for a server at addr, with the enable-rcon and
+// rcon.password of its working-dir server.properties (the canonical source of a
+// server's RCON credential). addr is the caller's: the container driver passes
+// the RCON port the server's launch container was created with, never the
+// rcon.port the file names now, which the server's own code can rewrite while it
+// runs (issue #4513), at the host loopback or, when its containers run on a
+// user-defined network, at the MC container's name (issue #218). mcVersion is
+// the server's Minecraft version, which decides the charset the file is read in
+// (issue #3116). It errors when RCON is not enabled/configured; the
+// graceful-stop path then falls back to signals. No error carries a value read
+// from the file, because the container driver logs them (issue #3345).
+func OpenFromWorkingDir(ctx context.Context, workingDir, addr, mcVersion string) (*Client, error) {
 	props, err := readProperties(workingDir, mcVersion)
 	if err != nil {
 		return nil, err
@@ -41,16 +34,7 @@ func OpenFromWorkingDir(ctx context.Context, workingDir, host, mcVersion string)
 	if password == "" {
 		return nil, fmt.Errorf("rcon: no rcon.password in server.properties")
 	}
-	// The address is built from the resolved number, never from the text read:
-	// Dial's errors repeat the address and the caller logs them (issue #3345).
-	port, err := serverproperties.RCONPort(props["rcon.port"])
-	if err != nil {
-		return nil, fmt.Errorf("rcon: %w", err)
-	}
-	if host == "" {
-		host = defaultRCONHost
-	}
-	return Dial(ctx, net.JoinHostPort(host, strconv.Itoa(port)), password)
+	return Dial(ctx, addr, password)
 }
 
 // readProperties reads and parses the server.properties of workingDir with the

@@ -9,6 +9,7 @@ Postgres service).
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 from collections.abc import AsyncIterator
@@ -29,10 +30,14 @@ from mc_server_dashboard_api.identity.adapters.password_hasher import (
 )
 from mc_server_dashboard_api.identity.adapters.token_service import JwtTokenService
 from mc_server_dashboard_api.identity.adapters.unit_of_work import SqlAlchemyUnitOfWork
+from mc_server_dashboard_api.identity.application.list_sessions import ListSessions
 from mc_server_dashboard_api.identity.application.login import DummyPasswordHash, Login
 from mc_server_dashboard_api.identity.application.logout import Logout
 from mc_server_dashboard_api.identity.application.refresh_session import RefreshSession
 from mc_server_dashboard_api.identity.application.restore_session import RestoreSession
+from mc_server_dashboard_api.identity.application.revoke_other_sessions import (
+    RevokeOtherSessions,
+)
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
@@ -47,7 +52,9 @@ from tests.argon2_diagnostics import log_in_seeded
 from tests.identity.fakes import (
     FakeClock,
     RecordingSleeper,
+    StubHasher,
     make_brute_force_config,
+    make_user,
 )
 from tests.integration.migrate import downgrade_base, upgrade_head
 
@@ -353,6 +360,57 @@ async def test_restore_with_revoked_token_does_not_revoke_family(
     )
 
 
+async def test_revoke_others_keeps_a_listed_session_its_refresh_replaced(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #4534: a listed session id names the row the session had when it was
+    # listed, and a refresh replaces that row. Keeping the id keeps the session,
+    # so the caller's next refresh still works, as revoke-one ends the whole
+    # session since #3267.
+    user = await _seed_user(engine)
+    factory = create_session_factory(engine)
+    login = Login(
+        uow=SqlAlchemyUnitOfWork(factory),
+        attempts=SqlAlchemyLoginAttemptStore(factory),
+        brute_force=make_brute_force_config(),
+        hasher=Argon2PasswordHasher(),
+        dummy_password_hash=_DUMMY_HASH,
+        tokens=_tokens(),
+        clock=SystemClock(),
+        failure_delay=FixedLoginFailureDelay(
+            delay=dt.timedelta(), sleeper=RecordingSleeper()
+        ),
+        refresh_ttl=_REFRESH_TTL,
+    )
+    this_device = (await log_in_seeded(login, engine, user, _PASSWORD)).pair
+    other_device = (await log_in_seeded(login, engine, user, _PASSWORD)).pair
+    listed = await ListSessions(uow=SqlAlchemyUnitOfWork(factory), clock=SystemClock())(
+        user_id=user.id
+    )
+    (this_id,) = [
+        session.id
+        for session in listed
+        if session.token_hash == _tokens().hash_refresh_token(this_device.refresh_token)
+    ]
+    refresh = RefreshSession(
+        uow=SqlAlchemyUnitOfWork(factory),
+        tokens=_tokens(),
+        clock=SystemClock(),
+        refresh_ttl=_REFRESH_TTL,
+        reuse_grace=_REUSE_GRACE,
+    )
+    rotated = await refresh(refresh_token=this_device.refresh_token)
+
+    await RevokeOtherSessions(
+        uow=SqlAlchemyUnitOfWork(factory), tokens=_tokens(), clock=SystemClock()
+    )(user_id=user.id, current_refresh_token=None, keep_session_id=this_id)
+
+    again = await refresh(refresh_token=rotated.refresh_token)
+    assert again.refresh_token != rotated.refresh_token
+    with pytest.raises(InvalidRefreshTokenError):
+        await refresh(refresh_token=other_device.refresh_token)
+
+
 async def test_a_locked_out_login_is_not_reported_as_the_argon2_flake(
     engine: AsyncEngine,
 ) -> None:
@@ -452,3 +510,57 @@ async def test_brute_force_lockout_then_backoff_growth(engine: AsyncEngine) -> N
     clock.set(second.locked_until + dt.timedelta(seconds=1))
     await log_in_seeded(_login(), engine, user, _PASSWORD, ip="198.51.100.5")
     assert await store.get_lockout("alice") is None
+
+
+class _SlowVerifyHasher(StubHasher):
+    """A stand-in for the KDF: each verify takes a while, as argon2's does."""
+
+    async def verify(self, plaintext: str, password_hash: str) -> bool:
+        await asyncio.sleep(0.2)
+        return await super().verify(plaintext, password_hash)
+
+
+async def test_concurrent_wrong_passwords_verify_at_most_the_threshold(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #4534: a burst of wrong passwords from one IP, all sent before the
+    # first is verified. The per-username threshold bounds how many reach the
+    # verify; the rest are refused as locked out, with the lockout's Retry-After.
+    factory = create_session_factory(engine)
+    user = make_user()
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.users.add(user)
+        await uow.commit()
+    hasher = _SlowVerifyHasher()
+    dummy_hash = DummyPasswordHash(hasher, "dummy")
+    config = make_brute_force_config()
+    clock = FakeClock(dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc))
+
+    async def attempt(guess: str) -> int | None:
+        login = Login(
+            uow=SqlAlchemyUnitOfWork(factory),
+            attempts=SqlAlchemyLoginAttemptStore(factory),
+            brute_force=config,
+            hasher=hasher,
+            dummy_password_hash=dummy_hash,
+            tokens=_tokens(),
+            clock=clock,
+            failure_delay=FixedLoginFailureDelay(
+                delay=dt.timedelta(), sleeper=RecordingSleeper()
+            ),
+            refresh_ttl=_REFRESH_TTL,
+        )
+        with pytest.raises(InvalidCredentialsError) as refusal:
+            await login(username="alice", password=guess, ip="203.0.113.7")
+        return refusal.value.retry_after
+
+    burst = config.username_threshold + 7
+    assert burst < config.ip_threshold
+    answers = await asyncio.gather(*(attempt(f"wrong-{i}") for i in range(burst)))
+
+    verified = [h for _, h in hasher.verified if h == user.password_hash]
+    assert len(verified) == config.username_threshold
+    lockout = int(config.lockout_base.total_seconds())
+    assert sorted(answers, key=lambda a: a or 0) == [None] * len(verified) + [
+        lockout
+    ] * (burst - len(verified))
