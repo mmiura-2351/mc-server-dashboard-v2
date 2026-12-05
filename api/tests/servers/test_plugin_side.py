@@ -22,6 +22,7 @@ from mc_server_dashboard_api.servers.application.client_modpack import (
     DownloadClientModpack,
     ListClientMods,
 )
+from mc_server_dashboard_api.servers.application.files import _guard_content_dir
 from mc_server_dashboard_api.servers.application.plugins import (
     InstallPlugin,
     SetPluginSide,
@@ -34,6 +35,7 @@ from mc_server_dashboard_api.servers.domain.catalog_provider import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ContentDirProtectedError,
     InvalidPluginSideError,
     PluginAlreadyExistsError,
     PluginNotFoundError,
@@ -680,6 +682,43 @@ async def test_disabled_both_to_client_removes_file_then_back_then_enable() -> N
     assert stored().rel_path == "mods/b.jar"
     assert fs.files["mods/b.jar"] == content
     assert "mods/b.jar.disabled" not in fs.files
+
+
+async def test_set_side_takes_a_disabled_suffix_in_any_case() -> None:
+    # A restore admits ``.jar.disabled`` in any case; a side change reads the
+    # suffix in any case and writes it in lowercase (issue #4566).
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    cache = FakePluginCacheStore()
+    content = b"mixed-jar-bytes"
+    sha256 = hashlib.sha256(content).hexdigest()
+    cache.blobs[sha256] = content
+    plugin = _plugin(
+        server_id=server.id,
+        side="server",
+        enabled=False,
+        rel_path="mods/Mixed.Jar.Disabled",
+        filename="Mixed.Jar",
+        sha256=sha256,
+    )
+    uow.plugins.seed(plugin)
+    fs = FakeFileStore()
+    fs.files["mods/Mixed.Jar.Disabled"] = content
+    uc = SetPluginSide(uow=uow, file_store=fs, cache=cache, clock=FakeClock(_NOW))
+
+    to_client = await uc(
+        community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id, side="client"
+    )
+    assert to_client.rel_path == "mods/Mixed.Jar"
+    assert fs.files == {}
+    to_server = await uc(
+        community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id, side="server"
+    )
+    assert to_server.rel_path == "mods/Mixed.Jar.disabled"
+    assert fs.files == {"mods/Mixed.Jar.disabled": content}
+    with pytest.raises(ContentDirProtectedError):
+        _guard_content_dir(ServerType.FABRIC, to_server.rel_path)
 
 
 # -- Client modpack list + zip --

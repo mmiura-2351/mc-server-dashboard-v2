@@ -109,6 +109,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     content_dir_for_server_type,
     is_valid_plugin_filename,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.server_properties import (
@@ -691,7 +692,7 @@ class ImportServer:
             or not name.lower().endswith((".jar", ".jar.disabled"))
         ):
             raise InvalidExportMetadataError("plugin rel_path is not allowed")
-        clean_name = name.removesuffix(".disabled")
+        clean_name = strip_disabled_suffix(name)
         if len(clean_name.encode("utf-8")) > MAX_PLUGIN_FILENAME_BYTES:
             raise InvalidExportMetadataError("plugin rel_path is not allowed")
         try:

@@ -174,6 +174,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.server_properties import (
@@ -1099,7 +1100,7 @@ async def _ingest_ghost(
     # A .jar.disabled file is a disabled plugin; strip the suffix for the
     # clean filename and derive enabled from it.
     disabled = raw_name.lower().endswith(".jar.disabled")
-    clean_name = raw_name.removesuffix(".disabled") if disabled else raw_name
+    clean_name = strip_disabled_suffix(raw_name) if disabled else raw_name
     filename = sanitize_plugin_filename(clean_name)
     if not is_valid_plugin_filename(filename):
         raise InvalidFilePathError(f"ghost jar name cannot name a plugin: {filename!r}")
