@@ -1286,8 +1286,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   number to keep, and tiered only when its day, week or month has no backup
   ranked ahead of it. One whose size is unknown, Damaged or not, ranks behind
   that, so it never displaces another backup: a legacy row, usually missing its
-  archive (#4139). The prune does not delete it while its size stays unknown,
-  since the store's report that its archive is missing can be false (#4162).
+  archive (#4139). It is not deleted automatically while its size stays
+  unknown, since the store's report that its archive is missing can be false
+  (#4162), and the hint says it can still be deleted by hand.
   The keep-all hint mentions neither, since nothing is pruned.
 - Keep-all warning (#4084): while the server has no retention policy
   (`backup_retention` null) and at least one enabled `backup` schedule
@@ -1449,10 +1450,12 @@ numbers): the UI for the general scheduler.
   or keep all,
   with a hint for the choice made. Keep-last-N prunes the server's existing
   scheduled backups beyond N as soon as it is set, so the step counts them
-  from the backups list (`backup:read`), read since the dialog opened: a list
-  cached by the Backups tab counts only once read again, and a read that
-  fails makes the count unknown again. When some would be deleted it says
-  how many, and Create waits for an acknowledgement checkbox, asked again
+  from the backups list (`backup:read`), read since the dialog opened. A
+  scheduled backup of unknown size is not counted, since the prune does not
+  delete it (#4162). A list cached by the Backups tab counts only once read
+  again, and a read that fails makes the count unknown again. When some would
+  be deleted it says how many, and Create waits for an acknowledgement
+  checkbox, asked again
   when the count or N changes, even if the count comes back to one
   confirmed before. While the list loads, a counting line replaces the
   count; without `backup:read` (also from the moment it is revoked during

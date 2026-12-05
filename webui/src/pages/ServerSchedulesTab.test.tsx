@@ -1387,6 +1387,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     Array.from({ length: count }, (_, i) => ({
       id: `b${i}`,
       source: "scheduled",
+      size_bytes: 1024,
     }));
   const createButton = () =>
     screen.getByRole("button", { name: t("schedules.dialog.create") });
@@ -1721,11 +1722,14 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   });
 
   it("asks to confirm the scheduled backups the policy deletes now", async () => {
-    // Ten scheduled backups and two manual ones: keep-last 7 prunes three.
+    // Nine sized scheduled backups, one scheduled of unknown size, one manual
+    // and one uploaded: keep-last 7 prunes two. The prune leaves the one of
+    // unknown size (#4162) and never deletes manual or uploaded backups.
     routeGet({
       schedules: [],
       backups: [
-        ...scheduled(10),
+        ...scheduled(9),
+        { id: "n1", source: "scheduled", size_bytes: null },
         { id: "m1", source: "manual" },
         { id: "u1", source: "uploaded" },
       ],
@@ -1737,7 +1741,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await openBackupCreate();
     expect(
       await screen.findByText(
-        t("schedules.dialog.retentionPrune", { count: 3 }),
+        t("schedules.dialog.retentionPrune", { count: 2 }),
       ),
     ).toBeInTheDocument();
     expect(createButton()).toBeDisabled();

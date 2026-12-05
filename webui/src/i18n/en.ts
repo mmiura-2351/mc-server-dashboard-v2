@@ -801,9 +801,9 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.keepLastHint":
-    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown.",
+    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown.",
+    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
@@ -987,7 +987,7 @@ export const en = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup, and it is not deleted while its size stays unknown. Manual, uploaded and event backups are never deleted.",
+    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand. Manual, uploaded and event backups are never deleted.",
   "schedules.dialog.retentionKeepAllHint":
     "This server has no retention policy, so every scheduled backup is kept until it is deleted or a policy is set on the Backups tab.",
   // Keep-last N prunes at once: the count of existing scheduled backups it
