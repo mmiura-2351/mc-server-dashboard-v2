@@ -129,11 +129,12 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // deliberately NOT verb-specific and not `command_failed`'s message: the host
 // never ran the command, so nothing was half-done and there is no state to go
 // and check. What the API committed before dispatch still differs per verb. A
-// start whose start command expired is compensated back to stopped, and a
 // restart commits no state change and left the server as it was, so nothing is
-// pending on either. A start whose hydrate expired keeps desired=running on its
-// Worker for the reconciler instead (issue #3890), so a retry of that one
-// answers `invalid_transition` (the start entry below). A stop keeps
+// pending. A start, whether its start command or its hydrate expired, keeps
+// desired=running on its Worker for the reconciler (issues #3890, #3923), so a
+// retry answers `invalid_transition`: start has its own entry in
+// VERB_SPECIFIC_409_MESSAGE, which says the system retries it and a stop
+// cancels it. A stop keeps
 // desired=stopped committed over a server that is still running. Its refusal is
 // recorded (stop_dispatch_refusals.py), so the reconciler's `redispatch_stop`
 // replays the stop on its own after the short refused-stop grace, even past
@@ -304,6 +305,9 @@ const VERB_SPECIFIC_409_MESSAGE: Record<
     stop: "dashboard.lifecycle.stopPending",
     start: "dashboard.lifecycle.startPending",
   },
+  command_expired: {
+    start: "dashboard.lifecycle.startExpired",
+  },
   invalid_transition: {
     start: "dashboard.lifecycle.startAlreadyRunning",
   },
@@ -369,19 +373,14 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 //             Worker stays connected — the same reasoning as the 409 entry
 //             above. A Worker that is not connected gets no such restart; see
 //             WORKER_NOT_CONNECTED_503_MESSAGE below.
-// - start   — absent DELIBERATELY. A PRE-dispatch unavailable (a failed hydrate,
-//             or a connect that never reached the Worker) IS compensated back to
-//             stopped, and so is a start the Worker itself answered UNAVAILABLE,
-//             so nothing is pending and "try again" is right; a POST-dispatch
-//             timeout or lost session, and a hydrate the Worker answered
-//             UNAVAILABLE (its leftover container may still run, issue #3890),
-//             keep desired=running plus the assignment for redispatch_start, so a
-//             start IS pending. All arrive as a bare
-//             `worker_unavailable` and the client cannot tell them apart — the
-//             `worker_state` member does not split them either, since each state
-//             arises both before and after the dispatch. It is the same
-//             ambiguity #2445 tracks for the BUSY start, so start stays on the
-//             verb-agnostic message here too.
+// - start   — a hydrate or a start the Worker answered UNAVAILABLE, or left
+//             unanswered, keeps desired=running plus the assignment for
+//             redispatch_start (issues #3890, #3923), so the start IS pending
+//             and a retry answers `invalid_transition`. A hydrate the Worker
+//             was not connected for is compensated back to stopped, which
+//             WORKER_NOT_CONNECTED_503_MESSAGE words for, and so is one this
+//             API could not send for want of its data-plane settings, which
+//             arrives bare: the message says when starting again is right.
 //
 // The wording is NOT the *Pending pair the 409 entries use. Those failures were
 // reported by a Worker that answered, so the toast can say what the server did;
@@ -408,6 +407,7 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
   worker_unavailable: {
     stop: "dashboard.lifecycle.stopUnconfirmed",
     restart: "dashboard.lifecycle.restartUnconfirmed",
+    start: "dashboard.lifecycle.startUnconfirmed",
   },
 };
 
@@ -437,12 +437,16 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 // - restart — desired stays running, but an undelivered restart is never
 //             re-sent, so the operator restarts it once the Worker is back, or
 //             moves it (stop, stop again, start).
+// - start   — a hydrate sent to a Worker that was not connected is compensated
+//             back to stopped, while one whose session ended while it waited
+//             keeps the start pending until the Worker is back (issue #3923).
+//             The client cannot tell them apart, so the message covers both.
 //
 // Both say moving is safe only once the old host is known to be down: the
 // release stops nothing there, so an instance still alive on it would run
 // beside the new one, and nothing fences it. The copy carries the steps and
 // that precondition itself rather than pointing to the docs, which not every
-// member can read. Start is absent for the reason given above. `no_answer`, and no member at all (the Worker's own UNAVAILABLE
+// member can read. `no_answer`, and no member at all (the Worker's own UNAVAILABLE
 // answer, or a cause the API cannot name), keep the unconfirmed messages.
 const WORKER_NOT_CONNECTED_503_MESSAGE: Record<
   string,
@@ -451,6 +455,7 @@ const WORKER_NOT_CONNECTED_503_MESSAGE: Record<
   worker_unavailable: {
     stop: "dashboard.lifecycle.stopWorkerOffline",
     restart: "dashboard.lifecycle.restartWorkerOffline",
+    start: "dashboard.lifecycle.startWorkerOffline",
   },
 };
 
