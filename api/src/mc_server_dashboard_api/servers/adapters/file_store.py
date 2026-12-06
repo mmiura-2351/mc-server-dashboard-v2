@@ -16,8 +16,9 @@ and the storage errors (``NotFoundError`` -> :class:`ServerFileNotFoundError`,
 :class:`ServerFileStorageUnavailableError`) so no storage type crosses back into
 the servers layer. The two before the last are the mutation-side errno vocabulary
 (issue #2433): an over-long destination name is a 422 ``name_too_long`` and a
-non-directory blocking a needed path component, or a directory at a file rename's
-destination (issue #4351), is the same 409 the never-clobber rename returns.
+non-directory blocking a needed path component, a directory at a file rename's
+destination (issue #4351), or any entry at a directory rename's destination
+(issue #3030), is the same 409 the never-clobber rename returns.
 
 The last is the store outage (issue #3233), translated on every method, reads and
 writes alike. The seam only names it; whether a route answers 503
@@ -80,8 +81,9 @@ _LOG = logging.getLogger(__name__)
 # per-method except.
 _PATH_REFUSED = (PathTraversalError, SymlinkRefusedError, NameTooLongError)
 
-# A non-directory occupying a path component a mutation needs (issue #2433), or a
-# directory at a file rename's destination (issue #4351). Mapped to the 409 the
+# A non-directory occupying a path component a mutation needs (issue #2433), a
+# directory at a file rename's destination (issue #4351), or any entry at a
+# directory rename's destination (issue #3030). Mapped to the 409 the
 # never-clobber rename already returns, so a mutation blocked by an entry in the
 # way answers the same conflict as one blocked by an existing destination.
 _PATH_CONFLICT = (PathOccupiedError,)

@@ -749,8 +749,8 @@ paths are not part of this Port.
 | `write_file(community_id, server_id, rel_path, bytes \| BinaryIO)` | Edit one file in `current/`, retaining the prior version | Captures the prior content into `versions/` (Section 5) before overwriting. The per-file write is atomic (Section 4.4). A binary file is read once, from where it stands to its end, a chunk at a time: fs copies it into the temp sibling, and object uploads it in 8 MiB parts, each read off the event loop. The plugin install hands over its upload's spool so (issue #3365). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_file(community_id, server_id, rel_path)` | Delete one file from `current/`, retaining the prior content | Captures the content into `versions/` (Section 5) **before** removing, so a delete is reversible by rollback exactly like an edit. Missing path → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). |
 | `delete_dir(community_id, server_id, rel_path)` | Recursively delete a directory subtree from `current/` | **No** per-file version capture: file versioning (Section 5) is the fine-grained single-file mechanism, whereas whole-subtree recovery is what backups (Section 3.3) exist for; capturing a version per member of a large subtree would be a storage-amplification bomb. Missing dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). **Not crash-atomic across the subtree:** fs uses `rmtree` (per-member unlinks); object uses a per-object delete loop. A crash mid-op leaves a partially deleted subtree at the advanced generation (Section 4.4 accepted gap). |
-| `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
-| `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
+| `rename_file(community_id, server_id, from_path, to_path)` | Rename/move a single file within `current/` | **No** version capture on either side: a rename does not change the content, so retaining versions would waste storage; the caller's content-addressed cache (plugin JARs) or backups cover recovery. Missing source → `NotFoundError`. A file already at the destination is replaced; a directory there → `PathOccupiedError`. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a copy+delete pair — not crash-atomic (Section 4.4). |
+| `rename_dir(community_id, server_id, from_path, to_path)` | Rename/move a directory within `current/` | **No** per-file version capture (same reasoning as `delete_dir`). Missing source dir → `NotFoundError`. Never replaces: any entry already at the destination — a file, or a directory, empty or not — → `PathOccupiedError`, with nothing moved (issue #3030). Bumps the generation + stamps the `api-edit` sentinel (Section 4.4). Atomic on fs (`rename(2)`); on object backends it is a per-object copy+delete loop — not crash-atomic (Section 4.4). |
 | `make_dir(community_id, server_id, rel_path)` | Create an (empty) directory in `current/` | Backend-dependent (see note). Idempotent. **Requires a published snapshot** — a never-snapshotted server has no live `current/` to create the directory under, so `make_dir` raises `NotFoundError` on both adapters. Bumps the generation + stamps the `api-edit` sentinel (Section 4.4), uniformly with the other edits. On object backends it also writes a zero-byte `.dir` marker object under the prefix so the otherwise-empty directory is visible in listings (see note). |
 
 **Empty-directory representation (`make_dir`).** fs / remote-fs materialize a real
@@ -791,9 +791,8 @@ the destination of either rename raise `PathOccupiedError` when a file stands
 where the mutation needs a directory: at the `make_dir` or `rename_dir`
 destination itself, or at any parent. `current/` is left as it was. fs gets
 this from the kernel (`EEXIST`, `ENOTDIR`), except a file at the `make_dir`
-target, which it probes; an fs `rename_dir` onto a file is refused only after
-its generation bump (Section 4.4). The object backend checks for itself, with
-one `HEAD` per directory component under the per-server lock, before it
+or `rename_dir` target, which it probes. The object backend checks for itself,
+with one `HEAD` per directory component under the per-server lock, before it
 writes. Without the check, a key below a file's key would list the name as
 both (issues #4318, #4324). `rollback_file` writes through `write_file`, so it
 raises the same. The servers seam answers `409 destination_exists`.
@@ -1349,10 +1348,9 @@ A plugin removal deletes its jar before its row and reads the delete back the
 same way, so every plugin route answers an outage `503 storage_unavailable`
 (#3317).
 A refusal does not bump. The object backend makes its checks before the bump.
-On fs, a directory at a `rename_file` destination and a file in the way of
-`make_dir` are probed before it rather than left to the kernel's answer at the
-mutation. fs `rename_dir` still leaves an occupied destination to the kernel,
-after the bump; the files API refuses one before the Port. The parent
+On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
+destination and a file in the way of `make_dir` are probed before it rather than
+left to the kernel's answer at the mutation. The parent
 directories a write or a rename creates on fs come before the bump, so a failed
 bump can leave them, empty, at the old generation.
 
@@ -1394,7 +1392,10 @@ op on a stopped server).
 **Recovery:** the operator sees the request fail. Re-running the same edit
 converges (the generation bumps again, then the remaining members are
 deleted/renamed),
-or a backup restore (Section 3.3) replaces the torn `current/` wholesale.
+or a backup restore (Section 3.3) replaces the torn `current/` wholesale. A
+torn object `rename_dir` is the exception to the re-run: its destination
+already holds keys, so the re-run is refused (issue #3030), and what is left
+of it is finished by hand or by the restore.
 
 ### 4.5 Recovering from a refused `working_set_incomplete` publish
 

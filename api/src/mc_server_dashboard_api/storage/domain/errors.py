@@ -80,9 +80,11 @@ class PathOccupiedError(StorageError):
     ``make_dir`` / ``write_file`` / a rename destination has to create or descend
     through a directory, but a regular file already sits at that name (``EEXIST`` on
     the target, ``ENOTDIR`` on an ancestor). A file rename whose destination is a
-    directory is the same case (``EISDIR``, issue #4351). The raw errno used to
-    escape as a 500; it is a conflict — something is in the way — so the seam maps
-    it to :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching
+    directory is the same case (``EISDIR``, issue #4351), and so is a directory
+    rename onto any existing entry, a directory included (issue #3030). The raw
+    errno used to escape as a 500; it is a conflict — something is in the way —
+    so the seam maps it to
+    :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching
     the never-clobber 409 a rename onto an existing destination already returns.
 
     Object storage has no real directories — a directory is only the shared
@@ -90,7 +92,8 @@ class PathOccupiedError(StorageError):
     for itself: it raises this for a file key at a component the mutation needs as
     a directory (issues #4318, #4324), and for a file rename onto a name that is
     such a prefix (issue #4351). Either would otherwise leave the name as both a
-    file and a directory.
+    file and a directory. It raises this as well for a directory rename onto such
+    a prefix, which its copy loop would otherwise merge into (issue #3030).
     """
 
 

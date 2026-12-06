@@ -2570,6 +2570,12 @@ class ObjectStorage(Storage):
                 # A file at the destination's name or a parent's is in the way
                 # (issue #4318).
                 await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
+                # So is a directory at the destination, empty or not (issue #3030):
+                # the copy loop would merge the source into it.
+                if await client.list_objects(dst_dir):
+                    raise PathOccupiedError(
+                        f"rel_path {to_path.value!r} is blocked by an existing entry"
+                    )
                 # Authoritative edit -> bump the generation (issue #889), before the
                 # mutation (issue #3279).
                 await self._bump_generation(

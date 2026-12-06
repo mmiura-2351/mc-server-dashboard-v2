@@ -190,6 +190,9 @@ function Loaded({
   serverId: string;
 }) {
   const can = useCan();
+  // The header's incomplete-creation notice (#4068), which Start and both
+  // Exports name as their reason (#4069).
+  const creationNoticeId = useId();
   // Active tab lives in the URL hash (#514) so Back walks the tab history;
   // #overview is the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
@@ -236,6 +239,7 @@ function Loaded({
         degraded={events.degraded}
         statusDetail={events.statusDetail}
         onOpenConsole={() => setTab("console")}
+        creationNoticeId={creationNoticeId}
       />
       <div className="tabs" role="tablist">
         {visibleTabs.map((name) => (
@@ -323,7 +327,12 @@ function Loaded({
       )}
       {tab === "settings" && (
         <TabPanel name="settings">
-          <Settings server={server} communityId={communityId} can={can} />
+          <Settings
+            server={server}
+            communityId={communityId}
+            can={can}
+            creationNoticeId={creationNoticeId}
+          />
         </TabPanel>
       )}
     </>
@@ -376,6 +385,7 @@ function Header({
   degraded,
   statusDetail,
   onOpenConsole,
+  creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
@@ -383,6 +393,7 @@ function Header({
   degraded: boolean;
   statusDetail: string;
   onOpenConsole: () => void;
+  creationNoticeId: string;
 }) {
   const state = normalizeState(server.observed_state);
   // The last crash is stored with the observed state and live frames patch
@@ -418,9 +429,6 @@ function Header({
   // session-end notice gives as a way out. So the refusal's notice and its
   // release stand alone (#4007).
   const refusalAlone = sessionEnded && refusal !== null;
-  // The server's create seed or import has not finished (#4068): say so, to
-  // every reader, and Start names the notice as its reason.
-  const creationNoticeId = useId();
 
   return (
     <div className="page-head">
@@ -631,7 +639,9 @@ function Controls({
   // writes do (409 server_unsettled / server_assigned, #3998). While a stop
   // still holds its Worker, Export gives the release reason as its tooltip,
   // as a dashboard card's Start does: a second note beside Start's held one
-  // would repeat it (#4146).
+  // would repeat it (#4146). While the creation has not finished, the API
+  // refuses the export as it does the start (409 creation_incomplete, #4069),
+  // and the header's incomplete-creation notice is the reason.
   const exportRefused = atRestWriteRefusal(state, desired, assigned);
   const [eulaOpen, setEulaOpen] = useState(false);
 
@@ -774,7 +784,12 @@ function Controls({
           <button
             type="button"
             className="btn"
-            disabled={pending || exportRefused !== null}
+            disabled={
+              pending || exportRefused !== null || server.creation_incomplete
+            }
+            aria-describedby={
+              server.creation_incomplete ? creationNoticeId : undefined
+            }
             title={
               exportRefused === "server_assigned"
                 ? t(serverAssignedKey(refusal))
@@ -1713,10 +1728,13 @@ function Settings({
   server,
   communityId,
   can,
+  creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
   can: Can;
+  // The header's incomplete-creation notice, Export's reason (#4069).
+  creationNoticeId: string;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -2134,9 +2152,17 @@ function Settings({
             <button
               type="button"
               className="btn"
-              disabled={exportMutation.isPending || writeRefusal !== null}
+              disabled={
+                exportMutation.isPending ||
+                writeRefusal !== null ||
+                server.creation_incomplete
+              }
               aria-describedby={
-                writeRefusal === "server_assigned" ? exportHeldId : undefined
+                server.creation_incomplete
+                  ? creationNoticeId
+                  : writeRefusal === "server_assigned"
+                    ? exportHeldId
+                    : undefined
               }
               onClick={() => exportMutation.mutate()}
             >

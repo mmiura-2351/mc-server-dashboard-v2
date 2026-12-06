@@ -1313,8 +1313,10 @@ export interface paths {
          *     it reuses the file-read permission (and the per-resource grant) rather than a
          *     dedicated code -- the same permission the directory download uses. At rest only
          *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). The zip carries the working set plus an
-         *     ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     copy is only well-defined at rest). A server whose create seed or import did
+         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+         *     import as a whole server that can start. The zip carries the working set plus
+         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1355,8 +1357,10 @@ export interface paths {
          *     it reuses the file-read permission (and the per-resource grant) rather than a
          *     dedicated code -- the same permission the directory download uses. At rest only
          *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). The zip carries the working set plus an
-         *     ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     copy is only well-defined at rest). A server whose create seed or import did
+         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+         *     import as a whole server that can start. The zip carries the working set plus
+         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
