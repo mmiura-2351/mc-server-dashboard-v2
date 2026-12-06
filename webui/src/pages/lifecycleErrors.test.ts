@@ -365,7 +365,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /if the host comes back in time, the system resumes the stop there, and stopping again once it is back does that at once/,
+      /if the host comes back in time, the system resumes the stop, and stopping again once it is back does that at once/,
     ],
     [
       "en",
@@ -380,17 +380,17 @@ describe("lifecycleErrorMessage", () => {
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /猶予時間内にホストが戻れば、システムがそのホストで停止の処理を再開します。ホストが戻ったあとでもう一度停止すれば、すぐに再開します/,
+      /猶予時間内にホストが戻れば、システムが停止の処理を再開します。ホストが戻ったあとでもう一度停止すれば、すぐに再開します/,
     ],
     [
       "en",
       "dashboard.lifecycle.stopWorkerNotYetReconnected",
-      /the host may still come back with the server running, and the system then resumes the stop there\. If the host does not come back, .* to release it without a final snapshot/,
+      /the host may still come back with the server running, and the system then resumes the stop\. If the host does not come back, .* to release it without a final snapshot/,
     ],
     [
       "ja",
       "dashboard.lifecycle.stopWorkerNotYetReconnected",
-      /ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればシステムがそのホストで停止の処理を再開します/,
+      /ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればシステムが停止の処理を再開します/,
     ],
     [
       "ja",
