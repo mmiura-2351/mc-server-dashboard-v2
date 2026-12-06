@@ -26,10 +26,6 @@ from pathlib import Path
 
 import pytest
 
-from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
-from mc_server_dashboard_api.storage.adapters import (
-    object_store as object_store_adapter,
-)
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import (
@@ -80,6 +76,7 @@ from tests.storage.helpers import (
     gnu_tar,
     gnu_tar_sparse_archive_cut_in_its_extension_block,
     healthy_region_bytes,
+    ingest_depth_lifted,
     malicious_tar_with_escape,
     mode_invariant_corrupt_region_bytes,
     needs_gnu_tar,
@@ -2154,8 +2151,6 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
     monkeypatch.setattr(os, "fsync", lambda fd: None)
-    for adapter in (fs_adapter, object_store_adapter):
-        monkeypatch.setattr(adapter, "MAX_DIRECTORY_DEPTH", 1100)
     files = _files_levels_deep(1100)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -2169,9 +2164,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
             tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
     handle = await harness.storage.begin_snapshot(community, server)
-    await harness.storage.write_snapshot(
-        handle, stream_of(buf.getvalue(), chunk=1 << 20)
-    )
+    with ingest_depth_lifted():
+        await harness.storage.write_snapshot(
+            handle, stream_of(buf.getvalue(), chunk=1 << 20)
+        )
     await harness.storage.commit_snapshot(handle)
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))

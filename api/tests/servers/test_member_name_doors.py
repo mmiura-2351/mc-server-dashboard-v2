@@ -80,7 +80,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from tests.servers.fakes import FakeControlPlane, FakeFileStore, FakeUnitOfWork
 from tests.storage.conftest import StorageHarness, build_harness
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
-from tests.storage.helpers import snapshot_dir
+from tests.storage.helpers import ingest_depth_lifted, snapshot_dir
 
 _NOW = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
 
@@ -648,24 +648,28 @@ async def test_an_extract_whose_members_collide_writes_nothing(
 
 @pytest.fixture(params=["fs", "object"])
 async def odd(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
-    """A working set already holding names the doors refuse, as a snapshot can."""
+    """A working set already holding names the doors refuse, as a snapshot can,
+    and a tree past the depth bound, as a store written before the snapshot
+    ingest refused one can (issue #4607)."""
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    await harness.publish(
-        StorageCommunityId(community),
-        StorageServerId(server),
-        {
-            "a\\b": b"odd",
-            _nested(129, "f"): b"deep",
-            "a\x85b": b"c1",
-            "box/a\\b": b"inner",
-            # Directories no ``RelPath`` can spell: reached only through a parent.
-            "ctl/a\x01b/f": b"c0",
-            "ctl/a\x7fb/g": b"del",
-            "deepctl/a\x01b/" + _nested(126, "f"): b"c0-deep",
-        },
-    )
+    with ingest_depth_lifted():
+        await harness.publish(
+            StorageCommunityId(community),
+            StorageServerId(server),
+            {
+                "a\\b": b"odd",
+                _nested(129, "f"): b"deep",
+                "a\x85b": b"c1",
+                "box/a\\b": b"inner",
+                # Directories no ``RelPath`` can spell: reached only through a
+                # parent.
+                "ctl/a\x01b/f": b"c0",
+                "ctl/a\x7fb/g": b"del",
+                "deepctl/a\x01b/" + _nested(126, "f"): b"c0-deep",
+            },
+        )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
     return _Doors(
@@ -1109,15 +1113,17 @@ async def test_a_too_deep_file_moves_to_a_new_chain_of_the_same_shape(
 
 @pytest.fixture(params=["fs", "object"])
 async def deep300(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
-    """A working set holding a file 300 directory levels deep."""
+    """A working set holding a file 300 directory levels deep, as a store written
+    before the snapshot ingest refused one can (issue #4607)."""
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    await harness.publish(
-        StorageCommunityId(community),
-        StorageServerId(server),
-        {_nested(300, "f"): b"deep"},
-    )
+    with ingest_depth_lifted():
+        await harness.publish(
+            StorageCommunityId(community),
+            StorageServerId(server),
+            {_nested(300, "f"): b"deep"},
+        )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
     return _Doors(
@@ -1171,11 +1177,16 @@ async def test_the_walk_of_a_300_level_tree_holds_at_most_130_descriptors(
 
 
 async def _object_doors(tmp_path: Path, files: dict[str, bytes]) -> _Doors:
-    """Doors over the object backend, its working set published as ``files``."""
+    """Doors over the object backend, its working set published as ``files``,
+    which may be past the depth bound, as a store written before the snapshot
+    ingest refused that can hold (issue #4607)."""
 
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    await harness.publish(StorageCommunityId(community), StorageServerId(server), files)
+    with ingest_depth_lifted():
+        await harness.publish(
+            StorageCommunityId(community), StorageServerId(server), files
+        )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
     return _Doors(

@@ -585,7 +585,7 @@ upload where the request spooled it, a chunk at a time, and so does the store
 write (issue #3365): what an upload holds in memory does not grow with its size.
 The exception is the member-name rule (Section 6.2), which the gate holds
 every member to: a working set's names come through the snapshot ingest,
-which checks only that rule's depth yet (issues #4607, #3975).
+which checks only that rule's depth so far (issues #4607, #3975).
 All three hold the walk to header limits (`EndCheckedReader`'s
 `header_limits`): they refuse more than 1 MiB of headers before a member,
 extended headers included, since `tarfile` holds those whole, and members that
