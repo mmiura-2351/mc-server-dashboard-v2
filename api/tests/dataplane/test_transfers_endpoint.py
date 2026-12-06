@@ -3393,8 +3393,8 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
     tmp_path: Path,
 ) -> None:
     # The fs ingest extracts a member by its path joined to the staging
-    # directory, so a path the Worker may pack (up to 4095 bytes, issue #3341)
-    # can join to past Linux's PATH_MAX there. That raised a raw ``OSError``
+    # directory, so a path a sender may send can join to past Linux's PATH_MAX
+    # there. That raised a raw ``OSError``
     # (ENAMETOOLONG) and answered 500 (issue #3931); it is a refusal naming the
     # member. Here the joined path is 4096 bytes, one past what a path may be.
     # The ingest's refusals of the member-name rule (issue #3973) are issue #3975's.

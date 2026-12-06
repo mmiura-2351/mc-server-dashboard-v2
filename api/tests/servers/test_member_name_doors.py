@@ -6,7 +6,8 @@ with a named 422 reason, before anything is written:
 - ``path_too_deep``: more than 128 directory levels, counted as the Worker
   counts them (the root is level 0, only directories count);
 - ``name_too_long``: a component over 255 bytes in UTF-8;
-- ``path_too_long``: a path over 4,095 bytes;
+- ``path_too_long``: a path over 847 bytes, or a directory make-dir creates
+  over 842;
 - ``invalid_name_character``: a character no uploaded file's name may carry.
 
 The cases run the real use cases over the real Storage adapters, fs and object,
@@ -31,6 +32,10 @@ from pathlib import Path
 
 import pytest
 
+from mc_server_dashboard_api.member_name import (
+    MAX_MADE_DIRECTORY_PATH_BYTES,
+    MAX_PATH_BYTES,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application import files as files_module
 from mc_server_dashboard_api.servers.application.files import (
@@ -292,10 +297,10 @@ async def test_a_directory_rename_counts_the_files_of_the_subtree(
 
 
 async def test_a_directory_rename_measures_the_paths_it_moves(doors: _Doors) -> None:
-    # 3,000 bytes below ``src``, so the moved paths are 4,206 bytes long.
-    inner = _long_path(3000)
+    # 600 bytes below ``src``, so the moved paths are 1,006 bytes long.
+    inner = _long_path(600)
     await doors.write("src/" + inner)
-    destination = "/".join(["q" * 200] * 6) + "/dst"
+    destination = "/".join(["q" * 200] * 2) + "/dst"
 
     assert await _refusal(doors.rename("src", destination)) == "path_too_long"
     assert await doors.read("src/" + inner) == b"x"
@@ -406,8 +411,8 @@ async def test_a_multibyte_name_is_measured_in_utf8_bytes(doors: _Doors) -> None
 # --- path length --------------------------------------------------------------
 
 
-async def test_a_path_over_4095_bytes_is_too_long_at_every_door(doors: _Doors) -> None:
-    path = _long_path(4096)
+async def test_a_path_over_847_bytes_is_too_long_at_every_door(doors: _Doors) -> None:
+    path = _long_path(848)
 
     assert await _refusal(doors.write(path)) == "path_too_long"
     assert await _refusal(doors.mkdir(path)) == "path_too_long"
@@ -855,49 +860,43 @@ async def test_an_extract_judges_its_members_off_the_event_loop(
 async def test_a_directory_rename_measures_the_paths_it_moves_to_the_byte(
     doors: _Doors,
 ) -> None:
-    # 3,000 bytes below ``src``: a 1,095-byte destination makes the moved path
-    # 1,095 + 1 + 3,000 = 4,096 bytes, the separator included.
-    await doors.write("src/" + _long_path(3000))
+    # 600 bytes below ``src``: a 247-byte destination makes the moved path
+    # 247 + 1 + 600 = 848 bytes, the separator included.
+    await doors.write("src/" + _long_path(600))
 
-    assert await _refusal(doors.rename("src", _long_path(1095))) == "path_too_long"
-
-
-@pytest.mark.parametrize("doors", ["object"], indirect=True)
-async def test_a_directory_moved_to_4095_bytes_is_admitted(doors: _Doors) -> None:
-    # On object only: on fs the store's own directories make a path that long
-    # unwritable.
-    await doors.write("src/" + _long_path(3000))
-
-    await doors.rename("src", _long_path(1094))
-    assert await doors.read(_long_path(1094) + "/" + _long_path(3000)) == b"x"
+    assert await _refusal(doors.rename("src", _long_path(247))) == "path_too_long"
 
 
-@pytest.mark.parametrize("doors", ["object"], indirect=True)
+async def test_a_directory_moved_to_847_bytes_is_admitted(doors: _Doors) -> None:
+    await doors.write("src/" + _long_path(600))
+
+    await doors.rename("src", _long_path(246))
+    assert await doors.read(_long_path(246) + "/" + _long_path(600)) == b"x"
+
+
 async def test_a_longer_name_at_the_same_level_is_measured(doors: _Doors) -> None:
-    # ``a/src`` to a 193-byte name adds no level but 188 bytes, so the 3,900
-    # bytes below make a 2 + 193 + 1 + 3,900 = 4,096-byte path; 192 bytes make
-    # 4,095.
-    await doors.write("a/src/" + _long_path(3900))
+    # ``a/src`` to a 195-byte name adds no level but 192 bytes, so the 650 bytes
+    # below make a 2 + 195 + 1 + 650 = 848-byte path; 194 bytes make 847.
+    await doors.write("a/src/" + _long_path(650))
 
-    assert await _refusal(doors.rename("a/src", "a/" + "n" * 193)) == "path_too_long"
+    assert await _refusal(doors.rename("a/src", "a/" + "n" * 195)) == "path_too_long"
 
-    await doors.rename("a/src", "a/" + "n" * 192)
-    assert await doors.read("a/" + "n" * 192 + "/" + _long_path(3900)) == b"x"
+    await doors.rename("a/src", "a/" + "n" * 194)
+    assert await doors.read("a/" + "n" * 194 + "/" + _long_path(650)) == b"x"
 
 
 async def test_a_tree_already_too_long_moves_one_level_deeper_at_its_own_length(
     tmp_path: Path,
 ) -> None:
-    # On object only, as fs cannot hold a path this long. 200 + 1 + 3,896 =
-    # 4,097 bytes is already past the limit; a 200-byte destination one level
-    # deeper adds a level but no byte, so its depth is judged and its length is
-    # not.
+    # 200 + 1 + 647 = 848 bytes is already past the limit; a 200-byte
+    # destination one level deeper adds a level but no byte, so its depth is
+    # judged and its length is not.
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
     await harness.publish(
         StorageCommunityId(community),
         StorageServerId(server),
-        {"x" * 200 + "/" + _long_path(3896): b"long"},
+        {"x" * 200 + "/" + _long_path(647): b"long"},
     )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
@@ -910,18 +909,38 @@ async def test_a_tree_already_too_long_moves_one_level_deeper_at_its_own_length(
 
     await doors.rename("x" * 200, "a/" + "x" * 198)
 
-    assert await doors.read("a/" + "x" * 198 + "/" + _long_path(3896)) == b"long"
+    assert await doors.read("a/" + "x" * 198 + "/" + _long_path(647)) == b"long"
 
 
-@pytest.mark.parametrize("doors", ["object"], indirect=True)
-async def test_an_empty_directory_moved_to_4095_bytes_is_admitted(
-    doors: _Doors,
+async def test_a_directory_is_made_up_to_842_bytes(doors: _Doors) -> None:
+    # The object store keeps it as a marker ``<dir>/.dir`` (issue #1125), 5 bytes
+    # longer, which every later hydrate, snapshot and restore carries as a file
+    # (issue #3979). Both backends answer alike.
+    assert await _refusal(doors.mkdir(_long_path(843))) == "path_too_long"
+    assert await doors.names() == ["seed.txt"]
+
+    await doors.mkdir(_long_path(842))
+    assert await doors.names(_long_path(842)) == []
+
+
+@pytest.mark.parametrize(
+    ("doors", "longest"),
+    [("fs", MAX_PATH_BYTES), ("object", MAX_MADE_DIRECTORY_PATH_BYTES)],
+    indirect=["doors"],
+)
+async def test_an_empty_directory_moves_as_far_as_its_marker_lets_it(
+    doors: _Doors, longest: int
 ) -> None:
-    # Nothing below adds a separator.
+    # Nothing below adds a separator. On object the move carries the directory's
+    # ``.dir`` marker, which must stay within the cap (issue #3979); fs holds
+    # none.
     await doors.mkdir("e")
 
-    await doors.rename("e", _long_path(4095))
-    assert await doors.names(_long_path(4095)) == []
+    assert await _refusal(doors.rename("e", _long_path(longest + 1))) == (
+        "path_too_long"
+    )
+    await doors.rename("e", _long_path(longest))
+    assert await doors.names(_long_path(longest)) == []
 
 
 async def test_a_directory_renamed_to_level_129_is_too_deep(doors: _Doors) -> None:
@@ -978,31 +997,41 @@ async def fs_doors(tmp_path: Path) -> _FsDoors:
     )
 
 
+def _create_below(root: Path, rel: str, data: bytes) -> None:
+    """Write ``root/rel`` one name at a time, as a path past PATH_MAX needs."""
+
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        *directories, leaf = rel.split("/")
+        for name in directories:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, dir_fd=fd)
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        out = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640, dir_fd=fd)
+        try:
+            os.write(out, data)
+        finally:
+            os.close(out)
+    finally:
+        os.close(fd)
+
+
 async def test_a_growing_move_past_path_max_is_answered_by_the_rule(
     fs_doors: _FsDoors,
 ) -> None:
-    # The reviewer's reproduction (r2): a file 21 bytes short of PATH_MAX (4,096)
-    # in absolute terms, its tree moved to a name 40 bytes longer, then measured
-    # again for a longer one. Its directories are then past PATH_MAX, which a
-    # walk joining absolute paths cannot open; a walk by descriptor measures them,
-    # and the rule answers each move.
+    # The reviewer's reproduction (r2), as a tree a rename could leave under the
+    # earlier 4,095-byte limit (issue #3979): a file past PATH_MAX (4,096) in
+    # absolute terms, which a walk joining absolute paths cannot open. A walk by
+    # descriptor measures it, and the rule answers a move that grows it.
     doors = fs_doors.doors
     prefix = len(os.fsencode(fs_doors.root)) + 1
-    inner = _long_path(4075 - prefix - len("a/") - len("/f")) + "/f"
-    await doors.write("a/" + inner)
+    inner = _long_path(4100 - prefix - len("a/") - len("/f")) + "/f"
+    _create_below(fs_doors.root, "a/" + inner, b"x")
 
-    await doors.rename("a", "a" + "x" * 40)
-    await doors.rename("a" + "x" * 40, "a" + "x" * 41)
-    await doors.rename("a" + "x" * 41, "z/a")
-    # Then to destinations sized from the store's own prefix, so both answers
-    # run whatever pytest's temp path is: a moved path of 4,096 bytes relative
-    # to the working set is refused by the rule, and one of 4,095 is admitted.
-    size = 4095 - len(inner)
-    assert await _refusal(doors.rename("z/a", _long_path(size))) == "path_too_long"
-    assert await doors.names("z") == ["a"]
-
-    await doors.rename("z/a", _long_path(size - 1))
-    assert await doors.names(_long_path(size - 1)) == [inner.split("/")[0]]
+    assert await _refusal(doors.rename("a", "a" + "x" * 40)) == "path_too_long"
+    assert await doors.names() == ["a", "seed.txt"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
@@ -1160,13 +1189,13 @@ async def _object_doors(tmp_path: Path, files: dict[str, bytes]) -> _Doors:
 async def test_a_name_below_the_depth_cut_is_not_measured_for_its_length(
     tmp_path: Path,
 ) -> None:
-    # On object only, as fs cannot hold these paths. A 4,090-byte file 130
-    # components deep: below ``d``, it is past the level (128) at which the
-    # measure stops, so ``d`` moved 9 bytes longer is admitted although the file
-    # is moved to 4,099 bytes (review r4). The directory holding it is already
-    # past the depth bound, which a move that does not deepen it may keep.
-    deep = "d/" + ("L" * 200 + "/") * 19 + "x/" * 109 + "f" * 51
-    assert len(deep.encode()) == 4090 and len(deep.split("/")) == 130
+    # An 842-byte file 130 components deep: below ``d``, it is past the level
+    # (128) at which the measure stops, so ``d`` moved 9 bytes longer is admitted
+    # although the file is moved to 851 bytes (review r4). The directory holding
+    # it is already past the depth bound, which a move that does not deepen it
+    # may keep.
+    deep = "d/" + ("L" * 200 + "/") * 2 + "x/" * 126 + "f" * 186
+    assert len(deep.encode()) == 842 and len(deep.split("/")) == 130
     doors = await _object_doors(tmp_path, {deep: b"deep"})
 
     await doors.rename("d", "d" * 10)
@@ -1177,14 +1206,14 @@ async def test_a_name_below_the_depth_cut_is_not_measured_for_its_length(
 async def test_the_names_directly_below_a_moved_directory_are_measured(
     tmp_path: Path,
 ) -> None:
-    # On object only, as fs cannot hold these paths. A level-129 directory of
-    # 4,038 bytes holding a 50-byte file, moved 9 bytes longer beside itself:
-    # however deep the directory, the measure takes in at least the names
-    # directly in it, so the file moved to 4,098 bytes is refused (review r4).
-    source = "/".join(["L" * 200] * 19 + ["x"] * 110)
-    assert len(source.encode()) == 4038 and len(source.split("/")) == 129
-    doors = await _object_doors(tmp_path, {source + "/" + "f" * 50: b"x"})
+    # A level-129 directory of 655 bytes holding a 185-byte file, moved 9 bytes
+    # longer beside itself: however deep the directory, the measure takes in at
+    # least the names directly in it, so the file moved to 850 bytes is refused
+    # (review r4).
+    source = "/".join(["L" * 200] * 2 + ["x"] * 127)
+    assert len(source.encode()) == 655 and len(source.split("/")) == 129
+    doors = await _object_doors(tmp_path, {source + "/" + "f" * 185: b"x"})
 
     destination = source[:-1] + "x" * 10
     assert await _refusal(doors.rename(source, destination)) == "path_too_long"
-    assert await doors.read(source + "/" + "f" * 50) == b"x"
+    assert await doors.read(source + "/" + "f" * 185) == b"x"

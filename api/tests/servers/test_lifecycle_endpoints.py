@@ -55,6 +55,7 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import (
+    RestartServer,
     SendServerCommand,
     StartServer,
     StopServer,
@@ -72,6 +73,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    FileAccessReason,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -1079,6 +1081,39 @@ def test_a_start_whose_hydrate_refuses_the_stored_files_is_409_naming_it() -> No
     assert resp.status_code == 409
     assert resp.json()["reason"] == "member_name_refused"
     assert "nested deeper" not in resp.text
+
+
+def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
+    # Issue #3299. The restart stopped the server, and the relaunch could not write
+    # the player-group file it carried: the server's own code had put a directory
+    # at the name. The Worker says so (FILE_ACCESS_DENIED / IS_A_DIRECTORY), and
+    # the restart answers with its own reason instead of the generic
+    # command_failed, without echoing the Worker's message.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community), assigned_worker_id=WorkerId(uuid.uuid4())
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        outcomes={
+            "restart": CommandOutcome(
+                status=CommandStatus.FILE_ACCESS_DENIED,
+                message='instancemanager: start refused: writing "ops.json" before '
+                'the launch: instancemanager: "ops.json" is a directory',
+                file_access_reason=FileAccessReason.IS_A_DIRECTORY,
+            )
+        },
+    )
+    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_restart_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "restart"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "launch_file_is_a_directory"
+    assert "ops.json" not in resp.text
 
 
 # --- the start guard the Web UI gates Start on (issue #3860) ----------------

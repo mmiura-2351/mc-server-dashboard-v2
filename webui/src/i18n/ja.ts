@@ -309,7 +309,10 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーは作成が完了していないため、起動できません。サーバーを削除してから、作成またはインポートをやり直してください。",
   // 409 member_name_refused on start (#3976); see en.ts.
   "dashboard.lifecycle.memberNameRefused":
-    "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、4,095 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
+    "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
+  // 409 launch_file_is_a_directory on start or restart (#3299); see en.ts.
+  "dashboard.lifecycle.launchFileIsADirectory":
+    "起動できませんでした: サーバーの ops.json または whitelist.json がフォルダーになっているため、プレイヤーグループの変更を書き込めませんでした。「停止」が使える場合は、先にサーバーを停止してください。そのうえで「ファイル」タブからそのフォルダーを削除し、もう一度起動してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -1012,7 +1015,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.nameTooLong": "名前が長すぎます。",
   "files.error.pathTooDeep":
     "パスの階層が深すぎます。サーバーファイルのフォルダーは 128 階層までです。",
-  "files.error.pathTooLong": "パスが長すぎます。パスは 4,095 バイトまでです。",
+  "files.error.pathTooLong":
+    "パスが長すぎます。パスは 847 バイトまで、新しいフォルダーのパスは 842 バイトまでです。",
   "files.error.invalidNameCharacter":
     "名前に使用できない文字（制御文字や \\ など）が含まれています。別の名前を指定してください。",
   "files.error.nameNoLongerAllowed":
@@ -1306,7 +1310,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.name_too_long":
     "そのアーカイブには、名前が 255 バイトを超えるエントリが含まれています。名前を短くしてからインポートしてください。",
   "serverCreate.import.error.path_too_long":
-    "そのアーカイブには、パスが 4,095 バイトを超えるエントリが含まれています。パスを短くしてからインポートしてください。",
+    "そのアーカイブには、パスが 847 バイトを超えるエントリが含まれています。パスを短くしてからインポートしてください。",
   // The import assigns the join address itself (issue #3022); see en.ts.
   "serverCreate.import.error.slug_taken":
     "インポート中に、割り当てようとした参加アドレス名を他のサーバーが取得しました。サーバーは作成されていません。もう一度インポートすると別の名前が割り当てられます。",

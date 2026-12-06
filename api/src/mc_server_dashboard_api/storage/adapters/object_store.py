@@ -72,6 +72,7 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
+from mc_server_dashboard_api.member_name import key_bytes
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
@@ -2263,9 +2264,11 @@ class ObjectStorage(Storage):
         # One prefix listing of every key below the directory (issue #3973), not
         # one listing per directory: a key is the whole path of a member, so its
         # own components give the deepest directory and its length the longest
-        # path. A ``.dir`` marker (issue #1125) is no name: it stands for the
-        # directory that holds it, as a listing reads it. Measured as the fs walk
-        # measures, no further than ``max_depth`` components.
+        # path. A ``.dir`` marker (issue #1125) is no directory level, but it is
+        # a name the move carries, 5 bytes past its directory, which every later
+        # hydrate, snapshot and restore holds as a file, so its length counts
+        # (issue #3979). Measured as the fs walk measures, no further than
+        # ``max_depth`` components, each path as its key holds it.
         sub = self._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with self._client_factory() as client:
@@ -2285,13 +2288,8 @@ class ObjectStorage(Storage):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         depth = longest = 0
         for below, _obj in _named(objs, prefix, "listing"):
-            if below == _DIR_MARKER:
-                continue
             depth = max(depth, min(below.count("/"), max_depth))
-            names = below.removesuffix("/" + _DIR_MARKER).split("/")[:max_depth]
-            longest = max(
-                longest, len("/".join(names).encode("utf-8", "surrogateescape"))
-            )
+            longest = max(longest, key_bytes("/".join(below.split("/")[:max_depth])))
         return SubtreeExtent(depth=depth, longest=longest)
 
     async def path_exists(

@@ -144,16 +144,16 @@ UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 # twice, as the name and as its PAX ``path`` record, and a few short records
 # (``mtime``, and ``size``, ``uid``, ``gid``, ``uname`` or ``gname`` when out of
 # the ustar fields' range): under 9 Ki characters for a name of 4095 bytes,
-# Linux's PATH_MAX, which bounds every name the fs writer reads from disk and the
-# Worker packs. The Worker's largest is a file of 8 GiB or more at that length,
-# a PAX ``path`` and ``size`` record and nothing else: 8,209 characters, in
-# 5,632 bytes of headers. So 16 Ki a member takes every backup the fs writer
-# writes and every snapshot the Worker packs, and the 8 Mi on top takes every
-# archive the upload gates admit. The object writer's names are the snapshot's
-# object keys, so its backups are taken alike only while every key is at most
-# 4095 bytes. The member-name rule holds the names the files API creates and the
-# members a backup upload admits to that (issue #3973); the snapshot ingest does
-# not check it yet (issue #3975).
+# Linux's PATH_MAX, which bounds every name the fs writer reads from disk and,
+# past its own 847-byte bound, the Worker packs. A Worker's file of 8 GiB or more
+# at that length would be a PAX ``path`` and ``size`` record and nothing else:
+# 8,209 characters, in 5,632 bytes of headers. So 16 Ki a member takes every
+# backup the fs writer writes and every snapshot the Worker packs, and the 8 Mi
+# on top takes every archive the upload gates admit. The object writer's names
+# are the snapshot's object keys, so its backups are taken alike only while every
+# key is at most 4095 bytes. The member-name rule holds the names the files API
+# creates and the members a backup upload admits to 847 bytes (issues #3973,
+# #3979); the snapshot ingest does not check it yet (issue #3975).
 STORAGE_HEADER_LIMITS = HeaderLimits(characters_a_member=16 * 1024)
 
 

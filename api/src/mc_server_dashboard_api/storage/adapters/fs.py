@@ -71,6 +71,7 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
+from mc_server_dashboard_api.member_name import key_bytes
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
     PublishPhase,
@@ -4234,7 +4235,8 @@ _WALK_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _measure_subtree(target: Path, not_found: str, max_depth: int) -> SubtreeExtent:
-    """Measure ``target``'s subtree on its names' raw bytes (issue #3973).
+    """Measure ``target``'s subtree on its names' bytes (issue #3973), each path
+    as an object key would hold it (``member_name.key_bytes``, issue #3979).
 
     Each directory is opened by its name relative to its parent's descriptor, as
     the Worker's snapshot walk opens them, so no path the walk hands the kernel
@@ -4270,7 +4272,7 @@ def _measure_subtree(target: Path, not_found: str, max_depth: int) -> SubtreeExt
             for entry in entries:
                 name = os.fsencode(entry.name)
                 path = below + b"/" + name if below else name
-                longest = max(longest, len(path))
+                longest = max(longest, key_bytes(os.fsdecode(path)))
                 if entry.is_dir(follow_symlinks=False):
                     depth = max(depth, level + 1)
                     if level + 1 < max_depth:
@@ -4609,8 +4611,9 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 
     A member whose name this filesystem cannot hold under ``dest``
     (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
-    ``OSError``: the Worker packs paths of up to 4095 bytes, and the staging
-    directory's own path comes before them.
+    ``OSError``: the Worker packs paths of up to 847 bytes, but the data plane
+    takes a snapshot from any holder of its credential, and the staging
+    directory's own path comes before a member's.
     """
 
     with (

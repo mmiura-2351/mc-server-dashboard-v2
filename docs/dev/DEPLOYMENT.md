@@ -1209,23 +1209,29 @@ working-set root instead, and the worker launches that jar.
 
 Once an install has completed — the installer exited 0 and left an args file or
 such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
-root, and subsequent starts skip the install and launch what it left. A start
+root, with the SHA-256 of the installer that made it, and subsequent starts with
+that installer at `server.jar` skip the install and launch what it left. A start
 without that record runs the installer, whatever install outputs the working set
 holds: an args file or jar left by an install that failed, that was stopped part
 way, or that a snapshot captured while it ran says nothing about whether the
-install finished (issue #3355). Before every install, the first attempt or a
-retry, the worker removes the record, and refuses the install if it cannot, then
-removes the stale args files and root `forge-*.jar` an earlier install left. The
-record is an ordinary file of the working set: it travels with the server's
-snapshots and hydrates, and deleting it through the file API makes the next start
-install again.
+install finished (issue #3355). So does a start whose `server.jar` is another
+installer than the one recorded (issue #4058): a Forge version update installs
+the new version at the first start that hydrates its installer, which is when a
+JAR change reaches the worker ([`../app/STORAGE.md`](../app/STORAGE.md), "JAR
+posture"). A start with no `server.jar` launches the recorded install. Before
+every install, the first attempt or a retry, the worker removes the record, and
+refuses the install if it cannot, then removes the stale args files and root
+`forge-*.jar` an earlier install left; the libraries of the earlier version stay
+in `libraries/`. The record is an ordinary file of the working set: it travels
+with the server's snapshots and hydrates, and deleting it through the file API
+makes the next start install again.
 
-A Forge server installed by a worker from before this record existed has none.
-Its first start after the upgrade runs the installer once more, which needs the
-installer's download hosts to be reachable and the installer at `server.jar`
-(every hydrate puts it back), and then records the install; it
-never launches the tree it held without it. If that install fails, the server
-goes `crashed` as below, and its next start installs again.
+A Forge server installed by a worker from before this record named the installer
+has an empty record or none. Its first start after the upgrade runs the
+installer once more, which needs the installer's download hosts to be reachable
+and the installer at `server.jar` (every hydrate puts it back), and then records
+the install; it never launches the tree it held without it. If that install
+fails, the server goes `crashed` as below, and its next start installs again.
 
 The first start therefore takes noticeably longer than a vanilla/Paper start while
 the installer downloads Forge's libraries. The installer's combined output is
