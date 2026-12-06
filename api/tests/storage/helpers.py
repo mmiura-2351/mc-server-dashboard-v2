@@ -7,21 +7,24 @@ directory tree so a snapshot/backup can be staged from in-memory content.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import gzip
 import io
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import threading
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any, Literal, cast
 
 import pytest
 
+from mc_server_dashboard_api.storage.adapters import fs, object_store
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.port import Storage
@@ -52,6 +55,21 @@ async def publish(
     handle = await storage.begin_snapshot(community, server)
     await storage.write_snapshot(handle, tar_stream(files, chunk=chunk))
     await storage.commit_snapshot(handle)
+
+
+@contextlib.contextmanager
+def ingest_depth_lifted() -> Iterator[None]:
+    """Let both backends' snapshot ingest take a tree of any depth.
+
+    The ingest refuses a member past the member-name rule's 128 directory
+    levels (issue #4607). A store written before that refusal can hold a deeper
+    tree, so a test that needs one publishes it inside this.
+    """
+
+    with pytest.MonkeyPatch.context() as patch:
+        for adapter in (fs, object_store):
+            patch.setattr(adapter, "MAX_DIRECTORY_DEPTH", sys.maxsize)
+        yield
 
 
 async def stream_of(data: bytes, *, chunk: int = 7) -> AsyncIterator[bytes]:

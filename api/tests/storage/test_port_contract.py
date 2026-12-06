@@ -76,6 +76,7 @@ from tests.storage.helpers import (
     gnu_tar,
     gnu_tar_sparse_archive_cut_in_its_extension_block,
     healthy_region_bytes,
+    ingest_depth_lifted,
     malicious_tar_with_escape,
     mode_invariant_corrupt_region_bytes,
     needs_gnu_tar,
@@ -2142,8 +2143,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
     path is past the member-name rule's 847 bytes, so restore and the health
     probe refuse a backup of it (issue #4278), and it is published as a
-    snapshot, with a member for each directory as a pack writes it: the
-    snapshot ingest does not ask the rule yet (issue #3975)."""
+    snapshot, with a member for each directory as a pack writes it. The
+    snapshot ingest refuses a member past the rule's 128 directory levels (issue
+    #4607), so the ingest's bound is lifted here: a store written before that
+    refusal can hold such a tree."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
@@ -2161,9 +2164,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
             tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
     handle = await harness.storage.begin_snapshot(community, server)
-    await harness.storage.write_snapshot(
-        handle, stream_of(buf.getvalue(), chunk=1 << 20)
-    )
+    with ingest_depth_lifted():
+        await harness.storage.write_snapshot(
+            handle, stream_of(buf.getvalue(), chunk=1 << 20)
+        )
     await harness.storage.commit_snapshot(handle)
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
