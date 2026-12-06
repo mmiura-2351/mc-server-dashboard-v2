@@ -4621,13 +4621,13 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 
 // maxEditDepth and maxEditPath bound the path an edit writes, at the snapshot
 // walk's bounds (datatransfer's maxPackDepth and maxMemberPath, issue #3976): an
-// edit that created a directory deeper than 128 levels, or a path longer than
-// PATH_MAX-1 bytes, would leave a working set the next snapshot refuses. The root
-// is level 0 and only directories count, so a file may sit in a directory at
-// maxEditDepth.
+// edit that created a directory deeper than 128 levels, or a path longer than 847
+// bytes as scratchformat.PathBytes counts it (issue #3979), would leave a working
+// set the next snapshot refuses. The root is level 0 and only directories count,
+// so a file may sit in a directory at maxEditDepth.
 const (
 	maxEditDepth = 128
-	maxEditPath  = unix.PathMax - 1
+	maxEditPath  = 847
 )
 
 // writeFile is the write an EditFile makes, and each of a launch's edits
@@ -4648,7 +4648,7 @@ func (m *Manager) writeFile(ctx context.Context, commandID, serverID, path strin
 	}
 	// Judged on the clean path below the root, before any directory is created.
 	rel := filepath.ToSlash(strings.TrimPrefix(target, root+string(os.PathSeparator)))
-	if depth := strings.Count(rel, "/"); depth > maxEditDepth || len(rel) > maxEditPath {
+	if depth := strings.Count(rel, "/"); depth > maxEditDepth || scratchformat.PathBytes(rel) > maxEditPath {
 		return fail(commandID, session.CommandErrorFileAccessDenied,
 			fmt.Sprintf("instancemanager: edit file: a path deeper than %d directories or longer than %d bytes cannot be snapshotted",
 				maxEditDepth, maxEditPath))

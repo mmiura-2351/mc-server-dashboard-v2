@@ -3,6 +3,7 @@ package datatransfer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -17,8 +18,9 @@ import (
 // the hydrate can run on different Workers whose data roots differ in length, so
 // the budget is a fixed limit on the member's path relative to the working set,
 // and the hydrate never names a member by its joined absolute path. A member at
-// the limit lies deeper than PATH_MAX below the root it is restored under, so the
-// fixtures are built and read back relative to a directory descriptor.
+// the limit lies deeper than PATH_MAX below the long roots these tests restore it
+// under, so the fixtures are built and read back relative to a directory
+// descriptor.
 
 // pathOfLength returns a slash-separated relative path of exactly n bytes whose
 // components are no longer than NAME_MAX.
@@ -113,7 +115,7 @@ func longDir(t *testing.T, n int) string {
 // PATH_MAX, and the hydrate does not depend on it. That holds for a file and for
 // a directory, whose member name carries one byte more, its trailing slash.
 func TestASnapshotMemberAtThePathLimitRestoresUnderALongerRoot(t *testing.T) {
-	rel := pathOfLength(unix.PathMax - 1)
+	rel := pathOfLength(maxMemberPath)
 	dirRel := rel[:len(rel)-1] + "g" // a sibling of the file, as long
 	srcDir := filepath.Join(t.TempDir(), "server")
 	if err := os.Mkdir(srcDir, 0o750); err != nil {
@@ -136,7 +138,7 @@ func TestASnapshotMemberAtThePathLimitRestoresUnderALongerRoot(t *testing.T) {
 	}
 	defer func() { _ = spool.Close() }()
 
-	destDir := filepath.Join(longDir(t, 3000), "server")
+	destDir := filepath.Join(longDir(t, unix.PathMax-maxMemberPath), "server")
 	if err := unpackAndSwap(spool, destDir, plainMarker(7), slog.Default()); err != nil {
 		t.Fatalf("a member that packed must hydrate under a longer root: %v", err)
 	}
@@ -158,10 +160,10 @@ func TestPackRefusesAMemberPathOverTheLimit(t *testing.T) {
 		length int
 		packs  bool
 	}{
-		{unix.PathMax - 1, true},
-		{unix.PathMax, false},
+		{maxMemberPath, true},
+		{maxMemberPath + 1, false},
 	} {
-		srcDir := filepath.Join(longDir(t, 3000), "server")
+		srcDir := filepath.Join(longDir(t, unix.PathMax-maxMemberPath), "server")
 		if err := os.Mkdir(srcDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +175,7 @@ func TestPackRefusesAMemberPathOverTheLimit(t *testing.T) {
 			t.Fatalf("a member path of %d bytes must pack: %v", tc.length, err)
 		case !tc.packs && !errors.Is(err, unix.ENAMETOOLONG):
 			t.Fatalf("a member path of %d bytes must fail with ENAMETOOLONG, got: %v", tc.length, err)
-		case !tc.packs && !strings.Contains(err.Error(), "longer than 4095 bytes"):
+		case !tc.packs && !strings.Contains(err.Error(), fmt.Sprintf("longer than %d bytes", maxMemberPath)):
 			t.Fatalf("the refusal must name the limit, got: %.200v", err)
 		}
 	}

@@ -661,7 +661,7 @@ export interface paths {
          *     **The member-name rule (issue #3973).** A member more than 128 directory
          *     levels deep (the root is level 0 and only directories count) is 422
          *     ``path_too_deep``, one with a component past 255 bytes in UTF-8
-         *     ``name_too_long`` and one with a path past 4,095 bytes ``path_too_long``,
+         *     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
          *     refused before the row is created. The characters the files-API writes refuse
          *     are not refused here: an export carries the names its working set held. A
          *     member whose name carries a C0 control character or DEL, which no path in a
@@ -950,7 +950,7 @@ export interface paths {
          *
          *     **The member-name rule (issue #3973).** A member more than 128 directory
          *     levels deep (the root is level 0 and only directories count), with a
-         *     component past 255 bytes in UTF-8 or with a path past 4,095 bytes is 422
+         *     component past 255 bytes in UTF-8 or with a path past 847 bytes is 422
          *     ``invalid_archive``, refused before the archive is stored; its ``detail``
          *     names the member and the reason (``path_too_deep``, ``name_too_long`` or
          *     ``path_too_long``). The characters the files-API writes refuse are not
@@ -1119,7 +1119,9 @@ export interface paths {
          *     audit entry naming who forced it and the corrupt count, and quarantines it. The
          *     create-direction gate (#749) has no such override. An ``unreadable`` backup
          *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
-         *     archive could not be read back, so there is nothing to restore.
+         *     archive could not be read back, so there is nothing to restore. So is one
+         *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
+         *     which no object key holds, before anything is published.
          *
          *     Two steps follow the publish, and a failure in either is a 503 over a working
          *     set that IS restored — retrying the restore heals both: ``seed_failed`` when
@@ -1477,7 +1479,7 @@ export interface paths {
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
@@ -1544,13 +1546,15 @@ export interface paths {
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
-         *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
-         *     control character, a line or paragraph separator, a lone surrogate or a
-         *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-         *     and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-         *     check: the request rule refuses it as ``validation_error`` (issue #4520).
-         *     The new directory counts as a level, so it may have 128 components.
+         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 842 bytes,
+         *     the path cap of 847 less the 5 bytes of the object store's ``.dir`` marker,
+         *     ``path_too_long``, on either storage backend (issue #3979). A path carrying
+         *     a ``\``, a C1 control character, a line or paragraph separator, a lone
+         *     surrogate or a Unicode noncharacter in any component is 422
+         *     ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a
+         *     request string never reaches that check: the request rule refuses it as
+         *     ``validation_error`` (issue #4520). The new directory counts as a level, so
+         *     it may have 128 components.
          */
         post: operations["make_directory_api_communities__community_id__servers__server_id__files_directories_post"];
         delete?: never;
@@ -1737,7 +1741,7 @@ export interface paths {
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
@@ -1906,7 +1910,7 @@ export interface paths {
          *     **The member-name rule (issues #3969, #3973).** A path more than 128
          *     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
          *     directories count, so a file path may have 129 components), one with a
-         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+         *     component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
          *     ``path_too_long``, on either storage backend. A path carrying a ``\``, a C1
          *     control character, a line or paragraph separator, a lone surrogate or a
          *     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0

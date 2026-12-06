@@ -50,6 +50,7 @@ from mc_server_dashboard_api.archive_member import (
     GzipDecoder,
     unrestorable_reason,
 )
+from mc_server_dashboard_api.member_name import MAX_PATH_BYTES, path_size
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
@@ -280,9 +281,17 @@ def refuse_unrestorable_member(member: tarfile.TarInfo) -> None:
     archive writer leaves out the legacy keys a store can still hold — the
     ``//.dir`` key of issue #1944, and a non-canonical key ingest accepted before
     issue #3574 (issue #3574).
+
+    So does a member whose path is past the member-name rule's cap (issue
+    #4278): no object key holds it below a restore's staging prefix, so a
+    restore refuses it on both backends before the store does, and the health
+    probe with it. The upload gate refuses it by the rule itself. A backup
+    stored before the cap was lowered (issue #3979) can hold one.
     """
 
     reason = unrestorable_reason(member)
+    if reason is None and path_size(member.name)[1] > MAX_PATH_BYTES:
+        reason = f"has a path longer than {MAX_PATH_BYTES} bytes"
     if reason is not None:
         raise ArchiveUnreadableError(
             f"archive holds a member that cannot be restored: {member.name!r} {reason}"

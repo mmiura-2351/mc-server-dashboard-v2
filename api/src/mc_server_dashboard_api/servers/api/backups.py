@@ -645,7 +645,9 @@ async def restore_backup(
     audit entry naming who forced it and the corrupt count, and quarantines it. The
     create-direction gate (#749) has no such override. An ``unreadable`` backup
     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
-    archive could not be read back, so there is nothing to restore.
+    archive could not be read back, so there is nothing to restore. So is one
+    holding a member whose path is past the member-name rule's 847 bytes (#4278),
+    which no object key holds, before anything is published.
 
     Two steps follow the publish, and a failure in either is a 503 over a working
     set that IS restored — retrying the restore heals both: ``seed_failed`` when
@@ -1177,7 +1179,7 @@ async def upload_backup(
 
     **The member-name rule (issue #3973).** A member more than 128 directory
     levels deep (the root is level 0 and only directories count), with a
-    component past 255 bytes in UTF-8 or with a path past 4,095 bytes is 422
+    component past 255 bytes in UTF-8 or with a path past 847 bytes is 422
     ``invalid_archive``, refused before the archive is stored; its ``detail``
     names the member and the reason (``path_too_deep``, ``name_too_long`` or
     ``path_too_long``). The characters the files-API writes refuse are not
