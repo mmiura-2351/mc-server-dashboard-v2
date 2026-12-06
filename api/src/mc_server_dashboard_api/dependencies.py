@@ -243,6 +243,7 @@ from mc_server_dashboard_api.servers.adapters.version_validator import (
     CatalogVersionValidator,
 )
 from mc_server_dashboard_api.servers.application.archive_validation import (
+    ADMITTED_PLUGIN_AND_PACK_UPLOADS,
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.backups import (
@@ -523,6 +524,25 @@ def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
     if admission is None:
         admission = ArchiveUploadAdmission()
         state.archive_upload_admission = admission
+    return admission
+
+
+def get_plugin_and_pack_upload_admission(request: Request) -> ArchiveUploadAdmission:
+    """Return the per-process plugin and resource-pack upload admission (#3917).
+
+    One instance for the plugin upload and the resource-pack upload, so the limit
+    counts their uploads together, as the archive-validation pool reads them all.
+    It is not the archive uploads' admission, so neither kind takes the other's
+    slots.
+    """
+
+    state = request.app.state
+    admission: ArchiveUploadAdmission | None = getattr(
+        state, "plugin_and_pack_upload_admission", None
+    )
+    if admission is None:
+        admission = ArchiveUploadAdmission(ADMITTED_PLUGIN_AND_PACK_UPLOADS)
+        state.plugin_and_pack_upload_admission = admission
     return admission
 
 
