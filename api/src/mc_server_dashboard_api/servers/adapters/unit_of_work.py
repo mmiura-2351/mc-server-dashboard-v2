@@ -52,6 +52,9 @@ from mc_server_dashboard_api.servers.adapters.repositories import (
 from mc_server_dashboard_api.servers.adapters.resource_pack_repository import (
     SqlAlchemyResourcePackRepository,
 )
+from mc_server_dashboard_api.servers.adapters.rowless_archive_repository import (
+    SqlAlchemyRowlessArchiveRepository,
+)
 from mc_server_dashboard_api.servers.adapters.schedule_repository import (
     SqlAlchemyScheduleRepository,
     SqlAlchemyScheduleRunRepository,
@@ -91,6 +94,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.resource_packs = SqlAlchemyResourcePackRepository(self._session)
         self.schedules = SqlAlchemyScheduleRepository(self._session)
         self.schedule_runs = SqlAlchemyScheduleRunRepository(self._session)
+        self.rowless_archives = SqlAlchemyRowlessArchiveRepository(self._session)
         return self
 
     async def __aexit__(

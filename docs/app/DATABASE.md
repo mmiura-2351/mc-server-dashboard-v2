@@ -120,13 +120,14 @@ once, at startup, so stop it before replacing its database.
   Some tables are keyed otherwise: a join table by the pair it joins
   (`membership_role`, `server_group`), `server_group_sync_pending` by
   `(server_id, kind)`, `server_resource_pack_assignments` by `server_id`,
-  `worker_drain` by the Worker's id, and the one `installation` row by a
-  `boolean` (Section 1.1).
+  `worker_drain` by the Worker's id, `rowless_backup_archive` by the archive's
+  `storage_ref`, and the one `installation` row by a `boolean` (Section 1.1).
 - **Timestamps** are `timestamptz` (UTC). Most entities carry `created_at`, and
   most mutable ones also `updated_at`; each table below lists the ones it has.
   Some carry none (`player_group`, `group_player`, `membership_role`,
   `server_group`, `server_group_sync_pending`), or only the times of the event
-  they record (`refresh_token`, `game_session`, `schedule_run`, `worker_drain`).
+  they record (`refresh_token`, `game_session`, `schedule_run`, `worker_drain`,
+  `rowless_backup_archive`).
 - **Soft vs hard delete.** Rows are hard-deleted. The audit trail (Section 9) is the
   record of what happened; entities themselves are removed on delete, with
   cascades (Section 10) keeping the graph consistent. `AuditLog` rows are
@@ -1021,8 +1022,9 @@ still raise, as when its answer is lost with the connection or the caller is
 cancelled while awaiting it. The archive is then kept and a WARNING logged, so a
 row that did land keeps its archive. A crash, a delete that fails, or an
 unconfirmed COMMIT that did not apply leaves an archive with no row instead: no
-listing shows it, and the row-less archive reclaim deletes it once it is older
-than its grace (STORAGE.md Section 4.3).
+listing shows it, and the row-less archive reclaim deletes it once its grace has
+passed since a pass first saw it with no row (`rowless_backup_archive`, below;
+STORAGE.md Section 4.3).
 
 Backups are downloadable and uploadable: download streams the
 archive in its native `tar.gz` form (no recompression); upload validates the
@@ -1090,6 +1092,32 @@ the dangling-row repair removes it (STORAGE.md Section 7.3) or a user deletes
 it by hand: the archive delete is idempotent, so the row delete follows. Any
 other store failure stops the prune before it selects or deletes anything, with
 a WARNING; the next run retries.
+
+### `rowless_backup_archive`
+
+When the row-less archive reclaim first saw an archive of a live server that no
+`backup` row names (issue #4171). One row per such archive.
+
+| Column | Type | Notes |
+|---|---|---|
+| `storage_ref` | text PK | the archive's locator in `Storage`, as `backup.storage_ref` |
+| `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE` |
+| `first_seen_at` | timestamptz | when a pass first listed the archive and found no row naming it; a later pass keeps it |
+
+*Rationale.* The reclaim deletes such an archive once its grace has passed since
+this time ([`STORAGE.md`](STORAGE.md) Section 4.3). An archive's store time says
+when it was written, not when it lost its row: an archive as old as its backup
+can lose its row, to a false NotFound of the dangling-row repair or to a
+database restored to an earlier point, and must still get the whole grace. In
+memory the time would not survive a restart. Each pass over a server, in the
+transaction that reads its backup rows, records its archives no row names and
+removes its rows for every other archive: one a row names again, so the grace
+starts over if it loses the row again, and one that is gone, whoever deleted
+it. A server's rows here go with it. Under a deleted server the reclaim ages an
+archive by its store time instead: one other than the archive the delete kept
+was written after the delete, and never had a row to lose. A dump keeps
+the table as it was at the dump: an archive the store gained since has no row
+there, and gets the whole grace from the first pass after a restore.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 

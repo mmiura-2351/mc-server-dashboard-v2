@@ -19,28 +19,38 @@ record names, and every other archive under it past the grace is a leftover:
 one a backup that lost its lock wrote after the delete. One with no row and no
 record that reads, a server deleted before the record existed, is skipped with
 an INFO line. The rows are read before the store is listed, and an archive's
-age is taken from a clock read before the rows. An archive past the grace then
-was written before the rows were read, so it is not one of a server created
-since. A server with no row at that read had its delete committed, and the
-record the listing reads is the one that delete wrote last. No lifecycle lock
-is taken: the archive writers that hold it read the row first, and
+age is taken, from its store time, by a clock read before the rows. An archive
+past the grace then was written before the rows were read, so it is not one of
+a server created since. A server with no row at that read had its delete
+committed, and the record the listing reads is the one that delete wrote last.
+Store time is its whole age: ``DeleteServer`` deletes every other archive before
+it commits, so an archive there that is not the kept one was written by a
+backup that lost its lock, and never had a row to lose. No lifecycle lock is
+taken: the archive writers that hold it read the row first, and
 ``DeleteServer`` writes nothing after its commit. A writer that lost its lock is
 what the grace covers, as for a live server.
 
-**Grace.** An archive younger than ``grace`` is kept. Both writers hold the
-server's lifecycle lock from the archive write to the row commit, and the
-deletes below take the same lock, so a writer that holds its lock is never
-raced. The grace covers one that lost it (issue #3927) and goes on writing, and
-a store that stamps a multipart object with the time the upload began. It must
-therefore be longer than any backup takes.
+**Grace** (issue #4171). A live server's archive is kept until ``grace`` has
+passed since the first pass that saw it with no row. That time is recorded in
+the database, so it survives a restart: an archive as old as its backup can lose
+its row, to a false NotFound of the dangling-row repair or to a database
+restore, and still gets the whole grace. Each pass records the server's archives
+no row names, and removes its record of every other archive: one a row names
+again, which counts its grace afresh if it loses the row again, and one that is
+gone. Both writers hold the server's lifecycle lock from the archive write to
+the row commit, and the deletes below take the same lock, so a writer that holds
+its lock is never raced. The grace covers one that lost it (issue #3927) and
+goes on writing. It must therefore be longer than any backup takes.
 
-**Lock and re-read.** The rows are read after the archives are listed. For a
-server with a leftover past the grace, the pass takes the lifecycle lock, reads
-the server and its rows again under it, and deletes only what the rows still do
-not name, each delete after a check that the lock is still held. A server
-deleted since the pass listed the servers is left alone: ``DeleteServer``
-commits under the same lock. A server whose lock stays busy past its wait budget
-is skipped until the next pass.
+**Lock and re-read.** The rows are read after the archives are listed, with the
+server's row locked and read first, so a delete of the server waits for the
+records, and a server deleted since the pass listed the servers is left alone.
+For a server with a leftover past the grace, the pass takes the lifecycle lock,
+reads the server and its rows again under it, and deletes only what the rows
+still do not name, each delete after a check that the lock is still held. A
+server deleted since is left alone here too: ``DeleteServer`` commits under the
+same lock. A server whose lock stays busy past its wait budget is skipped until
+the next pass.
 
 **Ownership.** A store another database also uses holds archives no row of this
 database names. The pass therefore asks the owner marker first and is refused,
@@ -52,7 +62,8 @@ delete one, ends that server's pass with a WARNING, and the pass goes on with th
 next server. So does a lifecycle lock lost before a delete: the deletes stop
 there, and the next pass retries. A store that fails to list its servers ends
 the deleted servers' pass with a WARNING. A database read that fails, of the
-servers or of a server's rows, ends the whole pass with a WARNING: the database
+servers or of a server's rows, or a write of its records that fails, ends the
+whole pass with a WARNING: the database
 is what every later server would read too. The next pass retries. A database
 failure in the lifecycle lock's own acquire is not caught: it propagates to the
 caller, which logs it at ERROR.
@@ -131,19 +142,35 @@ class ReclaimRowlessBackupArchives:
                 exc_info=True,
             )
             return True
+        now = self.clock.now()
+        reading = f"the row of server {server.id.value}"
         try:
             async with self.uow:
+                # The row is locked, so a delete of the server waits for the
+                # records below. A server deleted since the pass listed the
+                # servers has no rows left, and is reclaimed as a deleted
+                # server's by the next pass (issue #4165).
+                await self.uow.servers.lock(server.id)
+                if await self.uow.servers.get_by_id(server.id) is None:
+                    return True
+                reading = f"the backup rows of server {server.id.value}"
                 rows = await self.uow.backups.list_for_server(server.id)
+                named = {row.storage_ref for row in rows}
+                reading = f"the row-less archive records of server {server.id.value}"
+                first_seen = await self.uow.rowless_archives.record(
+                    server.id,
+                    [a.storage_ref for a in archives if a.storage_ref not in named],
+                    now,
+                )
+                await self.uow.commit()
         except Exception as exc:  # noqa: BLE001 - logged; the next pass retries
-            _log_rows_unreadable(f"the backup rows of server {server.id.value}", exc)
+            _log_rows_unreadable(reading, exc)
             return False
-        named = {row.storage_ref for row in rows}
-        now = self.clock.now()
         leftovers = [
             archive
             for archive in archives
-            if archive.storage_ref not in named
-            and now - archive.modified_at >= self.grace
+            if archive.storage_ref in first_seen
+            and now - first_seen[archive.storage_ref] >= self.grace
         ]
         if not leftovers:
             return True
@@ -190,10 +217,11 @@ class ReclaimRowlessBackupArchives:
                         return True
                     _LOG.info(
                         "row-less backup archive reclaim deleted archive %s of "
-                        "server %s (stored %s ago): no backup row names it",
+                        "server %s (first seen with no row %s ago): no backup row "
+                        "names it",
                         archive.storage_ref,
                         server.id.value,
-                        now - archive.modified_at,
+                        now - first_seen[archive.storage_ref],
                     )
         except ServerBusyError:
             _LOG.info(

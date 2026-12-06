@@ -76,3 +76,23 @@ class BackupModel(Base):
     # The store generation a scheduled backup read before it wrote its archive
     # (issue #4083); NULL for every other source and for older rows.
     generation: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class RowlessBackupArchiveModel(Base):
+    """Row of the ``rowless_backup_archive`` table (DATABASE.md Section 8).
+
+    When the row-less archive reclaim first saw an archive of a live server that
+    no backup row names (issue #4171). Rows go with their server.
+    """
+
+    __tablename__ = "rowless_backup_archive"
+
+    storage_ref: Mapped[str] = mapped_column(String, primary_key=True)
+    server_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("server.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    first_seen_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

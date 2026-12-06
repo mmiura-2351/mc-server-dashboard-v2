@@ -23,6 +23,9 @@ from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
 from mc_server_dashboard_api.servers.domain.resource_pack_repository import (
     ResourcePackRepository,
 )
+from mc_server_dashboard_api.servers.domain.rowless_archive_repository import (
+    RowlessArchiveRepository,
+)
 from mc_server_dashboard_api.servers.domain.schedule_repository import (
     ScheduleRepository,
     ScheduleRunRepository,
@@ -40,6 +43,7 @@ class UnitOfWork(abc.ABC):
     resource_packs: ResourcePackRepository
     schedules: ScheduleRepository
     schedule_runs: ScheduleRunRepository
+    rowless_archives: RowlessArchiveRepository
 
     @abc.abstractmethod
     async def __aenter__(self) -> UnitOfWork:

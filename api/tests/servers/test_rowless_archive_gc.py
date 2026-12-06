@@ -119,7 +119,11 @@ class _Env:
         )
 
     def archive(self, server: Server, ref: str, *, age: dt.timedelta) -> None:
+        """Store ``ref``, which an earlier pass first saw with no row ``age``
+        ago (issue #4171)."""
+
         self.store.archive_times.setdefault(server.id, {})[ref] = _NOW - age
+        self.uow.rowless_archives.first_seen[ref] = (server.id, _NOW - age)
 
     def row(self, server: Server, ref: str) -> None:
         self.uow.backups.seed(_row(server.id, ref))
