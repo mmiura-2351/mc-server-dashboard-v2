@@ -2584,7 +2584,8 @@ type isCommandResult_Result interface {
 }
 
 type CommandResult_CommandOutput struct {
-	// command_output is the console/RCON output for a ServerCommand.
+	// command_output is the console/RCON output for a ServerCommand, escaped to
+	// UTF-8 as FileEntry.name is.
 	CommandOutput string `protobuf:"bytes,3,opt,name=command_output,json=commandOutput,proto3,oneof"`
 }
 
@@ -2736,7 +2737,9 @@ type CommandError struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// code classifies the failure for programmatic handling.
 	Code CommandErrorCode `protobuf:"varint,1,opt,name=code,proto3,enum=mcsd.controlplane.v1.CommandErrorCode" json:"code,omitempty"`
-	// message is a human-readable explanation for logs and operators.
+	// message is a human-readable explanation for logs and operators, escaped to
+	// UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
+	// #4604).
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
 	// condition the Worker hit (is-a-directory, symlink refusal, oversized
@@ -3034,7 +3037,8 @@ func (x *StatusChange) GetCrashReason() CrashReason {
 // LogLine is a single line of a server's console output (FR-MON-2).
 type LogLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// line is the raw log text without a trailing newline.
+	// line is the raw log text without a trailing newline, escaped to UTF-8 as
+	// FileEntry.name is.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	// stream distinguishes stdout from stderr.
 	Stream        LogStream `protobuf:"varint,2,opt,name=stream,proto3,enum=mcsd.controlplane.v1.LogStream" json:"stream,omitempty"`
