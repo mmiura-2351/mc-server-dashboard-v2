@@ -927,13 +927,15 @@ export interface paths {
          *     gzip member nor zero padding. So are more than 10,000 gzip members, and a
          *     gzip member header whose CRC does not match or that sets a reserved flag bit
          *     (issue #3835). So are a sparse member whose map reaches past
-         *     its stored data, which would make the reader seek back, a chain of extended
+         *     its stored data, which would make the reader seek back, or has more than
+         *     10,000 regions (issue #3869), a chain of extended
          *     headers too long for the reader, and a walk over the header limits, whose
          *     ``detail`` names the limit: more than 1 MiB of headers before a member,
          *     extended headers included, or members that hold more than 32 PAX records
          *     each, global ones included, or more than 8 Mi characters of names, link
-         *     names and PAX records plus 16 Ki a member (issues #3810, #3932), the limits
-         *     restore holds a backup to.
+         *     names and PAX records plus 16 Ki a member (issues #3810, #3932), or more
+         *     than 1,000,000 GNU sparse regions in all (issue #3869), the limits restore
+         *     holds a backup to.
          *
          *     **No directory may stand at the root ``server.properties`` path (issue
          *     #2869).** A restore republishes the archive's members verbatim as the working
@@ -1884,10 +1886,12 @@ export interface paths {
          *     flag bit (issue #3835). So are a sparse member whose map
          *     reaches past its stored data, which would make the reader seek back, and a
          *     chain of extended headers too long for the reader (issue #3810). So is a
+         *     sparse member whose map has more than 10,000 regions (issue #3869). So is a
          *     walk over the header limits, whose ``detail`` names the limit: more than
          *     1 MiB of headers before a member, extended headers included, or members that
          *     hold more than 32 PAX records each, global ones included, or more than 8 Mi
-         *     characters of names, link names and PAX records in all (issue #3810).
+         *     characters of names, link names and PAX records in all (issue #3810), or
+         *     more than 1,000,000 GNU sparse regions in all (issue #3869).
          *     Every byte a tar.gz decompresses counts toward the extracted-size cap,
          *     headers, extended-header data and skipped member data included (issue
          *     #3810).

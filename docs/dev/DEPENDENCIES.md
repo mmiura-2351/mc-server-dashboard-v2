@@ -381,3 +381,8 @@ Owner-accepted reliances:
   format. A changed shape raises an error the header read does not convert, a
   500 rather than a silent accept, and fails the GNU tar sparse controls in
   `tests/storage` and `tests/dataplane`. Accepted on 2026-12-04.
+  The same reading counts the map's entries (#3869): `HeaderCheckedTarInfo`
+  holds a member's map to 10,000 entries, and `EndCheckedReader.members` the
+  maps of a walk's members to 1,000,000 in all, each by `len(member.sparse)`.
+  The archives just past each bound in `tests/storage`, `tests/dataplane` and
+  `tests/servers` fail if a changed shape counts otherwise.

@@ -331,10 +331,15 @@ def _old_gnu_sparse_member(
 # disagrees with the sparse real size, after it or before it, each stored so
 # ``tarfile`` reads the member and the next header where they are; and a format
 # 0.1 member named by its PAX ``path``, as GNU tar renames one with a long name,
-# rather than by its ``GNU.sparse.name``.
+# rather than by its ``GNU.sparse.name``. Then (issue #3869) a map of 10,001
+# regions, one more than a member may have, in each format: each region in order
+# and inside the real size, so the count alone refuses it.
 _SPARSE_NAME = "world/sparse.dat"
 _LONG_SPARSE_NAME = "world/" + "l" * 100 + ".dat"
 _SPARSE_1_0_MAP_OF_8 = _padded(b"1\n0\n8\n")
+_REGIONS_OVER_A_MEMBER = [(2 * i + 1, 1) for i in range(10_001)]
+_REALSIZE_OVER_A_MEMBER = 2 * len(_REGIONS_OVER_A_MEMBER)
+_DATA_OVER_A_MEMBER = b"A" * len(_REGIONS_OVER_A_MEMBER)
 INVALID_SPARSE_LAYOUTS: dict[str, bytes] = {
     "0.1-negative-offset": _member(_SPARSE_NAME, b"A", {"GNU.sparse.map": "-5,1"}),
     "negative-realsize": _member(_SPARSE_NAME, b"A", {"GNU.sparse.realsize": "-1"}),
@@ -405,6 +410,32 @@ INVALID_SPARSE_LAYOUTS: dict[str, bytes] = {
             "GNU.sparse.map": "0,1",
             "GNU.sparse.name": _LONG_SPARSE_NAME,
         },
+    ),
+    "S-over-10000-regions": _old_gnu_sparse_member(
+        _SPARSE_NAME,
+        _REGIONS_OVER_A_MEMBER,
+        _REALSIZE_OVER_A_MEMBER,
+        _DATA_OVER_A_MEMBER,
+    ),
+    "0.0-over-10000-regions": _sparse_0_0_member(
+        _SPARSE_NAME,
+        _REGIONS_OVER_A_MEMBER,
+        _REALSIZE_OVER_A_MEMBER,
+        _DATA_OVER_A_MEMBER,
+    ),
+    "0.1-over-10000-regions": _member(
+        _SPARSE_NAME,
+        _DATA_OVER_A_MEMBER,
+        {
+            "GNU.sparse.size": str(_REALSIZE_OVER_A_MEMBER),
+            "GNU.sparse.map": ",".join(f"{o},{n}" for o, n in _REGIONS_OVER_A_MEMBER),
+        },
+    ),
+    "1.0-over-10000-regions": _sparse_1_0_member(
+        _SPARSE_NAME,
+        _REGIONS_OVER_A_MEMBER,
+        _REALSIZE_OVER_A_MEMBER,
+        _DATA_OVER_A_MEMBER,
     ),
 }
 
@@ -604,6 +635,13 @@ _OVER_A_HEADER_LIMIT: dict[str, Callable[[], list[bytes]]] = {
     "characters": lambda: [
         _member(f"world/data/d{i}.dat", b"r", {"comment": "c" * (960 * _KIB)})
         for i in range(9)
+    ],
+    # 101 GNU sparse format 1.0 members of 10,000 empty regions each, as many as
+    # a member may have, over the 1,000,000 the members may have in all (issue
+    # #3869).
+    "sparse-regions": lambda: [
+        _sparse_1_0_member(f"world/data/s{i}.dat", [(0, 0)] * 10_000, 0, b"")
+        for i in range(101)
     ],
 }
 HEADER_LIMITS = list(_OVER_A_HEADER_LIMIT)
