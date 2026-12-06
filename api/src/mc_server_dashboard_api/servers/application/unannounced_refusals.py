@@ -30,8 +30,7 @@ sends that row the stop again until a later write of the refusal is confirmed or
 the server is released, as it does for a refusal the row records, and
 ``ReleaseHeldServer`` releases the row (issue #4635). Both records are forgotten
 at the same points. A late refusal's write is not recorded apart: only its failed
-COMMIT is recorded, for the retry above. No final snapshot of a row awaiting its
-hydrate is taken, so none answers late, and that hold never rests on that write.
+COMMIT is recorded, for the retry above.
 
 Held in memory, like ``unrecorded_stops.py``. An API restart loses the entry, and
 the frame is then not published. That is accepted: the hold is the row, so a
