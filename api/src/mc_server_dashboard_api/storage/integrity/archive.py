@@ -49,7 +49,15 @@ from mc_server_dashboard_api.archive_member import (
     GzipDecoder,
     unrestorable_reason,
 )
-from mc_server_dashboard_api.member_name import MAX_PATH_BYTES, path_size
+from mc_server_dashboard_api.member_name import (
+    MAX_COMPONENT_BYTES,
+    MAX_DIRECTORY_DEPTH,
+    MAX_PATH_BYTES,
+    NAME_TOO_LONG,
+    PATH_TOO_DEEP,
+    PATH_TOO_LONG,
+    member_name_refusal,
+)
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
     ArchiveUnreadableError,
@@ -195,17 +203,41 @@ def refuse_unrestorable_member(member: tarfile.TarInfo) -> None:
     ``//.dir`` key of issue #1944, and a non-canonical key ingest accepted before
     issue #3574 (issue #3574).
 
-    So does a member whose path is past the member-name rule's cap (issue
-    #4278): no object key holds it below a restore's staging prefix, so a
-    restore refuses it on both backends before the store does, and the health
-    probe with it. The upload gate refuses it by the rule itself. A backup
-    stored before the cap was lowered (issue #3979) can hold one.
+    So does a member the member-name rule refuses (:func:`member_name_reason`,
+    issues #4278, #3975): a working set that holds it could not be hydrated or
+    snapshotted, and no object key holds a path past the rule's cap below a
+    restore's staging prefix. The upload gate refuses it by the same rule. A
+    backup stored before the rule or before the cap was lowered (issue #3979),
+    or one written of a working set a snapshot ingest took before it held the
+    rule, can hold one. The verdict is the same unreadable one; the error says
+    which bound the member is past.
     """
 
-    reason = unrestorable_reason(member)
-    if reason is None and path_size(member.name)[1] > MAX_PATH_BYTES:
-        reason = f"has a path longer than {MAX_PATH_BYTES} bytes"
+    reason = unrestorable_reason(member) or member_name_reason(member)
     if reason is not None:
         raise ArchiveUnreadableError(
             f"archive holds a member that cannot be restored: {member.name!r} {reason}"
         )
+
+
+_MEMBER_NAME_REASONS = {
+    NAME_TOO_LONG: f"has a name longer than {MAX_COMPONENT_BYTES} bytes",
+    PATH_TOO_LONG: f"has a path longer than {MAX_PATH_BYTES} bytes",
+    PATH_TOO_DEEP: f"is deeper than {MAX_DIRECTORY_DEPTH} directory levels",
+}
+
+
+def member_name_reason(member: tarfile.TarInfo) -> str | None:
+    """Why the member-name rule refuses ``member``, or ``None`` when it may be held.
+
+    The reason is a phrase that follows the member's name. The rule is
+    :func:`~mc_server_dashboard_api.member_name.member_name_refusal`, whose
+    numbers are the Worker's pack's own, both pinned to one contract file. So
+    restore and the health probe refuse what no hydrate takes, and both
+    backends' snapshot ingest refuses no member the Worker packs (issue #3975).
+    ``member`` is the one ``without_tar_root_prefix`` returned. ``tarfile``
+    decodes a name with ``surrogateescape``, as the rule requires.
+    """
+
+    refusal = member_name_refusal(member.name, is_dir=member.isdir())
+    return None if refusal is None else _MEMBER_NAME_REASONS[refusal]

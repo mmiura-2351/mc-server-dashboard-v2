@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import gzip
+import logging
 import uuid
 from pathlib import Path
 from typing import cast
@@ -82,6 +83,23 @@ _ARCHIVES = {
     "escaping-member": lambda: gzip.compress(malicious_tar_with_escape()),
     "over-limit": lambda: bomb_targz(decompressed=4 * _MAX_RESTORE_BYTES),
 }
+# What the store's refusal of each says, which the log carries and the answer
+# does not (issue #3975).
+_CAUSES = {
+    "escaping-member": "'../escape.txt'",
+    "over-limit": f" {_MAX_RESTORE_BYTES} ",
+}
+
+
+def _warned(caplog: pytest.LogCaptureFixture, backup: Backup) -> list[str]:
+    """The WARNING lines that name ``backup``."""
+
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and str(backup.id.value) in record.getMessage()
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -144,7 +162,7 @@ async def _put(storage: Storage, server: Server, archive: bytes) -> str:
 @pytest.mark.parametrize("archive", list(_ARCHIVES))
 @pytest.mark.parametrize("force", [False, True])
 def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
-    storage: Storage, archive: str, force: bool
+    storage: Storage, archive: str, force: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     server = _at_rest_server()
     community, scope = _scope(server)
@@ -172,15 +190,21 @@ def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
         recorder=recorder,
     )
 
-    resp = endpoints._client(app).post(
-        endpoints._url(
-            server.community_id.value, server.id.value, f"/{backup.id.value}/restore"
-        ),
-        params={"force": str(force).lower()},
-    )
+    with caplog.at_level(logging.WARNING):
+        resp = endpoints._client(app).post(
+            endpoints._url(
+                server.community_id.value,
+                server.id.value,
+                f"/{backup.id.value}/restore",
+            ),
+            params={"force": str(force).lower()},
+        )
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "backup_unreadable"
+    assert _CAUSES[archive] not in resp.text
+    [warning] = _warned(caplog, backup)
+    assert _CAUSES[archive] in warning
     assert [e.outcome for e in recorder.events] == [Outcome.DENIED]
     published = asyncio.run(drain(storage.open_hydrate_source(community, scope)))
     assert read_tar(published) == {"keep.txt": b"prior"}
@@ -189,7 +213,7 @@ def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
 
 @pytest.mark.parametrize("archive", list(_ARCHIVES))
 async def test_sweep_records_an_unrestorable_archive_and_checks_the_next(
-    storage: Storage, archive: str
+    storage: Storage, archive: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     server = _at_rest_server()
     # The sweep lists newest first, so the unrestorable backup is checked first.
@@ -214,9 +238,12 @@ async def test_sweep_records_an_unrestorable_archive_and_checks_the_next(
         audit=RecordingAuditRecorder(),
     )
 
-    summary = await sweep()
+    with caplog.at_level(logging.WARNING):
+        summary = await sweep()
 
     assert backups.by_id[bad.id].health is BackupHealth.UNREADABLE
+    [warning] = _warned(caplog, bad)
+    assert _CAUSES[archive] in warning
     assert backups.by_id[sound.id].health is BackupHealth.HEALTHY
     assert summary.backups_unreadable == 1
     assert summary.backups_healthy == 1

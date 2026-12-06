@@ -930,10 +930,14 @@ a name below that level past 847 bytes; such a name already sits in a
 directory past the depth bound, which the Worker cannot snapshot either way. The
 names directly in a moved directory are always measured. The numbers are one
 contract file both sides are tested against. So a tree that deep reaches a
-snapshot only from the running server itself. A backup stored before the rule
-can still restore one, since a restore does not apply the rule yet
-(issue #3975), but the hydrate refuses that tree before the server starts
-([STORAGE.md](STORAGE.md) Section 6.2, issue #3976). The region check
+snapshot only from the running server itself: the snapshot ingest refuses a
+member past the rule from any holder of the Worker credential (issue #3975).
+Data stored before the rule keeps such a name, and nothing migrates it. The
+hydrate refuses a working set that holds one before the server starts
+([STORAGE.md](STORAGE.md) Section 6.2, issue #3976). A backup that holds one is
+refused at restore, with nothing written, and marked `unreadable` by the
+integrity sweep, on both backends; the log names the member and the bound
+(issue #3975). The region check
 that precedes a snapshot walks the tree the same way, under the same depth
 bound, and reads a fixed number of fixed-size pieces of each region file
 whatever its size (issue #3335). An entry that disappears or changes kind under
