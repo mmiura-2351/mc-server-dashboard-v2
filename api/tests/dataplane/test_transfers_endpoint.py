@@ -3424,6 +3424,48 @@ def test_snapshot_whose_member_is_too_deep_is_refused(
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
+@pytest.mark.parametrize(
+    "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
+)
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(
+            (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)), id="file-then-below"
+        ),
+        pytest.param(
+            (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)), id="file-then-directory"
+        ),
+        pytest.param(
+            (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)), id="below-then-file"
+        ),
+        pytest.param(
+            (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)), id="directory-then-file"
+        ),
+    ],
+)
+def test_snapshot_that_names_a_path_both_as_a_file_and_a_directory_is_refused(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    members: tuple[tuple[str, bytes], ...],
+) -> None:
+    # No working set holds a file and a directory at one path. The fs extraction
+    # of the later member raised a raw ``OSError``, a 500, and the object backend
+    # published what it staged (issue #4615).
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, kind in members:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            data = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+    assert (
+        _post_snapshot_over_a_prior(tmp_path, make_storage, buf.getvalue()) == _REFUSED
+    )
+
+
 def test_snapshot_disconnect_mid_upload_is_a_warning_and_leaves_no_staging(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
