@@ -1897,7 +1897,12 @@ it — and a genuine path denial — both map to `invalid_path`.
 
 The reason refines only `FILE_ACCESS_DENIED`; it is `UNSPECIFIED` for every other
 code. The HTTP mapping lives at the file routes
-(`api/src/mc_server_dashboard_api/servers/api/files.py`).
+(`api/src/mc_server_dashboard_api/servers/api/files.py`). A `StartServer` or a
+`RestartServer`'s relaunch whose `edits_before_launch` write is refused
+`IS_A_DIRECTORY` (Section 5) answers `409 launch_file_is_a_directory` instead
+(issue #3299): a directory is at the name of a player-group file, and the user
+deletes it while the server is stopped. Every other refusal of a launch's edit
+answers `409 command_failed`.
 
 ---
 
