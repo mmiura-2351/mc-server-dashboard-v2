@@ -2636,6 +2636,19 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # The Worker tracks no instance and could not end a container of
+                # the server it left (issue #3923), which is why it would refuse
+                # the final snapshot UNAVAILABLE too. A row that reads unknown is
+                # sent the stop again, never that snapshot, so the stop records
+                # the refusal, and the operator may release the server without
+                # the snapshot (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )
@@ -3519,6 +3532,15 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # A leftover the Worker could not end, recorded as ``_stop``
+                # records it (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )

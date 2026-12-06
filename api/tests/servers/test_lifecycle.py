@@ -9275,6 +9275,60 @@ async def test_a_refused_final_snapshot_holds_the_row_and_records_the_refusal(
         assert raised.status is code
 
 
+@pytest.mark.parametrize(
+    "entry", ["operator-stop", "reconciler-replay"], ids=lambda e: e
+)
+async def test_a_stop_refused_over_a_leftover_records_the_refusal(entry: str) -> None:
+    # Issue #4596. A Worker that tracks no instance of the server and cannot end
+    # a container it left refuses the stop UNAVAILABLE (issue #3923), for the
+    # reason it would refuse the final snapshot. An unknown row is sent the stop
+    # again on every tick and never the snapshot, so the stop records the
+    # refusal, and the operator can release the server without the snapshot.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=(
+                DesiredState.RUNNING
+                if entry == "operator-stop"
+                else DesiredState.STOPPED
+            ),
+            observed=ObservedState.UNKNOWN,
+            worker_id=worker,
+        )
+    )
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": CommandOutcome(
+                status=worker_status("StopServer", "untracked_container"),
+                message="refused",
+            )
+        }
+    )
+    stop = _stale_clear(uow, cp, StopIntentCounter())
+    c, s = CommunityId(community), ServerId(server_id)
+
+    with pytest.raises(CommandDispatchError):
+        if entry == "operator-stop":
+            await stop(community_id=c, server_id=s)
+        else:
+            await stop.redispatch_stop(community_id=c, server_id=s)
+
+    stored = uow.servers.by_id[s]
+    assert [kind for kind, _, _ in cp.dispatched] == ["stop"]
+    assert stored.assigned_worker_id == WorkerId(worker)
+    assert stored.final_snapshot_refusal is FinalSnapshotRefusal.UNAVAILABLE
+    released = await ReleaseHeldServer(
+        uow=uow,
+        stop_convergence=StopConvergenceGuard(),
+        unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
+    )(community_id=c, server_id=s)
+    assert released.assigned_worker_id is None
+
+
 @pytest.mark.parametrize("code", list(_REFUSALS), ids=lambda c: c.value)
 async def test_a_refusal_is_recorded_for_the_reconciler_once_it_is_answered(
     code: CommandStatus,
