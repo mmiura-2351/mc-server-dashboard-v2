@@ -362,12 +362,12 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once/,
+      /if the host comes back in time, the stop completes there, and stopping again once it is back does that at once/,
     ],
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /stop the server again to release it without that snapshot \(if a save from the host is still being stored, stop again once it finishes\), then start it to move it to another host/,
+      /stop the server again to release it without a final snapshot \(if a save from the host is still being stored, stop again once it finishes\), then start it to move it to another host/,
     ],
     [
       "ja",
@@ -377,7 +377,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /猶予時間内にホストが戻れば、そのホストで最終スナップショットを取って停止が完了します。ホストが戻ったあとでもう一度停止すれば、すぐに完了します/,
+      /猶予時間内にホストが戻れば、そのホストで停止が完了します。ホストが戻ったあとでもう一度停止すれば、すぐに完了します/,
     ],
     [
       "ja",
@@ -644,13 +644,14 @@ describe("lifecycleErrorMessage", () => {
     });
 
     // The exits the API's detail names, pinned in both locales: the Worker's
-    // return with the snapshot, the full grace (without it), and the release
-    // without the snapshot. And that a second stop releases nothing, whether
+    // return once the stop completes there, which takes no snapshot of a server
+    // awaiting its hydrate, the full grace (without the snapshot), and the
+    // release without it. And that a second stop releases nothing, whether
     // the host refused the final snapshot or the stop itself (#4596).
     it.each([
       ["en", /the host refused the stop or its final save/],
       ["en", /stopping again releases nothing/],
-      ["en", /when the host comes back and takes the save/],
+      ["en", /when the host comes back and the stop completes there/],
       [
         "en",
         /without the save once the host has been away for the full reconcile wait/,
@@ -658,7 +659,7 @@ describe("lifecycleErrorMessage", () => {
       ["en", /when someone allowed to stop it releases it without saving/],
       ["ja", /ホストが停止または最終スナップショットを拒否している/],
       ["ja", /もう一度停止しても切り離されません/],
-      ["ja", /ホストが戻って最終スナップショットを取ったとき/],
+      ["ja", /ホストが戻ってそのホストで停止が完了したとき/],
       [
         "ja",
         /再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）/,
