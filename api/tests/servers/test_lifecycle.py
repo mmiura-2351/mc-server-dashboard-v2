@@ -2160,7 +2160,7 @@ async def test_a_stale_clear_of_a_kept_server_takes_no_snapshot(
     _assert_released_without_a_snapshot(uow, cp, server_id)
 
 
-@pytest.mark.parametrize("refusal_write", ["lands", "fails"])
+@pytest.mark.parametrize("refusal_write", ["lands", "fails", "fails-then-busy"])
 @pytest.mark.parametrize("then", ["second-stop", "reconciler"])
 @pytest.mark.parametrize("observed", [ObservedState.STOPPED, ObservedState.CRASHED])
 async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
@@ -2173,25 +2173,28 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
     # the reconciler releases the row until the Worker confirms a stop. That
     # holds when a database outage fails the write of the refusal too (issues
     # #4103, #4627): the row then records none, and the refusal this process
-    # read holds it.
+    # read holds it, also past a re-sent stop the Worker answers BUSY.
     uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
         "untracked_container",
         servers=(
-            RefusalWriteFailsRepository(DatabaseOutageError("database unreachable"))
-            if refusal_write == "fails"
-            else None
+            None
+            if refusal_write == "lands"
+            else RefusalWriteFailsRepository(
+                DatabaseOutageError("database unreachable")
+            )
         ),
     )
     community_id = uow.servers.by_id[server_id].community_id
     worker_id = uow.servers.by_id[server_id].assigned_worker_id
-    outcomes["stop"] = CommandOutcome(
+    refused = CommandOutcome(
         status=worker_status("StopServer", "untracked_container"), message="refused"
     )
+    outcomes["stop"] = refused
     stop = _stop_use_case(uow, cp)
     with pytest.raises(CommandDispatchError):
         await stop(community_id=community_id, server_id=server_id)
     assert uow.servers.by_id[server_id].final_snapshot_refusal is (
-        None if refusal_write == "fails" else FinalSnapshotRefusal.UNAVAILABLE
+        FinalSnapshotRefusal.UNAVAILABLE if refusal_write == "lands" else None
     )
     await uow.servers.record_observed_state(
         server_id,
@@ -2199,20 +2202,28 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
         _LATER + dt.timedelta(seconds=1),
         expected_worker=worker_id,
     )
+    stops = ["stop", "stop"]
+    if refusal_write == "fails-then-busy":
+        outcomes["stop"] = CommandOutcome(status=CommandStatus.BUSY, message="busy")
+        with pytest.raises(CommandDispatchError):
+            await stop(community_id=community_id, server_id=server_id)
+        outcomes["stop"] = refused
+        stops.append("stop")
 
     if then == "second-stop":
         with pytest.raises(CommandDispatchError):
             await stop(community_id=community_id, server_id=server_id)
     else:
-        # The app's one record of stop refusals, as the HTTP stop's.
+        # The app's one record of each, as the HTTP stop's.
         await _reconciler(
             uow,
             cp,
             FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2)),
             stop_refusals=stop.stop_refusals,
+            unannounced_refusals=stop.unannounced_refusals,
         ).tick()
 
-    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
+    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", *stops]
     stored = uow.servers.by_id[server_id]
     assert (stored.assigned_worker_id, stored.final_snapshot_refusal) == (
         worker_id,
