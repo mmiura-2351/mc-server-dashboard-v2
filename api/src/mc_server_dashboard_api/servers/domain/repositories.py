@@ -239,21 +239,6 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
-    async def restore_resolved_jar(
-        self, server_id: ServerId, *, key: str | None, source: str | None
-    ) -> None:
-        """Put back the JAR fields a failed start replaced (issue #3891).
-
-        Sets the ``config`` JAR key and source fingerprint to the values the row
-        held before the start, and removes a field given ``None``. A narrow
-        write, like :meth:`update_backup_retention`: the revert that calls it does
-        not hold the lifecycle lock, so writing the whole ``config`` back would
-        undo an edit committed since (issue #3792). Every other config key is
-        left as the row holds it. A missing id matches no row (a no-op). Not
-        announced.
-        """
-
-    @abc.abstractmethod
     async def record_observed_state(
         self,
         server_id: ServerId,

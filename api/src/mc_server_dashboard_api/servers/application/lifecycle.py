@@ -784,11 +784,7 @@ class StartServer:
             # placed or the desired state flipped. The ensure resolves the latest
             # build from the catalog and downloads only when the source fingerprint
             # changed (issue #1676).
-            # The JAR fields as the row holds them: the #1676 check below compares
-            # against the key, and a revert of this start puts both back (issue
-            # #3891).
             previous_key = server.config.get(JAR_KEY_CONFIG_FIELD)
-            previous_source = server.config.get(JAR_SOURCE_CONFIG_FIELD)
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
             if worker_id is None:
@@ -899,8 +895,6 @@ class StartServer:
                 server_id,
                 worker_id,
                 stop_intent_count=stop_intent_count,
-                previous_jar_key=previous_key,
-                previous_jar_source=previous_source,
                 original=exc,
             )
             raise
@@ -980,8 +974,6 @@ class StartServer:
                     server_id,
                     worker_id,
                     stop_intent_count=stop_intent_count,
-                    previous_jar_key=previous_key,
-                    previous_jar_source=previous_source,
                     original=exc,
                 )
             raise
@@ -1085,8 +1077,6 @@ class StartServer:
             server_id,
             worker_id,
             stop_intent_count=stop_intent_count,
-            previous_jar_key=previous_key,
-            previous_jar_source=previous_source,
             original=failure,
         )
         raise failure
@@ -1165,10 +1155,6 @@ class StartServer:
                 community_id=community_id,
                 server_id=server_id,
             )
-            # Put back by a revert of this placement, as in ``__call__`` (issue
-            # #3891).
-            previous_key = server.config.get(JAR_KEY_CONFIG_FIELD)
-            previous_source = server.config.get(JAR_SOURCE_CONFIG_FIELD)
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
             if worker_id is None:
@@ -1254,8 +1240,6 @@ class StartServer:
                     server_id,
                     worker_id,
                     stop_intent_count=stop_intent_count,
-                    previous_jar_key=previous_key,
-                    previous_jar_source=previous_source,
                     original=exc,
                 )
             raise
@@ -1311,8 +1295,6 @@ class StartServer:
                         server_id,
                         worker_id,
                         stop_intent_count=stop_intent_count,
-                        previous_jar_key=previous_key,
-                        previous_jar_source=previous_source,
                         original=failure,
                     )
             raise failure
@@ -2148,17 +2130,13 @@ class StartServer:
         worker_id: WorkerId,
         *,
         stop_intent_count: int,
-        previous_jar_key: str | None,
-        previous_jar_source: str | None,
         original: Exception,
     ) -> None:
         """Revert the committed start intent after a failed dispatch.
 
         The desired state and assignment were committed before the dispatch; on
         failure we honestly undo them so the record does not claim a server is
-        running when the Worker rejected it. The JAR key and source fingerprint
-        the start recorded in the same commit go back to the row's previous values
-        too (issue #3891), so the next start still sees a JAR update (#1676).
+        running when the Worker rejected it.
 
         Only this start's own intent is reverted (issue #3741). While the start
         hydrated, a stop may have released the row and a newer start placed it
@@ -2230,14 +2208,6 @@ class StartServer:
                         expected_from=DesiredState.RUNNING,
                         expected_assigned_worker_id=worker_id,
                     )
-                    if reverted:
-                        # The launch failed, so the JAR this start recorded did not
-                        # run (issue #3891).
-                        await self.uow.servers.restore_resolved_jar(
-                            server_id,
-                            key=previous_jar_key,
-                            source=previous_jar_source,
-                        )
                     # Withdrawn, so it bumps like a stop (issue #3739): a re-sent
                     # start of this same intent that has not sent yet sees it. The
                     # revert sends no stop, so one already sent is not caught. It
@@ -2275,8 +2245,6 @@ class StartServer:
         worker_id: WorkerId,
         *,
         stop_intent_count: int,
-        previous_jar_key: str | None,
-        previous_jar_source: str | None,
         original: Exception,
     ) -> None:
         """Undo only the assignment after a failed PRE-DISPATCH orphan placement.
@@ -2295,7 +2263,7 @@ class StartServer:
         so a dispatch failure must not silently flip it to stopped — it only means
         the freshly-chosen Worker did not take the launch. We clear the assignment
         (and decrement its load iff the revert matched) so a later tick re-places on
-        a fresh Worker, and put back the JAR fields as :meth:`_compensate` does.
+        a fresh Worker.
 
         Only this placement's own assignment is undone, under the start-intent
         lock and not the lifecycle lock, by the same rule as :meth:`_compensate`
@@ -2332,13 +2300,6 @@ class StartServer:
                         expected_from=DesiredState.RUNNING,
                         expected_assigned_worker_id=worker_id,
                     )
-                    if reverted:
-                        # As in ``_compensate`` (issue #3891).
-                        await self.uow.servers.restore_resolved_jar(
-                            server_id,
-                            key=previous_jar_key,
-                            source=previous_jar_source,
-                        )
                     # Withdrawn, so it bumps as ``_compensate`` does, also when the
                     # commit raises, with the same limit (issue #3739).
                     try:

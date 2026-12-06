@@ -53,8 +53,6 @@ from mc_server_dashboard_api.servers.adapters.unit_of_work import (
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
-    JAR_KEY_CONFIG_FIELD,
-    JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
     DesiredState,
     ObservedState,
@@ -519,38 +517,6 @@ async def test_update_lifecycle_compare_and_set_rejects_lost_race(
         loaded = await uow.servers.get_by_id(server_id)
     assert loaded is not None
     assert loaded.assigned_worker_id == WorkerId(first_worker)
-
-
-async def test_restore_resolved_jar_writes_only_the_jar_fields(
-    engine: AsyncEngine,
-) -> None:
-    # A failed start's revert puts back the JAR fields the start replaced (issue
-    # #3891): it sets the key, removes the source the row did not have, and
-    # leaves every other config key as the row holds it.
-    community_id = await _seed_community(engine)
-    server_id = await _create_server(engine, community_id, "survival")
-    factory = create_session_factory(engine)
-
-    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
-        server = await uow.servers.get_by_id(server_id)
-        assert server is not None
-        other_keys = {**server.config, "motd": "hello"}
-        server.config = {
-            **other_keys,
-            JAR_KEY_CONFIG_FIELD: "e" * 64,
-            JAR_SOURCE_CONFIG_FIELD: "sha1:new",
-        }
-        await uow.servers.update(server)
-        await uow.commit()
-
-    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
-        await uow.servers.restore_resolved_jar(server_id, key="d" * 64, source=None)
-        await uow.commit()
-
-    async with ServersUnitOfWork(factory, InProcessRealTimeEvents()) as uow:
-        loaded = await uow.servers.get_by_id(server_id)
-    assert loaded is not None
-    assert loaded.config == {**other_keys, JAR_KEY_CONFIG_FIELD: "d" * 64}
 
 
 async def test_sink_records_observed_state_from_assigned_worker(

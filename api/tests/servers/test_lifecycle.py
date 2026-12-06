@@ -1086,10 +1086,7 @@ async def test_start_generation_read_failure_compensates_without_dispatching() -
 async def test_start_hydrate_failure_compensates_without_dispatching_start() -> None:
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
-    jar_before = {JAR_KEY_CONFIG_FIELD: "d" * 64, JAR_SOURCE_CONFIG_FIELD: "sha1:old"}
-    uow.servers.seed(
-        _server(community_id=community, server_id=server_id, config=dict(jar_before))
-    )
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
     # The hydrate dispatch fails; the launch must never be attempted (FR-DATA-4:
     # the working set must be in place before the process starts).
     failed = CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="boom")
@@ -1098,7 +1095,7 @@ async def test_start_hydrate_failure_compensates_without_dispatching_start() -> 
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
-        jar_provisioner=FakeJarProvisioner(key="e" * 64, source="sha1:new"),
+        jar_provisioner=FakeJarProvisioner(),
         store_generation=FakeStoreGenerationReader(),
         file_store=FakeFileStore(seed_eula=True),
     )
@@ -1115,9 +1112,6 @@ async def test_start_hydrate_failure_compensates_without_dispatching_start() -> 
     assert reverted.assigned_worker_id is None
     assert cp.incremented == [WorkerId(worker)]
     assert cp.decremented == [WorkerId(worker)]
-    # The JAR this start recorded never ran, so the row records the one before it
-    # (issue #3891).
-    assert reverted.config == jar_before
 
 
 async def test_start_failure_after_successful_hydrate_compensates() -> None:
@@ -5977,8 +5971,6 @@ async def test_place_and_start_pre_dispatch_failure_unassigns(
     # the server and held the id through the failed transfer (issue #3890).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
-    # The placement's provisioner resolves a different JAR (``_start_server``).
-    jar_before = {JAR_KEY_CONFIG_FIELD: "d" * 64, JAR_SOURCE_CONFIG_FIELD: "sha1:old"}
     uow.servers.seed(
         _server(
             community_id=community,
@@ -5986,7 +5978,6 @@ async def test_place_and_start_pre_dispatch_failure_unassigns(
             desired=DesiredState.RUNNING,
             observed=ObservedState.UNKNOWN,
             worker_id=None,
-            config=dict(jar_before),
         )
     )
     cp = FakeControlPlane(
@@ -6003,8 +5994,6 @@ async def test_place_and_start_pre_dispatch_failure_unassigns(
     assert cp.decremented == [WorkerId(worker)]
     # The start was never sent.
     assert [k for k, _, _ in cp.dispatched] == ["hydrate"]
-    # So the row records the JAR it had before this placement (issue #3891).
-    assert stored.config == jar_before
 
 
 async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() -> None:
