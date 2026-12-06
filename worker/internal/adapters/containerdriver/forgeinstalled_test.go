@@ -78,6 +78,53 @@ func TestForgeSecondStartRunsNoInstaller(t *testing.T) {
 	}
 }
 
+// A Forge version update reinstalls (issue #4058). A start whose installer is the
+// one that made the recorded install launches what it left; a start whose
+// installer is another one, as the hydrate after an update delivers it over the
+// old install, runs the installer.
+func TestForgeStartWithAnotherInstallerReinstalls(t *testing.T) {
+	dir := t.TempDir()
+	installer := filepath.Join(dir, "server.jar")
+	plant(t, installer, "installer X")
+	docker := newForgeFakeDocker()
+	docker.onCreateHook = func(spec CreateSpec) {
+		if spec.Name == forgeInstallID {
+			writeArgsfile(t, dir)
+		}
+	}
+	d := forgeDriver(docker)
+
+	// start runs one start to its exit and returns the containers it created.
+	start := func(name string) []CreateSpec {
+		t.Helper()
+		before := len(docker.created())
+		inst, err := d.Start(context.Background(), forgeSpec(dir))
+		if err != nil {
+			t.Fatalf("%s Start: %v", name, err)
+		}
+		created := docker.created()[before:]
+		if len(created) == 1 && created[0].Name == forgeInstallID {
+			docker.exit(forgeInstallID, 0, nil)
+			drainTo(t, inst.Events(), execution.StateRunning)
+		}
+		docker.exit("mcsd-s1", 0, nil)
+		awaitStreamClosed(t, inst.Events())
+		return created
+	}
+
+	if created := start("first"); len(created) != 1 || created[0].Name != forgeInstallID {
+		t.Fatalf("first start created %v, want the installer", specSummary(created))
+	}
+	if created := start("same installer"); len(created) != 1 || created[0].Name != "mcsd-s1" {
+		t.Fatalf("start with installer X created %v, want only the launch container", specSummary(created))
+	}
+	plant(t, installer, "installer Y")
+	if created := start("another installer"); len(created) != 1 || created[0].Name != forgeInstallID ||
+		!reflect.DeepEqual(created[0].Cmd, wantInstallCmd) {
+		t.Fatalf("start with installer Y created %v, want only the installer running %q", specSummary(created), wantInstallCmd)
+	}
+}
+
 // An install whose failed attempt left an args file the cleanup cannot remove
 // does not read as installed, during its retries or at the next start (issue
 // #3355). PR #3353's retry refused to go on over such a file; the final snapshot
