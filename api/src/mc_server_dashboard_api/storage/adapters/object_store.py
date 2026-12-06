@@ -3147,7 +3147,12 @@ async def _snapshot_file_members(
     archive cannot place objects outside the server's key prefix, and so is any
     member at a non-canonical name (issue #3574) or past the member-name rule's
     :data:`MAX_DIRECTORY_DEPTH` directory levels, as the fs ingest refuses one
-    (issue #4607): :class:`PathTraversalError`. A link or other special member is
+    (issue #4607): :class:`PathTraversalError`. So is an archive that names one
+    path both as a file and as a directory, a file member and another member at
+    its path or below it, in either order (issue #4615): the store would publish
+    both keys, or the file alone. The walk keeps the path of every file and
+    directory member (``MemberPaths``) and looks once it has passed the last, so
+    its memory grows with the member count. A link or other special member is
     left out, its target never looked up.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
@@ -3173,6 +3178,7 @@ async def _snapshot_file_members(
 
     archive = await _acquire_off_loop(_close_abandoned, _open)
     jobs = _HandleJobs()
+    paths = MemberPaths()
     try:
         while (read := await jobs.run(archive.next_member)) is not None:
             member = without_tar_root_prefix(read)
@@ -3196,11 +3202,21 @@ async def _snapshot_file_members(
                     f"tar member is deeper than {MAX_DIRECTORY_DEPTH} directory "
                     f"levels: {member.name!r}"
                 )
+            if member.isfile() or member.isdir():
+                paths.add(member.name, is_dir=member.isdir())
             if member.isfile():
                 yield (
                     member.name,
                     _member_parts(archive.tar.extractfile(read), read.size, jobs),
                 )
+        # On the loop, as restore's walk sorts: a thread would not spare it, the
+        # sort holds the GIL (issue #3989).
+        if (collision := paths.collision()) is not None:
+            path, below = collision
+            raise PathTraversalError(
+                "tar member path is named both as a file and as a directory: "
+                f"{path!r}" + ("" if below is None else f" (above {below!r})")
+            )
         async for _zeros in archive.past_end_marker(jobs):
             pass
     finally:
