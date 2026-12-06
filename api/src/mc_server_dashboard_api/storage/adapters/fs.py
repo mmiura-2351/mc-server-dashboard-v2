@@ -68,6 +68,7 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     is_canonical_name,
     without_tar_root_prefix,
 )
@@ -128,8 +129,8 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     is_version_ring_member,
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
+    member_name_reason,
     refuse_unrestorable_member,
 )
 from mc_server_dashboard_api.storage.integrity.region import (
@@ -3323,7 +3324,9 @@ class FsStorage(Storage):
         The temp's name is not built from the target's (issue #3973): a name of
         255 bytes, ``NAME_MAX``, is one the object backend holds, so fs must write
         it too, and a temp named after it would be past ``NAME_MAX`` itself. A
-        file ``data`` is copied a chunk at a time (issue #3365).
+        file ``data`` is copied a chunk at a time (issue #3365). A process that
+        dies before the rename leaves the temp, which no sweep removes: STORAGE.md
+        Section 4.4 says why that is harmless (issue #3989).
         """
 
         fd, tmp_name = tempfile.mkstemp(
@@ -4612,9 +4615,9 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 
     A member whose name this filesystem cannot hold under ``dest``
     (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
-    ``OSError``: the Worker packs paths of up to 847 bytes, but the data plane
-    takes a snapshot from any holder of its credential, and the staging
-    directory's own path comes before a member's.
+    ``OSError``: the filter holds a member to the member-name rule's 847 bytes
+    first (issue #3975), but the staging directory's own path comes before a
+    member's, under a storage root of any length.
     """
 
     with (
@@ -4647,8 +4650,10 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
     directory it is extracted into, raises ``ENAMETOOLONG``, from the filter's
     path resolution or from the extraction, whichever reaches the name first.
     Refused, it is a member the ingest refuses and an archive nothing can be
-    restored from, rather than a raw ``OSError``. The member-name rule (issue
-    #3973) is not applied here yet: that is issue #3975.
+    restored from, rather than a raw ``OSError``. Restore and the ingest refuse
+    a member the member-name rule refuses before it gets here (issue #3975), so
+    only a path joined to a storage root longer than STORAGE.md Section 6.2
+    allows still reaches ``PATH_MAX``.
     """
 
     try:
@@ -4661,12 +4666,52 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
         ) from exc
 
 
+# What extracting a member into a restore's staging raises when an earlier member
+# named its path, or a directory above it, as the other kind (issue #3989): a
+# file where its directory goes (EEXIST, ENOTDIR), or a directory where it goes
+# as a file (EISDIR). The staging holds nothing but the archive's own members.
+_NAMED_BOTH_WAYS_ERRNOS = frozenset({errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
+
+
+@contextlib.contextmanager
+def _named_both_ways_refused(name: str) -> Iterator[None]:
+    """Refuse the member ``name`` as a ``FilterError`` if the archive names its
+    path both as a file and as a directory (issue #3989).
+
+    The filesystem holds the restore's members as it extracts them, so the
+    member that collides with an earlier one fails there, as an ``OSError`` of
+    :data:`_NAMED_BOTH_WAYS_ERRNOS`. Refused, it is an archive nothing can be
+    restored from, as on object (``archive_member.MemberPaths``), rather than a
+    raw ``OSError`` that names the staging directory.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in _NAMED_BOTH_WAYS_ERRNOS:
+            raise
+        raise tarfile.FilterError(
+            f"{name!r}, or a directory above it, is named both as a file and as "
+            "a directory"
+        ) from exc
+
+
 def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     """:func:`_plain_member_filter` on the member read without the tar root
-    prefix (issue #3574); the ``./`` root entry itself is skipped."""
+    prefix (issue #3574); the ``./`` root entry itself is skipped.
+
+    A member the member-name rule refuses (:func:`member_name_reason`) is
+    refused first (issues #4607, #3975), as the Worker packs none: past its
+    depth, ``tarfile`` creates a member's missing parents with the recursive
+    ``os.makedirs``, which raised ``RecursionError`` about 1,000 levels down.
+    """
 
     plain = without_tar_root_prefix(member)
-    return None if plain is None else _plain_member_filter(plain, dest)
+    if plain is None:
+        return None
+    if (reason := member_name_reason(plain)) is not None:
+        raise tarfile.FilterError(f"{plain.name!r} {reason}")
+    return _plain_member_filter(plain, dest)
 
 
 def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
@@ -4878,7 +4923,10 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
     holding a member the filter refuses (issue #3371): it reads, but nothing can
     be restored from it, override or not, which is the verdict that error models.
     So does one holding a member whose name this filesystem cannot hold
-    (ENAMETOOLONG, issue #3931), which the object backend restores.
+    (ENAMETOOLONG, issue #3931), which the object backend restores. So does one
+    that names one path both as a file and as a directory (issue #3989), as on
+    object: here the extraction of the later member fails
+    (:func:`_named_both_ways_refused`), so the walk keeps no member's path.
 
     The archive is read to its end (issue #3798), as the upload gate reads it: the
     tar is decompressed by ``GzipReader`` and walked through
@@ -4921,7 +4969,10 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
                 if member is None:
                     continue
                 refuse_unrestorable_member(member)
-                with _name_too_long_refused(member.name):
+                with (
+                    _name_too_long_refused(member.name),
+                    _named_both_ways_refused(member.name),
+                ):
                     safe = _plain_member_filter(member, str(dest))
                     safe = safe.replace(name=posixpath.normpath(safe.name), deep=False)
                     if is_reserved_root_member(safe.name):

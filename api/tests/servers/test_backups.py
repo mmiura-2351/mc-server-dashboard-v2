@@ -101,6 +101,12 @@ from tests.servers.fakes import (
     SessionTrackingUnitOfWork,
 )
 from tests.servers.streamed_upload import ThreadRecordingSpool
+from tests.storage.helpers import (
+    INVALID_SPARSE_LAYOUTS,
+    SPARSE_EXTENSION_CUTS,
+    tar_cut_in_a_sparse_extension_block,
+    tar_with_an_invalid_sparse_layout,
+)
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -1487,6 +1493,33 @@ def test_validate_refuses_a_chain_of_extended_headers(
     # RecursionError, a 500 (issue #3810).
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
         _validate_backup_archive(io.BytesIO(build()), max_entries=10)
+
+
+@pytest.mark.parametrize(
+    "archive",
+    [
+        *(
+            pytest.param(
+                tar_cut_in_a_sparse_extension_block(cut, after={"a.txt": b"A"}),
+                id=cut,
+            )
+            for cut in SPARSE_EXTENSION_CUTS
+        ),
+        *(
+            pytest.param(
+                tar_with_an_invalid_sparse_layout(layout, after={"a.txt": b"A"}),
+                id=layout,
+            )
+            for layout in INVALID_SPARSE_LAYOUTS
+        ),
+    ],
+)
+def test_validate_refuses_an_unreadable_sparse_header(archive: bytes) -> None:
+    # The gate reads member headers as restore does (issue #3828): a tar cut
+    # inside an old GNU sparse extension block raised IndexError, a 500, and a
+    # sparse header no file can have was stored, then refused by restore.
+    with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
+        _validate_backup_archive(io.BytesIO(gzip.compress(archive)), max_entries=10)
 
 
 @pytest.mark.parametrize("slack", [0, -1], ids=["at-the-cap", "one-byte-under"])

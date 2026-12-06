@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from mc_server_dashboard_api.member_name import MAX_DIRECTORY_DEPTH
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import (
@@ -76,6 +77,7 @@ from tests.storage.helpers import (
     gnu_tar,
     gnu_tar_sparse_archive_cut_in_its_extension_block,
     healthy_region_bytes,
+    ingest_member_name_rule_lifted,
     malicious_tar_with_escape,
     mode_invariant_corrupt_region_bytes,
     needs_gnu_tar,
@@ -2142,8 +2144,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
     path is past the member-name rule's 847 bytes, so restore and the health
     probe refuse a backup of it (issue #4278), and it is published as a
-    snapshot, with a member for each directory as a pack writes it: the
-    snapshot ingest does not ask the rule yet (issue #3975)."""
+    snapshot, with a member for each directory as a pack writes it. The
+    snapshot ingest refuses a member the rule refuses (issues #4607, #3975), so
+    the ingest's rule is lifted here: a store written before that refusal can
+    hold such a tree."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
@@ -2161,9 +2165,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
             tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
     handle = await harness.storage.begin_snapshot(community, server)
-    await harness.storage.write_snapshot(
-        handle, stream_of(buf.getvalue(), chunk=1 << 20)
-    )
+    with ingest_member_name_rule_lifted():
+        await harness.storage.write_snapshot(
+            handle, stream_of(buf.getvalue(), chunk=1 << 20)
+        )
     await harness.storage.commit_snapshot(handle)
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
@@ -2177,15 +2182,13 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
 async def test_a_backup_written_of_a_deep_working_set_restores(
     harness: StorageHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A backup the platform writes of a working set 400 levels deep restores on
-    BOTH backends (issue #3859), and the working set is hydrated again. Not
-    deeper: 400 levels are 799 bytes, near the member-name rule's 847 (issue
-    #4278), and the fs writer gives every level a directory member, and the fs
-    restore's member filter resolves each member's path, which took about 46 s
-    at 1,100 levels."""
+    """A backup the platform writes of a working set as deep as the member-name
+    rule allows, a file below 128 directory levels, restores on BOTH backends
+    (issue #3859), and the working set is hydrated again. Restore and the health
+    probe refuse a deeper one (issue #3975)."""
 
     monkeypatch.setattr(os, "fsync", lambda fd: None)  # as above
-    files = _files_levels_deep(400)
+    files = _files_levels_deep(MAX_DIRECTORY_DEPTH + 1)
     community, server = new_scope()
     key = await harness.storage.put_backup(
         community, server, stream_of(gzip.compress(tar_bytes(files)))
@@ -2287,30 +2290,25 @@ def _named_past_the_name_limit(files: dict[str, bytes], *, world: bool) -> bytes
 
 
 @pytest.mark.parametrize("world", [False, True], ids=["file", "after-its-directory"])
-async def test_a_member_named_past_the_name_limit_restores_on_object_only(
+async def test_a_member_named_past_the_name_limit_is_unreadable_on_both_backends(
     backend: str, tmp_path: Path, world: bool
 ) -> None:
-    """A name component of 300 bytes is past Linux's ``NAME_MAX`` of 255. The fs
-    store cannot hold it, so its restore and health check refuse the backup as
-    ``ArchiveUnreadableError`` naming the cause, not a raw ``OSError``
-    (ENAMETOOLONG), and the live world stays (issue #3931). Writing the file
-    raises it, or, once its directory is there, the member filter's resolution
-    of its path. The object store holds it as a key, so there the backup is
-    healthy and restores. Restore's refusals of the member-name rule (issue
-    #3973) are issue #3975's."""
+    """A name component of 300 bytes is past the member-name rule's 255, Linux's
+    ``NAME_MAX``. Restore and the health check refuse the backup on both
+    backends as ``ArchiveUnreadableError`` naming the cause, and the live world
+    stays (issue #3975). The fs store cannot hold it, and refused it as a raw
+    ``OSError`` (ENAMETOOLONG) before issue #3931. The object store holds it as a
+    key, and restored it, but the Worker cannot snapshot it."""
 
     harness = build_harness(backend, tmp_path)
     files = {f"world/{'n' * 300}.dat": b"long"}
     archive = _named_past_the_name_limit(files, world=world)
 
-    if backend == "object":
-        await _restore_and_health_accept(harness, archive, files)
-        return
     community, server = new_scope()
     live = {"world/region/r.0.0.mca": healthy_region_bytes()}
     await harness.publish(community, server, live)
     key = await harness.storage.put_backup(community, server, stream_of(archive))
-    too_long = "has a name too long for this filesystem"
+    too_long = "has a name longer than 255 bytes"
     with pytest.raises(ArchiveUnreadableError, match=too_long):
         await harness.storage.restore_backup(community, server, key)
     with pytest.raises(ArchiveUnreadableError, match=too_long):
@@ -2407,6 +2405,9 @@ _ODD_MEMBERS: dict[str, tuple[str, bytes, str]] = {
         tarfile.REGTYPE,
         "",
     ),
+    # A file below 129 directory levels, past the rule's depth (issue #3975): no
+    # hydrate takes it. The rule's component bound has its own test, above.
+    "deeper_than_128_levels": ("/".join(["d"] * 129 + ["f"]), tarfile.REGTYPE, ""),
 }
 
 
@@ -2534,6 +2535,72 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == _CLEAN_MEMBERS
+
+
+# An archive that names one path both as a file and as a directory, in each order
+# (issue #3989). fs raised the later member's raw OSError, and object restored
+# both keys or the later one.
+_NAMED_BOTH_WAYS = {
+    "file-then-below": (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+    "file-then-directory": (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+    "below-then-file": (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+    "directory-then-file": (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+}
+
+
+def _named_both_ways_targz(order: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in _NAMED_BOTH_WAYS[order]:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            body = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_restore_refuses_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """Restore raises ``ArchiveUnreadableError`` naming the cause on BOTH
+    backends, and the live world stays (issue #3989)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.restore_backup(community, server, key)
+
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_the_health_check_finds_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """The health probe raises ``ArchiveUnreadableError`` naming the cause on
+    BOTH backends, as restore does (issue #3989)."""
+
+    community, server = new_scope()
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.check_backup_health(community, server, key)
 
 
 async def test_delete_backup_is_idempotent(harness: StorageHarness) -> None:

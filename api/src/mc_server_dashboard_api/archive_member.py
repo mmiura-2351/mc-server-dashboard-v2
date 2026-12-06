@@ -24,19 +24,25 @@ So does how gzip is read (issue #3835): :class:`GzipReader`, beneath both,
 decompresses a ``tar.gz`` through :class:`GzipDecoder`, which the object
 backend's health probe reads gzip through too, so every read of a ``tar.gz``
 takes and refuses the same gzip streams (issue #3847).
+
+So does how a walk reads a member's header (issues #3790, #3802):
+:class:`HeaderCheckedTarInfo`, which the upload gates open a tar with as the
+storage walks do, so an upload is refused for a header restore refuses (issue
+#3828).
 """
 
 from __future__ import annotations
 
 import gzip
 import io
+import itertools
 import sys
 import tarfile
 import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import IO
+from typing import IO, Self, cast
 
 # The tar format's block size. The end-of-archive marker is a block of zeros.
 _END_BLOCK = bytes(512)
@@ -95,6 +101,20 @@ _ZERO_PIECE = bytes(_GZIP_PIECE_BYTES)
 # How much of its source a GzipReader reads at a time.
 _GZIP_SOURCE_BYTES = 1024 * 1024
 
+# How MemberPaths holds a path's bytes, so that they sort as its components do:
+# ``/`` becomes the lowest byte, and each byte below it moves up one.
+_PATH_ORDER = bytes.maketrans(bytes(range(0x30)), bytes(range(1, 0x30)) + b"\0")
+_PATH_ORDER_BACK = bytes.maketrans(bytes(range(1, 0x30)) + b"\0", bytes(range(0x30)))
+
+# The largest file offset, so the largest size a file can have. A sparse
+# member's map lies inside its size, so this bounds every region too (#3828).
+_MAX_MEMBER_SIZE = 2**63 - 1
+
+# The PAX records that set a member's size: the stored size, and a GNU sparse
+# member's real size in formats 0.0 and 0.1, and in 1.0. ``tarfile`` takes
+# whichever it reads last (issue #3828).
+_SIZE_RECORDS = ("size", "GNU.sparse.size", "GNU.sparse.realsize")
+
 
 class HeaderLimitError(tarfile.ReadError):
     """A walk read or kept more header than its header limits allow.
@@ -152,8 +172,8 @@ UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 # on top takes every archive the upload gates admit. The object writer's names
 # are the snapshot's object keys, so its backups are taken alike only while every
 # key is at most 4095 bytes. The member-name rule holds the names the files API
-# creates and the members a backup upload admits to 847 bytes (issues #3973,
-# #3979); the snapshot ingest does not check it yet (issue #3975).
+# creates and the members a backup upload admits and a snapshot ingest takes to
+# 847 bytes (issues #3973, #3979, #3975).
 STORAGE_HEADER_LIMITS = HeaderLimits(characters_a_member=16 * 1024)
 
 
@@ -211,6 +231,194 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     if not is_canonical_name(member.name, is_dir=member.isdir()):
         return "has an empty or '.' segment"
     return None
+
+
+class MemberPaths:
+    """The paths of the members a walk has passed, to find one path that the
+    archive names both as a file and as a directory (issue #3989).
+
+    No restore can hold both. On fs the later member's extraction fails, and on
+    object the later key wins or both keys stand. So an archive with a file
+    member and another member at its path or below it is one nothing can be
+    restored from, in either order: file ``a`` then directory ``a`` or file
+    ``a/b``, and either of those then file ``a``. Two members of one kind at one
+    path are not: the later restores over the earlier, on both backends.
+
+    The walk :meth:`add` s every member it restores, once the member rule and
+    the path cap (``member_name.MAX_PATH_BYTES``, 847 bytes) have taken it, and
+    asks :meth:`collision` once it has passed the last. Each member is held as
+    its path's bytes, and the directories above it not at all, so the walk's
+    memory grows with its member count: measured, 847 MiB for 1,000,000 members
+    of 847 bytes, and 97 MiB for 1,000,000 of 60. :meth:`collision` sorted
+    either in under a second. The backup upload gate holds an archive to
+    1,000,000 members, and the backup writers write no more. Restore and the
+    health probe have no entry cap, so a backup of more members, stored before
+    the writers' cap (issue #3932) or past the platform, costs more: at most
+    about 5 GiB within the 8 GiB decompressed-size cap, a 256-byte path in
+    each 512-byte ustar header.
+    """
+
+    def __init__(self) -> None:
+        self._keys: list[bytes] = []
+
+    def add(self, name: str, *, is_dir: bool) -> None:
+        key = (
+            name.removesuffix("/")
+            .encode("utf-8", "surrogateescape")
+            .translate(_PATH_ORDER)
+        )
+        # A directory sorts as its path and a ``/``, among the paths below it.
+        self._keys.append(key + b"\0" if is_dir else key)
+
+    def collision(self) -> tuple[str, str | None] | None:
+        """A path named both as a file and as a directory, with a member below
+        it, or ``None`` for the member when a directory member names the path
+        itself. ``None`` when the archive names no path both ways.
+
+        Sorted, the paths at or below a file's come straight after it and its
+        repeats, so a single pass over neighbours finds them.
+        """
+
+        self._keys.sort()
+        for key, after in itertools.pairwise(self._keys):
+            # A file's key never ends in the ``/`` byte, which a directory's does.
+            if (
+                not key.endswith(b"\0")
+                and len(after) > len(key)
+                and after[len(key)] == 0
+                and after.startswith(key)
+            ):
+                below = None if len(after) == len(key) + 1 else _member_path(after)
+                return _member_path(key), below
+        return None
+
+
+def _member_path(key: bytes) -> str:
+    return (
+        key.removesuffix(b"\0")
+        .translate(_PATH_ORDER_BACK)
+        .decode("utf-8", "surrogateescape")
+    )
+
+
+class HeaderCheckedTarInfo(tarfile.TarInfo):
+    """A ``TarInfo`` whose header read reports a ``ValueError`` or an
+    ``IndexError`` as ``ReadError``.
+
+    CPython's ``tarfile`` converts the PAX ``GNU.sparse.size``,
+    ``GNU.sparse.realsize`` and ``GNU.sparse.map`` fields, and the sparse format
+    1.0 map, with a bare ``int()``, so a non-numeric one raises ``ValueError``
+    (issue #3790). Opening an archive with ``tarinfo=HeaderCheckedTarInfo``
+    reports it as the ``ReadError`` that every walk already refuses: restore,
+    the health check, the snapshot ingest and the upload gates (issue #3828).
+    Both hooks are public: the library reference documents the ``tarinfo``
+    argument as replacing the default ``TarInfo`` class, and
+    ``TarInfo.fromtarfile`` as the classmethod that reads the next member.
+
+    ``tarfile`` also reads an old GNU sparse header's extension blocks without
+    checking their length, so a tar that ends inside one raises ``IndexError``
+    (issue #3802), and the read reports that as the same ``ReadError``. Only the
+    header read is covered, so neither error from the caller's own code is
+    mistaken for one. Not ``InvalidHeaderError``: ``TarFile.next`` takes that,
+    past the first header, for the end of the archive.
+
+    ``tarfile`` reads an extended header, a PAX record set or a GNU long name or
+    link, and then the header after it by calling this read again, so a chain of
+    a few hundred of them before one member raises ``RecursionError`` (issues
+    #3859, #3931). The read reports that as the same ``ReadError``, so every walk
+    that opens an archive with this class reads such an archive as one that
+    does not read. Only the header read is covered, so a ``RecursionError`` from
+    the caller's own code is not taken for one.
+
+    A header whose numbers read can still not describe a file (issue #3802): a
+    negative size, or a GNU sparse map with a negative offset or length, an entry
+    past the member's real size, or entries that overlap or are out of order.
+    Nor can a size past the largest file offset, ``2**63 - 1``, or a PAX ``size``
+    record that disagrees with the member's GNU sparse real size: ``tarfile``
+    takes whichever it reads last as the member's size. Nor can a member a PAX
+    ``path`` names other than its ``GNU.sparse.name``: GNU tar's sparse format
+    0.1 keeps a long name there, and ``tarfile`` lets the ``path`` it writes,
+    ``GNUSparseFile.<pid>/<name>``, win (issue #3828). ``tarfile`` takes those
+    as they are, so the read refuses them as the same ``ReadError``, by
+    :func:`_refuse_invalid_layout`.
+    """
+
+    @classmethod
+    def fromtarfile(cls, archive: tarfile.TarFile) -> Self:
+        try:
+            member = super().fromtarfile(archive)
+        except (ValueError, IndexError) as exc:
+            raise tarfile.ReadError(f"unreadable member header: {exc}") from exc
+        except RecursionError as exc:
+            raise tarfile.ReadError(
+                "unreadable member header: a chain of extended headers too long to read"
+            ) from exc
+        _refuse_invalid_layout(member)
+        return member
+
+
+def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
+    """Raise ``ReadError`` for a member whose header cannot describe one file.
+
+    The library reference documents ``TarInfo.sparse`` only as "sparse member
+    information". CPython sets it to ``None``, or to a list of ``(offset,
+    numbytes)`` data regions of a file of ``size`` bytes, its real size (typeshed's
+    ``bytes | None`` does not match). The regions must lie inside the file, in
+    order and apart. GNU tar ends a map with a zero-length region at the real size,
+    and the old ``S`` header pads it with ``(0, 0)`` slots, so a zero-length region
+    is held to the bounds but not to the order.
+    """
+
+    if member.size < 0:
+        raise tarfile.ReadError(
+            f"unreadable member header: {member.name!r} has a negative size"
+        )
+    if member.size > _MAX_MEMBER_SIZE:
+        raise tarfile.ReadError(
+            f"unreadable member header: {member.name!r} has a size past "
+            f"{_MAX_MEMBER_SIZE} bytes"
+        )
+    records = member.pax_headers
+    if "GNU.sparse.size" in records or "GNU.sparse.realsize" in records:
+        for key in _SIZE_RECORDS:
+            if key in records and not _reads_as(records[key], member.size):
+                raise tarfile.ReadError(
+                    f"unreadable member header: {member.name!r} has PAX size "
+                    "records that disagree"
+                )
+    if records.get("GNU.sparse.name", member.name) != member.name:
+        raise tarfile.ReadError(
+            f"unreadable member header: {member.name!r} is not the name its "
+            "GNU.sparse.name record holds"
+        )
+    # ``TarInfo.sparse`` is documented by name only: its value's shape is relied
+    # on here, an owner-accepted reliance (DEPENDENCIES.md Section 7, #3829).
+    sparse = cast("list[tuple[int, int]] | None", member.sparse)
+    if sparse is None:
+        return
+    data_end = 0
+    for offset, numbytes in sparse:
+        if offset < 0 or numbytes < 0 or offset + numbytes > member.size:
+            raise tarfile.ReadError(
+                f"unreadable member header: {member.name!r} has a sparse region "
+                f"({offset}, {numbytes}) outside its {member.size} bytes"
+            )
+        if numbytes:
+            if offset < data_end:
+                raise tarfile.ReadError(
+                    f"unreadable member header: {member.name!r} has sparse "
+                    "regions that overlap or are out of order"
+                )
+            data_end = offset + numbytes
+
+
+def _reads_as(record: str, size: int) -> bool:
+    """Whether a PAX size record reads as ``size``, as ``tarfile`` reads it."""
+
+    try:
+        return int(record) == size
+    except ValueError:
+        return False
 
 
 class EndCheckedReader(io.RawIOBase):

@@ -61,6 +61,7 @@ from mc_server_dashboard_api.archive_member import (
     EndCheckedReader,
     GzipMemberLimitError,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimitError,
 )
 from mc_server_dashboard_api.member_name import (
@@ -205,16 +206,17 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # gzip members, ``GzipMemberLimitError``, which the doors catch first to name
 # it) or in
 # ``tarfile`` (``ReadError``: a bad first header, damaged deflate data under a
-# header; ``ValueError`` for a GNU sparse field that does not read as a number,
-# which it converts with a bare ``int()``: a PAX field, or the sparse 1.0 map in
-# the member's data block), and ``EndCheckedReader`` adds a ``ReadError``
+# header), and ``EndCheckedReader`` adds a ``ReadError``
 # for a walk that did not stop at the end-of-archive marker or anything but zeros
 # past it, and ``CappedReader`` one for a walk that seeks back (#3810). A walk
 # over the header limits is a ``ReadError`` too, ``HeaderLimitError``, which the
-# doors catch first to name it. ``tarfile`` reads a chain of extended headers
-# recursively, so a few hundred of them before a member are a ``RecursionError``
-# (#3810): it unwinds before it is caught, and the readers do not recurse
-# otherwise.
+# doors catch first to name it. Both readers read the headers through
+# ``HeaderCheckedTarInfo``, as restore does (issue #3828), so a header
+# ``tarfile`` fails on with ``ValueError`` (a GNU sparse field that does not read
+# as a number), ``IndexError`` (a tar cut inside an old GNU sparse extension
+# block) or ``RecursionError`` (a chain of a few hundred extended headers, #3810),
+# and one whose size, sparse map or name cannot describe a file, is a
+# ``ReadError`` too.
 # ``zipfile`` raises far more than ``BadZipFile``:
 # ``zlib.error``, ``LZMAError`` and ``OSError`` (bzip2) for damaged member data,
 # ``EOFError`` for short member data, ``RuntimeError`` for an encrypted member and
@@ -232,8 +234,6 @@ _TAR_GZ_READ_ERRORS: tuple[type[Exception], ...] = (
     EOFError,
     zlib.error,
     gzip.BadGzipFile,
-    ValueError,
-    RecursionError,
 )
 _ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
@@ -1087,6 +1087,8 @@ def _archive_entries(
     byte it decompresses counts toward ``max_bytes``, headers and skipped data
     included. A walk that seeks back, or reads a chain of extended headers too
     long for ``tarfile``, is :class:`UnreadableArchiveError` (issue #3810). So is
+    a member header the storage walks refuse, read through
+    ``HeaderCheckedTarInfo`` as they read it (issue #3828). So is
     one over the header limits, named in its ``refusal``: more than 1 MiB of
     headers between two members, or members holding more than 32 PAX records
     each or 8 Mi characters of names, link names and PAX records in all. A gzip
@@ -1411,6 +1413,7 @@ def _tar_gz_entries(
                 )
             ),
             mode="r",
+            tarinfo=HeaderCheckedTarInfo,
             stream=True,
         ) as tf,
     ):

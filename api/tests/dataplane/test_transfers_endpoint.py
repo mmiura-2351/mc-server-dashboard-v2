@@ -42,6 +42,7 @@ from mc_server_dashboard_api.dependencies import (
     get_worker_credential,
 )
 from mc_server_dashboard_api.http_body_limit import ANONYMOUS_MAX_REQUEST_BODY_BYTES
+from mc_server_dashboard_api.member_name import MAX_COMPONENT_BYTES, MAX_PATH_BYTES
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage, _FsSnapshotHandle
 from mc_server_dashboard_api.storage.adapters.object_store import (
     _POINTER,
@@ -3397,14 +3398,45 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
     # there. That raised a raw ``OSError``
     # (ENAMETOOLONG) and answered 500 (issue #3931); it is a refusal naming the
     # member. Here the joined path is 4096 bytes, one past what a path may be.
-    # The ingest's refusals of the member-name rule (issue #3973) are issue #3975's.
-    staging = FsStorage(tmp_path)._staging_dir(
+    # The member-name rule refuses a path past 847 bytes first (issue #3975), so
+    # the member is within it and the storage root is past 3,070 bytes.
+    root = tmp_path / "/".join(["r" * 250] * 13)
+    root.mkdir(parents=True)
+    staging = FsStorage(root)._staging_dir(
         CommunityId(uuid.uuid4()), ServerId(uuid.uuid4()), uuid.uuid4().hex
     )
     member = _path_of_length(4096 - len(f"{staging}/"))
+    assert len(member) <= MAX_PATH_BYTES
     body = _tar_bytes({member: b"long"})
 
-    assert _post_snapshot_over_a_prior(tmp_path, _fs_storage, body) == _REFUSED
+    assert _post_snapshot_over_a_prior(root, _fs_storage, body) == _REFUSED
+
+
+# A member the member-name rule refuses, as the Worker refuses to pack one
+# (issues #4607, #3975).
+_PAST_THE_MEMBER_NAME_RULE = {
+    # A file 1,100 levels deep sent with no directory members: the fs extraction
+    # created its parents with the recursive ``os.makedirs`` and raised a raw
+    # ``RecursionError``, a 500, and the object backend published it (issue
+    # #4607).
+    "too-deep": "/".join(["d"] * 1099 + ["f"]),
+    # Both backends published these (issue #3975), but for a component on fs,
+    # which cannot hold it.
+    "path-too-long": _path_of_length(MAX_PATH_BYTES + 1),
+    "name-too-long": "n" * (MAX_COMPONENT_BYTES + 1),
+}
+
+
+@pytest.mark.parametrize("member", list(_PAST_THE_MEMBER_NAME_RULE))
+@pytest.mark.parametrize(
+    "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
+)
+def test_snapshot_whose_member_the_member_name_rule_refuses_is_refused(
+    tmp_path: Path, make_storage: Callable[[Path], Storage], member: str
+) -> None:
+    body = _tar_bytes({_PAST_THE_MEMBER_NAME_RULE[member]: b"past"})
+
+    assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
 def test_snapshot_disconnect_mid_upload_is_a_warning_and_leaves_no_staging(
