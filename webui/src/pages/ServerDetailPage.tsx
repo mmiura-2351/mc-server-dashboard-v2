@@ -436,6 +436,10 @@ function Header({
     server.working_set_condition?.reason === "working_set_incomplete"
       ? server.working_set_condition
       : null;
+  // The last snapshot was refused because the host's world has damaged region
+  // files (#900).
+  const corrupt =
+    server.working_set_condition?.reason === "working_set_corrupt";
 
   return (
     <div className="page-head">
@@ -562,7 +566,7 @@ function Header({
             </div>
             <div>{t("serverDetail.workingSet.incomplete.body")}</div>
             <ul className="working-set-notice-files">
-              {incomplete.directories.map((entry) => (
+              {(incomplete.directories ?? []).map((entry) => (
                 <li key={entry.directory}>
                   {entry.directory}: {entry.missing.join(", ")}
                 </li>
@@ -571,6 +575,14 @@ function Header({
             {incomplete.truncated && (
               <div>{t("serverDetail.workingSet.incomplete.truncated")}</div>
             )}
+          </div>
+        )}
+        {corrupt && (
+          <div className="working-set-notice">
+            <div className="working-set-notice-title">
+              {t("serverDetail.workingSet.corrupt.title")}
+            </div>
+            <div>{t("serverDetail.workingSet.corrupt.body")}</div>
           </div>
         )}
         {/* Another client can read the flag while the creation still runs,

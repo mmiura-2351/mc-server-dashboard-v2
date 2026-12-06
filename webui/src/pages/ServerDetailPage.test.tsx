@@ -1946,23 +1946,49 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     });
   }
 
+  // A corrupt set's refusal names no files, and is recovered from a backup.
+  const corrupt = server({
+    working_set_condition: {
+      reason: "working_set_corrupt",
+      affected_count: null,
+      directories: null,
+      truncated: null,
+    },
+  });
+
   // Only the Worker reads the refusal, so the page says what it means and
-  // how to recover (STORAGE.md Section 4.5), to every reader.
+  // how to recover (STORAGE.md Sections 4.5 and 8), to every reader.
   it.each([
     [
       "en",
+      "incomplete",
       "Snapshots are refused: region files are missing",
       /stop the server\. If the files were lost by accident, restore a backup\. If you removed them on purpose, delete the same files in the Files tab\..*This notice clears once a snapshot succeeds\./,
     ],
     [
       "ja",
+      "incomplete",
       "スナップショットが拒否されています: リージョンファイルが欠けています",
       /サーバーを停止してください。.*誤って失われた場合は、バックアップを復元してください。意図して削除した場合は、ファイルタブで同じファイルを削除してください。.*スナップショットが成功すると消えます。/,
     ],
+    [
+      "en",
+      "corrupt",
+      "Snapshots are refused: region files are damaged",
+      /stop the server and restore a backup\. The next start then loads the restored world, so changes since that backup are lost\. This notice clears once a snapshot succeeds\./,
+    ],
+    [
+      "ja",
+      "corrupt",
+      "スナップショットが拒否されています: リージョンファイルが破損しています",
+      /サーバーを停止してからバックアップを復元してください。次の起動では復元したワールドが読み込まれるため、そのバックアップ以降の変更は失われます。この表示は、スナップショットが成功すると消えます。/,
+    ],
   ] as const)(
-    "shows the notice with its recovery (%s)",
-    async (language, title, body) => {
-      mockApi.get.mockResolvedValue(refused());
+    "shows the notice with its recovery (%s, %s)",
+    async (language, reason, title, body) => {
+      mockApi.get.mockResolvedValue(
+        reason === "incomplete" ? refused() : corrupt,
+      );
       setLanguage(language);
       try {
         renderPage();
@@ -1983,20 +2009,18 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     [null],
     [
       {
-        reason: "working_set_corrupt",
-        affected_count: 1,
-        directories: [],
-        truncated: false,
+        reason: "working_set_unworded",
+        affected_count: null,
+        directories: null,
+        truncated: null,
       },
     ],
   ])("shows no notice for %j", async (condition) => {
     mockApi.get.mockResolvedValue(server({ working_set_condition: condition }));
-    renderPage();
+    const { container } = renderPage();
 
     await screen.findByText("survival");
-    expect(
-      screen.queryByText(t("serverDetail.workingSet.incomplete.title")),
-    ).not.toBeInTheDocument();
+    expect(container.querySelector(".working-set-notice")).toBeNull();
   });
 
   // The recovery of a removal on purpose needs the names (D1 of #900): the

@@ -442,18 +442,35 @@ def test_to_result_reads_whether_a_failed_hydrates_swap_began(
     assert (result.code, result.swap_began) == (CommandResultCode.TRANSFER_FAILED, read)
 
 
-def test_to_result_reads_a_failed_transfers_named_reason() -> None:
-    """A hydrate's member-name refusal reaches the domain result (issue #3976)."""
+@pytest.mark.parametrize(
+    ("wire", "read"),
+    [
+        # A hydrate's member-name refusal (issue #3976).
+        (
+            pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED,
+            TransferFailureReason.MEMBER_NAME_REFUSED,
+        ),
+        # A snapshot refused over corrupt region files (issue #900).
+        (
+            pb.TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT,
+            TransferFailureReason.WORKING_SET_CORRUPT,
+        ),
+    ],
+)
+def test_to_result_reads_a_failed_transfers_named_reason(
+    wire: pb.TransferFailureReason.ValueType, read: TransferFailureReason
+) -> None:
+    """A failed transfer's named reason reaches the domain result."""
 
     error = pb.CommandError(
         code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED,
         message="x",
-        transfer_failure_reason=pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED,
+        transfer_failure_reason=wire,
     )
 
     result = _to_result(pb.CommandResult(success=False, error=error))
 
-    assert result.transfer_failure_reason is TransferFailureReason.MEMBER_NAME_REFUSED
+    assert result.transfer_failure_reason is read
 
 
 async def test_start_carries_forge_launch_mode_on_the_wire(harness: _Harness) -> None:

@@ -108,6 +108,23 @@ export async function createRole(
   return res.json();
 }
 
+// Add a registered user to the community by username (as the owner).
+export async function addMember(
+  request: APIRequestContext,
+  token: string,
+  communityId: string,
+  username: string,
+): Promise<void> {
+  const res = await request.post(
+    `${API_URL}/api/communities/${communityId}/members`,
+    {
+      headers: { authorization: `Bearer ${token}` },
+      data: { username },
+    },
+  );
+  expect(res.status(), await res.text()).toBe(201);
+}
+
 // Create a server over the API, skipping the wizard and its catalog round trip.
 // No Worker runs in the e2e stack, so it stays stopped and unassigned.
 export async function createServer(

@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 )
 from mc_server_dashboard_api.servers.application.lifecycle import (
     is_working_set_absent_refusal,
+    record_corrupt_working_set,
 )
 from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.domain.clock import Clock
@@ -304,6 +305,7 @@ class RunSnapshotCadenceTick:
                 server.id.value,
                 outcome.message or outcome.status.value,
             )
+            await record_corrupt_working_set(self.uow, server, outcome)
             return
         await _clear_final_snapshot_failure(self.uow, server)
         if server.observed_state is ObservedState.CRASHED:

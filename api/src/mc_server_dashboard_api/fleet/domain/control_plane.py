@@ -131,6 +131,9 @@ class TransferFailureReason(enum.Enum):
     # A hydrate refused the stored working set: it holds a member the Worker's
     # snapshot walk would refuse to pack.
     MEMBER_NAME_REFUSED = "member_name_refused"
+    # A snapshot refused the working set: its pre-pack region check found
+    # corrupt region files (issue #900).
+    WORKING_SET_CORRUPT = "working_set_corrupt"
 
 
 class FileEntryKind(enum.Enum):

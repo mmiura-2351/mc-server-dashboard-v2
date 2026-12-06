@@ -1897,14 +1897,15 @@ def test_read_server_carries_the_failed_final_snapshot(failed: bool) -> None:
     ) == (("transfer_failed", str(worker)) if failed else (None, None))
 
 
-@pytest.mark.parametrize("refused", [True, False], ids=["refused", "none"])
-def test_read_server_carries_the_working_set_condition(refused: bool) -> None:
+@pytest.mark.parametrize("held", ["refused", "corrupt", "none"])
+def test_read_server_carries_the_working_set_condition(held: str) -> None:
     # Issue #900: anyone who opens the server sees that its snapshots are
-    # refused, and the lost files the refusal named.
+    # refused, and the lost files the refusal named. A corrupt set's refusal
+    # names no files.
     community = uuid.uuid4()
     server = _server_entity(community_id=community)
-    if refused:
-        server.working_set_condition = WorkingSetCondition(
+    server.working_set_condition = {
+        "refused": WorkingSetCondition(
             reason=WorkingSetConditionReason.INCOMPLETE,
             affected_count=2,
             directories=(
@@ -1913,21 +1914,32 @@ def test_read_server_carries_the_working_set_condition(refused: bool) -> None:
                 ),
             ),
             truncated=True,
-        )
+        ),
+        "corrupt": WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
+        "none": None,
+    }[held]
     app = _app(member=True, allow=True, read=_FakeUseCase(result=server))
     resp = _client(app).get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
     assert resp.status_code == 200
-    assert resp.json()["working_set_condition"] == (
-        {
-            "reason": "working_set_incomplete",
-            "affected_count": 2,
-            "directories": [
-                {"directory": "world/region", "missing": ["r.0.0.mca", "r.0.1.mca"]}
-            ],
-            "truncated": True,
-        }
-        if refused
-        else None
+    assert (
+        resp.json()["working_set_condition"]
+        == {
+            "refused": {
+                "reason": "working_set_incomplete",
+                "affected_count": 2,
+                "directories": [
+                    {"directory": "world/region", "missing": ["r.0.0.mca", "r.0.1.mca"]}
+                ],
+                "truncated": True,
+            },
+            "corrupt": {
+                "reason": "working_set_corrupt",
+                "affected_count": None,
+                "directories": None,
+                "truncated": None,
+            },
+            "none": None,
+        }[held]
     )
 
 

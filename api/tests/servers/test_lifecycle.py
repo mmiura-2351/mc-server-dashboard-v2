@@ -77,6 +77,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileEdit,
+    TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -111,6 +112,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
@@ -9289,6 +9292,44 @@ async def test_a_stop_whose_final_snapshot_fails_otherwise_releases_and_records_
     )
     assert stored.final_snapshot_failure == recorded
     assert result.final_snapshot_failure == recorded
+
+
+async def test_a_final_snapshot_refused_over_corrupt_region_files_is_recorded() -> None:
+    # Issue #900: the release records the failure (#3977), and the server also
+    # records why the Worker refused it, so the page gives that recovery.
+    community, server_id, worker = _ids()
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": _STOP_ANSWERS["confirmed"],
+            "snapshot": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="snapshot refused: 1/1 region files corrupt",
+                transfer_failure_reason=TransferFailureReason.WORKING_SET_CORRUPT,
+            ),
+        }
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+
+    await _stale_clear(uow, cp, StopIntentCounter())(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.final_snapshot_failure == FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(worker)
+    )
+    assert stored.working_set_condition == WorkingSetCondition(
+        reason=WorkingSetConditionReason.CORRUPT
+    )
 
 
 # --- a final snapshot refused BUSY or UNAVAILABLE holds the row (#3697) -----

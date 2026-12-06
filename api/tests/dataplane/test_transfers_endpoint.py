@@ -1732,6 +1732,7 @@ def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
     import asyncio
 
     client, storage = _setup(tmp_path)
+    written = _record_conditions()
     community, server = _scope()
     asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
 
@@ -1750,6 +1751,15 @@ def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
     payload = resp.json()
     assert payload["reason"] == "working_set_corrupt"
     assert payload["corrupt_count"] == 1
+    # The refusal is recorded on the server, as the Worker's own check's is
+    # (issue #900).
+    assert written == [
+        (
+            community,
+            server,
+            WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
+        )
+    ]
 
     async def _read() -> bytes:
         return b"".join(
@@ -1928,6 +1938,58 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
         "world/region/r.0.0.mca": healthy_mca,
         "world/region/r.0.1.mca": healthy_mca,
     }
+
+
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(13 * 10 + 30)
+def test_a_refusal_naming_a_name_that_is_not_utf8_names_it_escaped(
+    tmp_path: Path,
+) -> None:
+    # A name is bytes, and JSON text and the database's json must be UTF-8: the
+    # refusal names it escaped, as the Files tab lists it (issues #4586, #900).
+    # It used to answer 500, and the server's page showed nothing.
+    client, storage = _setup(tmp_path)
+    written = _record_conditions()
+    community, server = _scope()
+    healthy_mca = bytes(2 * 4096)  # a structurally valid empty region.
+    asyncio.run(
+        _publish(
+            storage,
+            community,
+            server,
+            {
+                "w\udcffrld/region/r.0.0.mca": healthy_mca,
+                "w\udcffrld/region/r.\udcfe.1.mca": healthy_mca,
+            },
+        )
+    )
+
+    body = _tar_bytes({"w\udcffrld/region/r.0.0.mca": healthy_mca})
+    with client:
+        resp = client.post(
+            _url(community, server, "snapshot"), content=body, headers=_auth()
+        )
+
+    assert resp.status_code == 422
+    assert resp.json()["directories"] == [
+        {"directory": "w\x7fffrld/region", "missing": ["r.\x7ffe.1.mca"]}
+    ]
+    assert written == [
+        (
+            community,
+            server,
+            WorkingSetCondition(
+                reason=WorkingSetConditionReason.INCOMPLETE,
+                affected_count=1,
+                directories=(
+                    MissingRegionDirectory(
+                        directory="w\x7fffrld/region", missing=("r.\x7ffe.1.mca",)
+                    ),
+                ),
+                truncated=False,
+            ),
+        )
+    ]
 
 
 def test_a_committed_snapshot_publish_clears_the_working_set_condition(

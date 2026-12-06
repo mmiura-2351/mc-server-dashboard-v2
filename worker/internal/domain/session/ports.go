@@ -397,6 +397,9 @@ const (
 	// stored working set because it holds a member the snapshot walk would refuse
 	// to pack (scratchformat.ErrMemberNameRefused).
 	TransferFailureReasonMemberNameRefused
+	// TransferFailureReasonWorkingSetCorrupt marks a snapshot refused because the
+	// pre-pack region check found corrupt region files (issue #900).
+	TransferFailureReasonWorkingSetCorrupt
 )
 
 // StatusEvent is an observed server-state transition the session emits as a
