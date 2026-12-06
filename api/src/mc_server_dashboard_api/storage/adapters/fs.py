@@ -68,6 +68,7 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     is_canonical_name,
     without_tar_root_prefix,
 )
@@ -132,7 +133,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     is_version_ring_member,
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
     refuse_unrestorable_member,
 )
