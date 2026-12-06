@@ -304,8 +304,9 @@ class ServerCreationIncompleteError(ServerError):
     interrupted, so a start would hydrate that: an import missing its region
     files would run, and Minecraft would generate the chunks they held.
     :class:`StartServer` refuses the row before it writes or places anything.
-    The remedy is to delete the server and create or import it again. The edge
-    maps it to 409 ``creation_incomplete``.
+    The export refuses it too (issue #4069): its archive would import as a
+    whole server that can start. The remedy is to delete the server and create
+    or import it again. The edge maps it to 409 ``creation_incomplete``.
     """
 
 
