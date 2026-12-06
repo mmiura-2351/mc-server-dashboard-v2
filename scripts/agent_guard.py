@@ -27,25 +27,31 @@ be read, adding ``approved`` is refused.
 
 This is a guard against mistakes, not a security boundary. It reads, as bash
 does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
-``$(...)``, backticks in double quotes, redirects set apart from the word
-before them, ``#`` comments, line continuations that split no word or
-operator, and here-documents, when each ``<<`` in the command opens one. Of a
-here-document it reads a delimiter of letters, digits and ``_``, bare or in
-quotes, on a line neither continued nor quoted past its end, and a body that
-ends at the first line that is exactly the delimiter, with no line before it
-that holds only the delimiter and blanks. It reads the ``$(...)`` and
+``$(...)``, backticks in double quotes, ``#`` comments, line continuations
+that split no word or operator, and here-documents, when each ``<<`` in the
+command opens one. Of a here-document it reads a delimiter of letters, digits
+and ``_``, bare or in quotes; the rest of its line, when that has no
+continuation and opens no string that runs past the line's end; and a body
+that ends at the first line that is exactly the delimiter, with no line before
+it that holds only the delimiter and blanks. It reads the ``$(...)`` and
 backticks in an unquoted body too, but not a line continuation there. Of
 several here-documents on one line, it may misread all but the first.
 
 Other, rarer shell syntax is out of scope: the guard may misread it either
 way, letting through a call that a shell makes, or refusing a command that
 makes none. So is a substitution it cannot read, such as one with an open
-quote: it may hide the others. So are other programs' options: a ``gh`` call
-starts at any word that is ``gh`` or ends in ``/gh``. A subagent's
-``gh issue create`` is checked only when the command tokenises; when it does
-not, as with a quote left open, only rule 1 has a fallback pattern.
-``sh -c '...'``, a JSON body passed with ``--input``, or writing the record
-by hand goes past it too.
+quote: it may hide the others. So are redirects: unlike bash, the guard keeps
+one in the call, as a word or as part of the word it touches. Rule 1's one
+form takes no redirect, so even for a named issue it refuses
+``gh issue edit 3 --add-label approved >/dev/null``; and a redirect between a
+flag and its value or a subcommand and its verb, or glued to one of them,
+hides the call. So are values known only when the command runs: a label from
+a variable or from a substitution's output passes. So are other programs'
+options: a ``gh`` call starts at any word that is ``gh`` or ends in ``/gh``.
+A subagent's ``gh issue create`` is checked only when the command tokenises;
+when it does not, as with a quote left open, only rule 1 has a fallback
+pattern. ``sh -c '...'``, a JSON body passed with ``--input``, or writing the
+record by hand goes past it too.
 
 Run ``scripts/agent_guard.py --self-test`` to check the rules against fixed
 cases. Pure standard library.
