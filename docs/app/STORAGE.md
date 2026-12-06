@@ -636,13 +636,21 @@ the GIL: the event loop ran up to 1.2 s late, once, for 1,000,000 of 847 bytes,
 and 0.3 s for 60 bytes. The gate holds an upload to that many members. Restore
 and the probe have no entry cap, so a backup of more, written before the
 writers' cap or stored past the platform, can cost up to about 5 GiB within the
-8 GiB cap: a 256-byte path in each 512-byte ustar header. The snapshot ingest
-has no entry cap either, and neither has the Worker's pack, so the cost grows
-with a working set's file count. Held to the member-name rule's path cap (issue
-#3975), it is at most about 29 GiB within the data plane's 50 GiB body cap: a
-255-byte directory path in each 512-byte ustar header, 297 bytes held a member
-(measured); a longer path needs an extended header and holds less a body
-byte, 0.43 at 847 bytes against 0.58. The fs restore,
+8 GiB cap: a 256-byte path in each 512-byte ustar header. That is for a tar
+with no global PAX record, as both backup writers write. One global PAX `path`
+record gives every header after it that path, so a backup stored past the
+platform with one of 847 bytes can cost up to about 14 GiB: 895 bytes held a
+512-byte header (measured over 200,000 members; the total is computed). The
+snapshot ingest has no entry cap either, and neither has the Worker's pack, so the cost
+grows with a working set's file count. Held to the member-name rule's path cap
+(issue #3975), a tar the Worker packs, which holds no global PAX record, costs
+at most about 29 GiB within the data plane's 50 GiB body cap: a 255-byte
+directory path in each 512-byte ustar header, 297 bytes held a member
+(measured); a longer path needs an extended header of its own and holds less a
+body byte, 0.43 at 847 bytes against 0.58. A sender that is not the Worker can
+give every header after one global PAX `path` record that record's 847-byte
+path: 889 bytes held a 512-byte header (measured over 200,000 members), 1.74 a
+body byte, about 87 GiB at the cap (computed). The fs restore,
 probe and ingest keep nothing: the filesystem holds what they extracted.
 Past any of these limits restore and the
 probe raise `ArchiveUnreadableError`. They take a member no deeper than the
@@ -2585,9 +2593,12 @@ whose `GNU.sparse.size`, `GNU.sparse.realsize` or `GNU.sparse.map` field, or
 sparse format 1.0 map, is not a number, issue #3790, or whose numbers cannot
 describe a file: a negative size, or a sparse map entry with a negative offset
 or length, one past the real size, or entries that overlap or are out of order,
-issue #3802, a size past `2**63 - 1` bytes, a PAX `size` record that disagrees
-with the GNU sparse real size, or a name other than its `GNU.sparse.name`, as
-GNU tar's sparse format 0.1 gives a member with a long name, issue #3828) or
+issue #3802, or a size past `2**63 - 1` bytes, or whose records `tarfile`
+misreads: a PAX `size` record that disagrees with the GNU sparse real size,
+which GNU tar 1.35 writes for a sparse member that stores over 8 GiB, past the
+8 GiB decompressed-size cap anyway, or a name other than its
+`GNU.sparse.name`, as GNU tar's sparse format 0.1 gives a member with a long
+name, issue #3828) or
 hold a member the extraction refuses, and `ArchiveTooLargeError` when the
 archive decompresses past the decompressed-size cap. Neither can be overridden, so the servers seam translates
 both to `BackupUnreadableError`, for the restore and for the sweep's probe alike.
