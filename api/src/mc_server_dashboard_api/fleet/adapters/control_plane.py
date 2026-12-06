@@ -173,6 +173,9 @@ _TRANSFER_FAILURE_REASON_FROM_PROTO: dict[int, TransferFailureReason] = {
     pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: (
         TransferFailureReason.MEMBER_NAME_REFUSED
     ),
+    pb.TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: (
+        TransferFailureReason.WORKING_SET_CORRUPT
+    ),
 }
 
 # Map the wire entry kind onto the domain kind (issue #3359). An unrecognized

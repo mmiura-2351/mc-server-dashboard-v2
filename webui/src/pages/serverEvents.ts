@@ -239,10 +239,11 @@ function workingSetConditionOf(
     string,
     unknown
   >;
+  // A corrupt set's refusal names no files, so those three are null.
   return typeof reason === "string" &&
-    typeof affected_count === "number" &&
-    Array.isArray(directories) &&
-    typeof truncated === "boolean"
+    (affected_count === null || typeof affected_count === "number") &&
+    (directories === null || Array.isArray(directories)) &&
+    (truncated === null || typeof truncated === "boolean")
     ? (value as WorkingSetCondition)
     : undefined;
 }

@@ -413,13 +413,13 @@ export const en = {
   // nothing fences an instance still alive there. The copy carries the steps
   // and the precondition itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the system resumes the stop there, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without a final snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
   // (#4111), or by a stop the Worker refused over a leftover (#4596): the
   // stop releases nothing, so "stop again to release" is wrong there. The
   // copy names what does release it instead (#4057).
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
@@ -427,7 +427,7 @@ export const en = {
   // It released nothing, since the host may come back with the server running;
   // a stop once the reconcile wait since the restart has passed releases it.
   "dashboard.lifecycle.stopWorkerNotYetReconnected":
-    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the system then resumes the stop there. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without a final snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -613,6 +613,14 @@ export const en = {
     "The latest snapshot of this server was not saved. The world on the server's host no longer has some region files that the saved copy has, listed below, and saving it would lose those parts of the world. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. If the files were lost by accident, restore a backup. If you removed them on purpose, delete the same files in the Files tab. The next start then loads the saved copy, so changes since the last successful snapshot are lost. This notice clears once a snapshot succeeds.",
   "serverDetail.workingSet.incomplete.truncated":
     "The list is shortened: more files are missing than it shows.",
+  // The last snapshot was refused because a region check found damaged region
+  // files in the host's world (#900): the Worker's before it packs, or the
+  // data plane's. A restore bumps the saved copy, so the next start loads it
+  // (STORAGE.md Section 8).
+  "serverDetail.workingSet.corrupt.title":
+    "Snapshots are refused: region files are damaged",
+  "serverDetail.workingSet.corrupt.body":
+    "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server and restore a backup. The next start then loads the restored world, so changes since that backup are lost. This notice clears once a snapshot succeeds.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

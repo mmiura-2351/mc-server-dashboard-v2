@@ -77,6 +77,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileEdit,
+    TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -111,6 +112,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
@@ -2044,6 +2047,8 @@ async def test_a_start_cancelled_during_its_hydrate_leaves_the_hydrate_owed() ->
 
 async def _keep_on_refused_hydrate(
     precondition: str,
+    *,
+    servers: FakeServerRepository | None = None,
 ) -> tuple[FakeUnitOfWork, FakeControlPlane, dict[str, CommandOutcome], ServerId]:
     """Run a user start whose hydrate ``precondition`` refuses; return its pieces.
 
@@ -2052,7 +2057,7 @@ async def _keep_on_refused_hydrate(
     """
 
     community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
+    uow = FakeUnitOfWork(servers=servers)
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     outcomes = {"hydrate": _hydrate_refused(precondition)}
     cp = FakeControlPlane(place_to=WorkerId(worker), outcomes=outcomes)
@@ -2158,41 +2163,71 @@ async def test_a_stale_clear_of_a_kept_server_takes_no_snapshot(
     _assert_released_without_a_snapshot(uow, cp, server_id)
 
 
+@pytest.mark.parametrize("refusal_write", ["lands", "fails", "fails-then-busy"])
 @pytest.mark.parametrize("then", ["second-stop", "reconciler"])
 @pytest.mark.parametrize("observed", [ObservedState.STOPPED, ObservedState.CRASHED])
 async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
-    observed: ObservedState, then: str
+    observed: ObservedState, then: str, refusal_write: str
 ) -> None:
     # Issue #4621. The Worker refused the stop UNAVAILABLE: a container of the
     # server it does not track may still run (issues #3923, #4596). No final
     # snapshot asks it about that container on a row awaiting its hydrate, so
     # even once the Worker reports the server at rest, neither a second stop nor
-    # the reconciler releases the row until the Worker confirms a stop.
-    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate("untracked_container")
+    # the reconciler releases the row until the Worker confirms a stop. That
+    # holds when a database outage fails the write of the refusal too (issues
+    # #4103, #4627): the row then records none, and this process's record of
+    # the failed write holds it, also past a re-sent stop the Worker answers
+    # BUSY.
+    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
+        "untracked_container",
+        servers=(
+            None
+            if refusal_write == "lands"
+            else RefusalWriteFailsRepository(
+                DatabaseOutageError("database unreachable")
+            )
+        ),
+    )
     community_id = uow.servers.by_id[server_id].community_id
     worker_id = uow.servers.by_id[server_id].assigned_worker_id
-    outcomes["stop"] = CommandOutcome(
+    refused = CommandOutcome(
         status=worker_status("StopServer", "untracked_container"), message="refused"
     )
+    outcomes["stop"] = refused
     stop = _stop_use_case(uow, cp)
     with pytest.raises(CommandDispatchError):
         await stop(community_id=community_id, server_id=server_id)
+    assert uow.servers.by_id[server_id].final_snapshot_refusal is (
+        FinalSnapshotRefusal.UNAVAILABLE if refusal_write == "lands" else None
+    )
     await uow.servers.record_observed_state(
         server_id,
         observed,
         _LATER + dt.timedelta(seconds=1),
         expected_worker=worker_id,
     )
+    stops = ["stop", "stop"]
+    if refusal_write == "fails-then-busy":
+        outcomes["stop"] = CommandOutcome(status=CommandStatus.BUSY, message="busy")
+        with pytest.raises(CommandDispatchError):
+            await stop(community_id=community_id, server_id=server_id)
+        outcomes["stop"] = refused
+        stops.append("stop")
 
     if then == "second-stop":
         with pytest.raises(CommandDispatchError):
             await stop(community_id=community_id, server_id=server_id)
     else:
+        # The app's one record of each, as the HTTP stop's.
         await _reconciler(
-            uow, cp, FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2))
+            uow,
+            cp,
+            FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2)),
+            stop_refusals=stop.stop_refusals,
+            unannounced_refusals=stop.unannounced_refusals,
         ).tick()
 
-    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
+    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", *stops]
     stored = uow.servers.by_id[server_id]
     assert (stored.assigned_worker_id, stored.final_snapshot_refusal) == (
         worker_id,
@@ -9207,6 +9242,44 @@ async def test_a_stop_whose_final_snapshot_fails_otherwise_releases_and_records_
     )
     assert stored.final_snapshot_failure == recorded
     assert result.final_snapshot_failure == recorded
+
+
+async def test_a_final_snapshot_refused_over_corrupt_region_files_is_recorded() -> None:
+    # Issue #900: the release records the failure (#3977), and the server also
+    # records why the Worker refused it, so the page gives that recovery.
+    community, server_id, worker = _ids()
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": _STOP_ANSWERS["confirmed"],
+            "snapshot": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="snapshot refused: 1/1 region files corrupt",
+                transfer_failure_reason=TransferFailureReason.WORKING_SET_CORRUPT,
+            ),
+        }
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+
+    await _stale_clear(uow, cp, StopIntentCounter())(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.final_snapshot_failure == FinalSnapshotFailure(
+        reason="transfer_failed", worker_id=WorkerId(worker)
+    )
+    assert stored.working_set_condition == WorkingSetCondition(
+        reason=WorkingSetConditionReason.CORRUPT
+    )
 
 
 # --- a final snapshot refused BUSY or UNAVAILABLE holds the row (#3697) -----

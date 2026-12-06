@@ -5012,21 +5012,22 @@ export interface components {
         };
         /**
          * WorkingSetConditionResponse
-         * @description The snapshot publish the data plane last refused for the server's working
-         *     set (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).
+         * @description The snapshot last refused for the server's working set (issue #900).
          *
-         *     ``directories`` names the lost region files, both lists capped by the data
-         *     plane, and ``truncated`` says a cap dropped some.
+         *     ``working_set_incomplete`` carries the body of the data plane's ``422``
+         *     (STORAGE.md Section 4.5): ``directories`` names the lost region files, both
+         *     lists capped by the data plane, and ``truncated`` says a cap dropped some.
+         *     ``working_set_corrupt`` names no files, so those three are ``None``.
          */
         WorkingSetConditionResponse: {
             /** Affected Count */
-            affected_count: number;
+            affected_count: number | null;
             /** Directories */
-            directories: components["schemas"]["MissingRegionDirectoryResponse"][];
+            directories: components["schemas"]["MissingRegionDirectoryResponse"][] | null;
             /** Reason */
             reason: string;
             /** Truncated */
-            truncated: boolean;
+            truncated: boolean | null;
         };
         /** WriteFileRequest */
         WriteFileRequest: {

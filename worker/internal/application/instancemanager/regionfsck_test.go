@@ -77,6 +77,7 @@ func seedWorkingSet(t *testing.T, m *Manager, serverID string, data []byte) {
 // before the pack/upload: the pre-pack fsck flags it and handleSnapshot returns a
 // coded transfer-failed error, so no transfer happens (#741, fail fast at the
 // source rather than after a full tar+upload the API gate would reject anyway).
+// The refusal is named, so the API shows it on the server (issue #900).
 func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
@@ -85,8 +86,9 @@ func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
 	seedWorkingSet(t, m, s1, healthyRegion()[:3*fsckSector-10])
 
 	res := m.Handle(context.Background(), snapshotCmd())
-	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed {
-		t.Fatalf("SnapshotTrigger over corrupt set = %+v, want transfer-failed", res)
+	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
+		res.TransferFailureReason != session.TransferFailureReasonWorkingSetCorrupt {
+		t.Fatalf("SnapshotTrigger over corrupt set = %+v, want transfer-failed, named working set corrupt", res)
 	}
 	if len(tr.snapshots) != 0 {
 		t.Fatalf("corrupt working set must not be packed/uploaded; snapshots = %v", tr.snapshots)

@@ -204,7 +204,8 @@ func (FileEntryKind) EnumDescriptor() ([]byte, []int) {
 }
 
 // TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
-// API can answer a start with the reason instead of a generic failure.
+// API can answer a start with the reason instead of a generic failure, and show
+// on a server why its snapshots are refused (issue #900).
 type TransferFailureReason int32
 
 const (
@@ -217,6 +218,11 @@ const (
 	// (proto/contract/member_name_limits.json). The Worker refuses it before its
 	// swap, so swap_began is false and the working dir is as it was.
 	TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED TransferFailureReason = 1
+	// A SnapshotTrigger refused the working set because its pre-pack region check
+	// found corrupt region files (issue #900): the at-rest check, or the running
+	// one after its retries. Nothing was uploaded. The API records it on the
+	// server.
+	TransferFailureReason_TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT TransferFailureReason = 2
 )
 
 // Enum value maps for TransferFailureReason.
@@ -224,10 +230,12 @@ var (
 	TransferFailureReason_name = map[int32]string{
 		0: "TRANSFER_FAILURE_REASON_UNSPECIFIED",
 		1: "TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED",
+		2: "TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT",
 	}
 	TransferFailureReason_value = map[string]int32{
 		"TRANSFER_FAILURE_REASON_UNSPECIFIED":         0,
 		"TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED": 1,
+		"TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT": 2,
 	}
 )
 
@@ -3368,10 +3376,11 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14FILE_ENTRY_KIND_FILE\x10\x01\x12\x1d\n" +
 	"\x19FILE_ENTRY_KIND_DIRECTORY\x10\x02\x12\x1b\n" +
 	"\x17FILE_ENTRY_KIND_SYMLINK\x10\x03\x12\x19\n" +
-	"\x15FILE_ENTRY_KIND_OTHER\x10\x04*q\n" +
+	"\x15FILE_ENTRY_KIND_OTHER\x10\x04*\xa2\x01\n" +
 	"\x15TransferFailureReason\x12'\n" +
 	"#TRANSFER_FAILURE_REASON_UNSPECIFIED\x10\x00\x12/\n" +
-	"+TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED\x10\x01*\xd7\x01\n" +
+	"+TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED\x10\x01\x12/\n" +
+	"+TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT\x10\x02*\xd7\x01\n" +
 	"\x10FileAccessReason\x12\"\n" +
 	"\x1eFILE_ACCESS_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!FILE_ACCESS_REASON_IS_A_DIRECTORY\x10\x01\x12&\n" +

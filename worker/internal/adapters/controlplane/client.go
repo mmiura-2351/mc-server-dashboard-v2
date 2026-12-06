@@ -538,10 +538,14 @@ func mapFileAccessReason(reason session.FileAccessReason) controlplanev1.FileAcc
 // mapTransferFailureReason translates the domain transfer-failure reason to the
 // wire enum (issue #3976). The zero value maps to UNSPECIFIED.
 func mapTransferFailureReason(reason session.TransferFailureReason) controlplanev1.TransferFailureReason {
-	if reason == session.TransferFailureReasonMemberNameRefused {
+	switch reason {
+	case session.TransferFailureReasonMemberNameRefused:
 		return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED
+	case session.TransferFailureReasonWorkingSetCorrupt:
+		return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT
+	default:
+		return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED
 	}
-	return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED
 }
 
 // mapServerState translates a domain status name to the wire ServerState enum

@@ -406,11 +406,13 @@ stop was released without its final snapshot, or `session_ended` for a stop
 still held whose final snapshot keeps meeting the end of its Worker's session,
 and the Worker that still holds the working set, both null otherwise;
 DATABASE.md Section 7),
-`working_set_condition` (the snapshot publish the data plane last refused for
-the server's working set, as its `422` said it: `{reason, affected_count,
-directories: [{directory, missing}], truncated}`, `reason` being
-`working_set_incomplete`, null otherwise; DATABASE.md Section 7, STORAGE.md
-Section 4.5),
+`working_set_condition` (the snapshot last refused for the server's working
+set: `{reason, affected_count, directories: [{directory, missing}],
+truncated}`. With `reason` `working_set_incomplete` the rest is what the data
+plane's `422` said, each path and name escaped as the Files tab lists it; with
+`working_set_corrupt`, a region check that found corrupt region files, the
+other three are null. Null otherwise; DATABASE.md Section 7, STORAGE.md
+Sections 4.5 and 8),
 `creation_incomplete` (whether the server's create seed or import has yet to
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start or an export is `409 creation_incomplete`; DATABASE.md Section 7),
@@ -563,9 +565,10 @@ committed unpublished (#4314): a retried `running` carries both `null`, and the
 retry of a late final-snapshot result that finds the server already released
 follows the release's frame with the record the server holds.
 
-A snapshot publish the data plane refuses `422 working_set_incomplete`
-publishes a `status` frame `{working_set_condition}` too, after the write that
-records the refusal commits (#900). The next publish that commits clears it
+A snapshot publish the data plane refuses `422 working_set_incomplete` or
+`422 working_set_corrupt`, and a periodic or final snapshot the Worker refuses
+over corrupt region files, publish a `status` frame `{working_set_condition}`
+too, after the write that records the refusal commits (#900). The next publish that commits clears it
 and publishes the frame with `null`. The same refusal again, naming the same
 files, writes nothing and publishes nothing.
 
@@ -1159,6 +1162,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   once a snapshot publish commits. A reason this client does not word shows no
   notice. When the refused snapshot was a stop's final one, the "could not be
   confirmed" notice shows too: both are true.
+- A server whose last snapshot was refused because a region check found
+  corrupt region files in the Worker's world (`working_set_condition` with
+  `reason` `working_set_corrupt`: the Worker's check before it packs, or the
+  data plane's) shows the same kind of notice, titled "Snapshots are refused:
+  region files are damaged" (#900). It says the latest snapshot was not saved
+  and why, that the stored copy is unchanged and each snapshot is refused until
+  this is resolved, and the recovery of [`STORAGE.md`](../app/STORAGE.md)
+  Section 8: stop the server and restore a backup; the next start loads the
+  restored world, so changes since that backup are lost. The refusal names no
+  files, so the notice lists none. It is cleared, and shown beside the "could
+  not be confirmed" notice, as the one above.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
 - Log tail: last ~200 lines, link to Console tab.
@@ -2039,34 +2053,39 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   returns, and nothing moves them on its own
   ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler)
   Section 5.6, "A Worker that never reconnects"). The stop message says the
-  host is not reachable and the stop still stands: a host back in time gets
-  the stop, with the final snapshot, and a stop retried once it is back does
-  that at once. That holds for a server still running there and for one whose
-  process is gone and is owed only its final snapshot (issue #3983). "Not
+  host is not reachable and the stop still stands: the system resumes the
+  stop on a host back in time, and a stop retried once it is back does that
+  at once. That holds for a server still running there and for one whose
+  process is gone and is owed only its final snapshot (issue #3983). The
+  message promises no outcome there, since a host that refuses the stop or
+  the final snapshot again keeps the server held, and names no final snapshot
+  for that return: none is taken of a server whose host is not known to hold
+  the store's working set (`awaiting_hydrate`,
+  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5). "Not
   reachable" also fits a Worker already back on a new session, which the
   same 503 can name. A host back after the release keeps its instance, and
   nothing stops it. A second stop while the host is down releases the server
-  without that snapshot, and a start then moves it to another host. While a
+  without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
   `409 transition_conflict` instead (#4483), so the message says to stop again
   once the save finishes rather than promising the release at once. Right
   after an API restart, while the host has not reconnected to the new API, that
   stop answers `503 worker_not_yet_reconnected` and releases nothing (#3966): the
   host may still come back with the server running. Its message says so, and
-  says that a stop once the system has been up for the full reconcile wait
-  (about 11 minutes by default) releases the server without the snapshot. A
+  that the system then resumes the stop there, with no outcome and no final
+  snapshot promised, as above. It says that a stop once the system has been
+  up for the full reconcile wait (about 11 minutes by default) releases the
+  server without a final snapshot. A
   server held by a refused final snapshot, or by a stop the host refused
   over a leftover (#4596), is the exception: the second stop
   answers the same 503 and releases nothing (#4111), so its stop gets a
   message of its own (#4057). It says the host is not reachable, that it
   refused the stop or its final save, and that the stop released nothing, and
-  it names what does release the server: the host's return with the save, the
-  full reconcile wait without it (about 11
-  minutes by default), and the release without saving. The host's return
-  takes no save of a server whose host is not known to hold the store's
-  working set (`awaiting_hydrate`,
-  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5): no final snapshot
-  is taken of one. The client picks the message
+  it names what does release the server: the host's return once the stop
+  completes there, the full reconcile wait without the save (about 11
+  minutes by default), and the release without saving. It names no save for
+  the host's return, which takes none of an `awaiting_hydrate` server. The
+  client picks the message
   when it holds a refusal for the server or when the 503 carries a `detail`,
   which of the lifecycle 503s only the API's answer to a held stop does: a
   client that has yet to see the refusal still gets the `detail`, and a retry

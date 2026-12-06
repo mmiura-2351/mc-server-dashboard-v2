@@ -136,10 +136,17 @@ class _TransferFailureReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[
     (proto/contract/member_name_limits.json). The Worker refuses it before its
     swap, so swap_began is false and the working dir is as it was.
     """
+    TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: _TransferFailureReason.ValueType  # 2
+    """A SnapshotTrigger refused the working set because its pre-pack region check
+    found corrupt region files (issue #900): the at-rest check, or the running
+    one after its retries. Nothing was uploaded. The API records it on the
+    server.
+    """
 
 class TransferFailureReason(_TransferFailureReason, metaclass=_TransferFailureReasonEnumTypeWrapper):
     """TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
-    API can answer a start with the reason instead of a generic failure.
+    API can answer a start with the reason instead of a generic failure, and show
+    on a server why its snapshots are refused (issue #900).
     """
 
 TRANSFER_FAILURE_REASON_UNSPECIFIED: TransferFailureReason.ValueType  # 0
@@ -152,6 +159,12 @@ the Worker's snapshot walk would refuse to pack: a directory deeper than the
 member-name rule's depth or a path longer than its path bound
 (proto/contract/member_name_limits.json). The Worker refuses it before its
 swap, so swap_began is false and the working dir is as it was.
+"""
+TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: TransferFailureReason.ValueType  # 2
+"""A SnapshotTrigger refused the working set because its pre-pack region check
+found corrupt region files (issue #900): the at-rest check, or the running
+one after its retries. Nothing was uploaded. The API records it on the
+server.
 """
 Global___TransferFailureReason: _TypeAlias = TransferFailureReason  # noqa: Y015
 

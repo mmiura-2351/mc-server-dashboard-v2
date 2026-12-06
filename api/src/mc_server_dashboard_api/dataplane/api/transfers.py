@@ -74,6 +74,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkingSetCondition,
     WorkingSetConditionReason,
 )
+from mc_server_dashboard_api.storage.adapters.object_key import escape_key_name
 from mc_server_dashboard_api.storage.domain.errors import (
     IncompleteTransferError,
     IntegrityCheckError,
@@ -188,6 +189,10 @@ def _bounded_missing_regions(
     flag the list as partial. The report's findings are already sorted by
     directory (region.compare_region_name_sets), giving a stable, deterministic
     prefix.
+
+    A name is bytes, and JSON text must be UTF-8, so each path and name is
+    escaped as the Files tab lists it (``escape_key_name``, issue #4586): a
+    byte that is not UTF-8 as DEL and two hex digits, a DEL as DEL ``7f``.
     """
 
     truncated = False
@@ -202,7 +207,8 @@ def _bounded_missing_regions(
             names = names[:_MISSING_REGION_NAME_CAP]
         directories.append(
             MissingRegionDirectory(
-                directory=finding.directory.as_posix(), missing=names
+                directory=escape_key_name(finding.directory.as_posix()),
+                missing=tuple(escape_key_name(name) for name in names),
             )
         )
     return tuple(directories), truncated
@@ -939,6 +945,14 @@ async def publish_snapshot(
                 "(%d corrupt region file(s))",
                 server_id,
                 corrupt,
+            )
+            # The server's page shows the refusal, as it does the Worker's own
+            # check's (issue #900).
+            await _write_working_set_condition(
+                working_set_condition,
+                community_id,
+                server_id,
+                WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
             )
             raise problem(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
