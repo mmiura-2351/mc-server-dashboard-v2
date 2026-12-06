@@ -40,6 +40,15 @@
 # worker's target network are interpolated from it via ${COMPOSE_PROJECT_NAME}
 # so a second stack gets its own fabric instead of joining this one.
 #
+# The images this file builds are named from it the same way,
+# `<project>-api:dev`, `<project>-worker:dev` and `<project>-relay:dev`
+# (issue #3297): an image name is global to the Docker daemon, so a literal one
+# let a second stack's `--build` retag the images this project runs. The api,
+# migrate and seaweedfs-lifecycle services share the one api image, which is why
+# `image:` stays rather than leaving compose to name an image per service.
+# scripts/deploy.sh, scripts/update.sh and `make build` build these images with
+# plain `docker build` and tag them with the same names.
+#
 # WARNING: this pin is global, so `docker compose up` in ANY checkout of this
 # repository — the deploy root or an agent worktree — targets project `mcsd`,
 # i.e. THE LIVE DEPLOYMENT: it recreates the live containers and mounts the live
@@ -96,7 +105,7 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: mcsd-api:dev
+    image: ${COMPOSE_PROJECT_NAME:-mcsd}-api:dev
     restart: "no"
     logging: *bounded-logging
     command: ["alembic", "upgrade", "head"]
@@ -320,7 +329,7 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: mcsd-api:dev
+    image: ${COMPOSE_PROJECT_NAME:-mcsd}-api:dev
     restart: "no"
     logging: *bounded-logging
     profiles: ["object"]
@@ -346,7 +355,7 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: mcsd-api:dev
+    image: ${COMPOSE_PROJECT_NAME:-mcsd}-api:dev
     restart: unless-stopped
     logging: *bounded-logging
     # NO stop_grace_period, and this is the one service where that is the answer
@@ -537,7 +546,7 @@ services:
 
   worker:
     build: ./worker
-    image: mcsd-worker:dev
+    image: ${COMPOSE_PROJECT_NAME:-mcsd}-worker:dev
     restart: unless-stopped
     logging: *bounded-logging
     # Covers Manager.Close's own worst case, which is 550 s (issue #2934, owner
@@ -678,7 +687,7 @@ services:
 
   relay:
     build: ./relay
-    image: mcsd-relay:dev
+    image: ${COMPOSE_PROJECT_NAME:-mcsd}-relay:dev
     restart: unless-stopped
     logging: *bounded-logging
     # Covers the relay's own 30 s shutdown bound (issues #2934, #3169):
