@@ -111,9 +111,10 @@ const (
 	LaunchModeJar LaunchMode = iota
 	// LaunchModeForgeArgsfile launches Forge via its generated unix args file
 	// (libraries/net/minecraftforge/forge/*/unix_args.txt), or a legacy Forge via
-	// its forge-*.jar. Until a completed install is recorded (ForgeInstalledMarker)
-	// the working set is uninstalled, so the driver first runs the installer
-	// (`java -jar <jar> --installServer`) as a supervised phase of the start.
+	// its forge-*.jar. Until a completed install of the installer at <jar> is
+	// recorded (ForgeInstalledMarker) the working set is uninstalled, so the driver
+	// first runs the installer (`java -jar <jar> --installServer`) as a supervised
+	// phase of the start.
 	LaunchModeForgeArgsfile
 )
 
