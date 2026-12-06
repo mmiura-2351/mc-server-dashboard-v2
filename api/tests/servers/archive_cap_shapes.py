@@ -4,8 +4,8 @@ Both tar.gz upload doors, the file extract and the backup upload, are tested
 against each shape. Each one is a ``tar.gz`` that decompresses past :data:`CAP`
 while handing out next to no member data, holds more extended-header data than
 the walk may read between two members (1 MiB), has its members hold more PAX
-records or characters than the walk keeps, or whose walk seeks back. So is a
-chain of extended headers too long for ``tarfile`` to read.
+records, characters or sparse regions than the walk keeps, or whose walk seeks
+back. So is a chain of extended headers too long for ``tarfile`` to read.
 Building one costs up to a fraction of a second, so each is built once, on
 first use.
 """
@@ -181,6 +181,31 @@ def gnu_long_links_held_by_many_members() -> bytes:
     return gzip.compress(buf.getvalue(), compresslevel=1)
 
 
+@functools.cache
+def sparse_regions_held_by_many_members() -> bytes:
+    """101 GNU sparse format 1.0 members of 10,000 empty regions each.
+
+    Each has as many regions as a member may have; together they have more than
+    the 1,000,000 the walk allows (issue #3869). The map opens each member's
+    data, a block of its own.
+    """
+
+    sparse_map = b"10000\n" + b"0\n0\n" * 10_000
+    data = sparse_map + bytes(-len(sparse_map) % tarfile.BLOCKSIZE)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for i in range(101):
+            info = tarfile.TarInfo(name=f"s{i:03}.bin")
+            info.size = len(data)
+            info.pax_headers = {
+                "GNU.sparse.major": "1",
+                "GNU.sparse.minor": "0",
+                "GNU.sparse.realsize": "0",
+            }
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(buf.getvalue(), compresslevel=1)
+
+
 # How many extended headers make ``tarfile`` recurse past Python's limit while
 # reading one member: about 400 do, 100 do not. 500 of them are 500 KiB, under
 # the 1 MiB budget.
@@ -281,9 +306,10 @@ OVER_CAP = [
 _HELD_TOO_MUCH = "more than 8388608 characters of names, link names and PAX records"
 
 # The shapes whose members hold more than the walk keeps, under the production
-# caps: more than 32 PAX records in a member, or more than 8 Mi characters of
-# names, link names and PAX records in all. Each with the detail the files
-# upload gives it; the backup upload's is :func:`backup_detail`.
+# caps: more than 32 PAX records in a member, more than 8 Mi characters of
+# names, link names and PAX records in all, or more than 1,000,000 sparse
+# regions in all. Each with the detail the files upload gives it; the backup
+# upload's is :func:`backup_detail`.
 OVER_WHAT_MEMBERS_HOLD = [
     pytest.param(
         global_pax_records,
@@ -302,6 +328,11 @@ OVER_WHAT_MEMBERS_HOLD = [
         global_records_before_a_sparse_member,
         "a member with more than 32 PAX records",
         id="global-records-before-a-sparse-member",
+    ),
+    pytest.param(
+        sparse_regions_held_by_many_members,
+        "more than 1000000 sparse regions in all",
+        id="sparse-regions",
     ),
 ]
 

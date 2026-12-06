@@ -3184,11 +3184,16 @@ def test_snapshot_with_an_invalid_sparse_layout_is_refused_and_not_published(
     make_storage: Callable[[Path], Storage],
     after: dict[str, bytes],
     layout: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # ``tarfile`` takes a GNU sparse map's numbers as they are, so a negative
     # offset or size, an entry past the real size, or entries out of order
     # reached the ingest: fs answered 500 (its extraction seeks to a negative
     # offset) or 422, and the object backend published the member (issue #3802).
+    # So did a map of more regions than a member may have (issue #3869), whose
+    # body is past the anonymous limit: the Worker credential keeps the route's
+    # own, as above.
+    monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     body = tar_with_an_invalid_sparse_layout(layout, after=after)
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
