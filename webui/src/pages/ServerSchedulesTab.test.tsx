@@ -95,6 +95,7 @@ function server(overrides: Record<string, unknown> = {}) {
     final_snapshot_refusal: null,
     final_snapshot_failure: null,
     final_snapshot_failed_worker_id: null,
+    working_set_condition: null,
     creation_incomplete: false,
     has_enabled_backup_schedule: false,
     config: {},

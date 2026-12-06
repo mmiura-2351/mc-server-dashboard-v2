@@ -603,6 +603,16 @@ export const en = {
     "The final save keeps failing",
   "serverDetail.snapshotFailed.sessionEnded.body":
     "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
+  // The data plane refused the server's last snapshot because the host's world
+  // lost some region files the saved copy has (#900). The recovery is
+  // STORAGE.md Section 4.5's; the page lists the names below the body. The API
+  // takes the notice down, so it says what does.
+  "serverDetail.workingSet.incomplete.title":
+    "Snapshots are refused: region files are missing",
+  "serverDetail.workingSet.incomplete.body":
+    "The latest snapshot of this server was not saved. The world on the server's host no longer has some region files that the saved copy has, listed below, and saving it would lose those parts of the world. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. If the files were lost by accident, restore a backup. If you removed them on purpose, delete the same files in the Files tab. The next start then loads the saved copy, so changes since the last successful snapshot are lost. This notice clears once a snapshot succeeds.",
+  "serverDetail.workingSet.incomplete.truncated":
+    "The list is shortened: more files are missing than it shows.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

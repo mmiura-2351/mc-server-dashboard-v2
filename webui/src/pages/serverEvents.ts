@@ -18,6 +18,7 @@
 
 import { api } from "../api/client.ts";
 import { apiPath } from "../api/path.ts";
+import type { components } from "../api/schema";
 import { EventsSocketClient, wsOrigin } from "./eventsSocket.ts";
 
 /** The subscribable streams (the GAP marker is always delivered, never asked). */
@@ -27,15 +28,23 @@ export type Stream = "status" | "log" | "metrics";
 export type RetentionPolicy = Record<string, unknown>;
 
 /**
+ * The snapshot publish the data plane last refused for the server's working
+ * set, and the lost files it named (#900).
+ */
+export type WorkingSetCondition =
+  components["schemas"]["WorkingSetConditionResponse"];
+
+/**
  * A parsed status frame. It sets the server state fields it carries: an
  * observed transition carries `state` + optional crash detail, a change of the
  * server's intent carries `desiredState` (#3428), a placement or release
  * carries `assignedWorkerId`, `null` once released (#3818), a refusal of
  * the stop's final snapshot carries `finalSnapshotRefusal`, which a release
  * clears to `null` (#4054), a final snapshot that failed carries
- * `snapshotFailure`, its fields `null` once cleared (#3977), a write of the
- * backup retention policy carries `backupRetention`, `null` once cleared
- * (#4169), the end of the server's creation carries
+ * `snapshotFailure`, its fields `null` once cleared (#3977), a snapshot
+ * publish refused for the working set carries `workingSetCondition`, `null`
+ * once a publish commits (#900), a write of the backup retention policy
+ * carries `backupRetention`, `null` once cleared (#4169), the end of the server's creation carries
  * `creationIncomplete: false` (#4068), and a write of one of its backup
  * schedules carries `hasEnabledBackupSchedule` (#4167). `reason` names a crash
  * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
@@ -48,6 +57,7 @@ export interface StatusFrame {
   assignedWorkerId?: string | null;
   finalSnapshotRefusal?: string | null;
   snapshotFailure?: SnapshotFailure;
+  workingSetCondition?: WorkingSetCondition | null;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
   hasEnabledBackupSchedule?: boolean;
@@ -95,8 +105,8 @@ export interface SnapshotFailure {
  * the server's persisted observed state and, when the API reports them, its
  * desired state (#3428), assigned Worker (#3818), last crash and whether the
  * reconciler leaves that crash alone (#3281), the final-snapshot refusal
- * (#4054), the failed final snapshot (#3977), the backup retention policy
- * (#4169), whether its creation has yet to finish (#4068) and whether it has an
+ * (#4054), the failed final snapshot (#3977), the working-set condition
+ * (#900), the backup retention policy (#4169), whether its creation has yet to finish (#4068) and whether it has an
  * enabled backup schedule (#4167). The live `detail` of any other state is not
  * stored, so it has no counterpart.
  */
@@ -109,6 +119,7 @@ export interface SnapshotFrame {
   crashNotRestarted?: boolean;
   finalSnapshotRefusal?: string | null;
   snapshotFailure?: SnapshotFailure;
+  workingSetCondition?: WorkingSetCondition | null;
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
   hasEnabledBackupSchedule?: boolean;
@@ -207,6 +218,36 @@ function snapshotFailureOf(payload: object): SnapshotFailure | undefined {
 }
 
 /**
+ * The `working_set_condition` a status or snapshot payload carries (#900): the
+ * refusal, `null` for none, or `undefined` when the payload does not carry it
+ * (or carries something that is neither).
+ */
+function workingSetConditionOf(
+  payload: object,
+): WorkingSetCondition | null | undefined {
+  if (!("working_set_condition" in payload)) {
+    return undefined;
+  }
+  const { working_set_condition: value } = payload;
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const { reason, affected_count, directories, truncated } = value as Record<
+    string,
+    unknown
+  >;
+  return typeof reason === "string" &&
+    typeof affected_count === "number" &&
+    Array.isArray(directories) &&
+    typeof truncated === "boolean"
+    ? (value as WorkingSetCondition)
+    : undefined;
+}
+
+/**
  * The `backup_retention` a status or snapshot payload carries: the server's
  * policy, `null` for none, or `undefined` when the payload does not carry it
  * (or carries something that is neither).
@@ -299,6 +340,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
     const snapshotFailure = snapshotFailureOf(payload);
+    const workingSetCondition = workingSetConditionOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     const hasEnabledBackupSchedule = backupScheduleOf(payload);
@@ -308,6 +350,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       assignedWorkerId === undefined &&
       finalSnapshotRefusal === undefined &&
       snapshotFailure === undefined &&
+      workingSetCondition === undefined &&
       backupRetention === undefined &&
       creationIncomplete === undefined &&
       hasEnabledBackupSchedule === undefined
@@ -321,6 +364,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(assignedWorkerId !== undefined && { assignedWorkerId }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(snapshotFailure !== undefined && { snapshotFailure }),
+      ...(workingSetCondition !== undefined && { workingSetCondition }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
       ...(hasEnabledBackupSchedule !== undefined && {
@@ -341,6 +385,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const assignedWorkerId = assignmentOf(payload);
     const finalSnapshotRefusal = refusalOf(payload);
     const snapshotFailure = snapshotFailureOf(payload);
+    const workingSetCondition = workingSetConditionOf(payload);
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     const hasEnabledBackupSchedule = backupScheduleOf(payload);
@@ -359,6 +404,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       }),
       ...(finalSnapshotRefusal !== undefined && { finalSnapshotRefusal }),
       ...(snapshotFailure !== undefined && { snapshotFailure }),
+      ...(workingSetCondition !== undefined && { workingSetCondition }),
       ...(backupRetention !== undefined && { backupRetention }),
       ...(creationIncomplete !== undefined && { creationIncomplete }),
       ...(hasEnabledBackupSchedule !== undefined && {
