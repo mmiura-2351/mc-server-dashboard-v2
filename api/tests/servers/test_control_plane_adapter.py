@@ -599,6 +599,10 @@ async def test_list_files_dispatches_and_carries_listing() -> None:
                         name="link", kind=FleetFileEntryKind.SYMLINK, size=4
                     ),
                     FleetFileEntry(name="fifo", kind=FleetFileEntryKind.OTHER, size=0),
+                    # The Worker escapes a name that is not UTF-8 (issue #4586).
+                    FleetFileEntry(
+                        name="a\x7fffb.dat", kind=FleetFileEntryKind.FILE, size=1
+                    ),
                 ),
                 truncated=True,
             ),
@@ -621,6 +625,7 @@ async def test_list_files_dispatches_and_carries_listing() -> None:
         ("data", FileEntryKind.DIRECTORY, 0),
         ("link", FileEntryKind.SYMLINK, 4),
         ("fifo", FileEntryKind.OTHER, 0),
+        ("a\udcffb.dat", FileEntryKind.FILE, 1),
     ]
 
 

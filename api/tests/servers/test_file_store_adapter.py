@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import logging
 import shutil
 import uuid
 import zipfile
@@ -495,6 +496,44 @@ async def test_download_dir_skips_a_member_it_cannot_read(tmp_path: Path) -> Non
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         contents = {name: zf.read(name) for name in zf.namelist()}
     assert contents == {"keep.txt": b"KEEP"}
+
+
+async def test_download_dir_skips_a_name_that_is_not_utf8(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A member whose name, or a directory name above it, is not UTF-8 is skipped.
+
+    A zip names a member in UTF-8 only, so such a name raised
+    ``UnicodeEncodeError`` mid-stream and tore the download (issue #4586). It is
+    skipped and logged as a refused member is, and the rest is zipped.
+    """
+
+    storage = FsStorage(tmp_path)
+    community, server = _scope()
+    await publish(
+        storage,
+        StorageCommunityId(community),
+        StorageServerId(server),
+        {
+            "d/keep.txt": b"KEEP",
+            "d/a\udcffb.dat": b"LEAF",
+            "d/sub\udcff/inner.txt": b"INNER",
+        },
+    )
+    adapter = StorageFileStoreAdapter(storage=storage)
+
+    with caplog.at_level(logging.WARNING):
+        stream = adapter.download_dir(
+            community_id=CommunityId(community),
+            server_id=ServerId(server),
+            rel_path="d",
+        )
+        blob = b"".join([chunk async for chunk in stream])
+
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        contents = {name: zf.read(name) for name in zf.namelist()}
+    assert contents == {"keep.txt": b"KEEP"}
+    assert len([r for r in caplog.records if "is not UTF-8" in r.getMessage()]) == 2
 
 
 async def test_download_dir_skips_a_subdirectory_that_vanishes_mid_walk(

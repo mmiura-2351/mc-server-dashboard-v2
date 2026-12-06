@@ -102,6 +102,7 @@ from mc_server_dashboard_api.servers.application.files import (
     DeleteFile,
     DirListing,
     DownloadFile,
+    ListDir,
     MakeDir,
     ReadFile,
     RenameFile,
@@ -153,7 +154,7 @@ from tests.community.fakes import FakeAuthzUnitOfWork
 from tests.identity.fakes import FakeClock, make_user
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
-from tests.servers.fakes import FakeFileStore, FakeUnitOfWork
+from tests.servers.fakes import FakeControlPlane, FakeFileStore, FakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_files import _UNREADABLE_ARCHIVES
 from tests.servers.upload_filenames import (
@@ -525,6 +526,37 @@ def test_list_surfaces_truncated_flag() -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["truncated"] is True
+
+
+async def test_a_listed_name_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+) -> None:
+    # A name is bytes, and one that is not UTF-8 failed the listing's JSON
+    # encoding with a 500 (issue #4586). It is shown as an object key holds it.
+    # Through the real route, ListDir and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="a\udcffb.dat",
+        content=b"x",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_list_dir] = lambda: ListDir(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+
+    resp = _client(app).get(
+        _url(community, server), params={"path": ".", "list": "true"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["entries"] == [
+        {"name": "a\x7fffb.dat", "kind": "file", "size": 1}
+    ]
 
 
 def test_list_disconnected_worker_is_503() -> None:
