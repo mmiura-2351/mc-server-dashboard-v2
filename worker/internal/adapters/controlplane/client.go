@@ -686,10 +686,10 @@ func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 // notation the API escapes a name into an object key with (STORAGE.md Section
 // 7.3): valid UTF-8 passes through, except DEL (0x7F), which becomes DEL "7f",
 // and each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase
-// hex digits, so the byte 0xFF becomes DEL "ff". Each proto string the Worker
-// fills with text it did not build goes through it: a listed name, a command's
-// error message and console output, and a log line. gRPC refuses to marshal a
-// proto string that is not valid UTF-8 and ends the stream.
+// hex digits, so the byte 0xFF becomes DEL "ff". A listed name, a command's error
+// message and console output, and a log line go through it, since gRPC refuses
+// to marshal a proto string that is not valid UTF-8 and ends the stream. A status
+// change's detail is made valid with U+FFFD instead (SendStatusChange).
 func escapeText(text string) string {
 	var out strings.Builder
 	for i := 0; i < len(text); {

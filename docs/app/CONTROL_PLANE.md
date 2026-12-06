@@ -851,12 +851,14 @@ Notes:
   #4586). History and rollback stay
   authoritative-only (versions exist only on the authoritative copy), so there is
   no live-version control-plane command.
-- **Other text the Worker did not write is escaped the same way.** A
+- **Error messages, console output and log lines are escaped the same way.** A
   `CommandError.message` can quote a file name or a daemon's text, and a
   `command_output` and a `LogLine.line` are the game server's text, so any of
   them can hold bytes that are not UTF-8. The Worker escapes each in the
   notation above, so that such a message never ends the stream (issue #4604).
-  The API only shows and logs these texts, so it does not turn them back.
+  The API only shows and logs these texts, so it does not turn them back. A
+  `StatusChange.detail` has each run of invalid bytes replaced with U+FFFD
+  instead.
 - **Delete and config edit are not control-plane commands.** Server delete and
   config editing (FR-SRV-2) are API/Storage-side operations: deleting a running
   server is stop-then-delete, and config edits on a running server go through the
