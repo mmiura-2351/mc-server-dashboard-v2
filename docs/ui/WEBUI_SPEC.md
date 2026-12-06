@@ -2062,9 +2062,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   for that return: none is taken of a server whose host is not known to hold
   the store's working set (`awaiting_hydrate`,
   [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5). Nor does it say
-  the stop resumes on the host: such a server whose row reads `stopped` or
-  `crashed`, with no refusal recorded, is released on the host's return with
-  nothing sent to the host. "Not
+  the stop resumes on the host: the return can release such a server with
+  nothing sent to the host, as it does one whose row reads `crashed` and
+  records no refusal. "Not
   reachable" also fits a Worker already back on a new session, which the
   same 503 can name. A host back after the release keeps its instance, and
   nothing stops it. A second stop while the host is down releases the server
