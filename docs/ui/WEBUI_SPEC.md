@@ -166,7 +166,9 @@ with the detail `server_assigned` (CONFIGURATION.md Section 5.14). The server
 read's `final_snapshot_refusal` says when the Worker has refused that final
 snapshot (`busy` / `unavailable`) rather than not answered it yet (#4054). A
 retry of it left unanswered keeps the refusal, since the snapshot is still owed
-(#4111). The API retries a refused snapshot on its own, with no bound
+(#4111). A stop the Worker refuses because it cannot end a container of the
+server it does not track records `unavailable` too, the refusal that snapshot
+would draw (#4596). The API retries a refused snapshot on its own, with no bound
 (CONFIGURATION.md Section 5.6), so such a hold lasts until a retry succeeds or
 the release below.
 While a refusal is recorded, a holder of `server:stop` can release the
