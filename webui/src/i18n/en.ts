@@ -354,8 +354,10 @@ export const en = {
   // could not write a player-group file because a folder is at its name. No
   // retry clears it. A failed start is undone, but a restart leaves the start
   // pending and retried, so the copy names Stop where the controls offer it.
+  // On object storage an empty folder is gone once the stop's final save is
+  // stored, so the Files tab may not show it, and starting again then works.
   "dashboard.lifecycle.launchFileIsADirectory":
-    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again.",
+    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -569,11 +571,13 @@ export const en = {
   "serverDetail.forceStop.confirm": "Force Stop",
   // A stop's Worker refused the final snapshot BUSY or UNAVAILABLE and holds
   // the server until a retry succeeds (#4056): the notice in place of the
-  // release wait above, by refusal (#4057).
+  // release wait above, by refusal (#4057). A stop the Worker refused over a
+  // leftover records UNAVAILABLE too, and then the stop is what is retried
+  // (#4596), so that notice names the stop as well as the save.
   "serverDetail.held.busy":
     "The server's host is still busy with this server, so it has not taken the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
   "serverDetail.held.unavailable":
-    "The server's host could not take the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
+    "The server's host could not complete the stop and its final save. This is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
   // The last stop was released without its final snapshot (#3977). {reason} is
   // one of the lines below; {worker} is the host's short id. The API takes the
   // notice down, so it says what does.

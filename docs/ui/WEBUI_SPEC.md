@@ -1065,10 +1065,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   server a Worker still holds") is held with no bound, until a retry of the
   snapshot succeeds or someone releases it without it (#4056). The header then
   shows a held notice to every reader, in place of Start's release wait:
-  "The server's host could not take the final save." for `unavailable`, "The
-  server's host is still busy with this server, so it has not taken the final
-  save." for `busy`, each followed by "The save is retried automatically. Until
-  it succeeds, the server cannot be started, edited, backed up or deleted."
+  "The server's host is still busy with this server, so it has not taken the
+  final save. The save is retried automatically." for `busy`, and "The
+  server's host could not complete the stop and its final save. This is
+  retried automatically." for `unavailable`, which a stop refused over a
+  leftover records too, and then the stop is what is retried (#4596). Each
+  ends "Until it succeeds, the server cannot be started, edited, backed up or
+  deleted."
   Start names the notice as its reason (on a dashboard card, as the button's
   tooltip). The at-rest writes and Delete name the refusal in place of the
   neutral release reason, for example "The server's host could not take its
@@ -1899,7 +1902,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `launch_file_is_a_directory` on a start or a restart says the server's
   `ops.json` or `whitelist.json` is a folder, so its player-group change
   could not be written, and to stop the server if Stop is offered, then
-  delete that folder in the Files tab and start it again (#3299);
+  delete that folder in the Files tab and start it again (#3299), or just
+  start it again if the Files tab does not show the folder: on object storage
+  an empty folder is gone once the stop's final snapshot is stored
+  ([`STORAGE.md`](../app/STORAGE.md) Section 3.4);
   `command_expired` says the host was busy with other work and did not get to
   the action in time, so it was not applied and the operator tries again
   (Section 2, "A command the host did not get to"). It is the same message on
