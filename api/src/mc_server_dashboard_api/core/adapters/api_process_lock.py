@@ -20,12 +20,14 @@ lifespan before it binds, and exits 3.
 connection, a database restart, a terminated backend) and tells the holder
 nothing, so :meth:`HeldApiProcessLock.watch` checks it every 10 s. A lock found
 lost is taken again on a new connection, and the API serves on. If another
-session took it in between, another API process is running, and this one stops
-at once, without its teardown (``os._exit(1)``): a crash, which the store is
-built to survive. A graceful stop would first wait for the requests in flight,
-an upload for minutes, while this process's sweeps and GCs went on. From a loss
-until a check finds it, a second process can start; closing that window would
-take fencing the store does not have.
+session holds it by then, this one stops at once, without its teardown
+(``os._exit(1)``): a crash, which the store is built to survive. A graceful stop
+would first wait for the requests in flight, an upload for minutes, while this
+process's sweeps and GCs went on. That other session is another API process's,
+or this process's own former session that has not ended yet, as when only the
+lock's connection to a remote database stalls; a restart is then refused until
+that session ends. From a loss until a check finds it, a second process can
+start; closing that window would take fencing the store does not have.
 
 The lock lives on its own engine with one connection, held in AUTOCOMMIT for the
 life of the process, so it takes no slot of the app's pool and never sits idle
@@ -207,10 +209,16 @@ class HeldApiProcessLock:
             # takes the lock.
             return
         _LOG.error(
-            "another API process took this database's API process lock (%s) "
-            "after this process lost it, so this process stops now: %s",
+            "this process's check of its API process lock failed and another "
+            "database session holds the lock (%s), so this process stops now: "
+            "%s. That session is another API process's, or this process's own "
+            "former lock session that has not ended yet, as on a stalled "
+            "connection to a remote database. A restart is refused while it "
+            "remains; if no other API process runs, end it with "
+            "SELECT pg_terminate_backend(%d).",
             _session(holder),
             _RULE,
+            holder.pid,
         )
         self._on_taken_by_another()
 

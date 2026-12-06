@@ -272,15 +272,20 @@ ties each store to its database.
   one. The old one's shutdown releases the lock last; a kill after Docker's 10 s
   stop timeout ends its session, which frees the lock too. The new API waits for
   it up to 10 s, inside the healthcheck's 50 s. Nothing waits for the lock
-  without a bound, so no order deadlocks; an orchestrator that starts the new
-  process first sees it exit 3.
+  without a bound, so no order deadlocks. A new process started before the old
+  one stops starts if the old one releases the lock within those 10 s, and
+  exits 3 otherwise.
 - **While serving**, the API checks the lock every 10 s. A lock lost with its
   session, as on a database restart, is taken again on a new session, with a
-  WARNING, and the API serves on. If another session took it in between,
-  another API process is running, and this one logs an ERROR and stops at once
-  with exit 1, without its graceful shutdown; the restart policy brings it
-  back, refused until the other stops. From a loss until the next check, or for
-  a whole database outage, a second process can start unnoticed.
+  WARNING, and the API serves on. If another database session holds it by
+  then, the API logs an ERROR naming that session and stops at once with exit
+  1, without its graceful shutdown. That session is another API process's, or
+  the API's own former lock session that has not ended yet, as when only that
+  one connection to a remote database stalls. The restart policy brings the
+  API back, and the restart is refused while that session remains: until the
+  other API process stops, or, if none runs, until you end the session as under
+  "A stale session" above. From a loss until the next check, or for a whole
+  database outage, a second process can start unnoticed.
 - **The operator commands run alongside.** `integrity_sweep_cli`,
   `store_claim_cli` and the migrations take no lock.
 
