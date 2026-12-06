@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -131,6 +132,7 @@ from tests.servers.fakes import (
     RefusalWriteFailsRepository,
     session_ends_as_step_a_exits,
 )
+from tests.servers.test_reconciler import _GRACE, _reconciler
 from tests.servers.test_stop_convergence import _ReleasedThenLost, _Worker
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
@@ -518,14 +520,17 @@ async def test_start_jar_update_skips_hydrate_when_held_is_fresh_and_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """When the JAR changes but the Worker holds a fresh generation, skip hydrate
-    for world safety but log a warning (#1676)."""
+    for world safety but log a warning (#1676), on every such start (#3891)."""
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
         _server(
             community_id=community,
             server_id=server_id,
-            config={JAR_KEY_CONFIG_FIELD: "d" * 64},
+            config={
+                JAR_KEY_CONFIG_FIELD: "d" * 64,
+                JAR_DELIVERED_CONFIG_FIELD: "d" * 64,
+            },
         )
     )
     cp = FakeControlPlane(
@@ -558,6 +563,67 @@ async def test_start_jar_update_skips_hydrate_when_held_is_fresh_and_warns(
     assert cp.start_jar_relpath == "server.jar"
     stored = uow.servers.by_id[ServerId(server_id)]
     assert stored.config[JAR_KEY_CONFIG_FIELD] == "e" * 64
+
+    # The server stops and keeps its set on the Worker. The next start skips the
+    # hydrate again, still runs JAR d, and so warns again (issue #3891).
+    stored.desired_state = DesiredState.STOPPED
+    stored.assigned_worker_id = None
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        await use_case(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["start", "start"]
+    assert f"JAR updated ({'d' * 64} -> {'e' * 64})" in caplog.text
+
+
+async def test_start_after_a_failed_hydrate_still_warns_of_the_jar_update(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed hydrate does not hide the JAR change from the next start (#3891)."""
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+
+    def start_server(cp: FakeControlPlane, key: str) -> StartServer:
+        return StartServer(
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
+            jar_provisioner=FakeJarProvisioner(key=key),
+            store_generation=FakeStoreGenerationReader(generation=5),
+            file_store=FakeFileStore(seed_eula=True),
+        )
+
+    # A start hydrates JAR d onto the Worker, and the server stops.
+    await start_server(FakeControlPlane(place_to=WorkerId(worker)), "d" * 64)(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    stopped = uow.servers.by_id[ServerId(server_id)]
+    stopped.desired_state = DesiredState.STOPPED
+    stopped.assigned_worker_id = None
+    # Upstream then publishes JAR e. The next start hydrates, and the hydrate fails.
+    failed = CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="boom")
+    with pytest.raises(CommandDispatchError):
+        await start_server(
+            FakeControlPlane(place_to=WorkerId(worker), outcomes={"hydrate": failed}),
+            "e" * 64,
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+    # The Worker then reports a working set as fresh as the store, so the next
+    # start on it skips the hydrate and runs JAR d.
+    cp = FakeControlPlane(
+        place_to=WorkerId(worker),
+        held={(WorkerId(worker), ServerId(server_id)): 5},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await start_server(cp, "e" * 64)(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["start"]
+    assert f"JAR updated ({'d' * 64} -> {'e' * 64})" in caplog.text
 
 
 async def test_place_and_start_persists_both_jar_config_fields() -> None:
@@ -2090,6 +2156,48 @@ async def test_a_stale_clear_of_a_kept_server_takes_no_snapshot(
 
     assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop"]
     _assert_released_without_a_snapshot(uow, cp, server_id)
+
+
+@pytest.mark.parametrize("then", ["second-stop", "reconciler"])
+@pytest.mark.parametrize("observed", [ObservedState.STOPPED, ObservedState.CRASHED])
+async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
+    observed: ObservedState, then: str
+) -> None:
+    # Issue #4621. The Worker refused the stop UNAVAILABLE: a container of the
+    # server it does not track may still run (issues #3923, #4596). No final
+    # snapshot asks it about that container on a row awaiting its hydrate, so
+    # even once the Worker reports the server at rest, neither a second stop nor
+    # the reconciler releases the row until the Worker confirms a stop.
+    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate("untracked_container")
+    community_id = uow.servers.by_id[server_id].community_id
+    worker_id = uow.servers.by_id[server_id].assigned_worker_id
+    outcomes["stop"] = CommandOutcome(
+        status=worker_status("StopServer", "untracked_container"), message="refused"
+    )
+    stop = _stop_use_case(uow, cp)
+    with pytest.raises(CommandDispatchError):
+        await stop(community_id=community_id, server_id=server_id)
+    await uow.servers.record_observed_state(
+        server_id,
+        observed,
+        _LATER + dt.timedelta(seconds=1),
+        expected_worker=worker_id,
+    )
+
+    if then == "second-stop":
+        with pytest.raises(CommandDispatchError):
+            await stop(community_id=community_id, server_id=server_id)
+    else:
+        await _reconciler(
+            uow, cp, FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2))
+        ).tick()
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
+    stored = uow.servers.by_id[server_id]
+    assert (stored.assigned_worker_id, stored.final_snapshot_refusal) == (
+        worker_id,
+        FinalSnapshotRefusal.UNAVAILABLE,
+    )
 
 
 @pytest.mark.parametrize("precondition", _HYDRATE_REFUSALS_KEEPING_THE_WORKER)

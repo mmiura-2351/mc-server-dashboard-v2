@@ -2311,14 +2311,16 @@ def _validate_backup_archive(
     than 1 MiB of headers between two members, since ``tarfile`` holds
     extended-header data whole, or members that hold more than 32 PAX records
     each or 8 Mi characters of names, link names and PAX records plus 16 Ki a
-    member. A backup the platform writes holds a member for every file, so the
+    member, or more than 1,000,000 GNU sparse regions in all (issue #3869). A
+    backup the platform writes holds a member for every file, so the
     gate's own 8 Mi would refuse one of many files. ``tarfile`` is opened not to
     keep the members it hands out (``stream=True``, issue #3931), so the
     allowance costs no memory. So is a member header restore refuses, read
     through ``HeaderCheckedTarInfo`` as restore reads it (issue #3828): a chain
     of extended headers too long for ``tarfile`` to read, a header cut short or
-    with a sparse field that does not read as a number, and one whose size,
-    sparse map or name cannot describe a file. Each
+    with a sparse field that does not read as a number, one whose size, sparse
+    map or name cannot describe a file, and a sparse map of more than 10,000
+    regions (issue #3869). Each
     file member's body is drained too, and what it holds counts toward the same
     cap on its own: for a sparse member that includes holes restore writes but
     nothing decompresses.

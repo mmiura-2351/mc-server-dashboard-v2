@@ -72,6 +72,20 @@ _PAX_RECORDS_PER_MEMBER = 32
 # walk reads of them in all; opened without, tarfile keeps every member.
 _HELD_CHARACTERS = 8 * 1024 * 1024
 
+# The most regions a GNU sparse member's map may have, and the members a walk
+# hands out in all (issue #3869). tarfile builds a map a region at a time, and
+# the 1 MiB budget lets one member's map have about 260,000 regions: 0.3 s of
+# CPU and 48 MiB to read and drain, again for each such member. GNU tar 1.35
+# writes 2 to 17 regions for disk images and a region file with freed sectors,
+# and one a write for a file written in places. ``--hole-detection=raw`` maps
+# every zero block, so there the count grows with the file: 886 for that 8.8 MiB
+# region file, a member's bound 11 times that. The regions counted take a walk
+# at most 5.7 s of CPU, in format 0.0. The map slots tarfile parses and drops,
+# an old-GNU slot of zeros or a 0.0 offset with no length, are not counted: they
+# cost no more than other header bytes do.
+_SPARSE_REGIONS_PER_MEMBER = 10_000
+_SPARSE_REGIONS_IN_ALL = 1_000_000
+
 # How much of the stream past the end-of-archive marker to read at a time, so a
 # long run of zeros cannot be materialized whole. Read through a CappedReader,
 # each chunk counts toward the cap before the next one is read.
@@ -121,7 +135,8 @@ class HeaderLimitError(tarfile.ReadError):
 
     More than 1 MiB of headers between two members, a member with more than 32
     PAX records, or more characters held by the members handed out than the
-    limits allow (issue #3810). A ``ReadError``, so a caller that refuses
+    limits allow (issue #3810), or more than 1,000,000 regions in their GNU
+    sparse maps (issue #3869). A ``ReadError``, so a caller that refuses
     unreadable archives refuses it too; its own class lets a caller name the
     refusal. The message is built from fixed text and the limits only.
     """
@@ -145,7 +160,8 @@ class HeaderLimits:
     member it hands out holds at most 32 PAX records. The members may hold 8 Mi
     characters of names, link names and PAX records in all, plus
     ``characters_a_member`` for each member handed out: so a walk with no entry
-    cap still takes what an archive of many ordinary members holds.
+    cap still takes what an archive of many ordinary members holds. Their GNU
+    sparse maps may have 1,000,000 regions in all (issue #3869).
     """
 
     characters_a_member: int
@@ -340,7 +356,10 @@ class HeaderCheckedTarInfo(tarfile.TarInfo):
     0.1 keeps a long name there, and ``tarfile`` lets the ``path`` it writes,
     ``GNUSparseFile.<pid>/<name>``, win (issue #3828). ``tarfile`` takes those
     as they are, so the read refuses them as the same ``ReadError``, by
-    :func:`_refuse_invalid_layout`.
+    :func:`_refuse_invalid_layout`. It refuses a GNU sparse map of more than
+    10,000 regions the same way, in any format (issue #3869). ``tarfile`` has
+    built the map by then, so such a member still costs what reading its map
+    costs, once.
     """
 
     @classmethod
@@ -366,7 +385,8 @@ def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
     ``bytes | None`` does not match). The regions must lie inside the file, in
     order and apart. GNU tar ends a map with a zero-length region at the real size,
     and the old ``S`` header pads it with ``(0, 0)`` slots, so a zero-length region
-    is held to the bounds but not to the order.
+    is held to the bounds but not to the order. Every entry, a zero-length one
+    too, counts toward the 10,000 a map may have (issue #3869).
     """
 
     if member.size < 0:
@@ -396,6 +416,11 @@ def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
     sparse = cast("list[tuple[int, int]] | None", member.sparse)
     if sparse is None:
         return
+    if len(sparse) > _SPARSE_REGIONS_PER_MEMBER:
+        raise tarfile.ReadError(
+            f"unreadable member header: {member.name!r} has more than "
+            f"{_SPARSE_REGIONS_PER_MEMBER} sparse regions"
+        )
     data_end = 0
     for offset, numbytes in sparse:
         if offset < 0 or numbytes < 0 or offset + numbytes > member.size:
@@ -478,8 +503,11 @@ class EndCheckedReader(io.RawIOBase):
       member it hands out. :meth:`members` bounds what the members
       hold: at most 32 PAX records in a member, global and its own, and at most
       8 Mi characters of names, link names, PAX keys and PAX values in all, plus
-      the limits' allowance for each member handed out. Neither bound sees a
-      sparse member's map (issue #3869).
+      the limits' allowance for each member handed out.
+    - ``tarfile`` builds each GNU sparse member's map a region at a time, so
+      :meth:`members` bounds the regions of the members' maps to 1,000,000 in
+      all (issue #3869). Each member's map has at most 10,000, which
+      :class:`HeaderCheckedTarInfo` holds it to.
 
     Going past any of them is :class:`HeaderLimitError`.
     """
@@ -550,6 +578,7 @@ class EndCheckedReader(io.RawIOBase):
 
         held = 0
         allowed = _HELD_CHARACTERS
+        regions = 0
         for member in tar:
             records = {**tar.pax_headers, **member.pax_headers}
             if len(records) > _PAX_RECORDS_PER_MEMBER:
@@ -564,6 +593,12 @@ class EndCheckedReader(io.RawIOBase):
             allowed += self._header_limits.characters_a_member
             if held > allowed:
                 raise HeaderLimitError(_held_too_much(self._header_limits))
+            # The map's shape is relied on as HeaderCheckedTarInfo relies on it.
+            regions += len(member.sparse or ())
+            if regions > _SPARSE_REGIONS_IN_ALL:
+                raise HeaderLimitError(
+                    f"more than {_SPARSE_REGIONS_IN_ALL} sparse regions in all"
+                )
             self._walking = False
             yield member
             self._read_since_member = 0

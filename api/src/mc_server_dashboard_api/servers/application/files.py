@@ -1091,7 +1091,8 @@ def _archive_entries(
     ``HeaderCheckedTarInfo`` as they read it (issue #3828). So is
     one over the header limits, named in its ``refusal``: more than 1 MiB of
     headers between two members, or members holding more than 32 PAX records
-    each or 8 Mi characters of names, link names and PAX records in all. A gzip
+    each or 8 Mi characters of names, link names and PAX records in all, or more
+    than 1,000,000 GNU sparse regions in all (issue #3869). A gzip
     stream of more than 10,000 members is named there too (issue #3918).
 
     This is the SAME generator both the validate pass and the write pass run over,

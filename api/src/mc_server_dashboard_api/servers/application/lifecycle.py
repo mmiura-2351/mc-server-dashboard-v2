@@ -225,6 +225,7 @@ from mc_server_dashboard_api.servers.domain.store_generation import (
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     FINAL_SNAPSHOT_SESSION_ENDED,
+    JAR_DELIVERED_CONFIG_FIELD,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -784,7 +785,11 @@ class StartServer:
             # placed or the desired state flipped. The ensure resolves the latest
             # build from the catalog and downloads only when the source fingerprint
             # changed (issue #1676).
-            previous_key = server.config.get(JAR_KEY_CONFIG_FIELD)
+            # The #1676 check below compares the resolved JAR with the one last
+            # known to be on the Worker, not with the recorded key: a start
+            # records that before its hydrate, which may fail or be skipped
+            # (issue #3891).
+            delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
             if worker_id is None:
@@ -898,7 +903,7 @@ class StartServer:
                 original=exc,
             )
             raise
-        jar_changed = provisioned.key != previous_key and previous_key is not None
+        jar_changed = provisioned.key != delivered_key and delivered_key is not None
         skip_hydrate = _skips_hydrate(
             held_generation, held_recorded, store, worker_id, server_id
         )
@@ -906,19 +911,20 @@ class StartServer:
             # The JAR updated but the Worker holds a fresh working set (issue
             # #1676).  World safety wins: skipping hydrate avoids rolling back
             # region data.  The row records the new key, and only a hydrate
-            # delivers it: one comes once the scratch is gone (a clean stop's final
-            # snapshot removes it), on another Worker, or after a store write moves
-            # the store past the held set before a start.  A publish from the
-            # running set does not do it: the Worker declares the generation it
-            # published, so held still equals store (issue #4046), and one whose
-            # answer was lost leaves the store's stamp naming the Worker's own
-            # publish from what it holds (issue #4005).
+            # delivers it, so each start that skips the hydrate until then warns
+            # again (issue #3891).  One comes once the scratch is gone (a clean
+            # stop's final snapshot removes it), on another Worker, or after a
+            # store write moves the store past the held set before a start.  A
+            # publish from the running set does not do it: the Worker declares the
+            # generation it published, so held still equals store (issue #4046),
+            # and one whose answer was lost leaves the store's stamp naming the
+            # Worker's own publish from what it holds (issue #4005).
             _LOG.warning(
                 "server %s JAR updated (%s -> %s) but skip-hydrate is active "
                 "(held generation %s, store %s published by %s from base %s); the "
                 "new JAR will not be delivered until the next full hydrate",
                 server_id.value,
-                previous_key,
+                delivered_key,
                 provisioned.key,
                 held_generation,
                 store.generation,
@@ -1326,7 +1332,8 @@ class StartServer:
         placement sets it, and put back as it was when that hydrate cannot have
         replaced the Worker's working set (issue #4024; a failed transfer only
         when the Worker said its swap did not begin, issue #4041), or cleared by
-        ``_launch`` once it lands (issue #3890) — and on failure it reverts nothing
+        ``_launch`` once it lands (issue #3890), and the delivered JAR ``_launch``
+        records then (issue #3891) — and on failure it reverts nothing
         else (a later reconcile tick retries under backoff). The placement load was
         already counted on the original assignment, so it is not incremented
         again.
@@ -1543,7 +1550,8 @@ class StartServer:
         returned (a failed hydrate short-circuits the launch); a
         :class:`WorkerUnavailableError` propagates. Compensation/cleanup policy is
         the caller's — this helper writes no DB row but the ``awaiting_hydrate``
-        mark (issue #3890, below) — so the normal start and the reconciler's
+        mark (issue #3890, below) and the delivered JAR a hydrate that lands
+        records (issue #3891, below) — so the normal start and the reconciler's
         re-dispatch paths can each react differently to a failure.
 
         Just before the start is sent, the server row is re-read in its own unit of
@@ -1731,6 +1739,13 @@ class StartServer:
         # also asserts the row's ``updated_at`` as that read saw it. The compare
         # runs again after the unit of work closes, for the enqueue (above).
         #
+        # A hydrate that landed also records the JAR it delivered (issue #3891):
+        # the data plane injected the key the row records, so the Worker now
+        # holds that ``server.jar``. It is the key the #1676 check in ``__call__``
+        # compares with. A skipped hydrate records nothing, because the Worker
+        # runs whatever JAR its retained set holds. The write is guarded as the
+        # clear is.
+        #
         # A read or write that raises (a database error) sends no start either,
         # and each caller handles it as a failure before the send. ``__call__``
         # reverts its intent, as after any such failure (issue #2001); the revert
@@ -1748,6 +1763,15 @@ class StartServer:
                 await self.uow.servers.clear_awaiting_hydrate(
                     server_id, worker_id, updated_at=current.updated_at
                 )
+                served = current.config.get(JAR_KEY_CONFIG_FIELD)
+                if (
+                    not skip_hydrate
+                    and isinstance(served, str)
+                    and served != current.config.get(JAR_DELIVERED_CONFIG_FIELD)
+                ):
+                    await self.uow.servers.record_delivered_jar(
+                        server_id, worker_id, served, updated_at=current.updated_at
+                    )
                 await self.uow.commit()
         if current is None or not self._still_owns(
             current, worker_id, stop_intent_count
@@ -3711,6 +3735,13 @@ class StopServer:
         session ended, so it is released as before, with the exposure the unknown
         leg already accepts.
 
+        A row awaiting its hydrate (``awaiting_hydrate``) gets no final snapshot in
+        Step B, and that snapshot is what would ask the Worker to end a container a
+        failed start left. So when the row records a refusal, which a stop the
+        Worker refused over such a container records (issue #4596), a connected
+        Worker is sent the stop again, the same way, and this releases the row
+        only once the Worker confirms that stop (issue #4621).
+
         A Worker that drops while this runs keeps the row (issue #3963). When the
         caller (``worker_connected``) or Step A found the Worker connected, it is
         owed the final snapshot or the stop, and a Worker whose session has ended
@@ -3792,8 +3823,14 @@ class StopServer:
 
         # A connected Worker here means a stopped or crashed row, or an unknown or
         # stopping one whose Worker reconnected during the unit of work's exit:
-        # the next tick would send that one a stop anyway.
-        if start_may_be_running and connected:
+        # the next tick would send that one a stop anyway. A row awaiting its
+        # hydrate that records a refusal is sent the stop too (issue #4621): Step
+        # B takes no final snapshot of it, so nothing else would ask the Worker
+        # about the leftover it refused the stop over (issue #4596).
+        if connected and (
+            start_may_be_running
+            or (server.awaiting_hydrate and server.final_snapshot_refusal is not None)
+        ):
             return await self._redispatch_stop(
                 community_id=community_id, server_id=server_id, force=force
             )

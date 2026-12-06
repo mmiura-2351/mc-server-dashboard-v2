@@ -804,10 +804,12 @@ async def upload_file(
     flag bit (issue #3835). So are a sparse member whose map
     reaches past its stored data, which would make the reader seek back, and a
     chain of extended headers too long for the reader (issue #3810). So is a
+    sparse member whose map has more than 10,000 regions (issue #3869). So is a
     walk over the header limits, whose ``detail`` names the limit: more than
     1 MiB of headers before a member, extended headers included, or members that
     hold more than 32 PAX records each, global ones included, or more than 8 Mi
-    characters of names, link names and PAX records in all (issue #3810).
+    characters of names, link names and PAX records in all (issue #3810), or
+    more than 1,000,000 GNU sparse regions in all (issue #3869).
     Every byte a tar.gz decompresses counts toward the extracted-size cap,
     headers, extended-header data and skipped member data included (issue
     #3810).

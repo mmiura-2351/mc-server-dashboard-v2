@@ -3184,11 +3184,16 @@ def test_snapshot_with_an_invalid_sparse_layout_is_refused_and_not_published(
     make_storage: Callable[[Path], Storage],
     after: dict[str, bytes],
     layout: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # ``tarfile`` takes a GNU sparse map's numbers as they are, so a negative
     # offset or size, an entry past the real size, or entries out of order
     # reached the ingest: fs answered 500 (its extraction seeks to a negative
     # offset) or 422, and the object backend published the member (issue #3802).
+    # So did a map of more regions than a member may have (issue #3869), whose
+    # body is past the anonymous limit: the Worker credential keeps the route's
+    # own, as above.
+    monkeypatch.setattr(dependencies, "get_worker_credential", lambda _r: _CREDENTIAL)
     body = tar_with_an_invalid_sparse_layout(layout, after=after)
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
@@ -3437,6 +3442,48 @@ def test_snapshot_whose_member_the_member_name_rule_refuses_is_refused(
     body = _tar_bytes({_PAST_THE_MEMBER_NAME_RULE[member]: b"past"})
 
     assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
+
+
+@pytest.mark.parametrize(
+    "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
+)
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(
+            (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)), id="file-then-below"
+        ),
+        pytest.param(
+            (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)), id="file-then-directory"
+        ),
+        pytest.param(
+            (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)), id="below-then-file"
+        ),
+        pytest.param(
+            (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)), id="directory-then-file"
+        ),
+    ],
+)
+def test_snapshot_that_names_a_path_both_as_a_file_and_a_directory_is_refused(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    members: tuple[tuple[str, bytes], ...],
+) -> None:
+    # No working set holds a file and a directory at one path. The fs extraction
+    # of the later member raised a raw ``OSError``, a 500, and the object backend
+    # published what it staged (issue #4615).
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, kind in members:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            data = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+    assert (
+        _post_snapshot_over_a_prior(tmp_path, make_storage, buf.getvalue()) == _REFUSED
+    )
 
 
 def test_snapshot_disconnect_mid_upload_is_a_warning_and_leaves_no_staging(
