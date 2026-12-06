@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"regexp"
@@ -548,11 +549,19 @@ func (c Config) validate() error {
 	if !logSize.MatchString(c.Driver.Container.LogMaxSize) {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is not a size like 50m (a positive integer plus k, m or g)", c.Driver.Container.LogMaxSize)
 	}
-	if logSizeOverflows(c.Driver.Container.LogMaxSize) {
+	size := logSizeBytes(c.Driver.Container.LogMaxSize)
+	if size >= 1<<63 {
 		return fmt.Errorf("config: driver.container.log_max_size: %q is too large: Docker refuses a size of 2^63 bytes or more", c.Driver.Container.LogMaxSize)
 	}
-	if c.Driver.Container.LogMaxFile < 1 {
-		return fmt.Errorf("config: driver.container.log_max_file: %d is not a positive number of files", c.Driver.Container.LogMaxFile)
+	// The Worker reads each server's console, and the startup-complete line
+	// that marks it ready, through this log. Measured on Docker 29.5.3 (issue
+	// #4201), that read lost lines as the log rotated at a size of 10k or 1k,
+	// and with a single file, so the bound has a floor of 1m and 2 files.
+	if size < 1e6 {
+		return fmt.Errorf("config: driver.container.log_max_size: %q is below 1m: the Worker reads each server's console through this log, and a smaller size can lose lines", c.Driver.Container.LogMaxSize)
+	}
+	if c.Driver.Container.LogMaxFile < 2 {
+		return fmt.Errorf("config: driver.container.log_max_file: %d is below 2: the Worker reads each server's console through this log, and a single file can lose lines", c.Driver.Container.LogMaxFile)
 	}
 
 	return nil
@@ -562,16 +571,17 @@ func (c Config) validate() error {
 // max-size, a positive integer plus a unit k, m or g, in either case.
 var logSize = regexp.MustCompile(`^[1-9][0-9]*[kKmMgG]$`)
 
-// logSizeOverflows reports whether Docker refuses a size that logSize matches.
-// The json-file driver parses max-size with go-units' FromHumanSize: the number
-// as a float64, times the unit in decimal (k 1e3, m 1e6, g 1e9), converted to
-// an int64. A product of 2^63 or more does not fit, and Docker 29.5.3 refuses
-// it. This repeats Docker's float64 arithmetic, so a size just below 2^63 bytes
-// that rounds up to it is refused too, as Docker refuses it.
-func logSizeOverflows(s string) bool {
+// logSizeBytes is the size in bytes Docker reads from a value that logSize
+// matches. The json-file driver parses max-size with go-units' FromHumanSize:
+// the number as a float64, times the unit in decimal (k 1e3, m 1e6, g 1e9),
+// converted to an int64. A product of 2^63 or more does not fit, and Docker
+// 29.5.3 refuses it. This repeats Docker's float64 arithmetic, so a size just
+// below 2^63 bytes that rounds up to it is refused too, as Docker refuses it.
+// A number too large for a float64 is +Inf.
+func logSizeBytes(s string) float64 {
 	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
 	if err != nil {
-		return true
+		return math.Inf(1)
 	}
 	switch strings.ToLower(s[len(s)-1:]) {
 	case "k":
@@ -581,7 +591,7 @@ func logSizeOverflows(s string) bool {
 	case "g":
 		n *= 1e9
 	}
-	return n >= 1<<63
+	return n
 }
 
 func setString(dst *string, src *string) {
