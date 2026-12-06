@@ -2442,10 +2442,7 @@ container was replaced, so the existing stamp still describes what is running.
 > `--build` cannot retag the images this one runs. `make deploy`, `make update`
 > and `make build` tag the names of the project `docker compose` resolves
 > (`scripts/compose_project.sh`). A deployment under another project name used
-> `mcsd-*:dev` before that change and `<name>-*:dev` after it, which leaves its
-> old `mcsd-*:dev` images unused. Remove them with
-> `docker image rm mcsd-api:dev mcsd-worker:dev mcsd-relay:dev` only when no
-> stack on the host runs under project `mcsd` (`docker compose ls -a`).
+> `mcsd-*:dev` before that change and uses `<name>-*:dev` after it.
 >
 > **Compose scopes volumes by project.** A stack brought up under a different
 > project name — an explicit `-p <name>` or a `COMPOSE_PROJECT_NAME` in `.env`
