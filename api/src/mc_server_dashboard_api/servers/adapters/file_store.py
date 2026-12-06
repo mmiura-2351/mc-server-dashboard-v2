@@ -128,6 +128,17 @@ async def _aclose(stream: AsyncIterator[object]) -> None:
             await aclose()
 
 
+def _is_utf8(name: str) -> bool:
+    """Whether ``name`` is UTF-8 text: a name that is not holds a surrogate
+    escape for each byte outside a valid UTF-8 sequence."""
+
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _scope(
     community_id: CommunityId, server_id: ServerId
 ) -> tuple[StorageCommunityId, StorageServerId]:
@@ -600,6 +611,17 @@ class StorageFileStoreAdapter(FileStore):
                 continue
             for entry in entries:
                 child = f"{current}/{entry.name}" if current else entry.name
+                # A zip member is named in UTF-8, so a name that is not UTF-8
+                # cannot be one. Skip it, a directory with all below it, and log
+                # it as a refused member is (issue #4586).
+                if not _is_utf8(entry.name):
+                    _LOG.warning(
+                        "dir zip: server %s: %r under %r is not UTF-8; skipping",
+                        server_id.value,
+                        child,
+                        rel_path,
+                    )
+                    continue
                 if entry.is_dir:
                     stack.append(child)
                     continue
