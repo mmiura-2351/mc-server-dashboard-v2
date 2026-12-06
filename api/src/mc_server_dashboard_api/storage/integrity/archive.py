@@ -22,11 +22,11 @@ The paths that extract an archive with ``tarfile`` instead — restore on both
 backends, and both backends' health checks — reach their verdict through
 :func:`archive_read_errors_as_verdicts` (issue #3230). Every member walk of
 both backends, snapshot ingest included, reads the headers through
-:class:`HeaderCheckedTarInfo` (issue #3790) and must end at the end-of-archive
-marker, with only zeros after it (``archive_member.EndCheckedReader``, issue
-#3798); restore and health decompress with ``archive_member.GzipReader`` and
-read it to its end, which checks every gzip member's header, CRC32 and ISIZE
-(issue #3835). The restore and
+``archive_member.HeaderCheckedTarInfo`` (issue #3790) and must end at the
+end-of-archive marker, with only zeros after it
+(``archive_member.EndCheckedReader``, issue #3798); restore and health
+decompress with ``archive_member.GzipReader`` and read it to its end, which
+checks every gzip member's header, CRC32 and ISIZE (issue #3835). The restore and
 health paths of both backends judge each member by
 :func:`refuse_unrestorable_member` (issue #3550), and both backends' snapshot
 ingest takes only the canonical names ``is_canonical_name`` admits (issue
@@ -43,7 +43,6 @@ import gzip
 import tarfile
 import zlib
 from collections.abc import Iterator
-from typing import Self, cast
 
 from mc_server_dashboard_api.archive_member import (
     CapExceededError,
@@ -145,7 +144,8 @@ class GzipReadProbe:
 # end-of-archive marker, holds more than zeros past it or goes past the header
 # limits (``ReadError``). A chain of a few hundred extended headers before one
 # member, which ``tarfile`` reads recursively, is a ``ReadError`` too: the header
-# read reports its ``RecursionError`` as one (:class:`HeaderCheckedTarInfo`).
+# read reports its ``RecursionError`` as one
+# (``archive_member.HeaderCheckedTarInfo``).
 # Deliberately NOT ``tarfile.TarError`` as a whole: its ``FilterError`` branch
 # refuses an unsafe member of a perfectly readable archive.
 # A plain ``OSError`` (an I/O fault reading the bytes) is not here either: it says
@@ -154,101 +154,14 @@ class GzipReadProbe:
 # ``tarfile`` raises it for a header with a bad number (issue #3790), nor
 # ``IndexError``, which it raises for an old GNU sparse extension block cut short
 # (issue #3802): the fs restore's wrap spans its own code too.
-# :class:`HeaderCheckedTarInfo` turns both into a ``ReadError`` where they arise.
+# ``archive_member.HeaderCheckedTarInfo`` turns both into a ``ReadError`` where
+# they arise.
 _ARCHIVE_READ_ERRORS = (
     EOFError,
     zlib.error,
     gzip.BadGzipFile,
     tarfile.ReadError,
 )
-
-
-class HeaderCheckedTarInfo(tarfile.TarInfo):
-    """A ``TarInfo`` whose header read reports a ``ValueError`` or an
-    ``IndexError`` as ``ReadError``.
-
-    CPython's ``tarfile`` converts the PAX ``GNU.sparse.size``,
-    ``GNU.sparse.realsize`` and ``GNU.sparse.map`` fields, and the sparse format
-    1.0 map, with a bare ``int()``, so a non-numeric one raises ``ValueError``
-    (issue #3790). Opening an archive with ``tarinfo=HeaderCheckedTarInfo``
-    reports it as the ``ReadError`` that the restore walk and the snapshot edge
-    already refuse. Both hooks are public: the library reference documents the
-    ``tarinfo`` argument as replacing the default ``TarInfo`` class, and
-    ``TarInfo.fromtarfile`` as the classmethod that reads the next member.
-
-    ``tarfile`` also reads an old GNU sparse header's extension blocks without
-    checking their length, so a tar that ends inside one raises ``IndexError``
-    (issue #3802), and the read reports that as the same ``ReadError``. Only the
-    header read is covered, so neither error from the caller's own code is
-    mistaken for one. Not ``InvalidHeaderError``: ``TarFile.next`` takes that,
-    past the first header, for the end of the archive.
-
-    ``tarfile`` reads an extended header, a PAX record set or a GNU long name or
-    link, and then the header after it by calling this read again, so a chain of
-    a few hundred of them before one member raises ``RecursionError`` (issues
-    #3859, #3931). The read reports that as the same ``ReadError``, so every walk
-    that opens an archive with this class, restore, the health check and the
-    snapshot ingest, reads such an archive as one that does not read. Only the
-    header read is covered, so a ``RecursionError`` from the caller's own code
-    is not taken for one.
-
-    A header whose numbers read can still not describe a file (issue #3802): a
-    negative size, or a GNU sparse map with a negative offset or length, an entry
-    past the member's real size, or entries that overlap or are out of order.
-    ``tarfile`` takes those numbers as they are, so the read refuses them as the
-    same ``ReadError``, by :func:`_refuse_invalid_layout`.
-    """
-
-    @classmethod
-    def fromtarfile(cls, archive: tarfile.TarFile) -> Self:
-        try:
-            member = super().fromtarfile(archive)
-        except (ValueError, IndexError) as exc:
-            raise tarfile.ReadError(f"unreadable member header: {exc}") from exc
-        except RecursionError as exc:
-            raise tarfile.ReadError(
-                "unreadable member header: a chain of extended headers too long to read"
-            ) from exc
-        _refuse_invalid_layout(member)
-        return member
-
-
-def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
-    """Raise ``ReadError`` for a member whose size or sparse map cannot be a file.
-
-    The library reference documents ``TarInfo.sparse`` only as "sparse member
-    information". CPython sets it to ``None``, or to a list of ``(offset,
-    numbytes)`` data regions of a file of ``size`` bytes, its real size (typeshed's
-    ``bytes | None`` does not match). The regions must lie inside the file, in
-    order and apart. GNU tar ends a map with a zero-length region at the real size,
-    and the old ``S`` header pads it with ``(0, 0)`` slots, so a zero-length region
-    is held to the bounds but not to the order.
-    """
-
-    if member.size < 0:
-        raise tarfile.ReadError(
-            f"unreadable member header: {member.name!r} has a negative size"
-        )
-    # ``TarInfo.sparse`` is documented by name only: its value's shape is relied
-    # on here. Whether DEPENDENCIES.md Section 7 records that is an owner
-    # decision, issue #3829.
-    sparse = cast("list[tuple[int, int]] | None", member.sparse)
-    if sparse is None:
-        return
-    data_end = 0
-    for offset, numbytes in sparse:
-        if offset < 0 or numbytes < 0 or offset + numbytes > member.size:
-            raise tarfile.ReadError(
-                f"unreadable member header: {member.name!r} has a sparse region "
-                f"({offset}, {numbytes}) outside its {member.size} bytes"
-            )
-        if numbytes:
-            if offset < data_end:
-                raise tarfile.ReadError(
-                    f"unreadable member header: {member.name!r} has sparse "
-                    "regions that overlap or are out of order"
-                )
-            data_end = offset + numbytes
 
 
 @contextlib.contextmanager

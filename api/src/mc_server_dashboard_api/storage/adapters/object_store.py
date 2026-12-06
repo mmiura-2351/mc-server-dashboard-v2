@@ -68,6 +68,7 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimits,
     MemberPaths,
     is_canonical_name,
@@ -150,7 +151,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
     GzipReadProbe,
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
     member_name_reason,
     refuse_unrestorable_member,

@@ -506,7 +506,7 @@ depend on a Worker.
 | `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats an in-flight stale snapshot from a real Worker as a different-publisher publish and refuses it, closing the restore-clobber window. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an in-flight stale snapshot is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
 | `delete_backup(community_id, server_id, BackupKey)` | Remove a backup archive | Idempotent. |
 | `open_backup(community_id, server_id, BackupKey, byte_range=None) -> ReadStream` | Stream a stored archive (or one byte range of it) in its native format | Download: yields the archive bytes **verbatim** — the adapter-internal `tar.gz` (Section 2), no recompression. `NotFoundError` for an unknown key. `byte_range` is an **inclusive** `(first, last)` pair the caller has already resolved against `backup_size`, and the stream then yields exactly `last - first + 1` bytes — how a download interrupted mid-transfer resumes. It is a real ranged read (an object-store ranged GET; a filesystem seek), never a prefix discarded off the full stream: serving the tail of a multi-GB archive must not re-read its head. |
-| `put_backup(community_id, server_id, WriteStream) -> BackupKey` | Store an uploaded archive verbatim under a fresh key | Upload: the **application** has already validated the archive (opens, reads to its gzip end, and every member passes the one archive member rule below) before this is called; `Storage` only stores the bytes, so the new backup is restorable through `restore_backup` like a created one. One exception until issue #3828: the upload gate does not yet read member headers the way restore does, so an archive holding a GNU sparse map that cannot describe a file (issue #3802) passes the upload and is then refused by `restore_backup` and `check_backup_health` as `ArchiveUnreadableError`. |
+| `put_backup(community_id, server_id, WriteStream) -> BackupKey` | Store an uploaded archive verbatim under a fresh key | Upload: the **application** has already validated the archive (opens, reads to its gzip end, and every member passes the one archive member rule below) before this is called; `Storage` only stores the bytes, so the new backup is restorable through `restore_backup` like a created one. The gate reads each member header as restore does (issue #3828), so a header restore refuses, such as a GNU sparse map that cannot describe a file (issue #3802), is refused at upload too. |
 | `backup_size(community_id, server_id, BackupKey) -> int` | Report a stored archive's byte count | The size recorded as `size_bytes` at create/upload. `NotFoundError` for an unknown key. |
 
 **Archive before row.** A backup's create and its upload write the archive
@@ -564,8 +564,9 @@ three read every member of a `tar.gz` of several gzip members.
 The walk is forward only: a member whose data runs on past its last 512-byte
 block, such as a GNU sparse map that takes more data than the member stores,
 makes `tarfile` seek back to the next header, and all three refuse that seek. A
-read that stays within the block's padding seeks back to no header and is still
-accepted (issue #3828). Restore and the probe
+read that stays within the block's padding seeks back to no header and is
+accepted: the bytes are the member's own, and GNU tar reads them too (issue
+#3828). Restore and the probe
 read every member's data, a left-out reserved member's (below) included. The
 gate, restore and the probe count every byte they decompress toward one
 decompressed-size cap, 8 GiB: headers, extended-header data, skipped member
@@ -792,6 +793,18 @@ The member-name rule holds the names the files API creates, the members an
 upload admits and the members a snapshot ingest takes to 847 bytes (Section
 6.2, issue #3975). A key stored before it can still make a backup the object
 writer packs pass the character limit and read as `ArchiveUnreadableError`.
+
+**Backups stored before the gate read headers as restore does.** Until issue
+#3828 the gate read member headers with plain `tarfile`, so it admitted a GNU
+sparse map restore refuses (issue #3802). Restore and the probe now also refuse
+a member with a size past `2**63 - 1` bytes (until then `ArchiveTooLargeError`),
+a PAX `size` record that disagrees with its GNU sparse real size (restored at
+the size `tarfile` read last), or a name other than its `GNU.sparse.name`
+(restored under GNU tar's `GNUSparseFile.<pid>/` name). Each reads as
+`ArchiveUnreadableError`, and the next health sweep records the backup
+`UNREADABLE`. No producer the platform
+runs writes a sparse member, and GNU tar writes a renamed one only in sparse
+format 0.1, for a long name.
 
 **Backup size impact of plugin/mod JARs.** Backups archive the
 entire authoritative `current/` working set, which includes all plugin and mod
@@ -2517,7 +2530,9 @@ whose `GNU.sparse.size`, `GNU.sparse.realsize` or `GNU.sparse.map` field, or
 sparse format 1.0 map, is not a number, issue #3790, or whose numbers cannot
 describe a file: a negative size, or a sparse map entry with a negative offset
 or length, one past the real size, or entries that overlap or are out of order,
-issue #3802) or
+issue #3802, a size past `2**63 - 1` bytes, a PAX `size` record that disagrees
+with the GNU sparse real size, or a name other than its `GNU.sparse.name`, as
+GNU tar's sparse format 0.1 gives a member with a long name, issue #3828) or
 hold a member the extraction refuses, and `ArchiveTooLargeError` when the
 archive decompresses past the decompressed-size cap. Neither can be overridden, so the servers seam translates
 both to `BackupUnreadableError`, for the restore and for the sweep's probe alike.
@@ -2701,7 +2716,7 @@ marker with only zeros after it, and must not seek back, or the body is
 read would otherwise end the walk and publish the members before it alone, and
 a member whose data runs past its last 512-byte block would be published padded
 with the next member's bytes (one that stays within the block's padding is
-issue #3828). The walk is held to the header limits restore holds a backup's
+accepted, as GNU tar accepts it, issue #3828). The walk is held to the header limits restore holds a backup's
 to (Section 3.3, issue #3931): more than 1 MiB of headers before a member, a
 member of more than 32 PAX records, members holding more than 8 Mi characters
 plus 16 Ki a member, and a chain of extended headers too long for `tarfile` to
