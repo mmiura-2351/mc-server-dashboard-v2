@@ -1299,10 +1299,10 @@ keeps the artifacts below.
    has passed since the process's control-plane listener started (issue
    #3966). A server whose Worker refused its final snapshot stays held
    while the reconciler retries the snapshot, with no bound while that Worker
-   stays connected, and a second stop only retries it at once. So does a
-   server whose Worker refused the stop itself `UNAVAILABLE`, over a container
-   of the server it could not end (issue #4596), except that while it reads
-   neither `stopped` nor `crashed`, the retries send the stop again, not the
+   stays connected, and a second stop only retries it at once. A server whose
+   Worker refused the stop itself `UNAVAILABLE`, over a container of the
+   server it could not end (issue #4596), and that reads neither `stopped` nor
+   `crashed` stays held too: the retries send the stop again, not the
    snapshot, and a second stop the Worker refuses again answers
    `503 worker_unavailable`. Either is released when a retry
    succeeds or, with the Worker gone, once the full grace lapses. While that
