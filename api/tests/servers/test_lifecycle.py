@@ -2172,8 +2172,9 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
     # even once the Worker reports the server at rest, neither a second stop nor
     # the reconciler releases the row until the Worker confirms a stop. That
     # holds when a database outage fails the write of the refusal too (issues
-    # #4103, #4627): the row then records none, and the refusal this process
-    # read holds it, also past a re-sent stop the Worker answers BUSY.
+    # #4103, #4627): the row then records none, and this process's record of
+    # the failed write holds it, also past a re-sent stop the Worker answers
+    # BUSY.
     uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
         "untracked_container",
         servers=(

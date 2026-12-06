@@ -3428,10 +3428,10 @@ class StopServer:
         answers, a convergence raises it, and the reconciler classifies it), and
         the database error would otherwise replace it. The row is held all the
         same, since it stays assigned, and keeps ``recorded`` until the next
-        refused retry writes the refusal. The entity keeps ``recorded`` too. A
-        row awaiting its hydrate takes no final snapshot, so after a stop
-        refused over a leftover, this process's record of that refusal
-        (``stop_refusals``) holds it while its Worker is connected (issue #4627).
+        refused retry writes the refusal. The entity keeps ``recorded`` too. The
+        failed write is recorded (``unannounced_refusals``, issue #4627): a row
+        awaiting its hydrate takes no final snapshot, so the release of a stale
+        assignment holds it on that record as on a refusal the row records.
 
         A COMMIT that fails, or whose caller is cancelled at its await, may
         have landed with its answer unread, and then the row holds the refusal
@@ -3460,6 +3460,7 @@ class StopServer:
                     worker_id.value,
                     exc_info=True,
                 )
+                self.unannounced_refusals.record_failed(server.id)
                 server.final_snapshot_refusal = recorded
                 return
         server.final_snapshot_refusal = refusal
@@ -3743,10 +3744,10 @@ class StopServer:
         failed start left. So when the row records a refusal, which a stop the
         Worker refused over such a container records (issue #4596), a connected
         Worker is sent the stop again, the same way, and this releases the row
-        only once the Worker confirms that stop (issue #4621). The same holds
-        when this process saw the Worker refuse the row's last stop
-        ``UNAVAILABLE`` (``stop_refusals``) and the row records no refusal, as
-        when the write of it failed (issues #4103, #4627).
+        only once the Worker confirms that stop (issue #4621). A write of the
+        refusal that failed (issue #4103) holds the row the same way: this
+        process records it (``unannounced_refusals``) until a later write of the
+        refusal is confirmed or the row is released (issue #4627).
 
         A Worker that drops while this runs keeps the row (issue #3963). When the
         caller (``worker_connected``) or Step A found the Worker connected, it is
@@ -3833,15 +3834,14 @@ class StopServer:
         # hydrate that records a refusal is sent the stop too (issue #4621): Step
         # B takes no final snapshot of it, so nothing else would ask the Worker
         # about the leftover it refused the stop over (issue #4596). So is one
-        # whose last stop this process saw refused over a leftover, as the write
-        # of that refusal may have failed (issues #4103, #4627).
+        # whose write of the refusal failed (issues #4103, #4627).
         if connected and (
             start_may_be_running
             or (
                 server.awaiting_hydrate
                 and (
                     server.final_snapshot_refusal is not None
-                    or self.stop_refusals.unavailable(server_id)
+                    or self.unannounced_refusals.unconfirmed(server_id)
                 )
             )
         ):

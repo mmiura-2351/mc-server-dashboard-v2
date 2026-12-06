@@ -37,15 +37,6 @@ final snapshot of the server is dispatched, at the same points that call
 :meth:`forget`. The reconciler credits a late entry only on a row still observed
 ``running``.
 
-An ``UNAVAILABLE`` refusal is flagged as such too (issue #4627). The Worker tracks
-no instance and could not end a container of the server it left (issue #3923).
-The stop records that refusal on the row (``final_snapshot_refusal``, issue #4596),
-and a row awaiting its hydrate that records it is sent the stop again until the
-Worker confirms one (issue #4621). That write can fail (issue #4103), so
-``StopServer``'s release of a stale assignment holds such a row on this flag too.
-No Worker report supersedes it there: a report of the server at rest says nothing
-of the container.
-
 Size: one entry per server at most — every stop dispatch and every final-snapshot
 dispatch clears the entry (:meth:`forget`, before the attempt), and a refused stop
 replaces it. It is NOT bounded by the live fleet, though. A refusal superseded by a
@@ -77,13 +68,12 @@ class _Refusal:
     at: dt.datetime
     expired: bool
     late: bool = False
-    unavailable: bool = False
 
 
 @dataclass
 class StopDispatchRefusals:
     """When each server's last stop dispatch was refused, if it was, and whether
-    that refusal was ``EXPIRED`` or ``UNAVAILABLE``."""
+    that refusal was ``EXPIRED``."""
 
     _refusals: dict[ServerId, _Refusal] = field(default_factory=dict)
 
@@ -139,17 +129,13 @@ class StopDispatchRefusals:
 
         Whether the refusal was ``EXPIRED`` is kept with it (issue #3682): that
         answer proves the stop was never applied, which lets the reconciler keep the
-        short grace past a Worker report that arrives with it. So is whether it
-        was ``UNAVAILABLE`` (issue #4627), which holds a row awaiting its hydrate
-        whose write of the refusal failed.
+        short grace past a Worker report that arrives with it.
         """
 
         if outcome.success or outcome.status is CommandStatus.BUSY:
             return
         self._refusals[server_id] = _Refusal(
-            at=at,
-            expired=outcome.status is CommandStatus.EXPIRED,
-            unavailable=outcome.status is CommandStatus.UNAVAILABLE,
+            at=at, expired=outcome.status is CommandStatus.EXPIRED
         )
 
     def record_late_expired(self, server_id: ServerId, *, at: dt.datetime) -> None:
@@ -180,9 +166,3 @@ class StopDispatchRefusals:
 
         refusal = self._refusals.get(server_id)
         return refusal is not None and refusal.late
-
-    def unavailable(self, server_id: ServerId) -> bool:
-        """Return whether this server's last stop was refused ``UNAVAILABLE``."""
-
-        refusal = self._refusals.get(server_id)
-        return refusal is not None and refusal.unavailable
