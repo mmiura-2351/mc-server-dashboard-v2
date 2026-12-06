@@ -3347,7 +3347,8 @@ async def _archive_file_member_streams(
             paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
-        # Off the loop: a million paths take about a second to sort.
+        # On a thread, though the sort holds the GIL: at a million paths the loop
+        # ran up to 0.6 s late, once.
         if (collision := await asyncio.to_thread(paths.collision)) is not None:
             path, below = collision
             raise ArchiveUnreadableError(

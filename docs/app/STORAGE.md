@@ -602,12 +602,14 @@ plus 16 Ki a member, peaked at 24 MiB with ASCII values and at 95 MiB with UCS-4
 ones, and peaks at 0.1 MiB and 0.9 MiB. What does grow with the member count is
 the one thing the gate and the object backend's restore and probe keep of each
 member, its path, to find a path named both as a file and as a directory (below,
-issue #3989): measured, 847 MiB for 1,000,000 members at the 847-byte path cap,
-and 97 MiB for 1,000,000 of 60 bytes. The gate holds an upload to that many
-members. Restore and the probe have no entry cap, so a backup of more, written
-before the writers' cap or stored past the platform, can cost up to about 5 GiB
-within the 8 GiB cap: a 256-byte path in each 512-byte ustar header. The fs
-restore and probe keep nothing: the filesystem holds what they extracted.
+issue #3989): measured, 847 MiB a walk for 1,000,000 members at the 847-byte
+path cap, and 97 MiB for 1,000,000 of 60 bytes. Sorting them once the walk has
+passed the last member holds the GIL, so the event loop ran up to 0.6 s late,
+once, for 1,000,000. The gate holds an upload to that many members. Restore
+and the probe have no entry cap, so a backup of more, written before the
+writers' cap or stored past the platform, can cost up to about 5 GiB within
+the 8 GiB cap: a 256-byte path in each 512-byte ustar header. The fs restore
+and probe keep nothing: the filesystem holds what they extracted.
 Past any of these limits restore and the
 probe raise `ArchiveUnreadableError`. They take a member at any depth the path
 length allows, on fs as on object: the fs adapter creates a member's
@@ -713,9 +715,11 @@ they have passed the last (`archive_member.MemberPaths`, its cost above). Two
 members of one kind at one path are not refused: the later restores over the
 earlier, on both backends. No backup the platform writes names a path both
 ways, but for an object backup of a store that holds a file and a key below
-it, which the files API could make before issues #4318 and #4324 (Section
-3.4). Such a backup restored before, both keys and all, and is now unreadable:
-the next sweep records it `UNREADABLE`, and the gate refuses it too.
+it: the files API could make one before issues #4318 and #4324 (Section 3.4),
+and the object snapshot ingest still publishes one from a tar that names a path
+both ways, which the Worker's pack never writes. Such a backup restored before,
+both keys and all, and is now unreadable: the next sweep records it
+`UNREADABLE`, and the gate refuses it too.
 
 **Backups stored before the read to the end.** Until PR #3800 (issue #3778)
 the upload gate read an archive with `tarfile`, which stops at the

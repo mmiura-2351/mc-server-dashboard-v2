@@ -2559,6 +2559,8 @@ def _named_both_ways_targz(order: str) -> bytes:
     return buf.getvalue()
 
 
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
 @pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
 async def test_restore_refuses_a_path_named_both_as_a_file_and_a_directory(
     harness: StorageHarness, order: str
