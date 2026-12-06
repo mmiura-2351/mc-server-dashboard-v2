@@ -1148,10 +1148,13 @@ working set to decide whether Forge is installed, so it never reads what a
 container of the server is still writing. Forge counts as installed only while
 the record of a completed install is present: `.mcsd_forge_installed` at the
 working-set root, which the driver writes once an installer exited 0 and left an
-args file or a legacy `forge-*.jar`. It is an ordinary file of the working set, so
-snapshots and hydrates carry it. A server without it, one installed by a Worker
-from before the record existed included, runs the installer on its next start
-and never launches what its working set holds. A Forge install, the first
+args file or a legacy `forge-*.jar`. It holds the SHA-256 of that installer, and
+counts only while it names the installer at the start's JAR relpath, or no
+installer is there. It is an ordinary file of the working set, so snapshots and
+hydrates carry it. A server without it, or whose installer is another one (a
+Forge update), runs the installer on its next start and never launches what its
+working set holds; so does one installed by a Worker from before the record
+named the installer. A Forge install, the first
 attempt or a retry, passes both checks before it removes that record and the
 stale install artifacts an earlier install left, and removes nothing when it is
 refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers

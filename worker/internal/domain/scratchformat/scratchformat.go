@@ -4,7 +4,10 @@
 // and the mark of a member the member-name rule refuses.
 package scratchformat
 
-import "errors"
+import (
+	"errors"
+	"unicode/utf8"
+)
 
 // GenerationMarkerFile records the authoritative generation of a local working
 // set inside scratchDir/<server_id>. The marker shares that tree's lifecycle.
@@ -21,8 +24,28 @@ var ErrBeforeSwap = errors.New("before the swap")
 
 // ErrMemberNameRefused marks a working-set member the member-name rule refuses
 // (proto/contract/member_name_limits.json, issue #3976): a directory deeper than
-// 128 levels, a name longer than 255 bytes, or a path longer than 4,095 bytes. The
-// snapshot walk refuses to pack a name longer than 255 bytes with it, and a hydrate
-// refuses with it, before its swap, a stored working set the walk would refuse to
-// pack.
+// 128 levels, a name longer than 255 bytes, or a path longer than 847 bytes as
+// PathBytes counts it. The snapshot walk refuses to pack a name longer than 255
+// bytes with it, and a hydrate refuses with it, before its swap, a stored working
+// set the walk would refuse to pack.
 var ErrMemberNameRefused = errors.New("refused by the member-name rule")
+
+// PathBytes is the length the member-name rule gives path: the bytes of the
+// object key that holds it (issue #3979). The API's object store escapes DEL and
+// each byte outside a valid UTF-8 sequence into 3 bytes of the key (issue #4503),
+// so each counts 3 and every other byte 1. A path no longer than the rule's bound
+// fits the store's 1024-byte keys on its longest prefix. The API counts the same
+// way (member_name.key_bytes), both pinned to the contract's path_bytes_vectors.
+func PathBytes(path string) int {
+	n := 0
+	for i := 0; i < len(path); {
+		r, size := utf8.DecodeRuneInString(path[i:])
+		if (r == utf8.RuneError && size == 1) || r == 0x7f {
+			n += 3
+		} else {
+			n += size
+		}
+		i += size
+	}
+	return n
+}

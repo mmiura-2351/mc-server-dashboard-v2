@@ -915,9 +915,10 @@ def test_the_storage_walks_take_many_members_named_at_path_max(gzipped: bool) ->
         _walk(archive, gzipped=gzipped, header_limits=UPLOAD_HEADER_LIMITS)
 
 
-# The longest member path the Worker's pack writes, relative to the working set
-# (``maxMemberPath`` in ``worker/internal/adapters/datatransfer``): 4095 bytes,
-# Linux's PATH_MAX less one, here 16 components of 255.
+# A member path of 4095 bytes, Linux's PATH_MAX less one, past the longest the
+# Worker's pack writes (``maxMemberPath`` in
+# ``worker/internal/adapters/datatransfer``, 847 bytes): here 16 components of
+# 255.
 _WORKER_LONGEST_PATH = "/".join(["n" * 255] * 16)
 
 # The most a snapshot may hold, so the largest size a member of one may give.

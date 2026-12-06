@@ -3,6 +3,7 @@ package containerdriver
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"golang.org/x/sys/unix"
 
@@ -38,10 +39,11 @@ func removeForgeInstalledMarker(workingDir string) error {
 	return fmt.Errorf("remove %s: %w", execution.ForgeInstalledMarker, err)
 }
 
-// markForgeInstalled writes the record into workingDir as a new empty regular
-// file. Anything already at its name, a link included, fails the write rather
-// than being followed or replaced.
-func markForgeInstalled(workingDir string) error {
+// markForgeInstalled writes the record into workingDir as a new regular file
+// holding the fingerprint of the installer that made the install (issue #4058).
+// Anything already at its name, a link included, fails the write rather than
+// being followed or replaced.
+func markForgeInstalled(workingDir, installerFingerprint string) error {
 	rootFd, err := nofollow.OpenDir(workingDir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", workingDir, err)
@@ -52,5 +54,10 @@ func markForgeInstalled(workingDir string) error {
 	if err != nil {
 		return fmt.Errorf("create %s: %w", execution.ForgeInstalledMarker, err)
 	}
-	return unix.Close(fd)
+	f := os.NewFile(uintptr(fd), execution.ForgeInstalledMarker)
+	if _, err := f.WriteString(installerFingerprint); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write %s: %w", execution.ForgeInstalledMarker, err)
+	}
+	return f.Close()
 }

@@ -65,6 +65,8 @@ from mc_server_dashboard_api.archive_member import (
 )
 from mc_server_dashboard_api.member_name import (
     MAX_DIRECTORY_DEPTH,
+    MAX_MADE_DIRECTORY_PATH_BYTES,
+    PATH_TOO_LONG,
     component_refusal,
     extent_refusal,
     member_name_refusal,
@@ -420,7 +422,7 @@ def _refuse_unstorable(rel_path: str, *, is_dir: bool) -> None:
 
     ``rel_path`` is a name the mutation creates, ``is_dir`` whether it is a
     directory. Too deep for the Worker to snapshot is ``path_too_deep``, a
-    component past 255 bytes ``name_too_long`` and a path past 4,095 bytes
+    component past 255 bytes ``name_too_long`` and a path past 847 bytes
     ``path_too_long``, on either backend alike. A server import and the backup
     upload ask only this, so the platform's own export or backup of names a
     running server created still uploads again. So does a rollback that creates
@@ -1946,7 +1948,9 @@ class MakeDir:
     (issue #1944), and the root ``server.properties`` path is rejected with 422
     ``platform_managed_path`` since a directory there breaks the platform's own
     writes (issue #2812). Both backends materialize the directory (fs: real empty
-    directory; object storage: zero-byte ``.dir`` marker, issue #1125).
+    directory; object storage: zero-byte ``.dir`` marker, issue #1125). So the
+    directory is held to the member-name rule's path cap less the marker's 5
+    bytes, ``path_too_long`` past it, on both backends alike (issue #3979).
 
     A managed jar is the Plugin API's alone (:func:`_guard_content_dir`, issue
     #4557), as for every other Files mutation.
@@ -1966,6 +1970,8 @@ class MakeDir:
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
+        if path_size(rel_path)[1] > MAX_MADE_DIRECTORY_PATH_BYTES:
+            raise InvalidFilePathError(rel_path, reason=PATH_TOO_LONG)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)

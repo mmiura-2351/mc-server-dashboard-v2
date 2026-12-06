@@ -694,7 +694,7 @@ async def import_server(
     **The member-name rule (issue #3973).** A member more than 128 directory
     levels deep (the root is level 0 and only directories count) is 422
     ``path_too_deep``, one with a component past 255 bytes in UTF-8
-    ``name_too_long`` and one with a path past 4,095 bytes ``path_too_long``,
+    ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
     refused before the row is created. The characters the files-API writes refuse
     are not refused here: an export carries the names its working set held. A
     member whose name carries a C0 control character or DEL, which no path in a
