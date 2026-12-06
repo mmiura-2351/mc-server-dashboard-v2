@@ -350,6 +350,12 @@ export const en = {
   // clears it.
   "dashboard.lifecycle.memberNameRefused":
     "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 4,095 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
+  // 409 launch_file_is_a_directory on start or restart (#3299): the launch
+  // could not write a player-group file because a folder is at its name. No
+  // retry clears it. A failed start is undone, but a restart leaves the start
+  // pending and retried, so the copy names Stop where the controls offer it.
+  "dashboard.lifecycle.launchFileIsADirectory":
+    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop

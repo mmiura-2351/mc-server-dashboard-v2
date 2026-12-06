@@ -82,6 +82,19 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
+  // A start or a restart's relaunch could not write a player-group file
+  // because a folder is at its name (issue #3299). No retry clears it, so the
+  // message names the remedy, and not restartPending's automatic comeback.
+  it.each(["start", "restart"] as const)(
+    "maps a 409 launch_file_is_a_directory to its remedy message (action %s)",
+    (action) => {
+      const error = new ApiError(409, { reason: "launch_file_is_a_directory" });
+      expect(lifecycleErrorMessage(error, action)).toBe(
+        "dashboard.lifecycle.launchFileIsADirectory",
+      );
+    },
+  );
+
   // Contention, not a race: the request was refused without being applied and
   // clears on its own (issue #2400).
   it.each(["worker_busy", "server_busy"])(

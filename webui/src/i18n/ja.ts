@@ -310,6 +310,9 @@ export const ja: Record<TranslationKey, string> = {
   // 409 member_name_refused on start (#3976); see en.ts.
   "dashboard.lifecycle.memberNameRefused":
     "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、4,095 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
+  // 409 launch_file_is_a_directory on start or restart (#3299); see en.ts.
+  "dashboard.lifecycle.launchFileIsADirectory":
+    "起動できませんでした: サーバーの ops.json または whitelist.json がフォルダーになっているため、プレイヤーグループの変更を書き込めませんでした。「停止」が使える場合は、先にサーバーを停止してください。そのうえで「ファイル」タブからそのフォルダーを削除し、もう一度起動してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
