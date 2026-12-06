@@ -190,7 +190,10 @@ class FinalSnapshotRefusal(enum.Enum):
     The two refusals that keep the Worker assigned (#3697, the owner decision
     on #3701): the control-plane ``BUSY`` and ``UNAVAILABLE``. Stored on a
     stopped row still assigned to that Worker, and cleared with the assignment
-    (DATABASE.md Section 7 CHECK enum).
+    (DATABASE.md Section 7 CHECK enum). A stop the Worker refuses
+    ``UNAVAILABLE``, over a container of the server it could not end, stores
+    ``UNAVAILABLE`` too: the final snapshot would be refused for the same
+    container (issue #4596).
     """
 
     BUSY = "busy"

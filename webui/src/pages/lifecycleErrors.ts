@@ -247,15 +247,15 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
 // "…will be applied automatically" promise the stop/restart entries make would
 // have been FALSE there. #2435 scoped start out and kept the plain busy
 // message; this message replaces it with one honest for BOTH paths: it says
-// the start MAY still be applied on its own and
-// tells the operator to start it again only if the server stays stopped, rather
-// than the generic "wait and try again" — which on the pending path lands the
-// retry on `invalid_transition` (see the invalid_transition entry below). The
-// 503 `worker_unavailable` start path has the identical pre/post ambiguity and
-// deliberately stays verb-agnostic (VERB_SPECIFIC_503_MESSAGE); the difference
-// is that a timeout answers nothing at all, and the Worker's own UNAVAILABLE
-// says only that its container backend did not cooperate, whereas a BUSY at
-// least tells us the host is busy, which is what this message can honestly say.
+// the start stays pending, that the system retries it on that host, and that
+// stopping the server cancels it (issue #3923). It does not ask for another
+// start, which on the pending path lands on `invalid_transition` (see the
+// invalid_transition entry below). The 503 `worker_unavailable` start path
+// usually leaves the start pending too, and has its own message in
+// VERB_SPECIFIC_503_MESSAGE; the difference is that a timeout answers nothing
+// at all, and the Worker's own UNAVAILABLE says only that its container backend
+// did not cooperate, whereas a BUSY at least tells us the host is busy, which
+// is what this message can honestly say.
 //
 // `invalid_transition` on start is start-only for the same reason: StartServer
 // raises it when desired_state is ALREADY running (lifecycle.py, the entry
