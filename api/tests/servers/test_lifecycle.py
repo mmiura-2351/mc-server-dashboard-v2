@@ -2044,6 +2044,8 @@ async def test_a_start_cancelled_during_its_hydrate_leaves_the_hydrate_owed() ->
 
 async def _keep_on_refused_hydrate(
     precondition: str,
+    *,
+    servers: FakeServerRepository | None = None,
 ) -> tuple[FakeUnitOfWork, FakeControlPlane, dict[str, CommandOutcome], ServerId]:
     """Run a user start whose hydrate ``precondition`` refuses; return its pieces.
 
@@ -2052,7 +2054,7 @@ async def _keep_on_refused_hydrate(
     """
 
     community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
+    uow = FakeUnitOfWork(servers=servers)
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     outcomes = {"hydrate": _hydrate_refused(precondition)}
     cp = FakeControlPlane(place_to=WorkerId(worker), outcomes=outcomes)
@@ -2158,17 +2160,28 @@ async def test_a_stale_clear_of_a_kept_server_takes_no_snapshot(
     _assert_released_without_a_snapshot(uow, cp, server_id)
 
 
+@pytest.mark.parametrize("refusal_write", ["lands", "fails"])
 @pytest.mark.parametrize("then", ["second-stop", "reconciler"])
 @pytest.mark.parametrize("observed", [ObservedState.STOPPED, ObservedState.CRASHED])
 async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
-    observed: ObservedState, then: str
+    observed: ObservedState, then: str, refusal_write: str
 ) -> None:
     # Issue #4621. The Worker refused the stop UNAVAILABLE: a container of the
     # server it does not track may still run (issues #3923, #4596). No final
     # snapshot asks it about that container on a row awaiting its hydrate, so
     # even once the Worker reports the server at rest, neither a second stop nor
-    # the reconciler releases the row until the Worker confirms a stop.
-    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate("untracked_container")
+    # the reconciler releases the row until the Worker confirms a stop. That
+    # holds when a database outage fails the write of the refusal too (issues
+    # #4103, #4627): the row then records none, and the refusal this process
+    # read holds it.
+    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
+        "untracked_container",
+        servers=(
+            RefusalWriteFailsRepository(DatabaseOutageError("database unreachable"))
+            if refusal_write == "fails"
+            else None
+        ),
+    )
     community_id = uow.servers.by_id[server_id].community_id
     worker_id = uow.servers.by_id[server_id].assigned_worker_id
     outcomes["stop"] = CommandOutcome(
@@ -2177,6 +2190,9 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
     stop = _stop_use_case(uow, cp)
     with pytest.raises(CommandDispatchError):
         await stop(community_id=community_id, server_id=server_id)
+    assert uow.servers.by_id[server_id].final_snapshot_refusal is (
+        None if refusal_write == "fails" else FinalSnapshotRefusal.UNAVAILABLE
+    )
     await uow.servers.record_observed_state(
         server_id,
         observed,
@@ -2188,8 +2204,12 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
         with pytest.raises(CommandDispatchError):
             await stop(community_id=community_id, server_id=server_id)
     else:
+        # The app's one record of stop refusals, as the HTTP stop's.
         await _reconciler(
-            uow, cp, FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2))
+            uow,
+            cp,
+            FakeClock(_LATER + dt.timedelta(seconds=_GRACE + 2)),
+            stop_refusals=stop.stop_refusals,
         ).tick()
 
     assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
