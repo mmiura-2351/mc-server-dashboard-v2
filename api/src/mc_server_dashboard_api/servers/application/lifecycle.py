@@ -3715,8 +3715,8 @@ class StopServer:
         Step B, and that snapshot is what would ask the Worker to end a container a
         failed start left. So when the row records a refusal, which a stop the
         Worker refused over such a container records (issue #4596), a connected
-        Worker is sent the stop again, the same way, and only a stop it confirms
-        releases the row (issue #4621).
+        Worker is sent the stop again, the same way, and this releases the row
+        only once the Worker confirms that stop (issue #4621).
 
         A Worker that drops while this runs keeps the row (issue #3963). When the
         caller (``worker_connected``) or Step A found the Worker connected, it is

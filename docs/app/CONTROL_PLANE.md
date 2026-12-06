@@ -1177,8 +1177,8 @@ Notes:
     leaves it (Section 7), is not released that way while its Worker is
     connected: no final snapshot asks the Worker to end the container it
     could not end, so the release of a stale assignment sends the stop again,
-    even to a server that reads `stopped` or `crashed`, and only a stop the
-    Worker confirms releases it (issue #4621);
+    even to a server that reads `stopped` or `crashed`, and releases it only
+    once the Worker confirms that stop (issue #4621);
   - the data plane refuses every publish from that Worker, although it is the
     assigned one, whatever base the publish declares, or none (STORAGE.md
     Section 8). That includes a late final snapshot of the Worker's previous

@@ -2101,8 +2101,8 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
     # Issue #4621. The Worker refused the stop UNAVAILABLE: a container of the
     # server it does not track may still run (issues #3923, #4596). No final
     # snapshot asks it about that container on a row awaiting its hydrate, so
-    # even once the Worker reports the server at rest, only a stop it confirms
-    # releases the row.
+    # even once the Worker reports the server at rest, neither a second stop nor
+    # the reconciler releases the row until the Worker confirms a stop.
     uow, cp, outcomes, server_id = await _keep_on_refused_hydrate("untracked_container")
     community_id = uow.servers.by_id[server_id].community_id
     worker_id = uow.servers.by_id[server_id].assigned_worker_id
