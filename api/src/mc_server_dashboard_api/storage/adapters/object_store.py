@@ -68,11 +68,17 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimits,
+    MemberPaths,
     is_canonical_name,
     without_tar_root_prefix,
 )
-from mc_server_dashboard_api.member_name import key_bytes
+from mc_server_dashboard_api.member_name import (
+    MAX_DIRECTORY_DEPTH,
+    key_bytes,
+    path_size,
+)
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
@@ -149,7 +155,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
     GzipReadProbe,
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
     refuse_unrestorable_member,
 )
@@ -3140,8 +3145,10 @@ async def _snapshot_file_members(
     member at an absolute or ``..`` name is refused (the tar-side traversal
     defence, matching the fs adapter's ``filter="data"`` posture) so a hostile
     archive cannot place objects outside the server's key prefix, and so is any
-    member at a non-canonical name (issue #3574): :class:`PathTraversalError`. A
-    link or other special member is left out, its target never looked up.
+    member at a non-canonical name (issue #3574) or past the member-name rule's
+    :data:`MAX_DIRECTORY_DEPTH` directory levels, as the fs ingest refuses one
+    (issue #4607): :class:`PathTraversalError`. A link or other special member is
+    left out, its target never looked up.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
     it raises ``ReadError`` (issue #3798): ``tarfile`` takes a header it cannot
@@ -3182,6 +3189,12 @@ async def _snapshot_file_members(
             if not is_canonical_name(member.name, is_dir=member.isdir()):
                 raise PathTraversalError(
                     f"tar member name is not canonical: {member.name!r}"
+                )
+            components, _ = path_size(member.name)
+            if components - (0 if member.isdir() else 1) > MAX_DIRECTORY_DEPTH:
+                raise PathTraversalError(
+                    f"tar member is deeper than {MAX_DIRECTORY_DEPTH} directory "
+                    f"levels: {member.name!r}"
                 )
             if member.isfile():
                 yield (
@@ -3312,7 +3325,11 @@ async def _archive_file_member_streams(
     member walk or from a member's chunk stream. So does one holding a member
     :func:`refuse_unrestorable_member` refuses — a link, special, absolute or
     ``..`` member, by the rule the fs extraction shares (issue #3550): it reads,
-    but nothing can be restored from it, override or not.
+    but nothing can be restored from it, override or not. So does one that names
+    one path both as a file and as a directory (issue #3989), which the store
+    would hold as two keys or as the later one alone: the walk keeps every
+    member's path it yields or passes as a directory (``MemberPaths``) and looks
+    once it has passed the last, so its memory grows with the member count.
 
     The archive is read to its end, as the upload gate reads it (issue #3798):
     the walk goes through :class:`EndCheckedReader` and must stop at the
@@ -3347,6 +3364,7 @@ async def _archive_file_member_streams(
             ),
         )
     jobs = _HandleJobs()
+    paths = MemberPaths()
     try:
         while True:
             with archive_read_errors_as_verdicts():
@@ -3370,8 +3388,18 @@ async def _archive_file_member_streams(
                     async for _chunk in parts:
                         pass
                 continue
+            paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
+        # On the loop, which a thread would not spare: the sort holds the GIL.
+        # Every off-loop job of this walk is spool I/O (issue #4226).
+        if (collision := paths.collision()) is not None:
+            path, below = collision
+            raise ArchiveUnreadableError(
+                f"archive holds a member that cannot be restored: {path!r} is "
+                "named both as a file and as a directory"
+                + ("" if below is None else f" (above {below!r})")
+            )
         with archive_read_errors_as_verdicts():
             async for _zeros in archive.past_end_marker(jobs):
                 pass

@@ -76,6 +76,7 @@ from tests.storage.helpers import (
     gnu_tar,
     gnu_tar_sparse_archive_cut_in_its_extension_block,
     healthy_region_bytes,
+    ingest_depth_lifted,
     malicious_tar_with_escape,
     mode_invariant_corrupt_region_bytes,
     needs_gnu_tar,
@@ -2142,8 +2143,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
     path is past the member-name rule's 847 bytes, so restore and the health
     probe refuse a backup of it (issue #4278), and it is published as a
-    snapshot, with a member for each directory as a pack writes it: the
-    snapshot ingest does not ask the rule yet (issue #3975)."""
+    snapshot, with a member for each directory as a pack writes it. The
+    snapshot ingest refuses a member past the rule's 128 directory levels (issue
+    #4607), so the ingest's bound is lifted here: a store written before that
+    refusal can hold such a tree."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
@@ -2161,9 +2164,10 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
             tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
     handle = await harness.storage.begin_snapshot(community, server)
-    await harness.storage.write_snapshot(
-        handle, stream_of(buf.getvalue(), chunk=1 << 20)
-    )
+    with ingest_depth_lifted():
+        await harness.storage.write_snapshot(
+            handle, stream_of(buf.getvalue(), chunk=1 << 20)
+        )
     await harness.storage.commit_snapshot(handle)
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
@@ -2534,6 +2538,72 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == _CLEAN_MEMBERS
+
+
+# An archive that names one path both as a file and as a directory, in each order
+# (issue #3989). fs raised the later member's raw OSError, and object restored
+# both keys or the later one.
+_NAMED_BOTH_WAYS = {
+    "file-then-below": (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+    "file-then-directory": (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+    "below-then-file": (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+    "directory-then-file": (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+}
+
+
+def _named_both_ways_targz(order: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in _NAMED_BOTH_WAYS[order]:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            body = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_restore_refuses_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """Restore raises ``ArchiveUnreadableError`` naming the cause on BOTH
+    backends, and the live world stays (issue #3989)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.restore_backup(community, server, key)
+
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_the_health_check_finds_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """The health probe raises ``ArchiveUnreadableError`` naming the cause on
+    BOTH backends, as restore does (issue #3989)."""
+
+    community, server = new_scope()
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.check_backup_health(community, server, key)
 
 
 async def test_delete_backup_is_idempotent(harness: StorageHarness) -> None:

@@ -373,3 +373,11 @@ Owner-accepted reliances:
   #3562) overrides `APIRoute.__init__(path, endpoint, **kwargs)`, relying on the
   constructor shape Starlette documents for `Route(path, endpoint)`. A change
   fails at import. Accepted on 2026-11-16.
+- The shape of `TarInfo.sparse` (#3829). `HeaderCheckedTarInfo`
+  (`api/src/mc_server_dashboard_api/archive_member.py`, #3802) reads it as
+  `None` or a list of `(offset, numbytes)` pairs, as CPython sets it. The
+  library reference documents the attribute by name only, typeshed declares it
+  `bytes | None`, and no documented API holds the map of every GNU sparse
+  format. A changed shape raises an error the header read does not convert, a
+  500 rather than a silent accept, and fails the GNU tar sparse controls in
+  `tests/storage` and `tests/dataplane`. Accepted on 2026-12-04.
