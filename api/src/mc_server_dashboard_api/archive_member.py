@@ -72,6 +72,17 @@ _PAX_RECORDS_PER_MEMBER = 32
 # walk reads of them in all; opened without, tarfile keeps every member.
 _HELD_CHARACTERS = 8 * 1024 * 1024
 
+# The most regions a GNU sparse member's map may have, and the members a walk
+# hands out in all (issue #3869). tarfile builds a map whole, at Python speed, and
+# the 1 MiB budget alone lets one member's map have about 260,000 regions: 0.3 s
+# of CPU and 50 MiB to read and extract, and a walk of many such members costs
+# that each time. GNU tar 1.35 writes 2 to 129 regions for real sparse files
+# (disk images, a region file with freed sectors) by default, and up to 886 with
+# --hole-detection=raw, which maps every zero block. A walk of 1,000,000 regions
+# costs a few seconds of CPU.
+_SPARSE_REGIONS_PER_MEMBER = 10_000
+_SPARSE_REGIONS_IN_ALL = 1_000_000
+
 # How much of the stream past the end-of-archive marker to read at a time, so a
 # long run of zeros cannot be materialized whole. Read through a CappedReader,
 # each chunk counts toward the cap before the next one is read.
@@ -396,6 +407,11 @@ def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
     sparse = cast("list[tuple[int, int]] | None", member.sparse)
     if sparse is None:
         return
+    if len(sparse) > _SPARSE_REGIONS_PER_MEMBER:
+        raise tarfile.ReadError(
+            f"unreadable member header: {member.name!r} has more than "
+            f"{_SPARSE_REGIONS_PER_MEMBER} sparse regions"
+        )
     data_end = 0
     for offset, numbytes in sparse:
         if offset < 0 or numbytes < 0 or offset + numbytes > member.size:
@@ -550,6 +566,7 @@ class EndCheckedReader(io.RawIOBase):
 
         held = 0
         allowed = _HELD_CHARACTERS
+        regions = 0
         for member in tar:
             records = {**tar.pax_headers, **member.pax_headers}
             if len(records) > _PAX_RECORDS_PER_MEMBER:
@@ -564,6 +581,12 @@ class EndCheckedReader(io.RawIOBase):
             allowed += self._header_limits.characters_a_member
             if held > allowed:
                 raise HeaderLimitError(_held_too_much(self._header_limits))
+            # The map's shape is relied on as HeaderCheckedTarInfo relies on it.
+            regions += len(member.sparse or ())
+            if regions > _SPARSE_REGIONS_IN_ALL:
+                raise HeaderLimitError(
+                    f"more than {_SPARSE_REGIONS_IN_ALL} sparse regions in all"
+                )
             self._walking = False
             yield member
             self._read_since_member = 0
