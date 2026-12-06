@@ -53,7 +53,8 @@ class StoredArchive:
 
     ``modified_at`` is the store's own time for the archive, timezone-aware UTC:
     the file's mtime on fs, the object's ``LastModified`` on the object backend.
-    The row-less archive reclaim reads it as the archive's age.
+    The row-less archive reclaim ages a deleted server's archives by it; a live
+    server's it ages from when a pass first saw them with no row (issue #4171).
     """
 
     storage_ref: str
@@ -130,7 +131,7 @@ class BackupArchiveStore(abc.ABC):
         """List every archive on storage with its store time (issue #4106).
 
         The same archives :meth:`list_archive_refs` lists, each with the time
-        the row-less archive reclaim ages it by. Raises
+        the row-less archive reclaim ages a deleted server's archive by. Raises
         :class:`BackupStorageUnavailableError` when the store cannot list them.
         """
 

@@ -132,6 +132,9 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
     StoredBlob,
 )
+from mc_server_dashboard_api.servers.domain.rowless_archive_repository import (
+    RowlessArchiveRepository,
+)
 from mc_server_dashboard_api.servers.domain.schedule import (
     Schedule,
     ScheduleAction,
@@ -1496,6 +1499,24 @@ class FakeBackupRepository(BackupRepository):
         )
 
 
+class FakeRowlessArchiveRepository(RowlessArchiveRepository):
+    def __init__(self) -> None:
+        # Each recorded archive's server and the time it was first seen with no
+        # row (issue #4171).
+        self.first_seen: dict[str, tuple[ServerId, dt.datetime]] = {}
+
+    async def record(
+        self, server_id: ServerId, storage_refs: Iterable[str], now: dt.datetime
+    ) -> dict[str, dt.datetime]:
+        refs = set(storage_refs)
+        for ref, (owner, _at) in list(self.first_seen.items()):
+            if owner == server_id and ref not in refs:
+                del self.first_seen[ref]
+        for ref in refs:
+            self.first_seen.setdefault(ref, (server_id, now))
+        return {ref: self.first_seen[ref][1] for ref in refs}
+
+
 class FakeGameSessionRepository(GameSessionRepository):
     def __init__(self) -> None:
         self.rows: list[GameSession] = []
@@ -2151,6 +2172,7 @@ class FakeUnitOfWork(UnitOfWork):
     resource_packs: FakeResourcePackRepository
     schedules: FakeScheduleRepository
     schedule_runs: FakeScheduleRunRepository
+    rowless_archives: FakeRowlessArchiveRepository
 
     def __init__(
         self,
@@ -2171,6 +2193,7 @@ class FakeUnitOfWork(UnitOfWork):
         self.resource_packs = resource_packs or FakeResourcePackRepository()
         self.schedules = schedules or FakeScheduleRepository()
         self.schedule_runs = schedule_runs or FakeScheduleRunRepository()
+        self.rowless_archives = FakeRowlessArchiveRepository()
         self.commits = 0
 
     async def __aenter__(self) -> "FakeUnitOfWork":

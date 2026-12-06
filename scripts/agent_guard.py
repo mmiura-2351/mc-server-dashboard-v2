@@ -83,6 +83,8 @@ SUBAGENT_REASON = (
 )
 
 # A here-document body is text, not commands: ``cat > body.md <<EOF ... EOF``.
+# When its delimiter is unquoted, a shell runs the ``$(...)`` and backtick
+# substitutions in it, so group ``body`` holds it for ``with_unquoted_bodies``.
 # The body starts after the line that holds the ``<<``, so the rest of that line,
 # in group ``line``, is kept: ``cat <<EOF | gh issue create ...`` is a command.
 # There is one pattern per reading of that line: it ends at the first line break,
@@ -91,7 +93,7 @@ SUBAGENT_REASON = (
 # ``#`` ends the line.
 HEREDOCS = [
     re.compile(
-        rf"<<-?\s*(['\"]?)(\w+)\1(?P<line>{line}\n).*?^\s*\2\s*$",
+        rf"<<-?\s*(['\"]?)(\w+)\1(?P<line>{line}\n)(?P<body>.*?)^\s*\2\s*$",
         re.DOTALL | re.MULTILINE,
     )
     for line in (r"[^\n]*", r"(?:\\.|[^\\\n#])*(?:#[^\n]*)?")
@@ -109,6 +111,11 @@ PLAIN = re.compile(
 # Stands for a substitution in a word. No command can hold this character.
 SUBSTITUTION = "\0"
 AFTER_SUBSTITUTION = re.compile(f"(?<={SUBSTITUTION})(?=.)", re.DOTALL)
+
+# Quotes a kept here-document body as a double quote does, but a ``"`` in it is
+# text. No command can hold this character, so it opens no quote in any other
+# text read. In the words read, it stands only for SUBSTITUTION.
+BODY_QUOTE = "\0"
 
 # A backtick substitution in double quotes. It ends at the next backtick that no
 # backslash escapes, whatever quotes or comments stand between the two, and its
@@ -176,6 +183,27 @@ def without_heredoc_bodies(command: str) -> list[str]:
     return list(dict.fromkeys(texts))
 
 
+def with_unquoted_bodies(command: str) -> list[str]:
+    """``command`` as HEREDOCS read it, but with each body whose delimiter is
+    unquoted and that holds a ``$`` or a backtick kept as one word in BODY_QUOTE,
+    after the line of its operator.
+
+    One text per reading of HEREDOCS that keeps a body, and only one when they are
+    the same. No text when ``plain_text`` can read ``command``: then no body runs a
+    substitution.
+    """
+
+    def keep(heredoc: re.Match[str]) -> str:
+        if heredoc[1] or not re.search(r"[$`]", heredoc["body"]):
+            return " " + heredoc["line"]
+        return f" {heredoc['line']}{BODY_QUOTE}{heredoc['body']}{BODY_QUOTE}"
+
+    if plain_text(command) is not None:
+        return []
+    texts = [heredoc.sub(keep, command) for heredoc in HEREDOCS]
+    return [text for text in dict.fromkeys(texts) if BODY_QUOTE in text]
+
+
 def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     """Split ``command`` into words and operators, as a shell reads it.
 
@@ -187,6 +215,7 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
     the tokens of those commands and holds SUBSTITUTION in their place. Quotes
     and escaping backslashes are removed from words. A ``#`` comment and a
     backslash-newline are dropped. Raises ValueError when a quote is left open.
+    BODY_QUOTE quotes as a double quote does, and a ``"`` in it is text.
 
     With ``backticks``, a backtick substitution in double quotes is read as a
     ``$(...)`` is, except that its commands come last, each after a line break.
@@ -222,12 +251,12 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
         elif quote:
             if char == quote:
                 quote = ""
-            elif char == "\\" and quote == '"' and following in ('"', "\\", "$", "`"):
+            elif char == "\\" and quote != "'" and following in ('"', "\\", "$", "`"):
                 extend(following)
                 index += 1
             elif (
                 backticks
-                and quote == '"'
+                and quote != "'"
                 and (substitution := BACKTICKS.match(command, index))
             ):
                 extend(SUBSTITUTION)
@@ -236,7 +265,7 @@ def shell_tokens(command: str, backticks: bool) -> list[tuple[str, bool]]:
                 index = substitution.end() - 1
             else:
                 extend(char)
-        elif char in "'\"":
+        elif char in ("'", '"', BODY_QUOTE):
             quote = char
             extend("")
         elif char == "\\" and following:
@@ -446,6 +475,10 @@ def decide(
     cannot be read. So it is with the two readings of a here-document operator's
     line: the patterns know no quotes, so the second one may end the line inside a
     string, and the quote left open hides the commands after the body.
+
+    The substitutions in an unquoted here-document body are read last, from the
+    texts of ``with_unquoted_bodies``. That reading only adds calls: one it cannot
+    read adds none, and the readings before it do not depend on it.
     """
     calls: list[list[str]] = []
     for text in without_heredoc_bodies(command):
@@ -458,6 +491,12 @@ def decide(
             calls += gh_invocations(text, backticks=True)
         except ValueError:
             pass
+    for text in with_unquoted_bodies(command):
+        for backticks in (False, True):
+            try:
+                calls += gh_invocations(text, backticks)
+            except ValueError:
+                pass
     for args in calls:
         if adds_approved(args):
             reason = label_refusal(args, is_subagent, named)
@@ -549,6 +588,48 @@ CASES = [
         "cat > b.md <<EOF\ntext\nEOF\ngh issue edit 3 --add-label approved",
         False,
         True,
+    ),
+    # A shell runs the substitutions in a body whose delimiter is unquoted.
+    ("cat <<EOF\n$(gh issue edit 3 --add-label approved)\nEOF", False, True),
+    (
+        "cat > body.md <<EOF\nRun `gh issue edit 3 --add-label approved`.\nEOF",
+        False,
+        True,
+    ),
+    (
+        'gh issue create --title t --body "$(cat <<EOF\n'
+        'Run `gh issue edit 3 --add-label approved`.\nEOF\n)"',
+        False,
+        True,
+    ),
+    (
+        "gh pr create --title t --body-file - <<EOF\n"
+        "Resolves #3\nRun `gh issue edit 3 --add-label approved`.\nEOF",
+        False,
+        True,
+    ),
+    ("cat > r.md <<EOF\nFile it: `gh issue create --title x`\nEOF", True, True),
+    # The rest of such a body is text, and a quoted body is all text.
+    (
+        "cat > body.md <<'EOF'\nRun `gh issue edit 3 --add-label approved`.\nEOF",
+        False,
+        False,
+    ),
+    (
+        "cat > body.md <<EOF\nRun \\`gh issue edit 3 --add-label approved\\`.\nEOF",
+        False,
+        False,
+    ),
+    (
+        "cat > body.md <<EOF\n"
+        "On $(date), run gh issue edit 3 --add-label approved\nEOF",
+        False,
+        False,
+    ),
+    (
+        "cat <<A <<'B'\na\nA\ncat <<C\n$(gh issue edit 3 --add-label approved)\nC\nB",
+        False,
+        False,
     ),
     # The body starts on the next line: the rest of the ``<<`` line is commands.
     (
