@@ -9275,9 +9275,7 @@ async def test_a_refused_final_snapshot_holds_the_row_and_records_the_refusal(
         assert raised.status is code
 
 
-@pytest.mark.parametrize(
-    "entry", ["operator-stop", "reconciler-replay"], ids=lambda e: e
-)
+@pytest.mark.parametrize("entry", ["operator-stop", "reconciler-replay"])
 async def test_a_stop_refused_over_a_leftover_records_the_refusal(entry: str) -> None:
     # Issue #4596. A Worker that tracks no instance of the server and cannot end
     # a container it left refuses the stop UNAVAILABLE (issue #3923), for the
