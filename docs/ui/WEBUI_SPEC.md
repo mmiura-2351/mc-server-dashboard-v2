@@ -1062,23 +1062,25 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   and the hold clear as the creation ends.
 - A server whose Worker refused the stop's final snapshot
   (`final_snapshot_refusal` `busy` or `unavailable`, Section 2.3 "A stopped
-  server a Worker still holds") is held with no bound, until a retry of the
-  snapshot succeeds or someone releases it without it (#4056). The header then
+  server a Worker still holds"), or refused the stop itself over a container
+  of the server it could not end (`unavailable` too, #4596), is held with no
+  bound, until a retry of what was refused succeeds or someone releases it
+  without the snapshot (#4056). The header then
   shows a held notice to every reader, in place of Start's release wait:
   "The server's host is still busy with this server, so it has not taken the
   final save. The save is retried automatically." for `busy`, and "The
   server's host could not complete the stop and its final save. This is
-  retried automatically." for `unavailable`, which a stop refused over a
-  leftover records too, and then the stop is what is retried (#4596). Each
+  retried automatically." for `unavailable`, which covers both refusals. Each
   ends "Until it succeeds, the server cannot be started, edited, backed up or
   deleted."
   Start names the notice as its reason (on a dashboard card, as the button's
   tooltip). The at-rest writes and Delete name the refusal in place of the
-  neutral release reason, for example "The server's host could not take its
-  final save, so the server stays held. The save is retried automatically;
-  wait for it to succeed, then try again." Stop stays offered, and retries
-  the snapshot at once. A holder of `server:stop` also gets **Release without
-  saving…**, a button of its own beside Stop and never an entry of its menu,
+  neutral release reason, for example "The server's host could not complete
+  the stop and its final save, so the server stays held. This is retried
+  automatically; wait for it to succeed, then try again." Stop stays offered,
+  and retries what was refused at once: the snapshot, or the stop. A holder
+  of `server:stop` also gets **Release without saving…**, a button of its own
+  beside Stop and never an entry of its menu,
   offered exactly while the API accepts the release: at rest under a stopped
   intent, still assigned, with a refusal or `session_ended` recorded
   (#4007). It opens its own
@@ -2022,11 +2024,13 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   host may still come back with the server running. Its message says so, and
   says that a stop once the system has been up for the full reconcile wait
   (about 11 minutes by default) releases the server without the snapshot. A
-  server held by a refused final snapshot is the exception: the second stop
+  server held by a refused final snapshot, or by a stop the host refused
+  over a leftover (#4596), is the exception: the second stop
   answers the same 503 and releases nothing (#4111), so its stop gets a
-  message of its own (#4057). It says the host is not reachable and the
-  stop released nothing, and it names what does release the server: the
-  host's return with the save, the full reconcile wait without it (about 11
+  message of its own (#4057). It says the host is not reachable, that it
+  refused the stop or its final save, and that the stop released nothing, and
+  it names what does release the server: the host's return with the save, the
+  full reconcile wait without it (about 11
   minutes by default), and the release without saving. The client picks it
   when it holds a refusal for the server or when the 503 carries a `detail`,
   which of the lifecycle 503s only the API's answer to a held stop does: a

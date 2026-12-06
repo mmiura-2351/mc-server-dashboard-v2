@@ -149,11 +149,13 @@ export const en = {
     "The server is still assigned to a Worker. Wait for it to be released, then try again.",
   // The same hold once the Worker refused the final snapshot BUSY or
   // UNAVAILABLE (#4056): the server stays held, with no bound, until a retry
-  // of the snapshot succeeds (#4057).
+  // of the snapshot succeeds (#4057). A stop the Worker refused over a
+  // leftover records UNAVAILABLE too, and then the stop is what is retried
+  // (#4596), so that reason names the stop as well as the save.
   "common.serverHeld.busy":
     "The server's host is still busy with it and has not taken its final save, so the server stays held. The save is retried automatically; wait for it to succeed, then try again.",
   "common.serverHeld.unavailable":
-    "The server's host could not take its final save, so the server stays held. The save is retried automatically; wait for it to succeed, then try again.",
+    "The server's host could not complete the stop and its final save, so the server stays held. This is retried automatically; wait for it to succeed, then try again.",
 
   // Upload progress (issue #1207). `{loaded}`/`{total}` are humanized byte
   // sizes; `{percent}` is an integer; `{seconds}` is the elapsed seconds.
@@ -413,10 +415,11 @@ export const en = {
   "dashboard.lifecycle.stopWorkerOffline":
     "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
-  // (#4111): the stop releases nothing, so "stop again to release" is wrong
-  // there. The copy names what does release it instead (#4057).
+  // (#4111), or by a stop the Worker refused over a leftover (#4596): the
+  // stop releases nothing, so "stop again to release" is wrong there. The
+  // copy names what does release it instead (#4057).
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
