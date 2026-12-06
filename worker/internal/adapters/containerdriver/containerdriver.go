@@ -494,6 +494,7 @@ func (d *Driver) Start(ctx context.Context, spec execution.InstanceSpec) (execut
 		labels:                 d.labels(spec.ServerID, spec.MinecraftVersion),
 		createFn:               d.createServerContainer,
 		installArgs:            plan.InstallArgs,
+		installerFingerprint:   plan.InstallerFingerprint,
 		cleanBeforeInstallFn:   d.cleanBeforeInstall,
 		openControl:            d.openControl,
 		rconHost:               d.networkHost(spec.ServerID),
@@ -1645,6 +1646,9 @@ type instance struct {
 	// installArgs is the installer step of the start's plan, which every install
 	// attempt runs.
 	installArgs []string
+	// installerFingerprint is the fingerprint of the installer installArgs runs,
+	// which a completed install records (issue #4058).
+	installerFingerprint string
 	// cleanBeforeInstallFn is Driver.cleanBeforeInstall, which an install retry
 	// runs before its container is created.
 	cleanBeforeInstallFn func(ctx context.Context, spec execution.InstanceSpec) error
@@ -2083,11 +2087,12 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishInstallCrash(execution.CrashReasonForgeInstallFailed, "forge install produced no args file")
 		return
 	}
-	// An install that exited 0 completed: record it, so the next start launches
-	// what it left instead of installing again (issue #3355). A record not written
-	// costs that next start an install and nothing else, so the launch goes ahead.
+	// An install that exited 0 completed: record it with its installer, so the
+	// next start with that installer launches what it left instead of installing
+	// again (issues #3355, #4058). A record not written costs that next start an
+	// install and nothing else, so the launch goes ahead.
 	if !exitUnknown {
-		if err := markForgeInstalled(i.spec.WorkingDir); err != nil {
+		if err := markForgeInstalled(i.spec.WorkingDir, i.installerFingerprint); err != nil {
 			i.logger.Warn("forge install not recorded as complete; the next start installs again",
 				"server_id", i.spec.ServerID, "err", err)
 		}

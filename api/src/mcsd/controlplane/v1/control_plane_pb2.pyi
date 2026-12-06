@@ -1519,7 +1519,9 @@ class CommandResult(_message.Message):
     success: _builtins.bool
     """success is true when the command was applied without error."""
     command_output: _builtins.str
-    """command_output is the console/RCON output for a ServerCommand."""
+    """command_output is the console/RCON output for a ServerCommand, escaped to
+    UTF-8 as FileEntry.name is.
+    """
     file_content: _builtins.bytes
     """file_content is the bytes read for a ReadFile."""
     held_generation: _builtins.int
@@ -1661,7 +1663,10 @@ class CommandError(_message.Message):
     code: Global___CommandErrorCode.ValueType
     """code classifies the failure for programmatic handling."""
     message: _builtins.str
-    """message is a human-readable explanation for logs and operators."""
+    """message is a human-readable explanation for logs and operators, escaped to
+    UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
+    #4604).
+    """
     file_access_reason: Global___FileAccessReason.ValueType
     """file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
     condition the Worker hit (is-a-directory, symlink refusal, oversized
@@ -1812,7 +1817,9 @@ class LogLine(_message.Message):
     LINE_FIELD_NUMBER: _builtins.int
     STREAM_FIELD_NUMBER: _builtins.int
     line: _builtins.str
-    """line is the raw log text without a trailing newline."""
+    """line is the raw log text without a trailing newline, escaped to UTF-8 as
+    FileEntry.name is.
+    """
     stream: Global___LogStream.ValueType
     """stream distinguishes stdout from stderr."""
     def __init__(

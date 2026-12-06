@@ -34,6 +34,10 @@ const forgeUserJVMArgs = "user_jvm_args.txt"
 // be what an unfinished install left (a failed attempt's survivor, an installer
 // stopped mid-install, a final snapshot of one). It lives in the working set so it
 // rides the snapshot and the hydrate with the install it describes.
+//
+// Its content is the fingerprint of the installer that made the install (issue
+// #4058), so an install made by another installer than the one at hand, such as
+// the one a Forge update replaces, does not count as installed either.
 const ForgeInstalledMarker = ".mcsd_forge_installed"
 
 // ErrForgeArgsfileAmbiguous is returned when more than one Forge args file
@@ -63,14 +67,19 @@ const legacyForgeJarGlob = "forge-*.jar"
 // what the install left (ForgeInstalledLaunch); otherwise LaunchArgs launches the
 // server directly.
 type LaunchPlan struct {
-	// NeedsInstall is true when no completed Forge install is recorded, or the
-	// recorded one left nothing to launch, so the supervised installer must run
-	// first.
+	// NeedsInstall is true when no completed Forge install is recorded, another
+	// installer made the recorded one, or it left nothing to launch, so the
+	// supervised installer must run first.
 	NeedsInstall bool
 	// InstallArgs is the JVM argument vector (after the java binary) for the
 	// supervised Forge installer: `[heap] -jar <jar> --installServer`. Set only
 	// when NeedsInstall is true.
 	InstallArgs []string
+	// InstallerFingerprint is the fingerprint of the installer InstallArgs runs,
+	// which the driver records in ForgeInstalledMarker once the install completed.
+	// Set only when NeedsInstall is true, and empty when the working set holds no
+	// installer to fingerprint.
+	InstallerFingerprint string
 	// LaunchArgs is the JVM argument vector (after the java binary) for the server
 	// launch. Set only when NeedsInstall is false.
 	LaunchArgs []string
@@ -95,15 +104,21 @@ type PathResolver struct {
 	// Files returns the working-dir-relative slash paths of the regular files
 	// matching the slash-separated path.Match pattern, in no particular order.
 	Files func(pattern string) ([]string, error)
+	// Read returns the content of such a regular file of at most maxBytes bytes.
+	// ok is false when there is none, it is larger, or it cannot be read.
+	Read func(relpath string, maxBytes int) (data []byte, ok bool)
+	// Fingerprint returns the hex SHA-256 digest of such a regular file's
+	// content. ok is false when there is none or it cannot be read.
+	Fingerprint func(relpath string) (digest string, ok bool)
 }
 
 // BuildLaunchPlan resolves how to launch the server described by spec, given a
 // PathResolver that answers for the working set and maps its paths onto the
 // driver's command line (issue #305). For LaunchModeJar it returns the historical
-// JAR launch. For LaunchModeForgeArgsfile it launches a recorded install
-// (ForgeInstalledMarker) through what that install left (ForgeInstalledLaunch),
-// and otherwise returns NeedsInstall with the installer args; an ambiguous
-// install output is an error.
+// JAR launch. For LaunchModeForgeArgsfile it launches a recorded install of the
+// installer at hand (ForgeInstalledMarker) through what that install left
+// (ForgeInstalledLaunch), and otherwise returns NeedsInstall with the installer
+// args; an ambiguous install output is an error.
 func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
 	if spec.LaunchMode == LaunchModeForgeArgsfile {
 		return forgePlan(spec, paths)
@@ -113,8 +128,14 @@ func BuildLaunchPlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) 
 
 // forgePlan builds the Forge launch plan: the launch of a recorded install that
 // left something to launch, the installer step otherwise (issue #3355).
+//
+// The record counts only when it names the installer at spec.JarRelpath (issue
+// #4058): an install another installer made, a record written before records
+// named one included, reinstalls. With no installer there to compare, the
+// recorded install launches, since there is nothing to install from.
 func forgePlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
-	if paths.Exists(ForgeInstalledMarker) {
+	installer, haveInstaller := paths.Fingerprint(spec.JarRelpath)
+	if paths.Exists(ForgeInstalledMarker) && (!haveInstaller || recordNames(paths, installer)) {
 		launchArgs, found, err := ForgeInstalledLaunch(spec, paths)
 		if err != nil {
 			return LaunchPlan{}, err
@@ -123,7 +144,18 @@ func forgePlan(spec InstanceSpec, paths PathResolver) (LaunchPlan, error) {
 			return LaunchPlan{LaunchArgs: launchArgs}, nil
 		}
 	}
-	return LaunchPlan{NeedsInstall: true, InstallArgs: forgeInstallArgs(spec, paths.Resolve(spec.JarRelpath))}, nil
+	return LaunchPlan{
+		NeedsInstall:         true,
+		InstallArgs:          forgeInstallArgs(spec, paths.Resolve(spec.JarRelpath)),
+		InstallerFingerprint: installer,
+	}, nil
+}
+
+// recordNames reports whether the record of a completed install holds exactly
+// the installer fingerprint.
+func recordNames(paths PathResolver, fingerprint string) bool {
+	record, ok := paths.Read(ForgeInstalledMarker, len(fingerprint))
+	return ok && string(record) == fingerprint
 }
 
 // ForgeInstalledLaunch resolves the launch of what a Forge install left in the

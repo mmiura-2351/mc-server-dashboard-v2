@@ -37,6 +37,7 @@ from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
     SnapshotScan,
     StoredArchive,
+    StoredServer,
 )
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
@@ -2763,6 +2764,10 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         # server in ``list_errors`` fails its listing with that error.
         self.archive_times: dict[ServerId, dict[str, dt.datetime]] = {}
         self.list_errors: dict[ServerId, Exception] = {}
+        # The archive ``record_kept_archive`` recorded for each server (issue
+        # #4165). ``list_stored_servers`` lists no server: the deleted servers'
+        # pass is exercised over the real adapters.
+        self.kept: dict[ServerId, str | None] = {}
         # The store generation ``current_generation`` reads (issue #4083). A test
         # moves it to model a publish or an at-rest write between two backups.
         self.generation = 1
@@ -2797,6 +2802,18 @@ class FakeBackupArchiveStore(BackupArchiveStore):
             StoredArchive(storage_ref=ref, modified_at=at)
             for ref, at in sorted(self.archive_times.get(server_id, {}).items())
         ]
+
+    async def record_kept_archive(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        storage_ref: str | None,
+    ) -> None:
+        self.kept[server_id] = storage_ref
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        return []
 
     async def restore(
         self,
