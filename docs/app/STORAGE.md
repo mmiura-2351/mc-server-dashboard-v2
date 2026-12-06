@@ -2128,8 +2128,8 @@ subtree's extent, its deepest directory and longest path below the source,
 measured as stored (`subtree_extent`), each path as its object key would hold
 it: on fs in one walk that opens each directory by its parent's descriptor, so
 a subtree past `PATH_MAX` is measured like any other, and on object in one
-prefix listing, a `.dir` marker counted as the name it is. A subtree too deep or too
-long to move is refused whole. The measure goes no deeper than the level at
+prefix listing, a `.dir` marker counted as the name it is. A subtree too deep
+or too long to move is refused whole. The measure goes no deeper than the level at
 which a directory below would put the moved subtree past the depth bound, at
 most 128 levels below the source: a directory there decides the answer, so the
 fs walk holds at most about 130 descriptors however deep the tree is, as the

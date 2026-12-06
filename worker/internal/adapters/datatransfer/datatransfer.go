@@ -424,7 +424,7 @@ func unpackAndSwap(r io.Reader, destDir string, marker []byte, log *slog.Logger)
 
 	// Everything below the temp dir is named relative to this descriptor, never by
 	// its joined path (issue #3341): the temp dir's own path can be of any length,
-	// and a member at the snapshot's path limit joined to it is longer than
+	// and a member at the snapshot's path limit joined to it can be longer than
 	// PATH_MAX.
 	var tmpFd int
 	if err := ignoringEINTR(func() (err error) {

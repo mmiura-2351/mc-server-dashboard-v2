@@ -1133,8 +1133,11 @@ class FileStore(abc.ABC):
         the destination is the destination plus a path below the source. Only
         ``rel_path`` is resolved, as :meth:`list_dir` resolves it; what lies
         below is measured as stored, without a resolve per name, so a name no
-        ``RelPath`` can spell (a C0 or DEL character) counts like any other. A
-        symlink below is a name and is not followed.
+        ``RelPath`` can spell (a C0 or DEL character) counts like any other, and
+        on object so does the ``.dir`` marker :meth:`make_dir` writes, which a
+        move carries (issue #3979). A path's bytes are its object key's
+        (``member_name.key_bytes``). A symlink below is a name and is not
+        followed.
 
         No name more than ``max_depth`` levels below is measured, ``max_depth``
         being at least 1: a subtree that reaches that level answers it as its
