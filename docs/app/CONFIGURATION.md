@@ -340,6 +340,10 @@ lock around each backup check, but on its own one-connection engine rather than
 from this pool, so it works at any accepted pool size and opens one database
 connection beyond it.
 
+The API holds one more connection beyond the pool for its whole life: the API
+process lock's, which keeps it the only API process on its database
+([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4).
+
 A reasonable sizing formula: `pool_size + max_overflow ≥ (expected concurrent gated ops) + (expected peak waiters) + (normal concurrent request traffic)`. The shipped defaults (`pool_size=5`, `max_overflow=10`) give a ceiling of 15, adequate for a deployment with a handful of simultaneous gated operations. Raise `pool_size` (permanent connections) first; `max_overflow` adds burst headroom at the cost of connection churn.
 
 ### 5.3 Authentication: tokens and password hashing
@@ -971,6 +975,7 @@ the defaults, the shutdown fits in those 10 s. Its steps run in this order:
 | The other background tasks are cancelled, the retention prunes that policy writes started among them, and the gRPC server stops with every RPC aborted | milliseconds |
 | The Worker sessions' teardowns finish ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.4) | 1 s, then 2 s for the ones cancelled at 1 s to settle |
 | The engines are disposed | milliseconds |
+| The API process lock is released, last ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4) | milliseconds |
 
 With the defaults the bounded waits add up to 8 s: the 5 s, then the
 teardowns' 1 s and 2 s. That leaves 2 s for uvicorn's own steps and a margin. A
@@ -979,8 +984,10 @@ after the default drain and the 5 s, it leaves less than 1 s of the api's
 grace. The budget does not cover an HTTP request still open
 after the stop, the metrics listener, a database that stops answering (a
 cancelled backup or retention prune then also waits up to 5 s for its
-lifecycle lock's release, and 2 s more to close that connection), or the fs
-archive write's thread above.
+lifecycle lock's release, and 2 s more to close that connection, and the API
+process lock's release waits the same), or the fs archive write's thread above.
+A kill during that last release is harmless: the process's end closes the
+lock's connection, and PostgreSQL frees the lock once it sees that.
 
 A `PUT …/backups/retention` answers once the policy is committed, and the
 prune it starts runs on in the background (issue #4168). The shutdown cancels

@@ -223,6 +223,12 @@ def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "mc_server_dashboard_api.app.ReclaimRowlessBackupArchives", _StandinReclaim
     )
+    # Stand in for the API process lock (issue #3903), which the lifespan takes
+    # on the database before anything else: the dummy database is never dialed.
+    # tests/integration/test_api_process_lock.py takes the real one.
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.take_api_process_lock", _standin_take_lock
+    )
 
 
 class _StandinReclaim:
@@ -231,6 +237,20 @@ class _StandinReclaim:
 
     async def __call__(self) -> None:
         return None
+
+
+class _StandinApiProcessLock:
+    async def watch(self) -> None:
+        return None
+
+    async def release(self) -> None:
+        return None
+
+
+async def _standin_take_lock(
+    *_args: object, **_kwargs: object
+) -> _StandinApiProcessLock:
+    return _StandinApiProcessLock()
 
 
 def _standin_ownership(*_args: object, **_kwargs: object) -> FakeStoreOwnership:
