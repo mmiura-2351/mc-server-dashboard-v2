@@ -20,14 +20,17 @@ nothing, and the next attempt reads the row as it is. A COMMIT that failed
 without landing is recorded all the same, since its caller cannot tell the two
 apart, and costs at most one frame that repeats the value the row already held.
 
-Every write that fails, before or at its COMMIT, is also recorded apart (issue
-#4627): the row may lack that refusal. A row awaiting its hydrate takes no final
-snapshot, so after a stop the Worker refused ``UNAVAILABLE`` over a leftover, the
-refusal on the row is what keeps it held while its Worker is connected (issue
-#4621). ``StopServer``'s release of a stale assignment reads this record as well,
-so it sends that row the stop again until a later write of the refusal is
-confirmed or the server is released, as it does for a refusal the row records.
-Both records are forgotten at the same points.
+A write of a refusal answered in time that fails, before or at its COMMIT, is
+also recorded apart (issue #4627): the row may lack that refusal. A row awaiting
+its hydrate takes no final snapshot, so after a stop the Worker refused
+``UNAVAILABLE`` over a leftover, the refusal on the row is what keeps it held
+while its Worker is connected (issue #4621). ``held_awaiting_hydrate`` reads
+this record as well. With it, ``StopServer``'s release of a stale assignment
+sends that row the stop again until a later write of the refusal is confirmed or
+the server is released, as it does for a refusal the row records, and
+``ReleaseHeldServer`` releases the row (issue #4635). Both records are forgotten
+at the same points. A late refusal's write is not recorded apart: only its failed
+COMMIT is recorded, for the retry above.
 
 Held in memory, like ``unrecorded_stops.py``. An API restart loses the entry, and
 the frame is then not published. That is accepted: the hold is the row, so a
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 
 
@@ -78,3 +82,14 @@ class UnannouncedRefusals:
         """Whether the row may lack ``server_id``'s last refusal (issue #4627)."""
 
         return server_id in self._servers or server_id in self._failed
+
+    def held_awaiting_hydrate(self, server: Server) -> bool:
+        """Whether a refusal of its stop holds ``server``, a row awaiting its
+        hydrate: the row records one (issue #4621), or the last write of one may
+        not have landed (issue #4627). The one test of that hold, for
+        ``StopServer``'s release of a stale assignment and for
+        ``ReleaseHeldServer`` (issue #4635)."""
+
+        return server.awaiting_hydrate and (
+            server.final_snapshot_refusal is not None or self.unconfirmed(server.id)
+        )

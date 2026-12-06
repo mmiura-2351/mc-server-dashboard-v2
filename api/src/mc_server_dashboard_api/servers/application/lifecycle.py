@@ -3837,13 +3837,7 @@ class StopServer:
         # whose write of the refusal failed (issues #4103, #4627).
         if connected and (
             start_may_be_running
-            or (
-                server.awaiting_hydrate
-                and (
-                    server.final_snapshot_refusal is not None
-                    or self.unannounced_refusals.unconfirmed(server_id)
-                )
-            )
+            or self.unannounced_refusals.held_awaiting_hydrate(server)
         ):
             return await self._redispatch_stop(
                 community_id=community_id, server_id=server_id, force=force
