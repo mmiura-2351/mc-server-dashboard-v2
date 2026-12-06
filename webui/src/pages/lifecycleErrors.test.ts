@@ -343,9 +343,9 @@ describe("lifecycleErrorMessage", () => {
 
   // What the copy promises is the contract for these messages, so each claim
   // is pinned in both locales (issue #3820):
-  // - an offline stop is resumed on a host back in time, and a retry once it
-  //   is back does that at once (issue #3983); the copy promises no outcome
-  //   there, since the host may refuse it again, and names no final snapshot,
+  // - an offline stop is resumed once its host is back in time, and a retry
+  //   once it is back does that at once (issue #3983); the copy promises no
+  //   outcome there, since the host may refuse it, and names no final snapshot,
   //   since none is taken of a server awaiting its hydrate; a stop again while
   //   it is away releases the server without a final snapshot, and the
   //   release stops nothing on the host; the same holds for the stop that
