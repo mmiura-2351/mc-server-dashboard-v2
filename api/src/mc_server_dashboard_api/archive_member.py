@@ -271,7 +271,11 @@ class MemberPaths:
     health probe have no entry cap, so a backup of more members, stored before
     the writers' cap (issue #3932) or past the platform, costs more: at most
     about 5 GiB within the 8 GiB decompressed-size cap, a 256-byte path in
-    each 512-byte ustar header.
+    each 512-byte ustar header, for a tar with no global PAX record, as both
+    backup writers write. One global PAX ``path`` record gives every header after
+    it that path, so a backup stored past the platform with one of 847 bytes costs
+    about 14 GiB: 895 bytes held a 512-byte header (measured over 200,000
+    members; the total is computed).
     """
 
     def __init__(self) -> None:
@@ -349,15 +353,19 @@ class HeaderCheckedTarInfo(tarfile.TarInfo):
     A header whose numbers read can still not describe a file (issue #3802): a
     negative size, or a GNU sparse map with a negative offset or length, an entry
     past the member's real size, or entries that overlap or are out of order.
-    Nor can a size past the largest file offset, ``2**63 - 1``, or a PAX ``size``
-    record that disagrees with the member's GNU sparse real size: ``tarfile``
-    takes whichever it reads last as the member's size. Nor can a member a PAX
-    ``path`` names other than its ``GNU.sparse.name``: GNU tar's sparse format
-    0.1 keeps a long name there, and ``tarfile`` lets the ``path`` it writes,
-    ``GNUSparseFile.<pid>/<name>``, win (issue #3828). ``tarfile`` takes those
-    as they are, so the read refuses them as the same ``ReadError``, by
-    :func:`_refuse_invalid_layout`. It refuses a GNU sparse map of more than
-    10,000 regions the same way, in any format (issue #3869). ``tarfile`` has
+    Nor can a size past the largest file offset, ``2**63 - 1`` (issue #3828).
+    Two more headers describe a file, but not as ``tarfile`` reads them (issue
+    #3828). One holds a PAX ``size`` record that disagrees with the member's GNU
+    sparse real size: ``tarfile`` takes whichever it reads last as the member's
+    size. GNU tar 1.35 writes one for a sparse member that stores 8 GiB or more:
+    ``size`` is then the bytes stored, the real size the file's (measured in the
+    review of #4620). The other is a member a PAX ``path`` names other than its
+    ``GNU.sparse.name``: GNU tar's sparse format 0.1 keeps a long name there,
+    and ``tarfile`` lets the ``path`` it writes, ``GNUSparseFile.<pid>/<name>``,
+    win. ``tarfile`` takes all of these as they are, so the read refuses them as
+    the same ``ReadError``, by :func:`_refuse_invalid_layout`. It refuses a GNU
+    sparse map of more than 10,000 regions the same way, in any format (issue
+    #3869). ``tarfile`` has
     built the map by then, so such a member still costs what reading its map
     costs, once.
     """
@@ -377,7 +385,8 @@ class HeaderCheckedTarInfo(tarfile.TarInfo):
 
 
 def _refuse_invalid_layout(member: tarfile.TarInfo) -> None:
-    """Raise ``ReadError`` for a member whose header cannot describe one file.
+    """Raise ``ReadError`` for a member whose header cannot describe one file as
+    ``tarfile`` reads it.
 
     The library reference documents ``TarInfo.sparse`` only as "sparse member
     information". CPython sets it to ``None``, or to a list of ``(offset,
