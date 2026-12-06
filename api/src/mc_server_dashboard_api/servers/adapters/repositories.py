@@ -50,11 +50,14 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     DesiredState,
     FinalSnapshotFailure,
     FinalSnapshotRefusal,
+    MissingRegionDirectory,
     ObservedState,
     ServerId,
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
     bound_status_detail,
 )
 
@@ -101,8 +104,43 @@ def _to_server(row: ServerModel) -> Server:
                 worker_id=WorkerId(row.final_snapshot_failed_worker_id),
             )
         ),
+        working_set_condition=_to_working_set_condition(row),
         creation_incomplete=row.creation_incomplete,
     )
+
+
+def _to_working_set_condition(row: ServerModel) -> WorkingSetCondition | None:
+    """The row's working-set condition (issue #900), or ``None``."""
+
+    if row.working_set_condition is None or row.working_set_missing_regions is None:
+        return None
+    missing = row.working_set_missing_regions
+    return WorkingSetCondition(
+        reason=WorkingSetConditionReason(row.working_set_condition),
+        affected_count=cast("int", missing["affected_count"]),
+        directories=tuple(
+            MissingRegionDirectory(
+                directory=entry["directory"], missing=tuple(entry["missing"])
+            )
+            for entry in cast("list[dict[str, Any]]", missing["directories"])
+        ),
+        truncated=cast("bool", missing["truncated"]),
+    )
+
+
+def _working_set_condition_columns(
+    condition: WorkingSetCondition | None,
+) -> dict[str, Any]:
+    """The two columns of a working-set condition (issue #900): the reason, and
+    what the refusal named of the lost region files."""
+
+    if condition is None:
+        return {"working_set_condition": None, "working_set_missing_regions": None}
+    named = condition.to_json()
+    return {
+        "working_set_condition": named.pop("reason"),
+        "working_set_missing_regions": named,
+    }
 
 
 def _failure_columns(failure: FinalSnapshotFailure | None) -> dict[str, Any]:
@@ -262,6 +300,7 @@ class SqlAlchemyServerRepository(ServerRepository):
                     else server.final_snapshot_refusal.value
                 ),
                 **_failure_columns(server.final_snapshot_failure),
+                **_working_set_condition_columns(server.working_set_condition),
                 creation_incomplete=server.creation_incomplete,
             )
         )
@@ -1000,6 +1039,49 @@ class SqlAlchemyServerRepository(ServerRepository):
                     str(server_id.value),
                     RealTimeEvent(
                         stream=EventStream.STATUS, payload=_failure_payload(failure)
+                    ),
+                )
+            )
+        return changed
+
+    async def set_working_set_condition(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        condition: WorkingSetCondition | None,
+    ) -> bool:
+        columns = _working_set_condition_columns(condition)
+        stmt = (
+            update(ServerModel)
+            .where(
+                ServerModel.id == server_id.value,
+                ServerModel.community_id == community_id.value,
+                or_(
+                    ServerModel.working_set_condition.is_distinct_from(
+                        columns["working_set_condition"]
+                    ),
+                    ServerModel.working_set_missing_regions.is_distinct_from(
+                        columns["working_set_missing_regions"]
+                    ),
+                ),
+            )
+            .values(**columns)
+        )
+        result = await self._session.execute(stmt)
+        changed = cast("CursorResult[Any]", result).rowcount == 1
+        # The frame that tells live subscribers the condition (issue #900),
+        # published by whoever commits the session.
+        if changed:
+            self._staged_status_events.append(
+                (
+                    str(server_id.value),
+                    RealTimeEvent(
+                        stream=EventStream.STATUS,
+                        payload={
+                            "working_set_condition": (
+                                None if condition is None else condition.to_json()
+                            )
+                        },
                     ),
                 )
             )

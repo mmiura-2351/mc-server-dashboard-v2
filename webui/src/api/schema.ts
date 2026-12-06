@@ -4177,6 +4177,16 @@ export interface components {
             /** Version Range */
             version_range: string;
         };
+        /**
+         * MissingRegionDirectoryResponse
+         * @description The lost region files of one region directory (issue #900).
+         */
+        MissingRegionDirectoryResponse: {
+            /** Directory */
+            directory: string;
+            /** Missing */
+            missing: string[];
+        };
         /** PlatformAdminRequest */
         PlatformAdminRequest: {
             /** Grant */
@@ -4747,6 +4757,7 @@ export interface components {
             server_type: string;
             /** Slug */
             slug: string;
+            working_set_condition: components["schemas"]["WorkingSetConditionResponse"] | null;
         };
         /**
          * ServerTypesResponse
@@ -4998,6 +5009,24 @@ export interface components {
         WorkersResponse: {
             /** Workers */
             workers: components["schemas"]["WorkerResponse"][];
+        };
+        /**
+         * WorkingSetConditionResponse
+         * @description The snapshot publish the data plane last refused for the server's working
+         *     set (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).
+         *
+         *     ``directories`` names the lost region files, both lists capped by the data
+         *     plane, and ``truncated`` says a cap dropped some.
+         */
+        WorkingSetConditionResponse: {
+            /** Affected Count */
+            affected_count: number;
+            /** Directories */
+            directories: components["schemas"]["MissingRegionDirectoryResponse"][];
+            /** Reason */
+            reason: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /** WriteFileRequest */
         WriteFileRequest: {

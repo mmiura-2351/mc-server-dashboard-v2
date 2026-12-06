@@ -2233,6 +2233,28 @@
         "title": "MissingDependencyResponse",
         "type": "object"
       },
+      "MissingRegionDirectoryResponse": {
+        "description": "The lost region files of one region directory (issue #900).",
+        "properties": {
+          "directory": {
+            "title": "Directory",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "directory",
+          "missing"
+        ],
+        "title": "MissingRegionDirectoryResponse",
+        "type": "object"
+      },
       "PlatformAdminRequest": {
         "properties": {
           "grant": {
@@ -3732,6 +3754,16 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "working_set_condition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingSetConditionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3759,6 +3791,7 @@
           "final_snapshot_refusal",
           "final_snapshot_failure",
           "final_snapshot_failed_worker_id",
+          "working_set_condition",
           "creation_incomplete",
           "has_enabled_backup_schedule"
         ],
@@ -4395,6 +4428,38 @@
           "workers"
         ],
         "title": "WorkersResponse",
+        "type": "object"
+      },
+      "WorkingSetConditionResponse": {
+        "description": "The snapshot publish the data plane last refused for the server's working\nset (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).\n\n``directories`` names the lost region files, both lists capped by the data\nplane, and ``truncated`` says a cap dropped some.",
+        "properties": {
+          "affected_count": {
+            "title": "Affected Count",
+            "type": "integer"
+          },
+          "directories": {
+            "items": {
+              "$ref": "#/components/schemas/MissingRegionDirectoryResponse"
+            },
+            "title": "Directories",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reason",
+          "affected_count",
+          "directories",
+          "truncated"
+        ],
+        "title": "WorkingSetConditionResponse",
         "type": "object"
       },
       "WriteFileRequest": {

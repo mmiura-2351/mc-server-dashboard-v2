@@ -74,11 +74,14 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     DesiredState,
     FinalSnapshotFailure,
     FinalSnapshotRefusal,
+    MissingRegionDirectory,
     ObservedState,
     ServerId,
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
     bound_status_detail,
 )
 from tests.contracts.repository import RepositoryHarness
@@ -1704,6 +1707,79 @@ class ServerRepositoryContract:
             row = await tx.repository.get_by_id(item.id)
         assert row is not None
         assert row.final_snapshot_failure == (failure if kept else None)
+
+    @pytest.mark.parametrize(
+        ("held", "written", "changed"),
+        [
+            ("none", "refusal", True),
+            ("refusal", "refusal", False),
+            ("refusal", "other-names", True),
+            ("refusal", "none", True),
+            ("none", "none", False),
+            ("refusal", "refusal-of-another-community", False),
+        ],
+    )
+    async def test_a_working_set_condition_write_changes_only_a_row_that_differs(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        held: str,
+        written: str,
+        changed: bool,
+    ) -> None:
+        # Issue #900: the same refusal repeated by every snapshot writes nothing,
+        # and a write names its community.
+        refusal = WorkingSetCondition(
+            reason=WorkingSetConditionReason.INCOMPLETE,
+            affected_count=2,
+            directories=(
+                MissingRegionDirectory(
+                    directory="world/region", missing=("r.0.0.mca", "r.0.1.mca")
+                ),
+                MissingRegionDirectory(
+                    directory="world/DIM-1/region", missing=("r.1.1.mca",)
+                ),
+            ),
+            truncated=True,
+        )
+        other_names = replace(
+            refusal,
+            affected_count=1,
+            directories=(
+                MissingRegionDirectory(
+                    directory="world/region", missing=("r.2.2.mca",)
+                ),
+            ),
+            truncated=False,
+        )
+        condition = {
+            "none": None,
+            "refusal": refusal,
+            "other-names": other_names,
+            "refusal-of-another-community": None,
+        }
+        item = server(contract_community_id)
+        item.working_set_condition = condition[held]
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        community = (
+            CommunityId(uuid.uuid4())
+            if written == "refusal-of-another-community"
+            else item.community_id
+        )
+        async with server_repository_harness.open() as tx:
+            wrote = await tx.repository.set_working_set_condition(
+                community, item.id, condition[written]
+            )
+            await tx.commit()
+        assert wrote is changed
+        async with server_repository_harness.open() as tx:
+            row = await tx.repository.get_by_id(item.id)
+        assert row is not None
+        assert row.working_set_condition == (
+            condition[written] if changed else condition[held]
+        )
 
     async def test_missing_updates_do_not_insert(
         self,

@@ -121,6 +121,7 @@ function server(overrides: Record<string, unknown> = {}) {
     final_snapshot_refusal: null,
     final_snapshot_failure: null,
     final_snapshot_failed_worker_id: null,
+    working_set_condition: null,
     config: {},
     slug: "survival",
     join_hostname: null,
@@ -1927,6 +1928,103 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       await waitFor(() => expect(stopButton()).toBeEnabled());
     });
   });
+});
+
+describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
+  function refused(overrides: Record<string, unknown> = {}) {
+    return server({
+      working_set_condition: {
+        reason: "working_set_incomplete",
+        affected_count: 2,
+        directories: [
+          { directory: "world/region", missing: ["r.0.1.mca", "r.1.1.mca"] },
+          { directory: "world/DIM-1/region", missing: ["r.0.0.mca"] },
+        ],
+        truncated: false,
+        ...overrides,
+      },
+    });
+  }
+
+  // Only the Worker reads the refusal, so the page says what it means and
+  // how to recover (STORAGE.md Section 4.5), to every reader.
+  it.each([
+    [
+      "en",
+      "Snapshots are refused: region files are missing",
+      /stop the server\. If the files were lost by accident, restore a backup\. If you removed them on purpose, delete the same files in the Files tab\..*This notice clears once a snapshot succeeds\./,
+    ],
+    [
+      "ja",
+      "スナップショットが拒否されています: リージョンファイルが欠けています",
+      /サーバーを停止してください。.*誤って失われた場合は、バックアップを復元してください。意図して削除した場合は、ファイルタブで同じファイルを削除してください。.*スナップショットが成功すると消えます。/,
+    ],
+  ] as const)(
+    "shows the notice with its recovery (%s)",
+    async (language, title, body) => {
+      mockApi.get.mockResolvedValue(refused());
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(screen.getByText(title)).toBeInTheDocument();
+        expect(screen.getByText(body)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
+  // A server with no condition shows none, nor does a reason this client
+  // does not word.
+  it.each([
+    [null],
+    [
+      {
+        reason: "working_set_corrupt",
+        affected_count: 1,
+        directories: [],
+        truncated: false,
+      },
+    ],
+  ])("shows no notice for %j", async (condition) => {
+    mockApi.get.mockResolvedValue(server({ working_set_condition: condition }));
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.queryByText(t("serverDetail.workingSet.incomplete.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  // The recovery of a removal on purpose needs the names (D1 of #900): the
+  // notice lists those the refusal named, by folder, and says when the list
+  // was shortened.
+  it.each([
+    [false, false],
+    [true, true],
+  ])(
+    "lists the missing files by folder (truncated: %s)",
+    async (truncated, saysShortened) => {
+      mockApi.get.mockResolvedValue(refused({ truncated }));
+      renderPage();
+
+      await screen.findByText("survival");
+      expect(
+        screen.getByText("world/region: r.0.1.mca, r.1.1.mca"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("world/DIM-1/region: r.0.0.mca"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          t("serverDetail.workingSet.incomplete.truncated"),
+        ) !== null,
+      ).toBe(saysShortened);
+    },
+  );
 });
 
 describe("ServerDetailPage a server whose creation did not finish (#4068)", () => {

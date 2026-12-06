@@ -48,6 +48,7 @@ import {
   ServerEventsClient,
   type ServerFrame,
   type SnapshotFailure,
+  type WorkingSetCondition,
 } from "./serverEvents.ts";
 import { serverKey } from "./serverKey.ts";
 import {
@@ -233,17 +234,19 @@ export function useServerEvents(
     const key = serverKey(communityId, serverId);
 
     // The live observed and desired states, assignment, final-snapshot
-    // refusal, failed final snapshot, backup retention policy, whether the
-    // creation has yet to finish, whether a backup schedule is enabled, last
-    // crash and whether the reconciler leaves it alone, not yet superseded by
-    // a REST read, each stamped with when it was received (#3213). They are
-    // stamped apart, as different frames carry them (#3428, #3818, #4054,
-    // #3977, #4169, #4068, #4167, #3281).
+    // refusal, failed final snapshot, working-set condition, backup retention
+    // policy, whether the creation has yet to finish, whether a backup
+    // schedule is enabled, last crash and whether the reconciler leaves it
+    // alone, not yet superseded by a REST read, each stamped with when it was
+    // received (#3213). They are stamped apart, as different frames carry them
+    // (#3428, #3818, #4054, #3977, #900, #4169, #4068, #4167, #3281).
     let observed: { value: string; at: number } | null = null;
     let desired: { value: string; at: number } | null = null;
     let assigned: { value: string | null; at: number } | null = null;
     let refusal: { value: string | null; at: number } | null = null;
     let failure: { value: SnapshotFailure; at: number } | null = null;
+    let condition: { value: WorkingSetCondition | null; at: number } | null =
+      null;
     let retention: { value: RetentionPolicy | null; at: number } | null = null;
     let unfinished: { value: boolean; at: number } | null = null;
     let backingUp: { value: boolean; at: number } | null = null;
@@ -265,6 +268,7 @@ export function useServerEvents(
           | "final_snapshot_refusal"
           | "final_snapshot_failure"
           | "final_snapshot_failed_worker_id"
+          | "working_set_condition"
           | "backup_retention"
           | "creation_incomplete"
           | "has_enabled_backup_schedule"
@@ -305,6 +309,9 @@ export function useServerEvents(
         if (failure !== null && failure.at < readStartedAt) {
           failure = null;
         }
+        if (condition !== null && condition.at < readStartedAt) {
+          condition = null;
+        }
         if (retention !== null && retention.at < readStartedAt) {
           retention = null;
         }
@@ -326,6 +333,9 @@ export function useServerEvents(
           ...(assigned !== null && { assigned_worker_id: assigned.value }),
           ...(refusal !== null && { final_snapshot_refusal: refusal.value }),
           ...(failure !== null && snapshotFailureFields(failure.value)),
+          ...(condition !== null && {
+            working_set_condition: condition.value,
+          }),
           ...(retention !== null && { backup_retention: retention.value }),
           ...(unfinished !== null && {
             creation_incomplete: unfinished.value,
@@ -366,6 +376,13 @@ export function useServerEvents(
     const applyFailure = (value: SnapshotFailure) => {
       failure = { value, at: stamp() };
       patch(snapshotFailureFields(value));
+    };
+
+    // The snapshot publish refused for the working set, or `null` once a
+    // publish commits (#900): the header's notice follows it.
+    const applyCondition = (value: WorkingSetCondition | null) => {
+      condition = { value, at: stamp() };
+      patch({ working_set_condition: value });
     };
 
     // The backup retention policy, `null` once cleared (#4169): the Backups
@@ -440,6 +457,9 @@ export function useServerEvents(
         if (frame.snapshotFailure !== undefined) {
           applyFailure(frame.snapshotFailure);
         }
+        if (frame.workingSetCondition !== undefined) {
+          applyCondition(frame.workingSetCondition);
+        }
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
         }
@@ -477,6 +497,9 @@ export function useServerEvents(
         }
         if (frame.snapshotFailure !== undefined) {
           applyFailure(frame.snapshotFailure);
+        }
+        if (frame.workingSetCondition !== undefined) {
+          applyCondition(frame.workingSetCondition);
         }
         if (frame.backupRetention !== undefined) {
           applyRetention(frame.backupRetention);
