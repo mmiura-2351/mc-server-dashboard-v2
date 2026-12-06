@@ -4617,7 +4617,10 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
     (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
     ``OSError``: the filter holds a member to the member-name rule's 847 bytes
     first (issue #3975), but the staging directory's own path comes before a
-    member's, under a storage root of any length.
+    member's, under a storage root of any length. So is a member at a path an
+    earlier member named as the other kind, a file where a directory goes or a
+    directory where a file goes (:func:`_named_both_ways_refused`, issue #4615),
+    which the Worker's pack never writes.
     """
 
     with (
@@ -4635,7 +4638,10 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
         ) as tar,
     ):
         for member in stream.members(tar):
-            with _name_too_long_refused(member.name):
+            with (
+                _name_too_long_refused(member.name),
+                _named_both_ways_refused(member.name),
+            ):
                 tar.extract(member, dest, filter=_ingest_member_filter)
         for _zeros in stream.read_past_end_marker():
             pass
@@ -4666,10 +4672,11 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
         ) from exc
 
 
-# What extracting a member into a restore's staging raises when an earlier member
-# named its path, or a directory above it, as the other kind (issue #3989): a
-# file where its directory goes (EEXIST, ENOTDIR), or a directory where it goes
-# as a file (EISDIR). The staging holds nothing but the archive's own members.
+# What extracting a member into a restore's or a snapshot ingest's staging raises
+# when an earlier member named its path, or a directory above it, as the other
+# kind (issues #3989, #4615): a file where its directory goes (EEXIST, ENOTDIR),
+# or a directory where it goes as a file (EISDIR). The staging holds nothing but
+# the archive's own members, and the ingest's spool.
 _NAMED_BOTH_WAYS_ERRNOS = frozenset({errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
 
 
@@ -4678,11 +4685,12 @@ def _named_both_ways_refused(name: str) -> Iterator[None]:
     """Refuse the member ``name`` as a ``FilterError`` if the archive names its
     path both as a file and as a directory (issue #3989).
 
-    The filesystem holds the restore's members as it extracts them, so the
-    member that collides with an earlier one fails there, as an ``OSError`` of
-    :data:`_NAMED_BOTH_WAYS_ERRNOS`. Refused, it is an archive nothing can be
-    restored from, as on object (``archive_member.MemberPaths``), rather than a
-    raw ``OSError`` that names the staging directory.
+    The filesystem holds the restore's or the ingest's members as it extracts
+    them, so the member that collides with an earlier one fails there, as an
+    ``OSError`` of :data:`_NAMED_BOTH_WAYS_ERRNOS`. Refused, it is an archive
+    nothing can be restored or published from, as on object
+    (``archive_member.MemberPaths``), rather than a raw ``OSError`` that names the
+    staging directory.
     """
 
     try:

@@ -627,17 +627,23 @@ kept every directory member. So the members a walk reads no longer grow its
 memory: a walk of 1,000 members holding all the characters the limit allows, 8 Mi
 plus 16 Ki a member, peaked at 24 MiB with ASCII values and at 95 MiB with UCS-4
 ones, and peaks at 0.1 MiB and 0.9 MiB. What does grow with the member count is
-the one thing the gate and the object backend's restore and probe keep of each
-member, its path, to find a path named both as a file and as a directory (below,
-issue #3989): measured, 847 MiB a walk for 1,000,000 members at the 847-byte
-path cap, and 97 MiB for 1,000,000 of 60 bytes. They are sorted once the walk
-has passed the last member, which holds the GIL: the event loop ran up to 1.2 s
-late, once, for 1,000,000 of 847 bytes, and 0.3 s for 60 bytes. The gate holds
-an upload to that many members. Restore and the probe have no entry cap, so a
-backup of more, written before the writers' cap or stored past the platform,
-can cost up to about 5 GiB within the 8 GiB cap: a 256-byte path in each
-512-byte ustar header. The fs restore and probe keep nothing: the filesystem
-holds what they extracted.
+the one thing the gate and the object backend's restore, probe and snapshot
+ingest keep of each member, its path, to find a path named both as a file and as
+a directory (below, issues #3989, #4615): measured, 847 MiB a walk for
+1,000,000 members at the 847-byte path cap, and 97 MiB for 1,000,000 of 60
+bytes. They are sorted once the walk has passed the last member, which holds
+the GIL: the event loop ran up to 1.2 s late, once, for 1,000,000 of 847 bytes,
+and 0.3 s for 60 bytes. The gate holds an upload to that many members. Restore
+and the probe have no entry cap, so a backup of more, written before the
+writers' cap or stored past the platform, can cost up to about 5 GiB within the
+8 GiB cap: a 256-byte path in each 512-byte ustar header. The snapshot ingest
+has no entry cap either, and neither has the Worker's pack, so the cost grows
+with a working set's file count. Held to the member-name rule's path cap (issue
+#3975), it is at most about 29 GiB within the data plane's 50 GiB body cap: a
+255-byte directory path in each 512-byte ustar header, 297 bytes held a member
+(measured); a longer path needs an extended header and holds less a body
+byte, 0.43 at 847 bytes against 0.58. The fs restore,
+probe and ingest keep nothing: the filesystem holds what they extracted.
 Past any of these limits restore and the
 probe raise `ArchiveUnreadableError`. They take a member no deeper than the
 member-name rule's 128 directory levels (above, issue #3975). The fs adapter
@@ -738,19 +744,20 @@ below it, in either order (file `a` then directory `a` or file `a/b`, or
 either of those then file `a`), holds nothing a restore can publish. Restore
 and the probe raise `ArchiveUnreadableError` naming the path, whatever `force`
 says, with `current/` untouched, and the gate refuses it as
-`422 invalid_archive`. On fs the later member's extraction fails (`EEXIST`,
-`ENOTDIR` or `EISDIR`), and that is reported so, not as a raw `OSError` naming
-the staging directory. The object store would keep both keys, or the later one
-alone, so the object walk and the gate keep each member's path and look once
-they have passed the last (`archive_member.MemberPaths`, its cost above). Two
-members of one kind at one path are not refused: the later restores over the
-earlier, on both backends. No backup the platform writes names a path both
-ways, but for an object backup of a store that holds a file and a key below
+`422 invalid_archive`. So does the snapshot ingest, on both backends, with
+nothing published (Section 8, issue #4615). On fs the later member's extraction
+fails (`EEXIST`, `ENOTDIR` or `EISDIR`), and that is reported so, not as a raw
+`OSError` naming the staging directory. The object store would keep both keys,
+or the later one alone, so the object walks and the gate keep each member's path
+and look once they have passed the last (`archive_member.MemberPaths`, its cost
+above). Two members of one kind at one path are not refused: the later restores
+over the earlier, on both backends. No backup the platform writes names a path
+both ways, but for an object backup of a store that holds a file and a key below
 it: the files API could make one before issues #4318 and #4324 (Section 3.4),
-and the object snapshot ingest still publishes one from a tar that names a path
-both ways, which the Worker's pack never writes. Such a backup restored before,
-both keys and all, and is now unreadable: the next sweep records it
-`UNREADABLE`, and the gate refuses it too.
+and the object snapshot ingest published one from a tar that names a path both
+ways, which the Worker's pack never writes, before issue #4615. Such a backup
+restored before, both keys and all, and is now unreadable: the next sweep
+records it `UNREADABLE`, and the gate refuses it too.
 
 **Backups stored before the read to the end.** Until PR #3800 (issue #3778)
 the upload gate read an archive with `tarfile`, which stops at the
@@ -2739,6 +2746,11 @@ directories recursively and raised `RecursionError` about 1,000 levels down.
 A path past 847 bytes, and on object a component past 255, were published
 (issue #3975). The Worker's pack refuses each of them by the same contract
 numbers, so the ingest refuses no snapshot the Worker packs.
+A snapshot that names one path both as a file and as a directory, a file
+member and another member at its path or below it, in either order, is
+`422 invalid_archive` on both backends too (issue #4615, Section 3.3): the fs
+extraction raised the later member's raw `OSError`, a `500`, and the object
+backend published the keys it staged.
 
 **Endpoints** (scoped by `(community_id, server_id)`). Like the rest of the HTTP
 API these are namespaced under `/api`; the API builds the full
@@ -2748,7 +2760,7 @@ whatever path the API emits:
 | Method & path | Meaning | Success | Errors |
 |---|---|---|---|
 | `GET /api/data-plane/communities/{c}/servers/{s}/working-set` | Hydrate: stream the authoritative working set as a tar (with the resolved `server.jar` injected when present). The request MUST carry `X-Worker-Id: <uuid>` (the Worker the hydrate is for, canonicalised as on the snapshot): the working set is served only to the Worker the server is assigned to (issue #4005). The check runs before the transfer slot is taken; `awaiting_hydrate` is not checked, since the hydrate is what clears it. Response always carries `X-Working-Set-Generation: <n>` (the generation of the snapshot served; 0 when no snapshot has been published). | `200` tar body | `204` no published snapshot *and* no resolved JAR (Worker starts from an empty dir, generation header still present); `422` `validation_error` (`X-Worker-Id` absent or not a UUID); `409` `worker_not_assigned` (the server is assigned to another Worker, or to none, or is not a server of that community); `401` |
-| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation this set was hydrated from) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard; a never-hydrated Worker omits them and the guard stays permissive. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` length mismatch / incomplete; `400` `empty_snapshot` (staged an empty working set); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: an absolute, `..` or non-canonical name on both backends, or a link or a name the staging directory cannot hold on fs (the object backend leaves a link member out)); `409` `stale_generation` + `base_generation` + `current` (the declared base is older than the store's current generation AND that current was published by a *different* Worker — an A→B→A stale-scratch publish; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, issue #4004 item 4); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` no `Content-Length`; `413` over the size cap; `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped); `401` |
+| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation this set was hydrated from) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard; a never-hydrated Worker omits them and the guard stays permissive. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` length mismatch / incomplete; `400` `empty_snapshot` (staged an empty working set); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: an absolute, `..` or non-canonical name, or a path named both as a file and as a directory, on both backends, or a link or a name the staging directory cannot hold on fs (the object backend leaves a link member out)); `409` `stale_generation` + `base_generation` + `current` (the declared base is older than the store's current generation AND that current was published by a *different* Worker — an A→B→A stale-scratch publish; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, issue #4004 item 4); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` no `Content-Length`; `413` over the size cap; `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped); `401` |
 
 **`X-Worker-Id` trust.** The `X-Worker-Id` the guard reads is **not**
 authenticated within the shared-credential data plane: any Worker holding the
