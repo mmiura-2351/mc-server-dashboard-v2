@@ -392,6 +392,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
+from mc_server_dashboard_api.servers.domain.value_objects import WorkingSetCondition
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.versions.adapters.clock import (
     SystemClock as VersionsSystemClock,
@@ -721,6 +722,49 @@ def get_assigned_worker_lookup(request: Request) -> AssignedWorkerLookup:
         )
 
     return _lookup
+
+
+# An async write of a server's working-set condition (issue #900): what the
+# data plane's refusal of a snapshot publish said, or ``None`` once a publish
+# committed.
+WorkingSetConditionWriter = Callable[
+    [uuid.UUID, uuid.UUID, WorkingSetCondition | None], Awaitable[None]
+]
+
+
+def get_working_set_condition_writer(request: Request) -> WorkingSetConditionWriter:
+    """Provide the write of a server's working-set condition (issue #900).
+
+    One transaction per write, on the shared engine, built with the real-time
+    event bus so a row it changes is announced once it commits. The snapshot
+    publish calls it once ``commit_snapshot`` has returned or raised, so it
+    holds no storage lock, and the uploads a start or a stop waits for hold no
+    unit of work (``uploads.py``): the reason for the fence's own engine (issue
+    #3544) does not apply.
+    """
+
+    from mc_server_dashboard_api.servers.domain.value_objects import (
+        CommunityId as ServersCommunityId,
+    )
+    from mc_server_dashboard_api.servers.domain.value_objects import (
+        ServerId as ServersServerId,
+    )
+
+    session_factory = create_session_factory(get_engine(request))
+    real_time_events = request.app.state.real_time_events
+
+    async def _write(
+        community_id: uuid.UUID,
+        server_id: uuid.UUID,
+        condition: WorkingSetCondition | None,
+    ) -> None:
+        async with ServersUnitOfWork(session_factory, real_time_events) as uow:
+            await uow.servers.set_working_set_condition(
+                ServersCommunityId(community_id), ServersServerId(server_id), condition
+            )
+            await uow.commit()
+
+    return _write
 
 
 def get_worker_registry(request: Request) -> WorkerRegistry:

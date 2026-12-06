@@ -349,6 +349,27 @@ def get_join_hostname_config(
     )
 
 
+class MissingRegionDirectoryResponse(BaseModel):
+    """The lost region files of one region directory (issue #900)."""
+
+    directory: str
+    missing: list[str]
+
+
+class WorkingSetConditionResponse(BaseModel):
+    """The snapshot publish the data plane last refused for the server's working
+    set (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).
+
+    ``directories`` names the lost region files, both lists capped by the data
+    plane, and ``truncated`` says a cap dropped some.
+    """
+
+    reason: str
+    affected_count: int
+    directories: list[MissingRegionDirectoryResponse]
+    truncated: bool
+
+
 class ServerResponse(BaseModel):
     """Public view of a server (DATABASE.md Section 7)."""
 
@@ -414,6 +435,9 @@ class ServerResponse(BaseModel):
     # ``session_ended`` (issue #4007).
     final_snapshot_failure: str | None
     final_snapshot_failed_worker_id: str | None
+    # The snapshot publish the data plane last refused for the server's working
+    # set (issue #900), ``None`` once a publish commits.
+    working_set_condition: WorkingSetConditionResponse | None
     # Whether the server's create seed or import has yet to finish (issue
     # #4065): ``True`` while the creation runs, and for good once it failed or
     # was interrupted, when a start is refused ``creation_incomplete``.
@@ -485,6 +509,13 @@ class ServerResponse(BaseModel):
                 None
                 if server.final_snapshot_failure is None
                 else str(server.final_snapshot_failure.worker_id.value)
+            ),
+            working_set_condition=(
+                None
+                if server.working_set_condition is None
+                else WorkingSetConditionResponse.model_validate(
+                    server.working_set_condition.to_json()
+                )
             ),
             creation_incomplete=server.creation_incomplete,
             backup_retention=server.backup_retention,

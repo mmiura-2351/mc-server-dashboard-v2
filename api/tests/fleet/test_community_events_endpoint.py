@@ -125,6 +125,7 @@ class _FakeServer:
     not_restarted: bool = False
     final_snapshot_refusal: FinalSnapshotRefusal | None = None
     final_snapshot_failure: FinalSnapshotFailure | None = None
+    working_set_condition: None = None
     backup_retention: dict[str, int] | None = None
     creation_incomplete: bool = False
 
@@ -530,6 +531,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "final_snapshot_refusal": None,
                 "final_snapshot_failure": None,
                 "final_snapshot_failed_worker_id": None,
+                "working_set_condition": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
                 "has_enabled_backup_schedule": False,
@@ -545,6 +547,7 @@ def test_stream_opens_with_a_snapshot_of_every_community_server() -> None:
                 "final_snapshot_refusal": "busy",
                 "final_snapshot_failure": "transfer_failed",
                 "final_snapshot_failed_worker_id": str(worker),
+                "working_set_condition": None,
                 "backup_retention": {"keep_last": 7},
                 "creation_incomplete": True,
                 "has_enabled_backup_schedule": False,
@@ -571,7 +574,8 @@ def test_snapshot_wire_text_is_the_compact_community_frame_shape() -> None:
         '"desired_state":"running","assigned_worker_id":null,'
         '"crash_reason":null,"crash_detail":null,"crash_not_restarted":false,'
         '"final_snapshot_refusal":null,"final_snapshot_failure":null,'
-        '"final_snapshot_failed_worker_id":null,"backup_retention":null,'
+        '"final_snapshot_failed_worker_id":null,"working_set_condition":null,'
+        '"backup_retention":null,'
         '"creation_incomplete":false,"has_enabled_backup_schedule":false}]},'
         '"server_id":null}'
     )
@@ -625,6 +629,7 @@ def test_gap_is_followed_by_a_fresh_snapshot() -> None:
                 "final_snapshot_refusal": None,
                 "final_snapshot_failure": None,
                 "final_snapshot_failed_worker_id": None,
+                "working_set_condition": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
                 "has_enabled_backup_schedule": False,

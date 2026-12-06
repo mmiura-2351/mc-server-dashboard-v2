@@ -1179,7 +1179,13 @@ Notes:
     connected: no final snapshot asks the Worker to end the container it
     could not end, so the release of a stale assignment sends the stop again,
     even to a server that reads `stopped` or `crashed`, and releases it only
-    once the Worker confirms that stop (issue #4621);
+    once the Worker confirms that stop (issue #4621). When the write of that
+    refusal fails (issue #4103), the API remembers the failed write until a
+    later write of the refusal lands or the server is released, and while the
+    Worker is connected the server is held the same way. An API restart
+    forgets it. After a restart, and while the Worker is not connected, a
+    stop releases such a server that reads `stopped` or `crashed` with
+    nothing sent, and after a restart the reconciler does too (issue #4627);
   - the data plane refuses every publish from that Worker, although it is the
     assigned one, whatever base the publish declares, or none (STORAGE.md
     Section 8). That includes a late final snapshot of the Worker's previous

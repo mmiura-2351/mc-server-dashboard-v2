@@ -55,6 +55,9 @@ from mc_server_dashboard_api.servers.application.stop_dispatch_refusals import (
 from mc_server_dashboard_api.servers.application.stop_intents import (
     StopIntentCounter,
 )
+from mc_server_dashboard_api.servers.application.unannounced_refusals import (
+    UnannouncedRefusals,
+)
 from mc_server_dashboard_api.servers.application.unrecorded_stops import (
     UnrecordedStops,
 )
@@ -190,6 +193,7 @@ def _reconciler(
     listener_started_at: dt.datetime = _STARTED_LONG_AGO,
     stop_uow: FakeUnitOfWork | None = None,
     stop_intents: StopIntentCounter | None = None,
+    unannounced_refusals: UnannouncedRefusals | None = None,
 ) -> RunReconcilerTick:
     stop_refusals = stop_refusals or StopDispatchRefusals()
     unrecorded_stops = unrecorded_stops or UnrecordedStops()
@@ -218,6 +222,7 @@ def _reconciler(
             stop_refusals=stop_refusals,
             unrecorded_stops=unrecorded_stops,
             stop_intents=stop_intents or StopIntentCounter(),
+            unannounced_refusals=unannounced_refusals or UnannouncedRefusals(),
         ),
         control_plane=cp,
         store_generation=store_reader,

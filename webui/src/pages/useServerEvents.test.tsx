@@ -524,6 +524,55 @@ describe("useServerEvents", () => {
     });
   });
 
+  it("patches the detail query working_set_condition from its frames (#900)", () => {
+    const { queryClient } = setup();
+    queryClient.setQueryData(serverKey(CID, SID), {
+      id: SID,
+      observed_state: "running",
+      working_set_condition: null,
+    });
+    const condition = {
+      reason: "working_set_incomplete",
+      affected_count: 1,
+      directories: [{ directory: "world/region", missing: ["r.0.1.mca"] }],
+      truncated: false,
+    };
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        frame("status", { working_set_condition: condition }),
+      );
+    });
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toEqual({
+      id: SID,
+      observed_state: "running",
+      working_set_condition: condition,
+    });
+    act(() => {
+      MockWebSocket.last().message(
+        frame("status", { working_set_condition: null }),
+      );
+    });
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toEqual({
+      id: SID,
+      observed_state: "running",
+      working_set_condition: null,
+    });
+    act(() => {
+      MockWebSocket.last().message(
+        frame("snapshot", {
+          state: "running",
+          working_set_condition: condition,
+        }),
+      );
+    });
+    expect(queryClient.getQueryData(serverKey(CID, SID))).toEqual({
+      id: SID,
+      observed_state: "running",
+      working_set_condition: condition,
+    });
+  });
+
   it("clears windowed metrics when a snapshot shows the server at rest", () => {
     setup();
     act(() => {
