@@ -18,12 +18,14 @@ servers the store holds. One with no row and a record keeps the archive the
 record names, and every other archive under it past the grace is a leftover:
 one a backup that lost its lock wrote after the delete. One with no row and no
 record that reads, a server deleted before the record existed, is skipped with
-an INFO line. The rows are read before the store is listed, so a server with no
-row then had its delete committed, and the record the listing reads is the one
-that delete wrote last. No lifecycle lock is taken: the archive writers that
-hold it read the row first, and ``DeleteServer`` writes nothing after its
-commit. A writer that lost its lock is what the grace covers, as for a live
-server.
+an INFO line. The rows are read before the store is listed, and an archive's
+age is taken from a clock read before the rows. An archive past the grace then
+was written before the rows were read, so it is not one of a server created
+since. A server with no row at that read had its delete committed, and the
+record the listing reads is the one that delete wrote last. No lifecycle lock
+is taken: the archive writers that hold it read the row first, and
+``DeleteServer`` writes nothing after its commit. A writer that lost its lock is
+what the grace covers, as for a live server.
 
 **Grace.** An archive younger than ``grace`` is kept. Both writers hold the
 server's lifecycle lock from the archive write to the row commit, and the
@@ -98,6 +100,9 @@ class ReclaimRowlessBackupArchives:
         if refusal is not None:
             _LOG.error("row-less backup archive reclaim refused: %s", refusal)
             return
+        # The deleted servers' archives are aged from before the rows are read
+        # (issue #4165).
+        started = self.clock.now()
         try:
             async with self.uow:
                 servers = await self.uow.servers.list_all()
@@ -107,7 +112,7 @@ class ReclaimRowlessBackupArchives:
         for server in servers:
             if not await self._reclaim(server):
                 return
-        await self._reclaim_deleted({server.id for server in servers})
+        await self._reclaim_deleted({server.id for server in servers}, started)
 
     async def _reclaim(self, server: Server) -> bool:
         """Reclaim ``server``'s leftovers; return whether the pass goes on."""
@@ -205,9 +210,9 @@ class ReclaimRowlessBackupArchives:
             )
         return True
 
-    async def _reclaim_deleted(self, live: set[ServerId]) -> None:
+    async def _reclaim_deleted(self, live: set[ServerId], now: dt.datetime) -> None:
         """Reclaim the leftovers of each server the store holds and ``live``,
-        read before this listing, does not (issue #4165)."""
+        read after ``now`` and before this listing, does not (issue #4165)."""
 
         try:
             stored = await self.backup_store.list_stored_servers()
@@ -231,10 +236,10 @@ class ReclaimRowlessBackupArchives:
                     entry.server_id.value,
                 )
                 continue
-            await self._reclaim_deleted_server(entry, entry.kept)
+            await self._reclaim_deleted_server(entry, entry.kept, now)
 
     async def _reclaim_deleted_server(
-        self, entry: StoredServer, kept: KeptArchive
+        self, entry: StoredServer, kept: KeptArchive, now: dt.datetime
     ) -> None:
         try:
             archives = await self.backup_store.list_archives(
@@ -250,7 +255,6 @@ class ReclaimRowlessBackupArchives:
                 exc_info=True,
             )
             return
-        now = self.clock.now()
         for archive in archives:
             if archive.storage_ref == kept.storage_ref:
                 continue

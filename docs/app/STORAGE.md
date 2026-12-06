@@ -1153,9 +1153,11 @@ has no row and is not the kept one.
 6. Skip each server that has a row. Skip, with an INFO line, each server with no
    row and no record that reads: one deleted before the record existed.
 7. For each other server, list its archives and delete each one the record does
-   not name, once it is older than the grace, as in step 3. No lifecycle lock is
-   taken: the writers that hold it read the row first, and `DeleteServer` writes
-   nothing after its commit. A listing or a delete that fails ends that server's
+   not name, once it is older than the grace, as in step 3. Its age is taken
+   from a clock read before the servers' rows, so an archive past the grace was
+   written before them, and never belongs to a server created since. No
+   lifecycle lock is taken: the writers that hold it read the row first, and
+   `DeleteServer` writes nothing after its commit. A listing or a delete that fails ends that server's
    pass with a WARNING, and the pass goes on with the next server.
    `final.tar.gz` and the record are not archives, and are never deleted.
 
