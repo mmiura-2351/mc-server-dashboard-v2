@@ -645,8 +645,10 @@ describe("lifecycleErrorMessage", () => {
 
     // The exits the API's detail names, pinned in both locales: the Worker's
     // return with the snapshot, the full grace (without it), and the release
-    // without the snapshot. And that a second stop releases nothing.
+    // without the snapshot. And that a second stop releases nothing, whether
+    // the host refused the final snapshot or the stop itself (#4596).
     it.each([
+      ["en", /the host refused the stop or its final save/],
       ["en", /stopping again releases nothing/],
       ["en", /when the host comes back and takes the save/],
       [
@@ -654,6 +656,7 @@ describe("lifecycleErrorMessage", () => {
         /without the save once the host has been away for the full reconcile wait/,
       ],
       ["en", /when someone allowed to stop it releases it without saving/],
+      ["ja", /ホストが停止または最終スナップショットを拒否している/],
       ["ja", /もう一度停止しても切り離されません/],
       ["ja", /ホストが戻って最終スナップショットを取ったとき/],
       [

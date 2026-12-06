@@ -14,7 +14,6 @@ import io
 import os
 import shutil
 import subprocess
-import sys
 import tarfile
 import threading
 import uuid
@@ -58,17 +57,18 @@ async def publish(
 
 
 @contextlib.contextmanager
-def ingest_depth_lifted() -> Iterator[None]:
-    """Let both backends' snapshot ingest take a tree of any depth.
+def ingest_member_name_rule_lifted() -> Iterator[None]:
+    """Let both backends' snapshot ingest take a member the member-name rule
+    refuses.
 
-    The ingest refuses a member past the member-name rule's 128 directory
-    levels (issue #4607). A store written before that refusal can hold a deeper
-    tree, so a test that needs one publishes it inside this.
+    The ingest refuses one (issues #4607, #3975). A store written before that
+    refusal can hold a deeper tree or a longer name, so a test that needs one
+    publishes it inside this. Restore and the health probe still judge it.
     """
 
     with pytest.MonkeyPatch.context() as patch:
         for adapter in (fs, object_store):
-            patch.setattr(adapter, "MAX_DIRECTORY_DEPTH", sys.maxsize)
+            patch.setattr(adapter, "member_name_reason", lambda member: None)
         yield
 
 

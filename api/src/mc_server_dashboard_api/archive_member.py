@@ -188,8 +188,8 @@ UPLOAD_HEADER_LIMITS = HeaderLimits(characters_a_member=0)
 # on top takes every archive the upload gates admit. The object writer's names
 # are the snapshot's object keys, so its backups are taken alike only while every
 # key is at most 4095 bytes. The member-name rule holds the names the files API
-# creates and the members a backup upload admits to 847 bytes (issues #3973,
-# #3979); the snapshot ingest does not check it yet (issue #3975).
+# creates and the members a backup upload admits and a snapshot ingest takes to
+# 847 bytes (issues #3973, #3979, #3975).
 STORAGE_HEADER_LIMITS = HeaderLimits(characters_a_member=16 * 1024)
 
 
