@@ -152,7 +152,7 @@ a WARN that names the command kind and server id (never the payload):
 |---|---|---|
 | `CommandResult.file_content` (`ReadFile`) | file cap + ~70 B | The command fails `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). |
 | `EditFile` command | file cap + path (≤ 4,096 B on Linux) + ~150 B | Not sent; the dispatch returns `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). `ReadFile` / `ListFiles` with an oversized path are refused the same way. |
-| `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~275 B ≈ 1.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
+| `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~785 B (a 255-byte name escapes to at most 765) ≈ 3.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
 | `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap) | The command fails `INTERNAL`. |
 | `ServerCommand` command (the console line) | 1,446 bytes (`max_console_line_bytes`, below) | Not sent; the dispatch returns `INTERNAL`. Every other command kind is refused the same way. |
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
@@ -837,7 +837,12 @@ Notes:
   shows the other two kinds without offering to open them (issue #3359). The
   API reads an `UNSPECIFIED` or unknown value as `OTHER`. A symlink's `size` is
   its own (the length of its target string). The at-rest listing reports only
-  `FILE` and `DIRECTORY`. History and rollback stay
+  `FILE` and `DIRECTORY`. A `name` is bytes, and a proto string must be UTF-8,
+  so the Worker escapes it in the notation of an object key (STORAGE.md
+  Section 7.3): each byte outside a valid UTF-8 sequence is DEL and its two hex
+  digits, and a DEL is DEL `7f`. The API turns it back into the name, and its
+  listing shows every name, at rest or running, in that notation (issue
+  #4586). History and rollback stay
   authoritative-only (versions exist only on the authoritative copy), so there is
   no live-version control-plane command.
 - **Delete and config edit are not control-plane commands.** Server delete and
