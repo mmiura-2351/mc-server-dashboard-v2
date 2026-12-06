@@ -712,7 +712,7 @@ class RestoreBackup:
                         "restore of backup %s: its archive cannot be restored "
                         "(%s); marking unreadable",
                         backup_id.value,
-                        exc.detail,
+                        exc.why,
                     )
                     await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
                     raise

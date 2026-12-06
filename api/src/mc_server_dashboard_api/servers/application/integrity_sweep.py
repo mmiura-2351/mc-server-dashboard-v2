@@ -295,7 +295,7 @@ class IntegritySweep:
                 "integrity sweep: backup %s archive cannot be restored (%s); "
                 "marking unreadable",
                 backup.id.value,
-                exc.detail,
+                exc.why,
             )
             return _BackupOutcome.UNREADABLE
         except BackupStorageUnavailableError:
