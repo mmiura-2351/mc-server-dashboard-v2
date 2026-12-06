@@ -2132,47 +2132,60 @@ def _files_levels_deep(levels: int) -> dict[str, bytes]:
     return {"/".join(["d"] * (levels - 1) + ["f"]): b"deep"}
 
 
-async def test_a_member_1100_levels_deep_restores_and_is_packed_again(
+async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     harness: StorageHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file 1,100 levels deep is healthy and restores on BOTH backends (issue
-    #3859), and the working set it leaves is hydrated, backed up, restored over
-    and pruned: the server can start, be backed up and be deleted. The fs
-    adapter creates a member's directories and packs a working set one level at
-    a time; ``Path.mkdir`` and ``tarfile.add`` recursed once a level and raised
-    ``RecursionError``."""
+    """A file 1,100 levels deep is published on BOTH backends (issue #3859), and
+    the working set it leaves is hydrated, backed up and pruned: the server can
+    start, be backed up and be deleted. The fs adapter creates a member's
+    directories and packs a working set one level at a time; ``Path.mkdir`` and
+    ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
+    path is past the member-name rule's 847 bytes, so restore and the health
+    probe refuse a backup of it (issue #4278), and it is published as a
+    snapshot, with a member for each directory as a pack writes it: the
+    snapshot ingest does not ask the rule yet (issue #3975)."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
     monkeypatch.setattr(os, "fsync", lambda fd: None)
     files = _files_levels_deep(1100)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for level in range(1, 1100):
+            directory = tarfile.TarInfo("/".join(["d"] * level))
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
-    key = await harness.storage.put_backup(
-        community, server, stream_of(gzip.compress(tar_bytes(files)))
+    handle = await harness.storage.begin_snapshot(community, server)
+    await harness.storage.write_snapshot(
+        handle, stream_of(buf.getvalue(), chunk=1 << 20)
     )
+    await harness.storage.commit_snapshot(handle)
 
-    assert (await harness.storage.check_backup_health(community, server, key)).healthy
-    await harness.storage.restore_backup(community, server, key)
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == files
     backup = await harness.storage.create_backup_from_current(community, server)
     blob = await drain(harness.storage.open_backup(community, server, backup))
     assert read_tar(blob) == files
-    await harness.storage.restore_backup(community, server, key)
     await harness.storage.prune_to_final_snapshot(community, server)
 
 
 async def test_a_backup_written_of_a_deep_working_set_restores(
     harness: StorageHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A backup the platform writes of a working set 600 levels deep restores on
-    BOTH backends (issue #3859), and the working set is hydrated again. Not at
-    1,100 levels: the fs writer gives every level a directory member, and the
-    fs restore's member filter resolves each member's path, which took about
-    46 s there."""
+    """A backup the platform writes of a working set 400 levels deep restores on
+    BOTH backends (issue #3859), and the working set is hydrated again. Not
+    deeper: 400 levels are 799 bytes, near the member-name rule's 847 (issue
+    #4278), and the fs writer gives every level a directory member, and the fs
+    restore's member filter resolves each member's path, which took about 46 s
+    at 1,100 levels."""
 
     monkeypatch.setattr(os, "fsync", lambda fd: None)  # as above
-    files = _files_levels_deep(600)
+    files = _files_levels_deep(400)
     community, server = new_scope()
     key = await harness.storage.put_backup(
         community, server, stream_of(gzip.compress(tar_bytes(files)))
@@ -3026,12 +3039,13 @@ async def test_a_255_byte_name_is_written_on_both_backends(
 
 
 async def test_subtree_extent_measures_the_names_below_as_stored(
-    harness: StorageHarness,
+    harness: StorageHarness, backend: str
 ) -> None:
     """A directory's deepest level and longest path below it (issue #3973).
 
-    Measured on the names as stored, in bytes: a name no ``RelPath`` can spell
-    (a C0 or DEL character) counts like any other, and is not refused.
+    Measured on the names as stored, in the bytes of their object keys (issue
+    #3979): a name no ``RelPath`` can spell (a C0 or DEL character) counts like
+    any other, and is not refused.
     """
 
     community, server = new_scope()
@@ -3048,9 +3062,11 @@ async def test_subtree_extent_measures_the_names_below_as_stored(
         },
     )
 
-    # An empty directory is measured as the name it is: on object, its marker key
-    # is not a name, so ``a/b/emptydir`` is 12 bytes, not 17.
+    # An empty directory is measured as stored: on object, make-dir keeps it as
+    # a marker key, a name a move carries (issue #3979), so ``a/b/emptydir/.dir``
+    # is 17 bytes; fs holds the directory alone, ``a/b/emptydir``, 12 bytes.
     await harness.storage.make_dir(community, server, RelPath("top/a/b/emptydir"))
+    marker = len("/.dir") if backend == "object" else 0
 
     extent = await harness.storage.subtree_extent(
         community, server, RelPath("top"), max_depth=129
@@ -3058,13 +3074,14 @@ async def test_subtree_extent_measures_the_names_below_as_stored(
 
     # ``a/b/emptydir`` is level 3; four three-byte characters and ``/q`` are 14
     # bytes.
-    assert extent == SubtreeExtent(depth=3, longest=14)
+    longest = max(14, 12 + marker)
+    assert extent == SubtreeExtent(depth=3, longest=longest)
     assert await harness.storage.subtree_extent(
         community, server, RelPath("."), max_depth=129
-    ) == SubtreeExtent(depth=4, longest=len("top/") + 14)
+    ) == SubtreeExtent(depth=4, longest=len("top/") + longest)
     assert await harness.storage.subtree_extent(
         community, server, RelPath("top/a/b/emptydir"), max_depth=129
-    ) == SubtreeExtent(depth=0, longest=0)
+    ) == SubtreeExtent(depth=0, longest=len(".dir") if backend == "object" else 0)
 
 
 async def test_subtree_extent_of_a_path_that_is_not_a_directory_is_a_miss(

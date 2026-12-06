@@ -45,7 +45,8 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   directories count, so a file may have 129 components (issue #3973). A
   directory rename also judges every name it would create below the destination.
 - ``path_too_long`` (422) — a mutation's destination, or a name a directory
-  rename would create below it, is past 4,095 bytes (issue #3973).
+  rename would create below it, is past 847 bytes, a new directory past 842
+  (issues #3973, #3979).
 - ``invalid_name_character`` (422) — a mutation's destination carries, in any
   component, a character an uploaded file's name may not carry: a ``\\``, a C1
   control character, a line or paragraph separator, a lone surrogate or a
@@ -467,7 +468,7 @@ async def write_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
@@ -829,7 +830,7 @@ async def upload_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
@@ -1267,7 +1268,7 @@ async def rename_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
@@ -1479,13 +1480,15 @@ async def make_directory(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
-    ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
-    control character, a line or paragraph separator, a lone surrogate or a
-    Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
-    check: the request rule refuses it as ``validation_error`` (issue #4520).
-    The new directory counts as a level, so it may have 128 components.
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 842 bytes,
+    the path cap of 847 less the 5 bytes of the object store's ``.dir`` marker,
+    ``path_too_long``, on either storage backend (issue #3979). A path carrying
+    a ``\\``, a C1 control character, a line or paragraph separator, a lone
+    surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a
+    request string never reaches that check: the request rule refuses it as
+    ``validation_error`` (issue #4520). The new directory counts as a level, so
+    it may have 128 components.
     """
 
     try:

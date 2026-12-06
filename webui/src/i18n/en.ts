@@ -349,7 +349,7 @@ export const en = {
   // path the host could not save again, so it refused to load them. No retry
   // clears it.
   "dashboard.lifecycle.memberNameRefused":
-    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 4,095 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
+    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -1154,7 +1154,7 @@ export const en = {
   "files.error.pathTooDeep":
     "The path is nested too deeply. A server's files may be at most 128 folders deep.",
   "files.error.pathTooLong":
-    "The path is too long. A path may be at most 4,095 bytes.",
+    "The path is too long. A path may be at most 847 bytes, and a new folder's 842.",
   "files.error.invalidNameCharacter":
     "The name contains a character that cannot be used, such as a control character or \\. Choose another name.",
   // A save of an existing file whose name the rule refuses (issue #3973).
@@ -1492,7 +1492,7 @@ export const en = {
   "serverCreate.import.error.name_too_long":
     "That archive has an entry whose name is longer than 255 bytes. Rename that entry and import again.",
   "serverCreate.import.error.path_too_long":
-    "That archive has an entry whose path is longer than 4,095 bytes. Shorten its path and import again.",
+    "That archive has an entry whose path is longer than 847 bytes. Shorten its path and import again.",
   // The import assigns the join address itself, so a 409 here is never the
   // operator's input: another server claimed that address between the import
   // picking it and the row committing (issue #3022). Nothing was created, and a

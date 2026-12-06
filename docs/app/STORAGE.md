@@ -514,7 +514,12 @@ code (`archive_member.unrestorable_reason`) before it is stored, so an archive
 restore would refuse is a `422 invalid_archive` at upload, not a backup that
 fails later (issue #3579). The gate also refuses a member the member-name rule
 refuses (Section 6.2, issue #3973), as `422 invalid_archive` naming the member
-and the reason. Like restore and the probe, the gate reads `\` as an ordinary
+and the reason. Restore and the probe refuse a member whose path is past the
+rule's 847 bytes too, as `ArchiveUnreadableError` naming it (issue #4278): no
+object key holds it below a restore's staging prefix, so neither backend
+restores it, and a backup stored before the cap was lowered (issue #3979) can
+hold one. The restore answers `409 backup_unreadable` and the integrity sweep
+marks it `unreadable`. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
 keeps `\` in a key, which SeaweedFS does only when started with
@@ -679,10 +684,10 @@ staging directory, a component past `NAME_MAX` (255 bytes) or a path past
 `PATH_MAX` once joined to it, is refused the same way: restore and the probe
 raise `ArchiveUnreadableError` naming the member and saying its name is too
 long for this filesystem, rather than a raw `OSError` (`ENAMETOOLONG`, issue
-#3931). The object backend restores such a member, as a key. The member-name
-rule (Section 6.2) keeps such a member out of an uploaded backup; restore does
-not apply it to one stored before it yet, so the two backends differ there until
-issue #3975.
+#3931). The member-name rule's path cap (Section 6.2) keeps such a path out
+of a backup on both backends, and restore applies it too (above); a component
+past `NAME_MAX` in a backup stored before the rule still restores on object as
+a key until issue #3975.
 
 **Backups stored before the read to the end.** Until PR #3800 (issue #3778)
 the upload gate read an archive with `tarfile`, which stops at the
@@ -721,8 +726,8 @@ only, so an upload stored before then can be the first too, as can a backup
 the platform wrote of a working set near 8 GiB. No backup the platform writes
 now is any of them while every object key is at most 4095 bytes: the writers
 stay under the cap, and within the header limits for names of that length.
-The member-name rule holds the keys the files API creates and the members an
-upload admits to that bound (Section 6.2). A key stored before it, or one a
+The member-name rule holds the names the files API creates and the members an
+upload admits to 847 bytes (Section 6.2). A key stored before it, or one a
 snapshot ingest took past it (issue #3975), can still make a backup the object
 writer packs pass the character limit and read as `ArchiveUnreadableError`.
 
@@ -799,8 +804,8 @@ raises the same. The servers seam answers `409 destination_exists`.
 
 **The names a door may create.** Above this Port, every door that creates a
 name refuses one the member-name rule refuses (Section 6.2, issue #3973): more
-than 128 directory levels, a component past 255 bytes or a path past 4,095
-bytes, on both backends alike. The files-API doors also refuse the characters
+than 128 directory levels, a component past 255 bytes or a path past 847
+bytes, a directory make-dir creates past 842, on both backends alike. The files-API doors also refuse the characters
 an uploaded file's name may not carry. `RelPath` itself stays permissive, so
 the reads, deletes and a rename away reach a name created before the rule.
 
@@ -2056,11 +2061,46 @@ which the API's constants and the Worker's walk bounds are each tested against:
   Section 6);
 - **at most 255 bytes in one component**, in UTF-8, Linux's `NAME_MAX`
   (`name_too_long`);
-- **at most 4,095 bytes in the path**, the Worker's snapshot member bound
-  (`path_too_long`). It is an upper bound only: on fs the path is joined to the
-  store's own directories, so a path near it cannot be written there and answers
-  `name_too_long`, and on object it is joined to a key prefix; issue #3979
-  decides the final number.
+- **at most 847 bytes in the path** (`path_too_long`), counted in the bytes of
+  the object key that holds it: the name's UTF-8 bytes, with DEL and each byte
+  outside a valid UTF-8 sequence counted as 3, as the object store escapes them
+  (Section 7.3). For a UTF-8 name without DEL that is its length. It is the
+  Worker's snapshot member bound and the bound on the path a running edit
+  writes, and the Worker counts it the same way (`scratchformat.PathBytes`),
+  both sides pinned to the contract's `path_bytes_vectors`. A directory
+  make-dir creates is held to 842 bytes (below).
+
+**Where 847 comes from (issue #3979).** The owner chose one bound that every
+layer carries (option B) over keeping 4,095 bytes, which no object key could
+carry:
+
+- SeaweedFS refuses an object key over 1,024 bytes (`KeyTooLongError`), S3's
+  limit too: a probe of 4.54 found the accepted maximum exactly 1,024 (issue
+  #4278). The longest prefix the object store puts before a name is a
+  restore's staging prefix,
+  `communities/<c>/servers/<s>/incoming/restore-<backup key>-<hex>/`, 177 bytes.
+  The live snapshot's `snapshots/e1-<id>/` is 140, a snapshot's, an extract's
+  or a write's staging 136, and a file version's `versions/<name>/<id>` 133
+  around the name. So 1,024 − 177 = 847 is the longest path every key carries.
+- The object store keeps a directory make-dir creates as a marker object,
+  `<dir>/.dir` (issue #1125). A hydrate writes it to the Worker's disk as a
+  file, and every later snapshot, backup and restore carries it as one, 5 bytes
+  past the directory. So make-dir holds the directory to 842 bytes on both
+  backends, and a directory rename measures a marker below the source as the
+  name it is: on object an empty directory moves to at most 842 bytes, on fs,
+  which holds no marker, to 847.
+- On fs, the longest path the store builds is a restore's staging directory,
+  the storage root plus 178 bytes, then the member. Any storage root up to
+  3,070 bytes keeps every path the rule admits within Linux's `PATH_MAX`
+  (4,096 with its NUL). Nothing checks the root's length at startup.
+- The 255-byte component and SeaweedFS's 255-byte key segment differ once a
+  name is escaped: a component with more than 85 bytes that are not UTF-8 is
+  still refused by the store (Section 7.3).
+- Data stored under the earlier 4,095-byte bound keeps its paths. A working set
+  with a path of 848 to 4,095 bytes refuses to hydrate (`409
+  member_name_refused` at start, below) until a rename at rest shortens it. A
+  backup holding one is refused at restore and marked `unreadable` by the
+  integrity sweep (Section 3.3).
 
 The rule is the application's, above this Port: every door that creates a name
 asks it before anything is written, and answers a refusal with that `422`
@@ -2085,9 +2125,10 @@ are always judged. A directory rename judges the names the move creates below
 the destination the same way, each the destination plus a path below the source.
 A destination that grows neither is not measured. Any other is judged by the
 subtree's extent, its deepest directory and longest path below the source,
-measured as stored (`subtree_extent`): on fs in one walk that opens each
-directory by its parent's descriptor, so a subtree past `PATH_MAX` is measured
-like any other, and on object in one prefix listing. A subtree too deep or too
+measured as stored (`subtree_extent`), each path as its object key would hold
+it: on fs in one walk that opens each directory by its parent's descriptor, so
+a subtree past `PATH_MAX` is measured like any other, and on object in one
+prefix listing, a `.dir` marker counted as the name it is. A subtree too deep or too
 long to move is refused whole. The measure goes no deeper than the level at
 which a directory below would put the moved subtree past the depth bound, at
 most 128 levels below the source: a directory there decides the answer, so the
@@ -2121,18 +2162,27 @@ carry it as it is, and the platform's own export or backup must upload again.
 
 Reads, deletes and a rename *away* do not ask, so a name created before the
 rule, or by a running server, stays reachable: it can be listed, read,
-downloaded, deleted or renamed to one the rule admits. Restore, the health
-check and the snapshot ingest do not ask yet either (issue #3975).
+downloaded, deleted or renamed to one the rule admits. Restore and the health
+check ask only the path cap (Section 3.3, issue #4278), and the snapshot ingest
+does not ask yet (issue #3975).
 
 The Worker holds the same numbers (issue #3976). Its snapshot walk refuses a
 tree past any of them, and checks a name's 255 bytes itself rather than
 leave that to the scratch filesystem. A hydrate refuses a stored working set
-that holds a directory deeper than 128 levels or a path longer than 4,095
+that holds a directory deeper than 128 levels or a path longer than 847
 bytes, which would start and then never snapshot. It refuses before its
 swap, so the Worker's working dir keeps the tree it had, and the start
 answers `409 member_name_refused` ([CONTROL_PLANE.md](CONTROL_PLANE.md)
 Section 7). A running write (`EditFile`) refuses a path past either bound
-before it creates a directory.
+before it creates a directory. A name the running server's game or a plugin
+creates past a bound fails every snapshot of it, whole, with nothing
+published: a periodic snapshot logs a WARNING in the API log only, a backup of
+the running server fails, and the stop's final snapshot answers
+`TRANSFER_FAILED`, so the stop releases the server with `final_snapshot_failure`
+set (DATABASE.md Section 7). The Worker keeps the newer files, but with more
+than one Worker the next start can hydrate the older stored world on another
+one. A depth past 128 did this on both backends before issue #3979, and a path
+past about 884 bytes on object.
 
 On fs the write's temp sibling is not named after its target, so a 255-byte
 name is written there as on object (issue #3973); named after it, the temp was
@@ -2536,8 +2586,9 @@ working-set root (the same format `open_hydrate_source` / `write_snapshot`
 produce/consume, Section 7.1). No compression: the snapshot read takes the body
 as a plain tar only, so a gzip, bzip2 or xz body, sound or not, is refused as
 `422 invalid_archive` (issue #3786). The Worker's pack writes plain tar. It
-refuses a member whose path below the working-set root is longer than 4095 bytes
-(`PATH_MAX` − 1), whatever the Worker's data root, and the hydrate creates each
+refuses a member whose path below the working-set root is longer than the
+member-name rule's 847 bytes (Section 6.2), whatever the Worker's data root, and
+the hydrate creates each
 member relative to the directory it unpacks into. On the Worker side, then, no
 data root's length counts against a member: one that packs on one Worker unpacks
 on any other (issue #3341). The member walk must end at the tar end-of-archive
@@ -2553,12 +2604,12 @@ plus 16 Ki a member, and a chain of extended headers too long for `tarfile` to
 read are each `422 invalid_archive`. The Worker's pack gives a member header a
 name, a type, a mode and a size only, which Go's `archive/tar` writes as at
 most two PAX records, `path` for a name past the ustar fields and `size` for a
-file of 8 GiB or more. Its largest, a file of 8 GiB or more at a 4095-byte
-path, holds 8,209 characters in 5,632 bytes of headers, so the limits take
-every snapshot it packs, whatever its member count. On fs the ingest extracts a
-member by its path joined to the staging directory,
+file of 8 GiB or more. Even at a 4095-byte path, past its bound, a file of
+8 GiB or more holds 8,209 characters in 5,632 bytes of headers, so the limits
+take every snapshot it packs, whatever its member count. On fs the ingest
+extracts a member by its path joined to the staging directory,
 `<root>/communities/<c>/servers/<s>/incoming/<transfer>/`, 137 bytes past the
-root, so a path the Worker may pack can join to past `PATH_MAX` there: such a
+root, so a path another sender sends can join to past `PATH_MAX` there: such a
 member, or a component past `NAME_MAX`, is `422 invalid_archive` too, naming
 the member, rather than a raw `OSError` and a `500` (issue #3931). Which paths
 a snapshot may hold is the member-name rule's (Section 6.2); the ingest's

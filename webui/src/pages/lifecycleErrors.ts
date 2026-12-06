@@ -167,7 +167,7 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // server and creating or importing it again (issue #4068).
 //
 // `member_name_refused` is a start whose hydrate refused the stored files: they
-// hold a folder nested deeper than 128 levels or a path longer than 4,095
+// hold a folder nested deeper than 128 levels or a path longer than 847
 // bytes, which the host's snapshot could never save (issue #3976). Only a start
 // reaches it, and it is compensated back to stopped. No retry clears it, so the
 // message names the remedy: delete or move that folder while the server is
