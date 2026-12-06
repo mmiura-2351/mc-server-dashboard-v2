@@ -343,11 +343,13 @@ describe("lifecycleErrorMessage", () => {
 
   // What the copy promises is the contract for these messages, so each claim
   // is pinned in both locales (issue #3820):
-  // - an offline stop completes on a host back in time, and a retry once it
-  //   is back does that at once (issue #3983); the copy names no final
-  //   snapshot for that return, since none is taken of a server awaiting its
-  //   hydrate; a stop again while it is away releases the server without a
-  //   final snapshot, and the release stops nothing on the host;
+  // - an offline stop is resumed on a host back in time, and a retry once it
+  //   is back does that at once (issue #3983); the copy promises no outcome
+  //   there, since the host may refuse it again, and names no final snapshot,
+  //   since none is taken of a server awaiting its hydrate; a stop again while
+  //   it is away releases the server without a final snapshot, and the
+  //   release stops nothing on the host; the same holds for the stop that
+  //   waits for a host to reconnect after a system restart (issue #3966);
   // - an offline restart is never re-sent;
   // - moving the server is safe only once the old host is down, since nothing
   //   fences an instance still alive there (CONFIGURATION.md 5.6);
@@ -363,7 +365,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /if the host comes back in time, the stop completes there, and stopping again once it is back does that at once/,
+      /if the host comes back in time, the system resumes the stop there, and stopping again once it is back does that at once/,
     ],
     [
       "en",
@@ -378,7 +380,17 @@ describe("lifecycleErrorMessage", () => {
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /猶予時間内にホストが戻れば、そのホストで停止が完了します。ホストが戻ったあとでもう一度停止すれば、すぐに完了します/,
+      /猶予時間内にホストが戻れば、システムがそのホストで停止の処理を再開します。ホストが戻ったあとでもう一度停止すれば、すぐに再開します/,
+    ],
+    [
+      "en",
+      "dashboard.lifecycle.stopWorkerNotYetReconnected",
+      /the host may still come back with the server running, and the system then resumes the stop there\. If the host does not come back, .* to release it without a final snapshot/,
+    ],
+    [
+      "ja",
+      "dashboard.lifecycle.stopWorkerNotYetReconnected",
+      /ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればシステムがそのホストで停止の処理を再開します/,
     ],
     [
       "ja",
@@ -660,7 +672,7 @@ describe("lifecycleErrorMessage", () => {
       ["en", /when someone allowed to stop it releases it without saving/],
       ["ja", /ホストが停止または最終スナップショットを拒否している/],
       ["ja", /もう一度停止しても切り離されません/],
-      ["ja", /ホストが戻ってそのホストで停止が完了したとき/],
+      ["ja", /ホストが戻り、そこで停止が完了したとき/],
       [
         "ja",
         /再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）/,
