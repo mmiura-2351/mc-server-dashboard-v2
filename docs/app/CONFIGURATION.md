@@ -570,7 +570,9 @@ Nothing bounds the retries. A second `stop` retries at once, and answers
 the Worker refused the stop itself `UNAVAILABLE`, since it could not end a
 container of the server it does not track (issue #4596), is sent the stop again
 instead, not the snapshot, by the reconciler and by a second `stop` alike, and
-that `stop` answers `503 worker_unavailable` if the Worker refuses again. Until the server is
+that `stop` answers `503 worker_unavailable` if the Worker refuses again,
+unless the server reads `stopped` or `crashed`: such a server is retried as a
+refused final snapshot is. Until the server is
 released, a `start` answers `409`, and a delete or a write to the server's files
 `409 server_assigned`. A holder of `server:stop` can instead release the server
 without the snapshot ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.3). The
