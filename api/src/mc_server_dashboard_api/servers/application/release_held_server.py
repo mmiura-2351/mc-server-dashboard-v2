@@ -15,6 +15,13 @@ the same way (owner decision on #4007). A refused row may hold that record as
 well, from session ends before or after the refusal, and the release clears it
 with the hold.
 
+A row awaiting its hydrate whose stop the Worker refused ``UNAVAILABLE`` is held
+by that refusal too (issue #4621). When a database outage failed the refusal's
+write, the row records none, and the stops' record of the failed write holds it
+instead (``unannounced_refusals.py``, issue #4627). The release tests that hold
+as the stop does (``UnannouncedRefusals.held_awaiting_hydrate``), so it releases
+such a row as well (issue #4635).
+
 It releases nothing else. A row held for another reason (a snapshot not
 answered yet, a session end not yet recorded, a disconnected Worker's grace)
 may still get its snapshot, so it is refused. So is a row whose stop
@@ -69,13 +76,15 @@ _LOG = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ReleaseHeldServer:
     """Release a server held by a refused final snapshot, or by one that keeps
-    meeting a session end, without it (#4055, #4007).
+    meeting a session end, without it (#4055, #4007), or one awaiting its
+    hydrate that a refused stop holds (#4621, #4635).
 
     ``stop_convergence`` is the process-wide exclusion every stop convergence
     holds (``stop_convergence.py``), so the release refuses while one of them,
     or a final snapshot of the server, is in flight. ``unannounced_refusals``
-    is the stops' process-wide record of a refusal written unannounced
-    (``unannounced_refusals.py``), which the release forgets.
+    is the stops' process-wide record of a refusal written unannounced, or
+    not written (``unannounced_refusals.py``), which the release reads for a
+    row awaiting its hydrate and forgets.
     ``store_generation`` reads the data plane's count of the uploads in flight,
     so the release refuses while one of the server from its Worker is still
     being received or committed (issue #4478).
@@ -93,7 +102,7 @@ class ReleaseHeldServer:
 
         Raises ``InvalidLifecycleTransitionError`` unless the server is at rest
         under a stop intent, still assigned, with a refusal or ``session_ended``
-        recorded; and
+        recorded, or awaiting its hydrate with a refusal whose write failed; and
         ``LifecycleTransitionConflictError``, writing nothing, while a stop
         convergence or a final snapshot of the server is in flight, or an
         upload of it from its Worker, or when a Worker report lands between the
@@ -119,10 +128,15 @@ class ReleaseHeldServer:
                 )
                 # At rest under the stop intent, and held by a refusal or by
                 # session ends: the release reads the row that record was
-                # written on.
+                # written on. A row awaiting its hydrate is held by a refused
+                # stop whose write failed too, as the stop holds it (#4635).
+                refused = (
+                    refusal is not None
+                    or self.unannounced_refusals.held_awaiting_hydrate(server)
+                )
                 if (
                     worker_id is None
-                    or (refusal is None and not session_ended)
+                    or not (refused or session_ended)
                     or not server.is_at_rest()
                 ):
                     raise InvalidLifecycleTransitionError(str(server_id.value))
@@ -163,8 +177,10 @@ class ReleaseHeldServer:
             "container may still run on that worker",
             server_id.value,
             worker_id.value,
-            "kept meeting the end of the worker's session (session_ended)"
-            if refusal is None
-            else f"the worker refused ({refusal.value})",
+            f"the worker refused ({refusal.value})"
+            if refusal is not None
+            else "kept meeting the end of the worker's session (session_ended)"
+            if session_ended
+            else "the worker refused, though the refusal's write failed",
         )
         return server
