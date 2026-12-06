@@ -72,11 +72,7 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
-from mc_server_dashboard_api.member_name import (
-    MAX_DIRECTORY_DEPTH,
-    key_bytes,
-    path_size,
-)
+from mc_server_dashboard_api.member_name import key_bytes
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
     PublishPhase,
@@ -134,6 +130,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
     archive_read_errors_as_verdicts,
+    member_name_reason,
     refuse_unrestorable_member,
 )
 from mc_server_dashboard_api.storage.integrity.region import (
@@ -4618,9 +4615,9 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 
     A member whose name this filesystem cannot hold under ``dest``
     (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
-    ``OSError``: the Worker packs paths of up to 847 bytes, but the data plane
-    takes a snapshot from any holder of its credential, and the staging
-    directory's own path comes before a member's. So is a member at a path an
+    ``OSError``: the filter holds a member to the member-name rule's 847 bytes
+    first (issue #3975), but the staging directory's own path comes before a
+    member's, under a storage root of any length. So is a member at a path an
     earlier member named as the other kind, a file where a directory goes or a
     directory where a file goes (:func:`_named_both_ways_refused`, issue #4615),
     which the Worker's pack never writes.
@@ -4659,8 +4656,10 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
     directory it is extracted into, raises ``ENAMETOOLONG``, from the filter's
     path resolution or from the extraction, whichever reaches the name first.
     Refused, it is a member the ingest refuses and an archive nothing can be
-    restored from, rather than a raw ``OSError``. The member-name rule (issue
-    #3973) is not applied here yet: that is issue #3975.
+    restored from, rather than a raw ``OSError``. Restore and the ingest refuse
+    a member the member-name rule refuses before it gets here (issue #3975), so
+    only a path joined to a storage root longer than STORAGE.md Section 6.2
+    allows still reaches ``PATH_MAX``.
     """
 
     try:
@@ -4709,20 +4708,17 @@ def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo
     """:func:`_plain_member_filter` on the member read without the tar root
     prefix (issue #3574); the ``./`` root entry itself is skipped.
 
-    A member past the member-name rule's :data:`MAX_DIRECTORY_DEPTH` directory
-    levels is refused first (issue #4607), as the Worker packs none: ``tarfile``
-    creates a member's missing parents with the recursive ``os.makedirs``, which
-    raised ``RecursionError`` about 1,000 levels down.
+    A member the member-name rule refuses (:func:`member_name_reason`) is
+    refused first (issues #4607, #3975), as the Worker packs none: past its
+    depth, ``tarfile`` creates a member's missing parents with the recursive
+    ``os.makedirs``, which raised ``RecursionError`` about 1,000 levels down.
     """
 
     plain = without_tar_root_prefix(member)
     if plain is None:
         return None
-    components, _ = path_size(plain.name)
-    if components - (0 if plain.isdir() else 1) > MAX_DIRECTORY_DEPTH:
-        raise tarfile.FilterError(
-            f"{plain.name!r} is deeper than {MAX_DIRECTORY_DEPTH} directory levels"
-        )
+    if (reason := member_name_reason(plain)) is not None:
+        raise tarfile.FilterError(f"{plain.name!r} {reason}")
     return _plain_member_filter(plain, dest)
 
 

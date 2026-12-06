@@ -80,7 +80,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 from tests.servers.fakes import FakeControlPlane, FakeFileStore, FakeUnitOfWork
 from tests.storage.conftest import StorageHarness, build_harness
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
-from tests.storage.helpers import ingest_depth_lifted, snapshot_dir
+from tests.storage.helpers import ingest_member_name_rule_lifted, snapshot_dir
 
 _NOW = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
 
@@ -654,7 +654,7 @@ async def odd(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    with ingest_depth_lifted():
+    with ingest_member_name_rule_lifted():
         await harness.publish(
             StorageCommunityId(community),
             StorageServerId(server),
@@ -897,11 +897,13 @@ async def test_a_tree_already_too_long_moves_one_level_deeper_at_its_own_length(
     # judged and its length is not.
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    await harness.publish(
-        StorageCommunityId(community),
-        StorageServerId(server),
-        {"x" * 200 + "/" + _long_path(647): b"long"},
-    )
+    # As a store written before the ingest held the rule (issue #3975).
+    with ingest_member_name_rule_lifted():
+        await harness.publish(
+            StorageCommunityId(community),
+            StorageServerId(server),
+            {"x" * 200 + "/" + _long_path(647): b"long"},
+        )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
     doors = _Doors(
@@ -1082,11 +1084,13 @@ async def test_a_file_already_too_long_is_renamed_at_its_own_length(
     # renamed to another of 4,097 bytes adds no byte, so its length is not judged.
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    await harness.publish(
-        StorageCommunityId(community),
-        StorageServerId(server),
-        {_long_path(4096) + "a": b"long"},
-    )
+    # As a store written before the ingest held the rule (issue #3975).
+    with ingest_member_name_rule_lifted():
+        await harness.publish(
+            StorageCommunityId(community),
+            StorageServerId(server),
+            {_long_path(4096) + "a": b"long"},
+        )
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community, server, running=False))
     doors = _Doors(
@@ -1118,7 +1122,7 @@ async def deep300(request: pytest.FixtureRequest, tmp_path: Path) -> _Doors:
 
     harness = build_harness(request.param, tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    with ingest_depth_lifted():
+    with ingest_member_name_rule_lifted():
         await harness.publish(
             StorageCommunityId(community),
             StorageServerId(server),
@@ -1183,7 +1187,7 @@ async def _object_doors(tmp_path: Path, files: dict[str, bytes]) -> _Doors:
 
     harness = build_harness("object", tmp_path)
     community, server = uuid.uuid4(), uuid.uuid4()
-    with ingest_depth_lifted():
+    with ingest_member_name_rule_lifted():
         await harness.publish(
             StorageCommunityId(community), StorageServerId(server), files
         )
