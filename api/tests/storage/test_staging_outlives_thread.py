@@ -677,7 +677,7 @@ async def test_a_refusal_whose_cleanup_fails_still_raises_the_refusal(
         await storage.commit_snapshot(handle, **kwargs)
 
     assert not storage._is_staging_active(staging)
-    assert "the sweep reclaims it" in caplog.text
+    assert "the sweep reclaims it under incoming/" in caplog.text
 
 
 def _count_releases(storage: FsStorage, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
@@ -1064,7 +1064,8 @@ def _assert_removal_fault_logged(
         record
         for record in caplog.records
         if record.getMessage()
-        == f"removing the staging {staging} failed; the sweep reclaims it"
+        == f"removing the staging {staging} failed; the sweep reclaims it under "
+        "incoming/, elsewhere it stays until removed"
     ]
     assert len(faults) == 1
     assert faults[0].exc_info is not None

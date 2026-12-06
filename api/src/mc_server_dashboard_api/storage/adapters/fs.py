@@ -1234,9 +1234,11 @@ class FsStorage(Storage):
 
         The fallback catches any ``RuntimeError`` from the submit, including "can't
         start new thread", so a live loop can stall for the length of the removal.
-        That is deliberate: leaving the tree to the sweep instead would leak its
-        disk until the next sweep pass (``storage_sweep.interval_seconds``, a day
-        by default) or a restart.
+        That is deliberate: leaving the tree instead would leak its disk, a staging
+        under ``incoming/`` until the next sweep pass
+        (``storage_sweep.interval_seconds``, a day by default) or a restart, and
+        the backup fsck's staging in local temp, which no sweep reaches, until it
+        is removed (issue #3537).
         """
 
         try:
@@ -1265,7 +1267,8 @@ class FsStorage(Storage):
 
         While a job counted against it (:meth:`_count_on_staging`) still runs, the
         removal is left to the end of the last one and this returns at once; a
-        fault there is logged and the sweep reclaims the staging. Otherwise the
+        fault there is logged and the staging is left, which the sweep reclaims
+        under ``incoming/`` but not in local temp (issue #3537). Otherwise the
         removal runs now.
         """
 
@@ -3813,7 +3816,8 @@ def _log_staging_removal_fault(
     staging: Path, fault: BaseException | bool = True
 ) -> None:
     _LOG.warning(
-        "removing the staging %s failed; the sweep reclaims it",
+        "removing the staging %s failed; the sweep reclaims it under incoming/, "
+        "elsewhere it stays until removed",
         staging,
         exc_info=fault,
     )

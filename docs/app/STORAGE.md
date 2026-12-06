@@ -2623,6 +2623,14 @@ mid-walk, and the regions not yet read would count as absent, so a corrupt
 backup would come back healthy. The directory holds up to the 8 GiB
 decompressed-size cap and is removed when the check ends; a process killed
 during the check leaves it behind, as the object backend leaves its spool.
+SIGTERM and SIGHUP leave it as SIGKILL does, and no sweep reclaims it: the
+store's sweep never looks in temp. Under the bundled compose deployment the CLI
+runs in the `api` container (`docker compose exec api`, as
+[`DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 5 runs it), whose temp directory
+is `/tmp`: neither the image nor `compose.yaml` sets `TMPDIR`. So the tree stays
+in that container's writable layer until the container is recreated, which a
+restart does not do, or the operator removes it while no integrity sweep runs:
+`docker compose exec api sh -c 'rm -rf /tmp/.fsck.*'`.
 
 Neither verdict is sticky. The sweep re-reads **every** backup row whatever its
 recorded health, so a `QUARANTINED` or `UNREADABLE` row whose archive now reads
