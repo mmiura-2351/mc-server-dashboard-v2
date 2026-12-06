@@ -98,6 +98,7 @@ from mc_server_dashboard_api.servers.domain.server_properties import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -519,14 +520,17 @@ async def test_start_jar_update_skips_hydrate_when_held_is_fresh_and_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """When the JAR changes but the Worker holds a fresh generation, skip hydrate
-    for world safety but log a warning (#1676)."""
+    for world safety but log a warning (#1676), on every such start (#3891)."""
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
         _server(
             community_id=community,
             server_id=server_id,
-            config={JAR_KEY_CONFIG_FIELD: "d" * 64},
+            config={
+                JAR_KEY_CONFIG_FIELD: "d" * 64,
+                JAR_DELIVERED_CONFIG_FIELD: "d" * 64,
+            },
         )
     )
     cp = FakeControlPlane(
@@ -559,6 +563,67 @@ async def test_start_jar_update_skips_hydrate_when_held_is_fresh_and_warns(
     assert cp.start_jar_relpath == "server.jar"
     stored = uow.servers.by_id[ServerId(server_id)]
     assert stored.config[JAR_KEY_CONFIG_FIELD] == "e" * 64
+
+    # The server stops and keeps its set on the Worker. The next start skips the
+    # hydrate again, still runs JAR d, and so warns again (issue #3891).
+    stored.desired_state = DesiredState.STOPPED
+    stored.assigned_worker_id = None
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        await use_case(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["start", "start"]
+    assert f"JAR updated ({'d' * 64} -> {'e' * 64})" in caplog.text
+
+
+async def test_start_after_a_failed_hydrate_still_warns_of_the_jar_update(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed hydrate does not hide the JAR change from the next start (#3891)."""
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+
+    def start_server(cp: FakeControlPlane, key: str) -> StartServer:
+        return StartServer(
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
+            jar_provisioner=FakeJarProvisioner(key=key),
+            store_generation=FakeStoreGenerationReader(generation=5),
+            file_store=FakeFileStore(seed_eula=True),
+        )
+
+    # A start hydrates JAR d onto the Worker, and the server stops.
+    await start_server(FakeControlPlane(place_to=WorkerId(worker)), "d" * 64)(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    stopped = uow.servers.by_id[ServerId(server_id)]
+    stopped.desired_state = DesiredState.STOPPED
+    stopped.assigned_worker_id = None
+    # Upstream then publishes JAR e. The next start hydrates, and the hydrate fails.
+    failed = CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="boom")
+    with pytest.raises(CommandDispatchError):
+        await start_server(
+            FakeControlPlane(place_to=WorkerId(worker), outcomes={"hydrate": failed}),
+            "e" * 64,
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+    # The Worker then reports a working set as fresh as the store, so the next
+    # start on it skips the hydrate and runs JAR d.
+    cp = FakeControlPlane(
+        place_to=WorkerId(worker),
+        held={(WorkerId(worker), ServerId(server_id)): 5},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await start_server(cp, "e" * 64)(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["start"]
+    assert f"JAR updated ({'d' * 64} -> {'e' * 64})" in caplog.text
 
 
 async def test_place_and_start_persists_both_jar_config_fields() -> None:
