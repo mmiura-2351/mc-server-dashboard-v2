@@ -229,7 +229,7 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             # nothing a restore can stage, an unsafe member or a bomb past the
             # decompressed-size cap (issue #3237). The same verdict the sweep's
             # probe reaches, so it crosses the seam as the same error.
-            raise BackupUnreadableError(storage_ref) from exc
+            raise BackupUnreadableError(storage_ref, detail=str(exc)) from exc
         except (
             RestorePartiallyPublishedError,
             RestorePublicationUnknownError,
@@ -279,7 +279,7 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
             # it and say why, without a storage type crossing the seam. An archive
             # past the decompressed-size cap is the same verdict (issue #3237): no
             # restore can extract it, so the sweep records it and moves on.
-            raise BackupUnreadableError(storage_ref) from exc
+            raise BackupUnreadableError(storage_ref, detail=str(exc)) from exc
         except StorageUnavailableError as exc:
             # The probe reads every archive byte, so a backend outage lands here
             # readily (issue #2371). It is NOT a verdict about the archive: keeping

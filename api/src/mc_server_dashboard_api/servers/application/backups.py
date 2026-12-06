@@ -702,11 +702,18 @@ class RestoreBackup:
                     # and audit. ``current`` was left untouched by Storage.
                     await self._mark_health(lock, backup_id, BackupHealth.QUARANTINED)
                     raise
-                except BackupUnreadableError:
+                except BackupUnreadableError as exc:
                     # The restore was the read that found the archive's bytes gone
                     # (issue #3230). Record the verdict the sweep would have, so the
                     # next attempt is refused up front instead of re-reading the
                     # archive; a sweep that later reads it back sound revises it.
+                    # The answer does not say why; the log does (issue #3975).
+                    _LOG.warning(
+                        "restore of backup %s: its archive cannot be restored "
+                        "(%s); marking unreadable",
+                        backup_id.value,
+                        exc.detail,
+                    )
                     await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
                     raise
                 except BackupRestorePartiallyPublishedError as exc:

@@ -726,7 +726,17 @@ class BackupUnreadableError(ServerError):
     corrupt — the bytes are all there, the contents are bad) and from
     :class:`BackupStorageUnavailableError` (the store could not serve the request at
     all, which is a transient condition and no verdict about the archive).
+
+    ``detail`` is what the store said was wrong with the archive, when a read just
+    found it: the bytes that do not read, the member it will not extract and why,
+    or the cap. The sweep and the restore log it, so an operator can tell the
+    cases apart; no answer carries it (issue #3975). It is ``None`` for a backup
+    already recorded ``UNREADABLE``.
     """
+
+    def __init__(self, storage_ref: str, *, detail: str | None = None) -> None:
+        super().__init__(storage_ref)
+        self.detail = detail
 
 
 class BackupStorageUnavailableError(ServerError):
