@@ -108,6 +108,42 @@ export async function createRole(
   return res.json();
 }
 
+// Create a server over the API, skipping the wizard and its catalog round trip.
+// No Worker runs in the e2e stack, so it stays stopped and unassigned.
+export async function createServer(
+  request: APIRequestContext,
+  token: string,
+  communityId: string,
+): Promise<{ id: string; name: string }> {
+  const res = await request.post(
+    `${API_URL}/api/communities/${communityId}/servers`,
+    {
+      headers: { authorization: `Bearer ${token}` },
+      data: {
+        name: uniqueName("srv").toLowerCase(),
+        server_type: "vanilla",
+        mc_edition: "java",
+        mc_version: "1.21.6",
+      },
+    },
+  );
+  expect(res.status(), await res.text()).toBe(201);
+  return res.json();
+}
+
+// The status a sign-in gets, for asserting that a deleted account no longer
+// signs in (login() itself asserts success).
+export async function loginStatus(
+  request: APIRequestContext,
+  username: string,
+  password: string,
+): Promise<number> {
+  const res = await request.post(`${API_URL}/api/auth/login`, {
+    data: { username, password },
+  });
+  return res.status();
+}
+
 export async function listServers(
   request: APIRequestContext,
   token: string,
