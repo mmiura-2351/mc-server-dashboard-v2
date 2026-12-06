@@ -229,14 +229,17 @@ class FinalSnapshotFailure:
 
 
 class WorkingSetConditionReason(enum.Enum):
-    """Why the data plane refused a snapshot publish of the server (issue #900).
+    """Why a snapshot of the server was refused for its working set (issue #900).
 
-    The reason of its ``422`` answer (STORAGE.md Section 4.5): the staged
-    working set dropped some, not all, region files of a dimension that still
-    exists, so Minecraft would regenerate the lost chunks as new terrain.
+    ``INCOMPLETE`` is the data plane's ``422`` (STORAGE.md Section 4.5): the
+    staged working set dropped some, not all, region files of a dimension that
+    still exists, so Minecraft would regenerate the lost chunks as new terrain.
+    ``CORRUPT`` is a region check that found corrupt region files: the Worker's
+    before it packs, or the data plane's ``422`` (STORAGE.md Section 8).
     """
 
     INCOMPLETE = "working_set_incomplete"
+    CORRUPT = "working_set_corrupt"
 
 
 @dataclass(frozen=True)
@@ -249,19 +252,20 @@ class MissingRegionDirectory:
 
 @dataclass(frozen=True)
 class WorkingSetCondition:
-    """The snapshot publish the data plane last refused for its working set (#900).
+    """The snapshot of the server last refused for its working set (#900).
 
-    What the ``422 working_set_incomplete`` answer said: ``affected_count``
-    region directories lost region files, ``directories`` names the lost files
-    of each, both lists capped by the data plane, and ``truncated`` says a cap
-    dropped some. The operator needs the names for the recovery in STORAGE.md
-    Section 4.5.
+    For ``INCOMPLETE``, what the ``422 working_set_incomplete`` answer said:
+    ``affected_count`` region directories lost region files, ``directories``
+    names the lost files of each, both lists capped by the data plane, and
+    ``truncated`` says a cap dropped some. The operator needs the names for the
+    recovery in STORAGE.md Section 4.5. A ``CORRUPT`` refusal names no files,
+    so all three are ``None``.
     """
 
     reason: WorkingSetConditionReason
-    affected_count: int
-    directories: tuple[MissingRegionDirectory, ...]
-    truncated: bool
+    affected_count: int | None = None
+    directories: tuple[MissingRegionDirectory, ...] | None = None
+    truncated: bool | None = None
 
     def to_json(self) -> dict[str, object]:
         """The condition as the server read and the status frames carry it."""
@@ -269,10 +273,14 @@ class WorkingSetCondition:
         return {
             "reason": self.reason.value,
             "affected_count": self.affected_count,
-            "directories": [
-                {"directory": entry.directory, "missing": list(entry.missing)}
-                for entry in self.directories
-            ],
+            "directories": (
+                None
+                if self.directories is None
+                else [
+                    {"directory": entry.directory, "missing": list(entry.missing)}
+                    for entry in self.directories
+                ]
+            ),
             "truncated": self.truncated,
         }
 

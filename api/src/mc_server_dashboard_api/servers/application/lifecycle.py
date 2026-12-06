@@ -178,6 +178,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     ControlPlane,
     FileEdit,
     HeldServerWorkerNotConnectedError,
+    TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
     console_line_bytes,
@@ -235,6 +236,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ObservedState,
     ServerId,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -370,6 +373,26 @@ def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
         outcome.status is CommandStatus.SERVER_NOT_FOUND
         and _WORKING_SET_ABSENT_MARKER in outcome.message
     )
+
+
+async def record_corrupt_working_set(
+    uow: UnitOfWork, server: Server, outcome: CommandOutcome
+) -> None:
+    """Record a snapshot the Worker refused over corrupt region files (#900).
+
+    The server's page shows it until a publish commits. Public because the
+    periodic snapshot scheduler records the same answer.
+    """
+
+    if outcome.transfer_failure_reason is not TransferFailureReason.WORKING_SET_CORRUPT:
+        return
+    async with uow:
+        await uow.servers.set_working_set_condition(
+            server.community_id,
+            server.id,
+            WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
+        )
+        await uow.commit()
 
 
 def _unanswered_hydrate(exc: Exception) -> bool:
@@ -3214,6 +3237,7 @@ class StopServer:
                 raise FinalSnapshotRefusedError(detail, status=snapshot.status)
             if not snapshot.success:
                 _log_failed_final_snapshot(server_id, snapshot)
+                await record_corrupt_working_set(self.uow, server, snapshot)
             return await self._unless_upload_in_flight(
                 _FinalSnapshot(
                     answered_at=snapshot.answered_at,
