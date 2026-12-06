@@ -25,8 +25,27 @@ before every shell command, so a bug here must never stop unrelated work. The
 one thing that fails the other way is the record: when it is missing or cannot
 be read, adding ``approved`` is refused.
 
-This is a guard against mistakes, not a security boundary. ``sh -c '...'``, a
-JSON body passed with ``--input``, or writing the record by hand goes past it.
+This is a guard against mistakes, not a security boundary. It reads, as bash
+does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
+``$(...)``, backticks in double quotes, redirects set apart from the word
+before them, ``#`` comments, line continuations that split no word or
+operator, and here-documents, when each ``<<`` in the command opens one. Of a
+here-document it reads a delimiter of letters, digits and ``_``, bare or in
+quotes, on a line neither continued nor quoted past its end, and a body that
+ends at the first line that is exactly the delimiter, with no line before it
+that holds only the delimiter and blanks. It reads the ``$(...)`` and
+backticks in an unquoted body too. Of several here-documents on one line, it
+may misread all but the first.
+
+Other, rarer shell syntax is out of scope: the guard may misread it either
+way, letting through a call that a shell makes, or refusing a command that
+makes none. So is a substitution it cannot read, such as one with an open
+quote: it may hide the others. So are other programs' options: a ``gh`` call
+starts at any word that is ``gh`` or ends in ``/gh``. A subagent's
+``gh issue create`` is checked only when the command tokenises; when it does
+not, as with a quote left open, only rule 1 has a fallback pattern.
+``sh -c '...'``, a JSON body passed with ``--input``, or writing the record
+by hand goes past it too.
 
 Run ``scripts/agent_guard.py --self-test`` to check the rules against fixed
 cases. Pure standard library.
