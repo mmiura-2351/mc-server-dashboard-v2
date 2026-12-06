@@ -3347,9 +3347,9 @@ async def _archive_file_member_streams(
             paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
-        # On a thread, though the sort holds the GIL: at a million paths the loop
-        # ran up to 0.6 s late, once.
-        if (collision := await asyncio.to_thread(paths.collision)) is not None:
+        # On the loop, which a thread would not spare: the sort holds the GIL.
+        # Every off-loop job of this walk is spool I/O (issue #4226).
+        if (collision := paths.collision()) is not None:
             path, below = collision
             raise ArchiveUnreadableError(
                 f"archive holds a member that cannot be restored: {path!r} is "
