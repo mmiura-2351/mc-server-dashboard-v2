@@ -357,7 +357,7 @@ class HeaderCheckedTarInfo(tarfile.TarInfo):
     Two more headers describe a file, but not as ``tarfile`` reads them (issue
     #3828). One holds a PAX ``size`` record that disagrees with the member's GNU
     sparse real size: ``tarfile`` takes whichever it reads last as the member's
-    size. GNU tar 1.35 writes one for a sparse member that stores 8 GiB or more:
+    size. GNU tar 1.35 writes one for a sparse member that stores over 8 GiB:
     ``size`` is then the bytes stored, the real size the file's (measured in the
     review of #4620). The other is a member a PAX ``path`` names other than its
     ``GNU.sparse.name``: GNU tar's sparse format 0.1 keeps a long name there,

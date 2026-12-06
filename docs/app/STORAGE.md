@@ -2567,8 +2567,8 @@ describe a file: a negative size, or a sparse map entry with a negative offset
 or length, one past the real size, or entries that overlap or are out of order,
 issue #3802, or a size past `2**63 - 1` bytes, or whose records `tarfile`
 misreads: a PAX `size` record that disagrees with the GNU sparse real size,
-which GNU tar 1.35 writes for a sparse member that stores 8 GiB or more, past
-the 8 GiB decompressed-size cap anyway, or a name other than its
+which GNU tar 1.35 writes for a sparse member that stores over 8 GiB, past the
+8 GiB decompressed-size cap anyway, or a name other than its
 `GNU.sparse.name`, as GNU tar's sparse format 0.1 gives a member with a long
 name, issue #3828) or
 hold a member the extraction refuses, and `ArchiveTooLargeError` when the
