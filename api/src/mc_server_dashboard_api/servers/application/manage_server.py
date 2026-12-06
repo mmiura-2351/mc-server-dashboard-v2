@@ -1108,6 +1108,11 @@ class DeleteServer:
        a pack failure aborts the whole delete and the working set is never silently
        lost. A server with no published snapshot has nothing to pack (no-op).
 
+    Once the other archives are deleted, and before the row is, it records which
+    archive it kept, or that it kept none, at the server root (issue #4165). An
+    archive that lands under the server after the delete is then told apart from
+    the kept one, and the row-less archive reclaim deletes it past its grace.
+
     The pack and the archive prune happen before the row delete so a crash between
     the Storage work and the commit leaves the server row intact (the delete is
     simply retried), never a server whose Storage is pruned but row survives with a
@@ -1216,8 +1221,8 @@ class DeleteServer:
                     all_refs = await self.backup_store.list_archive_refs(
                         community_id=community_id, server_id=server_id
                     )
-                    # Each archive delete and the row delete rely on the lock (issue
-                    # #3927).
+                    # Each archive delete, and the record and the row delete below,
+                    # rely on the lock (issue #3927).
                     for ref in all_refs:
                         if ref != head_ref:
                             await lock.ensure_held()
@@ -1228,6 +1233,17 @@ class DeleteServer:
                             )
                             done.append(f"archive {ref} deleted")
                     await lock.ensure_held()
+                    # Record the archive this delete kept before the row goes
+                    # (issue #4165): the row-less archive reclaim deletes every
+                    # other archive under the deleted server, and once the rows
+                    # cascade nothing else names it. Written on every attempt, so
+                    # a retry whose head changed records its own.
+                    await self.backup_store.record_kept_archive(
+                        community_id=community_id,
+                        server_id=server_id,
+                        storage_ref=head_ref,
+                    )
+                    done.append("kept-archive record written")
                     # The server's resource grants cascade from the row (Section 10).
                     await self.uow.servers.delete(server_id)
                     await self.uow.commit()

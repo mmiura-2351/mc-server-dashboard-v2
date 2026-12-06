@@ -197,6 +197,8 @@ _CALLS: dict[str, _Call] = {
     ),
     "list_backups": lambda r: r.storage.list_backups(*r.scope),
     "list_backup_entries": lambda r: r.storage.list_backup_entries(*r.scope),
+    "record_kept_backup": lambda r: r.storage.record_kept_backup(*r.scope, r.backup),
+    "list_stored_servers": lambda r: r.storage.list_stored_servers(),
     "restore_backup": lambda r: r.storage.restore_backup(*r.scope, r.backup),
     "check_backup_health": lambda r: r.storage.check_backup_health(*r.scope, r.backup),
     "delete_backup": lambda r: r.storage.delete_backup(*r.scope, r.backup),

@@ -78,6 +78,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
     PublishPhase,
 )
 from mc_server_dashboard_api.storage.adapters.fs import (
+    KEPT_BACKUP_RECORD,
     _acquire_off_loop,
     _CappedTarGz,
     _close_abandoned,
@@ -85,8 +86,11 @@ from mc_server_dashboard_api.storage.adapters.fs import (
     _create_spool,
     _discard_spool,
     _format_generation_marker,
+    _format_kept_backup,
     _parse_generation_marker,
+    _parse_kept_backup,
     _run_spool_writer,
+    _stored_server_scope,
     _translating_io_faults,
     _writing_off_loop,
 )
@@ -125,6 +129,7 @@ from mc_server_dashboard_api.storage.domain.port import (
     PublisherFence,
     SnapshotHandle,
     Storage,
+    StoredServer,
     SubtreeExtent,
     WorkingSetView,
 )
@@ -1725,6 +1730,32 @@ class ObjectStorage(Storage):
             for obj in sorted(objs, key=lambda o: o.key)
             if obj.key.endswith(".tar.gz")
         ]
+
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        # One PUT replaces the record whole (issue #4165).
+        record = self._server_prefix(community_id, server_id) + KEPT_BACKUP_RECORD
+        async with self._client_factory() as client:
+            await client.put_object(record, _format_kept_backup(key))
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        # The listing the sweep takes, grouped by server prefix; a server's
+        # record is read only when the listing holds one (issue #4165).
+        found: list[StoredServer] = []
+        async with self._client_factory() as client:
+            objs = await client.list_objects(KeyNamespace.COMMUNITIES)
+            for server_prefix, keys in sorted(_group_by_server(objs).items()):
+                _namespace, community, servers, server, _ = server_prefix.split("/")
+                scope = _stored_server_scope(community, server)
+                if servers != "servers" or scope is None:
+                    continue
+                record = server_prefix + KEPT_BACKUP_RECORD
+                kept = None
+                if record in keys:
+                    kept = _parse_kept_backup(await _read_all(client, record))
+                found.append(StoredServer(*scope, kept=kept))
+        return found
 
     async def restore_backup(
         self,
