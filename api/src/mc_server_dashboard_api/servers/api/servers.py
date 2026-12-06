@@ -165,6 +165,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidServerNameError,
     InvalidSlugError,
     InvalidSnapshotIntervalError,
+    LaunchFileIsADirectoryError,
     LifecycleLockLostError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
@@ -1973,6 +1974,10 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     # (issue #3223). Raised before the desired-state flip, so nothing started; a
     # storage failure is transient, and the retry makes the write again.
     WorkingSetSeedFailedError: (Outcome.ERROR, "seed_failed"),
+    # ...unless a directory is at the file's name (issue #4608): no retry clears
+    # that, so the start answers the reason the Worker's refusal of the same write
+    # answers (issue #3299), and the user deletes the directory.
+    LaunchFileIsADirectoryError: (Outcome.DENIED, "launch_file_is_a_directory"),
     # StartServer's EULA read or ``accept_eula`` write hit a store outage (issue
     # #3233). Both run before the desired-state flip, in a transaction that is
     # then rolled back, so nothing started and the retry repeats the same read or

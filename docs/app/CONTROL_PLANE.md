@@ -1915,7 +1915,9 @@ code. The HTTP mapping lives at the file routes
 `IS_A_DIRECTORY` (Section 5) answers `409 launch_file_is_a_directory` instead
 (issue #3299): a directory is at the name of a player-group file, and the user
 deletes it while the server is stopped. Every other refusal of a launch's edit
-answers `409 command_failed`.
+answers `409 command_failed`. A start that meets that directory in the stored
+files, as it regenerates the file before the launch, answers the same 409
+(issue #4608; [`DATABASE.md`](DATABASE.md) Section 7, "Player groups").
 
 ---
 

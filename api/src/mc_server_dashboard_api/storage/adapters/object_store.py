@@ -107,6 +107,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
@@ -2366,7 +2367,7 @@ class ObjectStorage(Storage):
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
                 if await client.list_objects(key + "/"):
-                    raise PathTraversalError(
+                    raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
                 # A file at a parent's name is in the way (issue #4318).

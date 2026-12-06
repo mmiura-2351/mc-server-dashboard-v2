@@ -828,7 +828,9 @@ file from the then-current union before it decides whether to hydrate:
 - A file whose bytes already equal the union (the change was made at rest) is not
   rewritten.
 - A storage failure fails the start with 503 `seed_failed` before anything is
-  launched, and the row stays for the next attempt.
+  launched, and the row stays for the next attempt. A directory at the file's
+  name fails it with 409 `launch_file_is_a_directory` instead, since no retry
+  clears it: the user deletes the directory (#4608).
 - The rows are cleared once the Worker answers that the launch succeeded, each
   only if its `token` is still the one the start read, so a change committed
   meanwhile stays owed for the start after.
