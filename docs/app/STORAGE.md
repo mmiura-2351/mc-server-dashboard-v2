@@ -2256,7 +2256,7 @@ Reads, deletes and a rename *away* do not ask, so a name created before the
 rule, or by a running server, stays reachable: it can be listed, read,
 downloaded, deleted or renamed to one the rule admits. Restore and the health
 check ask the whole rule (Section 3.3, issues #4278, #3975), and so does the
-snapshot ingest (Section 8, issues #4607, #3975), which is so never stricter
+snapshot ingest (Section 8, issues #4607, #3975). The ingest is never stricter
 than the Worker's pack: both hold the contract's numbers.
 
 **Stored data past the rule** stays as it is, as stored before the rule, before
