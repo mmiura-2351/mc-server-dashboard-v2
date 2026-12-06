@@ -1620,7 +1620,10 @@ class FileEntry(_message.Message):
     SIZE_FIELD_NUMBER: _builtins.int
     KIND_FIELD_NUMBER: _builtins.int
     name: _builtins.str
-    """name is the entry's base name (no path separators)."""
+    """name is the entry's base name (no path separators), escaped to UTF-8: each
+    byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
+    digits, and a DEL is DEL "7f" (issue #4586).
+    """
     size: _builtins.int
     """size is the entry's own size in bytes (a symlink's is the length of its
     target string, never followed); 0 for a directory.

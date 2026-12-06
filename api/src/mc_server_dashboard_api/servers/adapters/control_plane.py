@@ -89,6 +89,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.object_key import unescape_key_name
 
 # Map the fleet result code to the servers outcome status (same names, distinct
 # enums on either side of the seam).
@@ -158,10 +159,15 @@ def _edit_commands(edits: Sequence[FileEdit]) -> tuple[EditFileCommand, ...]:
 def _to_outcome(result: CommandResult) -> CommandOutcome:
     listing = None
     if result.file_listing is not None:
+        # The Worker sends each name escaped, as an object key holds it, since a
+        # proto string must be UTF-8 (issue #4586). Its escapes are canonical; a
+        # name whose are not is kept as it came.
         listing = OutcomeFileListing(
             entries=tuple(
                 OutcomeFileEntry(
-                    name=e.name, kind=_KIND_BY_FLEET_KIND[e.kind], size=e.size
+                    name=unescape_key_name(e.name) or e.name,
+                    kind=_KIND_BY_FLEET_KIND[e.kind],
+                    size=e.size,
                 )
                 for e in result.file_listing.entries
             ),

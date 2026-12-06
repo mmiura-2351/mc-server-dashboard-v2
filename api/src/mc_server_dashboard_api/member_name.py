@@ -12,8 +12,10 @@ backends can hold:
   directory may have 128 components and a file 129;
 - at most :data:`MAX_COMPONENT_BYTES` bytes in a name's one component, Linux's
   ``NAME_MAX``;
-- at most :data:`MAX_PATH_BYTES` bytes in the whole path, the Worker's snapshot
-  member bound. It is an upper bound only: issue #3979 decides the final number.
+- at most :data:`MAX_PATH_BYTES` bytes in the whole path, measured as the object
+  key that holds it (issue #3979): what a 1024-byte key carries below the longest
+  prefix the object store puts before a name, a restore's staging prefix. It is
+  the Worker's snapshot member bound too.
 
 The numbers are the cross-language contract in
 ``proto/contract/member_name_limits.json``. Which characters a name may carry is
@@ -30,7 +32,11 @@ from __future__ import annotations
 
 MAX_DIRECTORY_DEPTH = 128
 MAX_COMPONENT_BYTES = 255
-MAX_PATH_BYTES = 4095
+MAX_PATH_BYTES = 847
+# A directory make-dir creates is held to 5 bytes less: the object store keeps it
+# as a marker object below it, ``<dir>/.dir``, which a hydrate, a snapshot, a
+# backup and a restore each carry as a file at that longer path (issue #3979).
+MAX_MADE_DIRECTORY_PATH_BYTES = MAX_PATH_BYTES - len("/.dir")
 
 # The reasons, named as the 422 problem reasons the files-API doors answer with.
 NAME_TOO_LONG = "name_too_long"
@@ -47,16 +53,17 @@ def member_name_refusal(path: str, *, is_dir: bool) -> str | None:
     dropped first, as a ``RelPath`` drops them: they name the same place. A
     ``..`` is not this rule's to judge.
 
-    Lengths are bytes as the Worker counts them, so a name is measured in UTF-8,
-    and a surrogate escape, as ``tarfile`` decodes a byte that is not UTF-8,
-    counts as the one byte it stands for. Any other lone surrogate has no bytes
-    to count: ``path`` must not carry one.
+    Lengths are bytes as the Worker counts them. A component is measured in
+    UTF-8, and a surrogate escape, as ``tarfile`` decodes a byte that is not
+    UTF-8, counts as the one byte it stands for. The path is measured as the
+    object key that holds it (:func:`key_bytes`). Any other lone surrogate has no
+    bytes to count: ``path`` must not carry one.
     """
 
-    sizes = _component_sizes(path)
-    if any(size > MAX_COMPONENT_BYTES for size in sizes):
+    parts = _parts(path)
+    if any(_utf8_bytes(part) > MAX_COMPONENT_BYTES for part in parts):
         return NAME_TOO_LONG
-    components, size = _path_size(sizes)
+    components, size = _path_size(parts)
     return extent_refusal(
         directories=components if is_dir else components - 1, path_bytes=size
     )
@@ -70,7 +77,7 @@ def component_refusal(path: str) -> str | None:
     whatever the move grows, since its components are new.
     """
 
-    if any(size > MAX_COMPONENT_BYTES for size in _component_sizes(path)):
+    if any(_utf8_bytes(part) > MAX_COMPONENT_BYTES for part in _parts(path)):
         return NAME_TOO_LONG
     return None
 
@@ -94,16 +101,35 @@ def path_size(path: str) -> tuple[int, int]:
     """``path``'s components and bytes, measured as :func:`member_name_refusal`
     measures them, with its precondition."""
 
-    return _path_size(_component_sizes(path))
+    return _path_size(_parts(path))
 
 
-def _component_sizes(path: str) -> list[int]:
-    return [
-        len(part.encode("utf-8", "surrogateescape"))
-        for part in path.split("/")
-        if part not in ("", ".")
-    ]
+def key_bytes(name: str) -> int:
+    """The bytes of ``name`` in an object key, as the object store escapes it.
+
+    Its UTF-8 bytes, with DEL and each byte outside a valid UTF-8 sequence
+    counted as 3 (``storage.adapters.object_key``, issue #4503). A surrogate
+    escape is the byte it stands for. ``/`` is never escaped, so a path's count
+    is the sum of its segments' and its separators. The Worker counts a path the
+    same way, both pinned to the contract's ``path_bytes_vectors``.
+    """
+
+    raw = name.encode("utf-8", "surrogateescape")
+    escaped = sum(
+        1
+        for char in raw.decode("utf-8", "surrogateescape")
+        if char == "\x7f" or "\udc80" <= char <= "\udcff"
+    )
+    return len(raw) + 2 * escaped
 
 
-def _path_size(sizes: list[int]) -> tuple[int, int]:
-    return len(sizes), sum(sizes) + max(len(sizes) - 1, 0)
+def _parts(path: str) -> list[str]:
+    return [part for part in path.split("/") if part not in ("", ".")]
+
+
+def _utf8_bytes(part: str) -> int:
+    return len(part.encode("utf-8", "surrogateescape"))
+
+
+def _path_size(parts: list[str]) -> tuple[int, int]:
+    return len(parts), sum(map(key_bytes, parts)) + max(len(parts) - 1, 0)

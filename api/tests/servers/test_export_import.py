@@ -2271,7 +2271,7 @@ def _exactly(size: int) -> str:
     [
         (_deep(129), "path_too_deep"),
         ("world/" + "n" * 256, "name_too_long"),
-        (_exactly(4096), "path_too_long"),
+        (_exactly(848), "path_too_long"),
     ],
 )
 async def test_import_member_the_rule_refuses_creates_no_row(
@@ -2317,7 +2317,7 @@ async def test_import_member_naming_the_root_creates_no_row(member: str) -> None
 
 
 @pytest.mark.parametrize(
-    "member", [_deep(128), "world/" + "n" * 255, _exactly(4095), "a\\b", "a\x85b"]
+    "member", [_deep(128), "world/" + "n" * 255, _exactly(847), "a\\b", "a\x85b"]
 )
 async def test_import_member_the_rule_admits_is_published(member: str) -> None:
     community = uuid.uuid4()

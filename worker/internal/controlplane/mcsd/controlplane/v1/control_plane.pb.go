@@ -2666,7 +2666,9 @@ func (x *FileListing) GetTruncated() bool {
 // authoritative-Storage listing into one response shape (name, kind, size).
 type FileEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// name is the entry's base name (no path separators).
+	// name is the entry's base name (no path separators), escaped to UTF-8: each
+	// byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
+	// digits, and a DEL is DEL "7f" (issue #4586).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// size is the entry's own size in bytes (a symlink's is the length of its
 	// target string, never followed); 0 for a directory.
