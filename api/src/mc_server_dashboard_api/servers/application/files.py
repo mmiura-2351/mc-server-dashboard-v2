@@ -215,8 +215,8 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # ``tarfile`` fails on with ``ValueError`` (a GNU sparse field that does not read
 # as a number), ``IndexError`` (a tar cut inside an old GNU sparse extension
 # block) or ``RecursionError`` (a chain of a few hundred extended headers, #3810),
-# and one whose size, sparse map or name cannot describe a file, is a
-# ``ReadError`` too.
+# and one whose size, sparse map or name cannot describe a file as ``tarfile``
+# reads it, is a ``ReadError`` too.
 # ``zipfile`` raises far more than ``BadZipFile``:
 # ``zlib.error``, ``LZMAError`` and ``OSError`` (bzip2) for damaged member data,
 # ``EOFError`` for short member data, ``RuntimeError`` for an encrypted member and
