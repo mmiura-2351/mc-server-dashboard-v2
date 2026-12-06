@@ -1064,8 +1064,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (`final_snapshot_refusal` `busy` or `unavailable`, Section 2.3 "A stopped
   server a Worker still holds"), or refused the stop itself over a container
   of the server it could not end (`unavailable` too, #4596), is held with no
-  bound, until a retry of what was refused succeeds or someone releases it
-  without the snapshot (#4056). The header then
+  bound, until a retry succeeds or someone releases it without the snapshot
+  (#4056). The header then
   shows a held notice to every reader, in place of Start's release wait:
   "The server's host is still busy with this server, so it has not taken the
   final save. The save is retried automatically." for `busy`, and "The
@@ -1078,7 +1078,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   neutral release reason, for example "The server's host could not complete
   the stop and its final save, so the server stays held. This is retried
   automatically; wait for it to succeed, then try again." Stop stays offered,
-  and retries what was refused at once: the snapshot, or the stop. A holder
+  and retries at once. A holder
   of `server:stop` also gets **Release without saving…**, a button of its own
   beside Stop and never an entry of its menu,
   offered exactly while the API accepts the release: at rest under a stopped

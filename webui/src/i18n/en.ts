@@ -150,8 +150,8 @@ export const en = {
   // The same hold once the Worker refused the final snapshot BUSY or
   // UNAVAILABLE (#4056): the server stays held, with no bound, until a retry
   // of the snapshot succeeds (#4057). A stop the Worker refused over a
-  // leftover records UNAVAILABLE too, and then the stop is what is retried
-  // (#4596), so that reason names the stop as well as the save.
+  // leftover records UNAVAILABLE too (#4596), so that reason names the stop
+  // as well as the save.
   "common.serverHeld.busy":
     "The server's host is still busy with it and has not taken its final save, so the server stays held. The save is retried automatically; wait for it to succeed, then try again.",
   "common.serverHeld.unavailable":
@@ -575,8 +575,8 @@ export const en = {
   // A stop's Worker refused the final snapshot BUSY or UNAVAILABLE and holds
   // the server until a retry succeeds (#4056): the notice in place of the
   // release wait above, by refusal (#4057). A stop the Worker refused over a
-  // leftover records UNAVAILABLE too, and then the stop is what is retried
-  // (#4596), so that notice names the stop as well as the save.
+  // leftover records UNAVAILABLE too (#4596), so that notice names the stop
+  // as well as the save.
   "serverDetail.held.busy":
     "The server's host is still busy with this server, so it has not taken the final save. The save is retried automatically. Until it succeeds, the server cannot be started, edited, backed up or deleted.",
   "serverDetail.held.unavailable":

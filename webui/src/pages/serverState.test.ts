@@ -349,8 +349,8 @@ describe("heldNoticeKey", () => {
   });
 
   // A stop the Worker refuses over a leftover records `unavailable` too
-  // (#4596), and then the stop is retried, not the save. The value does not
-  // tell the two apart, so its notice names both and never the save alone.
+  // (#4596). The value does not tell the two apart, so its notice names both
+  // and never the save alone.
   it.each([
     ["en", /could not complete the stop and its final save/, /save is retried/],
     [
