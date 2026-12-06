@@ -249,12 +249,15 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 		case result.FileContent != nil:
 			cr.Result = &controlplanev1.CommandResult_FileContent{FileContent: result.FileContent}
 		case result.Output != "":
-			cr.Result = &controlplanev1.CommandResult_CommandOutput{CommandOutput: result.Output}
+			// The console output is the game server's text (escapeText).
+			cr.Result = &controlplanev1.CommandResult_CommandOutput{CommandOutput: escapeText(result.Output)}
 		}
 	} else {
 		cr.Error = &controlplanev1.CommandError{
-			Code:    mapErrorCode(result.ErrorCode),
-			Message: result.ErrorMessage,
+			Code: mapErrorCode(result.ErrorCode),
+			// The message can quote a file name or a daemon's text (escapeText,
+			// issue #4604).
+			Message: escapeText(result.ErrorMessage),
 			// FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548);
 			// it is UNSPECIFIED for every other code, the proto3 default.
 			FileAccessReason: mapFileAccessReason(result.FileAccessReason),
@@ -316,7 +319,8 @@ func (t *transport) SendLogLine(_ context.Context, event session.LogEvent) error
 				ServerId: event.ServerID,
 				Event: &controlplanev1.Event_LogLine{
 					LogLine: &controlplanev1.LogLine{
-						Line:   event.Line,
+						// The game server's text (escapeText, issue #4466).
+						Line:   escapeText(event.Line),
 						Stream: mapLogStream(event.Stream),
 					},
 				},
@@ -663,14 +667,14 @@ func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
 }
 
 // toFileListing maps the domain listing onto the wire FileListing message. Each
-// name is escaped first (escapeName): a name is bytes, and gRPC refuses to
+// name is escaped first (escapeText): a name is bytes, and gRPC refuses to
 // marshal a proto string that is not valid UTF-8 and ends the stream (issue
 // #4586).
 func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 	entries := make([]*controlplanev1.FileEntry, 0, len(listing.Entries))
 	for _, e := range listing.Entries {
 		entries = append(entries, &controlplanev1.FileEntry{
-			Name: escapeName(e.Name),
+			Name: escapeText(e.Name),
 			Kind: mapFileEntryKind(e.Kind),
 			Size: e.Size,
 		})
@@ -678,20 +682,23 @@ func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 	return &controlplanev1.FileListing{Entries: entries, Truncated: listing.Truncated}
 }
 
-// escapeName returns name as valid UTF-8 that keeps every byte of it, in the
+// escapeText returns text as valid UTF-8 that keeps every byte of it, in the
 // notation the API escapes a name into an object key with (STORAGE.md Section
 // 7.3): valid UTF-8 passes through, except DEL (0x7F), which becomes DEL "7f",
 // and each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase
-// hex digits, so the byte 0xFF becomes DEL "ff".
-func escapeName(name string) string {
+// hex digits, so the byte 0xFF becomes DEL "ff". Each proto string the Worker
+// fills with text it did not build goes through it: a listed name, a command's
+// error message and console output, and a log line. gRPC refuses to marshal a
+// proto string that is not valid UTF-8 and ends the stream.
+func escapeText(text string) string {
 	var out strings.Builder
-	for i := 0; i < len(name); {
-		r, size := utf8.DecodeRuneInString(name[i:])
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
 		switch {
 		case r == utf8.RuneError && size == 1, r == 0x7f:
-			fmt.Fprintf(&out, "\x7f%02x", name[i])
+			fmt.Fprintf(&out, "\x7f%02x", text[i])
 		default:
-			out.WriteString(name[i : i+size])
+			out.WriteString(text[i : i+size])
 		}
 		i += size
 	}
