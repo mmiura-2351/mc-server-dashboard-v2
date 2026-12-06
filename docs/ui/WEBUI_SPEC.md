@@ -566,9 +566,9 @@ retry of a late final-snapshot result that finds the server already released
 follows the release's frame with the record the server holds.
 
 A snapshot publish the data plane refuses `422 working_set_incomplete` or
-`422 working_set_corrupt`, and a periodic or final snapshot the Worker refuses
-over corrupt region files, publish a `status` frame `{working_set_condition}`
-too, after the write that records the refusal commits (#900). The next publish that commits clears it
+`422 working_set_corrupt`, and a periodic snapshot, or a final snapshot
+answered in time, that the Worker refuses over corrupt region files,
+publish a `status` frame `{working_set_condition}` too, after the write that records the refusal commits (#900). The next publish that commits clears it
 and publishes the frame with `null`. The same refusal again, naming the same
 files, writes nothing and publishes nothing.
 
