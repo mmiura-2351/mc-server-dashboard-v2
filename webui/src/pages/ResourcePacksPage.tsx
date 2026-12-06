@@ -60,6 +60,9 @@ function uploadErrorKey(error: unknown): TranslationKey {
   if (error instanceof ApiError && error.reason === "invalid_display_name") {
     return "resourcePacks.error.invalidDisplayName";
   }
+  if (error instanceof ApiError && error.reason === "upload_busy") {
+    return "resourcePacks.error.uploadBusy";
+  }
   return "resourcePacks.error.uploadFailed";
 }
 

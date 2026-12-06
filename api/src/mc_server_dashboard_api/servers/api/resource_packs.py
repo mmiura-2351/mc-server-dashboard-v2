@@ -41,6 +41,7 @@ from mc_server_dashboard_api.dependencies import (
     get_download_resource_pack,
     get_get_resource_pack_assignment,
     get_list_resource_packs,
+    get_plugin_and_pack_upload_admission,
     get_settings,
     get_unassign_resource_pack,
     get_upload_resource_pack,
@@ -64,6 +65,9 @@ from mc_server_dashboard_api.http_streaming import (
 )
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
+)
 from mc_server_dashboard_api.servers.application.resource_packs import (
     MAX_RESOURCE_PACK_BYTES,
     AssignResourcePack,
@@ -89,6 +93,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    UploadBusyError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.resource_pack import (
@@ -170,6 +175,9 @@ async def upload_resource_pack(
     use_case: Annotated[UploadResourcePack, Depends(get_upload_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     base_url: Annotated[str, Depends(_public_base_url)],
+    admission: Annotated[
+        ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
+    ],
 ) -> ResourcePackResponse:
     """Upload a resource pack (server:update in any community, issue #1176).
 
@@ -178,6 +186,13 @@ async def upload_resource_pack(
     #4002), over 200 characters, or carries a control character, a line or
     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
     (issues #3922, #3988).
+
+    **Only a few at a time (issue #3917).** The pack is validated on the small
+    pool the archive uploads validate on. This route and the plugin upload admit
+    at most four uploads at a time between them, apart from the archive uploads'
+    four. One past that is 503 ``upload_busy``, refused after the filename and
+    the display name are checked and before the upload is read, with nothing
+    stored; sending it again shortly is the remedy.
     """
 
     # The name goes into the object key, the public download URL and the GC's
@@ -195,12 +210,15 @@ async def upload_resource_pack(
         raise _unprocessable("invalid_display_name")
 
     try:
-        pack = await use_case(
-            filename=filename,
-            display_name=stored_name,
-            content=file.file,
-            uploaded_by=user.id.value,
-        )
+        with admission.slot():
+            pack = await use_case(
+                filename=filename,
+                display_name=stored_name,
+                content=file.file,
+                uploaded_by=user.id.value,
+            )
+    except UploadBusyError as exc:
+        raise _service_unavailable("upload_busy") from exc
     except InvalidResourcePackError as exc:
         raise _unprocessable("invalid_resource_pack") from exc
     except FileTooLargeError as exc:
