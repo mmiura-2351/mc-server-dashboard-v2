@@ -2424,25 +2424,20 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
     ) -> WorkingSetReport:
         # One-shot fsck of an existing backup (issue #744). Extract the archive into
-        # a throwaway staging under the decompressed-byte cap (the restore path's
-        # extractor), walk it for structurally corrupt ``.mca`` files (#738), then
-        # remove the staging. Read-only: it never publishes and never touches
-        # ``current`` — only the WorkingSetReport is returned, so the caller persists
-        # the verdict (HEALTHY/QUARANTINED) in the DB. Re-running yields the same
-        # report (no on-disk state drifts).
+        # a throwaway staging in local temp under the decompressed-byte cap (the
+        # restore path's extractor), walk it for structurally corrupt ``.mca`` files
+        # (#738), then remove the staging. Read-only: it never publishes and never
+        # touches ``current`` — only the WorkingSetReport is returned, so the caller
+        # persists the verdict (HEALTHY/QUARANTINED) in the DB. Re-running yields
+        # the same report (no on-disk state drifts).
         archive = self._backup_path(community_id, server_id, key)
         if not await asyncio.to_thread(archive.is_file):
             raise NotFoundError(f"backup not found: {key.value}")
-        staging = (
-            self._server_root(community_id, server_id)
-            / "incoming"
-            / f"fsck-{key.value}-{uuid.uuid4().hex}"
-        )
-        await asyncio.to_thread(staging.mkdir, parents=True, exist_ok=False)
-        # The staging dir lives under incoming/ exactly like a restore, so pin it
-        # with the same active-staging lease for the life of the fsck — otherwise a
-        # concurrent orphan-staging sweep would _rmtree it mid-extract (issue #183).
-        self._register_staging(staging)
+        # Not under the store's incoming/ (issue #3537): the integrity-sweep CLI
+        # runs this beside the API, whose sweep pins only its own process's staging
+        # there and would remove this one mid-walk, so the regions not yet read
+        # would count as absent. No sweep reaches local temp, so nothing pins it.
+        staging = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix=".fsck."))
         try:
             await self._run_on_staging(
                 staging, _extract_tar_gz_into, archive, staging, self._max_restore_bytes
@@ -2497,18 +2492,49 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId
     ) -> WorkingSetReport:
         # One-shot fsck of the on-disk authoritative snapshot (issue #744). Lease the
-        # snapshot so a concurrent publish cannot reclaim it mid-walk (issue #1702).
+        # snapshot so a concurrent publish in this process cannot reclaim it
+        # mid-walk (issue #1702).
+        #
+        # The lease is in process, so a publish in another process can (issue
+        # #3537): the API's, while the integrity-sweep CLI walks. The walk then
+        # fails on a vanished file, or skips the files not yet read. So once the
+        # walk ends, or fails with an OSError, ``current`` is read again. Naming the
+        # walked snapshot, the outcome stands: snapshot ids are fresh, and a publish
+        # reclaims only a snapshot it flipped ``current`` away from. Moved, the new
+        # ``current`` is walked. Gone, NotFoundError is raised as for a server never
+        # published: a delete's prune unlinks ``current`` before it removes trees.
+        # There is no retry cap: each retry needs another publish of this server
+        # within one walk, and a walk reads only region headers.
+        #
         # Read-only: it never mutates ``current``. Raises NotFoundError if nothing is
         # published. The single region rule set (issue #927) tolerates a published
         # snapshot's legitimate unpadded tail or the sweep would falsely quarantine a
         # healthy live-format snapshot.
-        current, release = await _acquire_off_loop(
-            _release_orphaned_lease, self._lease_current, community_id, server_id
-        )
-        try:
-            return await self._read_leased(current, check_working_set, current)
-        finally:
-            release()
+        while True:
+            current, release = await _acquire_off_loop(
+                _release_orphaned_lease, self._lease_current, community_id, server_id
+            )
+            try:
+                try:
+                    report = await self._read_leased(
+                        current, check_working_set, current
+                    )
+                except OSError:
+                    if await self._still_current(community_id, server_id, current):
+                        raise
+                else:
+                    if await self._still_current(community_id, server_id, current):
+                        return report
+            finally:
+                release()
+
+    async def _still_current(
+        self, community_id: CommunityId, server_id: ServerId, snapshot: Path
+    ) -> bool:
+        """Whether ``current`` names ``snapshot``; NotFoundError if it names none."""
+
+        live = await asyncio.to_thread(self._current_dir, community_id, server_id)
+        return live == snapshot
 
     async def prune_to_final_snapshot(
         self,
