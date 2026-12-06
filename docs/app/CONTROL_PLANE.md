@@ -158,7 +158,7 @@ a WARN that names the command kind and server id (never the payload):
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
 | `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
-| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 95,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
+| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
@@ -407,12 +407,18 @@ launch no resync reported gets no such report, as before: on an unbroken session
 API settles it from the `CommandResult`. A reservation that changes no lifecycle
 state — a hydrate, a snapshot of a stopped server, the deleted-server scratch
 reclaim — is not reported. So a hydrate still in flight from the previous
-session leaves an assigned, `desired=running` server `unknown`, and once its
-grace and any backoff have passed, the reconciler's re-sent start is refused
-`BUSY` on every tick until the hydrate releases the reservation, since `BUSY`
-adds no backoff (CONFIGURATION.md Section 5.6). This is an accepted residual
-(issue #3588): the reservation keeps the start out, so it costs refused
-re-sends and a row that reads `unknown` meanwhile, not a wrong state. Each
+session leaves an assigned, `desired=running` server `unknown`. A row that read
+`crashed` when the reconciler re-sent its start keeps `crashed` instead: the
+disconnect leaves a crashed row as it is (Section 4.4), and a re-sent start
+writes no observed state when its hydrate goes unanswered. The hydrate runs under its
+session's context, which the Worker cancels when that session ends, before it
+reconnects, so the hydrate holds the reservation only until its transfer
+notices. If it still holds it once the grace and any backoff have passed, the
+reconciler's re-sent start is refused `BUSY` on every tick until the hydrate
+releases the reservation, since `BUSY` adds no backoff (CONFIGURATION.md
+Section 5.6). This is an accepted residual (issue #3588): the reservation keeps
+the start out, so it costs refused re-sends and a row that reads `unknown` or
+`crashed` meanwhile, not a wrong state. Each
 server is reported once: a live instance and a reservation never share an id, and a failed-stop orphan whose retry stop holds the reservation is
 reported `SERVER_STATE_UNKNOWN`, since whether that process is gone is exactly what
 the Worker cannot say. The first such resync

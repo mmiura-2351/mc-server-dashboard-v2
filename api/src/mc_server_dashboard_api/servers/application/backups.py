@@ -1378,7 +1378,9 @@ class PruneScheduledBackups:
     selects it (issue #4162): a NotFound that was false, from a store that
     flapped, would take the real archive with the row. The next pass HEADs it
     again. A row whose archive is truly gone therefore stays until the
-    dangling-row repair (:class:`DeleteDanglingBackups`) removes it. Any other
+    dangling-row repair (:class:`DeleteDanglingBackups`) removes it or a user
+    deletes it by hand (:class:`DeleteBackup`: the archive delete is
+    idempotent, so the row delete follows). Any other
     store failure stops the prune before it selects or deletes anything, with a
     WARNING that names the backup, rather than rank on partial information; the
     next run retries.
