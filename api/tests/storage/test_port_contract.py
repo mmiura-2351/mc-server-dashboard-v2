@@ -2411,6 +2411,11 @@ _ODD_MEMBERS: dict[str, tuple[str, bytes, str]] = {
         tarfile.REGTYPE,
         "",
     ),
+    # Past the rule's other two bounds (issue #3975): a file below 129 directory
+    # levels, which no hydrate takes, and a component of 256 bytes, which the
+    # Worker cannot snapshot.
+    "deeper_than_128_levels": ("/".join(["d"] * 129 + ["f"]), tarfile.REGTYPE, ""),
+    "name_past_255_bytes": ("world/" + "n" * 256, tarfile.REGTYPE, ""),
 }
 
 
