@@ -2,6 +2,8 @@ package containerdriver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -283,6 +285,13 @@ func recordedRunningInstaller() *forgeFakeDocker {
 	docker.present = map[string]bool{forgeInstallID: true}
 	docker.running = map[string]bool{forgeInstallID: true}
 	return docker
+}
+
+// fingerprintOf is the fingerprint the driver records for an installer holding
+// content.
+func fingerprintOf(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
 }
 
 // specSummary names each created container with its command, for a failure

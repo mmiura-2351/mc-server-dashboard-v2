@@ -1,6 +1,8 @@
 package execution
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,9 +11,9 @@ import (
 )
 
 // hostPaths is a PathResolver that maps relpaths onto the host working dir,
-// mirroring the now-removed host-process driver, and answers Exists and Files
-// from it. These fixtures hold regular files only, so a plain glob honours the
-// no-links contract.
+// mirroring the now-removed host-process driver, and answers Exists, Files, Read
+// and Fingerprint from it. These fixtures hold regular files only, so a plain
+// glob and read honour the no-links contract.
 func hostPaths(workingDir string) PathResolver {
 	files := func(pattern string) ([]string, error) {
 		matches, err := filepath.Glob(filepath.Join(workingDir, filepath.FromSlash(pattern)))
@@ -35,6 +37,18 @@ func hostPaths(workingDir string) PathResolver {
 			return err == nil && len(matches) == 1
 		},
 		Files: files,
+		Read: func(rel string, maxBytes int) ([]byte, bool) {
+			data, err := os.ReadFile(filepath.Join(workingDir, filepath.FromSlash(rel)))
+			return data, err == nil && len(data) <= maxBytes
+		},
+		Fingerprint: func(rel string) (string, bool) {
+			data, err := os.ReadFile(filepath.Join(workingDir, filepath.FromSlash(rel)))
+			if err != nil {
+				return "", false
+			}
+			sum := sha256.Sum256(data)
+			return hex.EncodeToString(sum[:]), true
+		},
 	}
 }
 
