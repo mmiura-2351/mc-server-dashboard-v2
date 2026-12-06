@@ -60,6 +60,29 @@ class StoredArchive:
     modified_at: dt.datetime
 
 
+@dataclass(frozen=True)
+class KeptArchive:
+    """The archive ``DeleteServer`` kept under a server (issue #4165).
+
+    ``storage_ref`` is ``None`` when the server had no backup to keep.
+    """
+
+    storage_ref: str | None
+
+
+@dataclass(frozen=True)
+class StoredServer:
+    """One server the store holds data for, and its kept-archive record (#4165).
+
+    ``kept`` is ``None`` when the server holds no record that reads: a server
+    never deleted, or one deleted before ``DeleteServer`` wrote the record.
+    """
+
+    community_id: CommunityId
+    server_id: ServerId
+    kept: KeptArchive | None
+
+
 class BackupArchiveStore(abc.ABC):
     """Port: the backup layer's seam to the authoritative-copy archive store."""
 
@@ -109,6 +132,30 @@ class BackupArchiveStore(abc.ABC):
         The same archives :meth:`list_archive_refs` lists, each with the time
         the row-less archive reclaim ages it by. Raises
         :class:`BackupStorageUnavailableError` when the store cannot list them.
+        """
+
+    @abc.abstractmethod
+    async def record_kept_archive(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        storage_ref: str | None,
+    ) -> None:
+        """Record the archive ``DeleteServer`` keeps under the server (#4165).
+
+        Replaces any earlier record, so a retried delete records its own choice;
+        ``None`` records that it keeps none. The row-less archive reclaim reads
+        it once the row is gone. Raises :class:`BackupStorageUnavailableError`
+        when the store cannot write it.
+        """
+
+    @abc.abstractmethod
+    async def list_stored_servers(self) -> list[StoredServer]:
+        """List every server the store holds data for, with its record (#4165).
+
+        Raises :class:`BackupStorageUnavailableError` when the store cannot list
+        them.
         """
 
     @abc.abstractmethod

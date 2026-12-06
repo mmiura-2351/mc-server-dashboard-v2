@@ -1307,8 +1307,9 @@ keeps the artifacts below.
 4. Delete the community.
 
 **What it leaves in storage.** Each server deletion keeps the server's latest
-backup archive, if any, its `final.tar.gz`, if it ever published a snapshot, and
-its generation marker under `communities/<community-id>/servers/<server-id>/`
+backup archive, if any, its `final.tar.gz`, if it ever published a snapshot, its
+generation marker and its `kept-backup.json` record under
+`communities/<community-id>/servers/<server-id>/`
 ([`STORAGE.md`](STORAGE.md) Section 2.1). Deleting the community removes no
 storage, and nothing reclaims the `communities/<community-id>/` prefix, so those
 archives stay as operator-level artifacts with no row. An operator recovers from
