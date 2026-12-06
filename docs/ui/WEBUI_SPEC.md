@@ -406,6 +406,11 @@ stop was released without its final snapshot, or `session_ended` for a stop
 still held whose final snapshot keeps meeting the end of its Worker's session,
 and the Worker that still holds the working set, both null otherwise;
 DATABASE.md Section 7),
+`working_set_condition` (the snapshot publish the data plane last refused for
+the server's working set, as its `422` said it: `{reason, affected_count,
+directories: [{directory, missing}], truncated}`, `reason` being
+`working_set_incomplete`, null otherwise; DATABASE.md Section 7, STORAGE.md
+Section 4.5),
 `creation_incomplete` (whether the server's create seed or import has yet to
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start or an export is `409 creation_incomplete`; DATABASE.md Section 7),
@@ -456,8 +461,8 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
-| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, backup_retention, creation_incomplete, has_enabled_backup_schedule}]}` with `server_id: null` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{working_set_condition}` for a snapshot publish refused for the server's working set, or the publish that ends it (`null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, working_set_condition, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
+| `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, working_set_condition, backup_retention, creation_incomplete, has_enabled_backup_schedule}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
 that carries status opens with a **`snapshot`** frame and gets a fresh one
@@ -472,7 +477,8 @@ them): the persisted observed and desired states, the assigned Worker
 `crash_not_restarted`), the final-snapshot refusal
 (`final_snapshot_refusal`, `null` when none), the failed final snapshot
 (`final_snapshot_failure` and `final_snapshot_failed_worker_id`, both `null` when
-none), the backup retention policy
+none), the working-set condition (`working_set_condition`, `null` when none),
+the backup retention policy
 (`backup_retention`, `null` when none) and whether the creation has yet to
 finish (`creation_incomplete`) of the stream's scope, read together from each server's row — the server for the per-server stream (only when `status` is among the
 subscribed streams), every server of the community for the community stream —
@@ -557,6 +563,12 @@ committed unpublished (#4314): a retried `running` carries both `null`, and the
 retry of a late final-snapshot result that finds the server already released
 follows the release's frame with the record the server holds.
 
+A snapshot publish the data plane refuses `422 working_set_incomplete`
+publishes a `status` frame `{working_set_condition}` too, after the write that
+records the refusal commits (#900). The next publish that commits clears it
+and publishes the frame with `null`. The same refusal again, naming the same
+files, writes nothing and publishes nothing.
+
 Every write of a server's backup retention policy publishes a `status` frame
 `{backup_retention}` too, after the write that made it commits (#4169): the
 policy as stored by `PUT …/{sid}/backups/retention`, or `null` from its
@@ -600,13 +612,14 @@ A client applies each `status` frame by setting the fields it carries, so
 another tab's dashboard offers the actions of the current intent without a
 reload (#3428), gates Start and Stop on the current assignment (#3818) and
 shows a held server's notice and release by the current refusal (#4057), and
-the server's page shows its failed final snapshot (#3977), and
+the server's page shows its failed final snapshot (#3977) and its
+refused snapshots (#900), and
 an open Backups or Schedules tab shows the current retention policy and its
 keep-all warning (#4169), also as backup schedules are enabled or disabled
 elsewhere (#4167), and the dashboard and the server's page show an
 unfinished creation, with Start held, until its end (#4068). A frame that
 carries only `final_snapshot_refusal`, only the failed final snapshot, only
-`backup_retention`, only `creation_incomplete` or only
+`working_set_condition`, only `backup_retention`, only `creation_incomplete` or only
 `has_enabled_backup_schedule` is one of these, not a malformed frame.
 
 Ordering: the subscription is registered before the snapshot is read, so every
@@ -1128,6 +1141,24 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   notice shows alone and this one does not: another stop of a refused server
   whose Worker is away releases nothing (#4111), so its way out would not
   work, while the refusal's release does (#4007).
+- A server whose last snapshot publish the data plane refused because the
+  Worker's world lost region files the stored copy has (`working_set_condition`
+  with `reason` `working_set_incomplete`, Section 2.3) shows a notice in the
+  header to every reader, titled "Snapshots are refused: region files are
+  missing" (#900). It says the latest snapshot was not saved and why, that the
+  stored copy is unchanged and each snapshot is refused until this is
+  resolved, and the recovery of [`STORAGE.md`](../app/STORAGE.md) Section 4.5:
+  stop the server, then restore a backup if the files were lost by accident,
+  or delete the same files in the Files tab if they were removed on purpose;
+  the next start loads the stored copy, so changes since the last successful
+  snapshot are lost. Below it the notice lists the missing files by folder,
+  `<directory>: <name>, <name>`, as the refusal named them, and says when that
+  list was shortened (`truncated`). It does not hold Start. There is nothing to
+  dismiss: the notice follows the server read, the snapshot and the
+  `{working_set_condition}` status frame (Section 2.6), and the API clears it
+  once a snapshot publish commits. A reason this client does not word shows no
+  notice. When the refused snapshot was a stop's final one, the "could not be
+  confirmed" notice shows too: both are true.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
 - Log tail: last ~200 lines, link to Console tab.
@@ -2008,34 +2039,39 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   returns, and nothing moves them on its own
   ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler)
   Section 5.6, "A Worker that never reconnects"). The stop message says the
-  host is not reachable and the stop still stands: a host back in time gets
-  the stop, with the final snapshot, and a stop retried once it is back does
-  that at once. That holds for a server still running there and for one whose
-  process is gone and is owed only its final snapshot (issue #3983). "Not
+  host is not reachable and the stop still stands: the system resumes the
+  stop on a host back in time, and a stop retried once it is back does that
+  at once. That holds for a server still running there and for one whose
+  process is gone and is owed only its final snapshot (issue #3983). The
+  message promises no outcome there, since a host that refuses the stop or
+  the final snapshot again keeps the server held, and names no final snapshot
+  for that return: none is taken of a server whose host is not known to hold
+  the store's working set (`awaiting_hydrate`,
+  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5). "Not
   reachable" also fits a Worker already back on a new session, which the
   same 503 can name. A host back after the release keeps its instance, and
   nothing stops it. A second stop while the host is down releases the server
-  without that snapshot, and a start then moves it to another host. While a
+  without a final snapshot, and a start then moves it to another host. While a
   save the host already sent is still being stored, that stop answers
   `409 transition_conflict` instead (#4483), so the message says to stop again
   once the save finishes rather than promising the release at once. Right
   after an API restart, while the host has not reconnected to the new API, that
   stop answers `503 worker_not_yet_reconnected` and releases nothing (#3966): the
   host may still come back with the server running. Its message says so, and
-  says that a stop once the system has been up for the full reconcile wait
-  (about 11 minutes by default) releases the server without the snapshot. A
+  that the system then resumes the stop there, with no outcome and no final
+  snapshot promised, as above. It says that a stop once the system has been
+  up for the full reconcile wait (about 11 minutes by default) releases the
+  server without a final snapshot. A
   server held by a refused final snapshot, or by a stop the host refused
   over a leftover (#4596), is the exception: the second stop
   answers the same 503 and releases nothing (#4111), so its stop gets a
   message of its own (#4057). It says the host is not reachable, that it
   refused the stop or its final save, and that the stop released nothing, and
-  it names what does release the server: the host's return with the save, the
-  full reconcile wait without it (about 11
-  minutes by default), and the release without saving. The host's return
-  takes no save of a server whose host is not known to hold the store's
-  working set (`awaiting_hydrate`,
-  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5): no final snapshot
-  is taken of one. The client picks the message
+  it names what does release the server: the host's return once the stop
+  completes there, the full reconcile wait without the save (about 11
+  minutes by default), and the release without saving. It names no save for
+  the host's return, which takes none of an `awaiting_hydrate` server. The
+  client picks the message
   when it holds a refusal for the server or when the 503 carries a `detail`,
   which of the lifecycle 503s only the API's answer to a held stop does: a
   client that has yet to see the refusal still gets the `detail`, and a retry

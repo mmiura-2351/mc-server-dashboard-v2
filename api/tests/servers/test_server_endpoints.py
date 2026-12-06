@@ -131,11 +131,14 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     DesiredState,
     FinalSnapshotFailure,
     FinalSnapshotRefusal,
+    MissingRegionDirectory,
     ObservedState,
     ServerId,
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -1892,6 +1895,40 @@ def test_read_server_carries_the_failed_final_snapshot(failed: bool) -> None:
         body["final_snapshot_failure"],
         body["final_snapshot_failed_worker_id"],
     ) == (("transfer_failed", str(worker)) if failed else (None, None))
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["refused", "none"])
+def test_read_server_carries_the_working_set_condition(refused: bool) -> None:
+    # Issue #900: anyone who opens the server sees that its snapshots are
+    # refused, and the lost files the refusal named.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    if refused:
+        server.working_set_condition = WorkingSetCondition(
+            reason=WorkingSetConditionReason.INCOMPLETE,
+            affected_count=2,
+            directories=(
+                MissingRegionDirectory(
+                    directory="world/region", missing=("r.0.0.mca", "r.0.1.mca")
+                ),
+            ),
+            truncated=True,
+        )
+    app = _app(member=True, allow=True, read=_FakeUseCase(result=server))
+    resp = _client(app).get(f"/api/communities/{community}/servers/{uuid.uuid4()}")
+    assert resp.status_code == 200
+    assert resp.json()["working_set_condition"] == (
+        {
+            "reason": "working_set_incomplete",
+            "affected_count": 2,
+            "directories": [
+                {"directory": "world/region", "missing": ["r.0.0.mca", "r.0.1.mca"]}
+            ],
+            "truncated": True,
+        }
+        if refused
+        else None
+    )
 
 
 @pytest.mark.parametrize("incomplete", [True, False], ids=["unfinished", "finished"])

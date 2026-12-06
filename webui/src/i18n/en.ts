@@ -413,13 +413,13 @@ export const en = {
   // nothing fences an instance still alive there. The copy carries the steps
   // and the precondition itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the system resumes the stop there, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without a final snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
   // (#4111), or by a stop the Worker refused over a leftover (#4596): the
   // stop releases nothing, so "stop again to release" is wrong there. The
   // copy names what does release it instead (#4057).
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
@@ -427,7 +427,7 @@ export const en = {
   // It released nothing, since the host may come back with the server running;
   // a stop once the reconcile wait since the restart has passed releases it.
   "dashboard.lifecycle.stopWorkerNotYetReconnected":
-    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the system then resumes the stop there. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without a final snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -603,6 +603,16 @@ export const en = {
     "The final save keeps failing",
   "serverDetail.snapshotFailed.sessionEnded.body":
     "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
+  // The data plane refused the server's last snapshot because the host's world
+  // lost some region files the saved copy has (#900). The recovery is
+  // STORAGE.md Section 4.5's; the page lists the names below the body. The API
+  // takes the notice down, so it says what does.
+  "serverDetail.workingSet.incomplete.title":
+    "Snapshots are refused: region files are missing",
+  "serverDetail.workingSet.incomplete.body":
+    "The latest snapshot of this server was not saved. The world on the server's host no longer has some region files that the saved copy has, listed below, and saving it would lose those parts of the world. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. If the files were lost by accident, restore a backup. If you removed them on purpose, delete the same files in the Files tab. The next start then loads the saved copy, so changes since the last successful snapshot are lost. This notice clears once a snapshot succeeds.",
+  "serverDetail.workingSet.incomplete.truncated":
+    "The list is shortened: more files are missing than it shows.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

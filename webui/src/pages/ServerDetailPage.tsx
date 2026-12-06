@@ -429,6 +429,13 @@ function Header({
   // session-end notice gives as a way out. So the refusal's notice and its
   // release stand alone (#4007).
   const refusalAlone = sessionEnded && refusal !== null;
+  // The data plane refused the last snapshot publish because the host's world
+  // lost region files the saved copy has (#900). A reason this client does
+  // not word shows nothing.
+  const incomplete =
+    server.working_set_condition?.reason === "working_set_incomplete"
+      ? server.working_set_condition
+      : null;
 
   return (
     <div className="page-head">
@@ -542,6 +549,28 @@ function Header({
                 },
               )}
             </div>
+          </div>
+        )}
+        {/* Every snapshot is refused until the operator recovers (#900,
+            STORAGE.md Section 4.5), which needs the names the refusal gave.
+            The API clears it on the next publish that commits, so there is
+            nothing to dismiss. */}
+        {incomplete !== null && (
+          <div className="working-set-notice">
+            <div className="working-set-notice-title">
+              {t("serverDetail.workingSet.incomplete.title")}
+            </div>
+            <div>{t("serverDetail.workingSet.incomplete.body")}</div>
+            <ul className="working-set-notice-files">
+              {incomplete.directories.map((entry) => (
+                <li key={entry.directory}>
+                  {entry.directory}: {entry.missing.join(", ")}
+                </li>
+              ))}
+            </ul>
+            {incomplete.truncated && (
+              <div>{t("serverDetail.workingSet.incomplete.truncated")}</div>
+            )}
           </div>
         )}
         {/* Another client can read the flag while the creation still runs,
