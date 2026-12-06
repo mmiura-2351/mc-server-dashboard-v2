@@ -31,6 +31,17 @@ class PathTraversalError(StorageError):
     """
 
 
+class PathIsADirectoryError(PathTraversalError):
+    """A ``write_file`` target names a directory (issue #4608).
+
+    Both backends refuse to write file bytes over a directory (issue #542): the fs
+    adapter finds a directory at the name, the object adapter finds keys under the
+    name's prefix. A subclass of :class:`PathTraversalError`, so every caller that
+    refuses it as an invalid path still does; the servers seam names it apart so
+    that a start whose player-group file is a directory can say so.
+    """
+
+
 class SymlinkRefusedError(StorageError):
     """A ``rel_path`` resolves through a symlink at some component (issue #2432).
 

@@ -957,6 +957,11 @@ export interface paths {
          *     refused here: a backup the platform wrote of names a running server created
          *     uploads again.
          *
+         *     **A path is a file or a directory, never both (issue #3989).** An archive
+         *     with a file member and another member at its path or below it, in either
+         *     order, is 422 ``invalid_archive``, refused before it is stored: no restore
+         *     can hold both. Its ``detail`` names the path.
+         *
          *     **Only a few archive uploads at a time (issue #3843).** This route, the files
          *     upload's extract and the server import validate on one small pool of two
          *     threads, and admit at most four archive uploads at a time between them. One

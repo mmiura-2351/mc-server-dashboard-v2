@@ -9,6 +9,7 @@ command failure 409, not-running 409), and the success serialisation.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
@@ -51,6 +52,7 @@ from mc_server_dashboard_api.dependencies import (
     get_start_server,
     get_stop_server,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
@@ -92,6 +94,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     SnapshotUploadInFlightError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.groups import GroupKind
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
@@ -1114,6 +1117,54 @@ def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
     assert resp.status_code == 409
     assert resp.json()["reason"] == "launch_file_is_a_directory"
     assert "ops.json" not in resp.text
+
+
+def test_a_start_whose_owed_player_file_is_a_directory_is_409_naming_it(
+    tmp_path: Path,
+) -> None:
+    # Issue #4608. A stopped server owes its ops.json a group change, and a
+    # directory is at that name in the stored files. The start's regeneration
+    # cannot write it, and no retry clears it, so the start answers the same
+    # reason the Worker's refusal of the launch write does (issue #3299), not the
+    # retryable 503 seed_failed.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+
+    async def _seed() -> None:
+        await file_store.write_file(
+            community_id=server.community_id,
+            server_id=server.id,
+            rel_path="eula.txt",
+            content=b"eula=true\n",
+        )
+        await file_store.make_dir(
+            community_id=server.community_id, server_id=server.id, rel_path="ops.json"
+        )
+        await uow.groups.mark_sync_pending([server.id], GroupKind.OP)
+
+    asyncio.run(_seed())
+    use_case = StartServer(
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=WorkerId(uuid.uuid4())),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=file_store,
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "launch_file_is_a_directory"
 
 
 # --- the start guard the Web UI gates Start on (issue #3860) ----------------

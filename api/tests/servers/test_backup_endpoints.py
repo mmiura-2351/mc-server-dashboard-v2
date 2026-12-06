@@ -3503,6 +3503,60 @@ def test_upload_of_a_member_restore_refuses_is_422_and_stores_nothing(
     assert backups.by_id == {}
 
 
+def _members(*members: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in members:
+            info = tarfile.TarInfo(name=name)
+            info.type = kind
+            data = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data) if data else None)
+    return buf.getvalue()
+
+
+_BOTH_WAYS = "unsafe member: 'a' is named both as a file and as a directory"
+
+
+@pytest.mark.parametrize(
+    ("content", "detail"),
+    [
+        pytest.param(
+            _members(("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+            f"{_BOTH_WAYS} (above 'a/b')",
+            id="file-then-below",
+        ),
+        pytest.param(
+            _members(("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+            _BOTH_WAYS,
+            id="file-then-directory",
+        ),
+        pytest.param(
+            _members(("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+            f"{_BOTH_WAYS} (above 'a/b')",
+            id="below-then-file",
+        ),
+        pytest.param(
+            _members(("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+            _BOTH_WAYS,
+            id="directory-then-file",
+        ),
+    ],
+)
+def test_upload_of_a_path_named_both_as_a_file_and_a_directory_is_422(
+    content: bytes, detail: str
+) -> None:
+    # No restore can hold a file and a directory at one path, in either order
+    # (issue #3989), so the upload refuses the archive before storing it.
+    resp, store, backups, _ = _upload_through_the_route(content)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "invalid_archive"
+    assert resp.json()["detail"] == detail
+    assert store.stored == []
+    assert backups.by_id == {}
+
+
 def _cut_inside_a_member() -> bytes:
     """A gzip tar cut inside its one member's data.
 

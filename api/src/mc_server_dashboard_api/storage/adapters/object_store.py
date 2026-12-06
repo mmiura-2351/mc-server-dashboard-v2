@@ -69,6 +69,7 @@ from mc_server_dashboard_api.archive_member import (
     EndCheckedReader,
     GzipReader,
     HeaderLimits,
+    MemberPaths,
     is_canonical_name,
     without_tar_root_prefix,
 )
@@ -107,6 +108,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
@@ -2366,7 +2368,7 @@ class ObjectStorage(Storage):
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
                 if await client.list_objects(key + "/"):
-                    raise PathTraversalError(
+                    raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
                 # A file at a parent's name is in the way (issue #4318).
@@ -3311,7 +3313,11 @@ async def _archive_file_member_streams(
     member walk or from a member's chunk stream. So does one holding a member
     :func:`refuse_unrestorable_member` refuses — a link, special, absolute or
     ``..`` member, by the rule the fs extraction shares (issue #3550): it reads,
-    but nothing can be restored from it, override or not.
+    but nothing can be restored from it, override or not. So does one that names
+    one path both as a file and as a directory (issue #3989), which the store
+    would hold as two keys or as the later one alone: the walk keeps every
+    member's path it yields or passes as a directory (``MemberPaths``) and looks
+    once it has passed the last, so its memory grows with the member count.
 
     The archive is read to its end, as the upload gate reads it (issue #3798):
     the walk goes through :class:`EndCheckedReader` and must stop at the
@@ -3346,6 +3352,7 @@ async def _archive_file_member_streams(
             ),
         )
     jobs = _HandleJobs()
+    paths = MemberPaths()
     try:
         while True:
             with archive_read_errors_as_verdicts():
@@ -3369,8 +3376,18 @@ async def _archive_file_member_streams(
                     async for _chunk in parts:
                         pass
                 continue
+            paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
+        # On the loop, which a thread would not spare: the sort holds the GIL.
+        # Every off-loop job of this walk is spool I/O (issue #4226).
+        if (collision := paths.collision()) is not None:
+            path, below = collision
+            raise ArchiveUnreadableError(
+                f"archive holds a member that cannot be restored: {path!r} is "
+                "named both as a file and as a directory"
+                + ("" if below is None else f" (above {below!r})")
+            )
         with archive_read_errors_as_verdicts():
             async for _zeros in archive.past_end_marker(jobs):
                 pass
