@@ -2008,12 +2008,14 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   returns, and nothing moves them on its own
   ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler)
   Section 5.6, "A Worker that never reconnects"). The stop message says the
-  host is not reachable and the stop still stands: a host back in time
-  completes the stop, and a stop retried once it is back does that at once.
-  That holds for a server still running there and for one whose process is
-  gone and is owed only its final snapshot (issue #3983). The message names
-  no final snapshot for that return: none is taken of a server whose host is
-  not known to hold the store's working set (`awaiting_hydrate`,
+  host is not reachable and the stop still stands: the system resumes the
+  stop on a host back in time, and a stop retried once it is back does that
+  at once. That holds for a server still running there and for one whose
+  process is gone and is owed only its final snapshot (issue #3983). The
+  message promises no outcome there, since a host that refuses the stop or
+  the final snapshot again keeps the server held, and names no final snapshot
+  for that return: none is taken of a server whose host is not known to hold
+  the store's working set (`awaiting_hydrate`,
   [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5). "Not
   reachable" also fits a Worker already back on a new session, which the
   same 503 can name. A host back after the release keeps its instance, and
@@ -2025,8 +2027,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   after an API restart, while the host has not reconnected to the new API, that
   stop answers `503 worker_not_yet_reconnected` and releases nothing (#3966): the
   host may still come back with the server running. Its message says so, and
-  says that a stop once the system has been up for the full reconcile wait
-  (about 11 minutes by default) releases the server without the snapshot. A
+  that the system then resumes the stop there, with no outcome and no final
+  snapshot promised, as above. It says that a stop once the system has been
+  up for the full reconcile wait (about 11 minutes by default) releases the
+  server without a final snapshot. A
   server held by a refused final snapshot, or by a stop the host refused
   over a leftover (#4596), is the exception: the second stop
   answers the same 503 and releases nothing (#4111), so its stop gets a

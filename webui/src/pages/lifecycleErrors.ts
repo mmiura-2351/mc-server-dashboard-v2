@@ -439,12 +439,14 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 //             places it on another Worker. While an upload of the server from
 //             that Worker is still being committed, neither releases it, and
 //             that second stop answers 409 (issue #4483). A Worker back before
-//             the release completes the stop, which a retried stop does at
+//             the release has the stop resumed, which a retried stop does at
 //             once, including for a server whose process is already gone and
 //             is owed only its final snapshot (issue #3983); one back after it
-//             keeps its instance, and nothing stops it. The message names no
-//             final snapshot for that return: none is taken of a server still
-//             awaiting its hydrate.
+//             keeps its instance, and nothing stops it. The message promises
+//             no outcome for that return, since the Worker may refuse the stop
+//             or the snapshot again and keep the server held, and names no
+//             final snapshot: none is taken of a server still awaiting its
+//             hydrate.
 // - restart — desired stays running, but an undelivered restart is never
 //             re-sent, so the operator restarts it once the Worker is back, or
 //             moves it (stop, stop again, start).
