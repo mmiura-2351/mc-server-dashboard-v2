@@ -734,24 +734,17 @@ no archive bytes and does not run the integrity sweep.
   row that is truly dangling has no archive to delete. If the store answered
   "not found" for an archive it still holds, the archive stays in the store
   with no row: no listing shows it. The row-less archive reclaim then deletes
-  it at the next API start or storage sweep pass (STORAGE.md Section 4.3),
-  unless the archive is younger than `storage_sweep.rowless_archive_grace_seconds`
-  (7 days by default). The grace counts from when the store wrote the archive,
-  not from the `--apply`, so the archive of a backup older than the grace gets
-  no window at all. One left under a server that has since been deleted is
-  reclaimed the same way, unless that server was deleted before `DeleteServer`
-  recorded the archive it kept (STORAGE.md Section 2.1). Copying the archives
-  of the rows the dry run lists out of the store is the only way to keep them.
-  Before the
-  `--apply`, do one of these:
-  - copy them out of
-    `communities/<community-id>/servers/<server-id>/backups/<storage_ref>.tar.gz`;
-    the dry run names all three for each row;
-  - set `storage_sweep.rowless_archive_grace_seconds` above the age of the
-    oldest of them, restart the API, and only then run the `--apply`. A
-    running API keeps the grace it started with. This only delays the
-    reclaim: the archive goes at the first pass after it is older than the
-    new grace. Copy it out within that time.
+  it once `storage_sweep.rowless_archive_grace_seconds` (7 days by default)
+  has passed since the first API start or storage sweep pass after the
+  `--apply`, the first to see it with no row (STORAGE.md Section 4.3). That
+  holds however old the backup is, and across API restarts. One left under a
+  server that has since been deleted is aged by its store time instead, and is
+  reclaimed unless that server was deleted before `DeleteServer` recorded the
+  archive it kept (STORAGE.md Section 2.1). Copying the archives of the rows
+  the dry run lists out of the store is the only way to keep them. They are at
+  `communities/<community-id>/servers/<server-id>/backups/<storage_ref>.tar.gz`,
+  and the dry run names all three for each row. Copy them out before the
+  `--apply`, or within the grace after it.
 - **Each deleted row is audited** as `backup:delete_dangling`, with no actor.
 - **`--apply` checks the store first.** It refuses with exit 2 unless the store
   owner marker names this database's installation (STORAGE.md Section 4.3). A
@@ -2569,14 +2562,13 @@ restore the storage volume from the same backup run, or copy out what the store
 gained since the dump, before the restored database's API starts. The API's GCs
 delete what no row of its database names, and a database restored to an earlier
 point has no row for anything the store gained since, backup archives included.
-The safety windows only delay the reclaim of the newest of those objects, each
-until it is older than its window: 1 h for the JAR-pool, plugin-cache and
-resource-pack GCs, and `storage_sweep.rowless_archive_grace_seconds` (7 days by
-default) for backup archives. The rest go soon after the first start: the
-backup archives at the start itself, the other objects at each GC's first pass,
-at most 10 minutes later (CONFIGURATION.md Section 5.7; STORAGE.md Section 4.3,
-under "Cases the marker does not cover"). Copying such an object out is the only
-way to keep it.
+The JAR-pool, plugin-cache and resource-pack GCs spare only the objects stored
+less than 1 h before their pass. The rest go at each GC's first pass, at most 10
+minutes after the first start (CONFIGURATION.md Section 5.7). A backup archive
+of a live server is kept for `storage_sweep.rowless_archive_grace_seconds` (7
+days by default) from the first start, whose reclaim is the first to see it with
+no row (STORAGE.md Section 4.3, under "Cases the marker does not cover").
+Copying such an object out is the only way to keep it.
 
 ## 11. Server export / import (ZIP)
 

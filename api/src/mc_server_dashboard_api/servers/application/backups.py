@@ -56,7 +56,8 @@ The dangling-row repair (:class:`DeleteDanglingBackups`, issue #4158) does not
 follow this order. It deletes the row of a backup whose archive the store
 reports missing and sends the store no archive delete, so a NotFound that was
 false does delete a row while its archive lingers. The row-less archive reclaim
-deletes that archive once it is older than the grace (issue #4106).
+deletes that archive once the grace has passed since a pass first saw it with no
+row (issues #4106, #4171).
 """
 
 from __future__ import annotations
@@ -1582,8 +1583,8 @@ class DeleteDanglingBackups:
     and a NotFound that was false, from a store that flapped, would take the
     real archive with the row. A false one instead leaves the archive in the
     store with no row: no listing shows it, and the row-less archive reclaim
-    deletes it once it is older than the grace (issue #4106). The grace counts
-    from the archive's write, so an old backup's archive goes at the next pass.
+    deletes it once the grace has passed since a pass first saw it with no row
+    (issues #4106, #4171), however old the backup is.
     Each deletion is audited post-commit as ``backup:delete_dangling`` with
     ``actor_id``, ``None`` when run headless, as the sweep audits its verdicts.
 
@@ -2319,8 +2320,8 @@ def _validate_backup_archive(
     through ``HeaderCheckedTarInfo`` as restore reads it (issue #3828): a chain
     of extended headers too long for ``tarfile`` to read, a header cut short or
     with a sparse field that does not read as a number, one whose size, sparse
-    map or name cannot describe a file, and a sparse map of more than 10,000
-    regions (issue #3869). Each
+    map or name cannot describe a file as ``tarfile`` reads it, and a sparse
+    map of more than 10,000 regions (issue #3869). Each
     file member's body is drained too, and what it holds counts toward the same
     cap on its own: for a sparse member that includes holes restore writes but
     nothing decompresses.
@@ -2422,8 +2423,9 @@ def _validate_backup_archive(
     except _TAR_GZ_READ_ERRORS as exc:
         # Not ``tarfile.TarError`` alone: a cut or damage inside a member's data
         # surfaces from the gzip layer as ``EOFError`` / ``zlib.error`` (#3769).
-        # A header ``tarfile`` fails on, or one that cannot describe a file, is a
-        # ``ReadError`` from ``HeaderCheckedTarInfo`` (#3828). The tuple guards
+        # A header ``tarfile`` fails on, or one that cannot describe a file as
+        # ``tarfile`` reads it, is a ``ReadError`` from ``HeaderCheckedTarInfo``
+        # (#3828). The tuple guards
         # our own code in the loop too, and none of it raises one of these: the
         # helpers it calls (``without_tar_root_prefix``, ``unrestorable_reason``,
         # ``_echoed_name``, the two ``_refuse_*`` guards, ``member_name_refusal``,
