@@ -37,6 +37,9 @@ from mc_server_dashboard_api.community.api import (
     roles,
 )
 from mc_server_dashboard_api.config import Settings, load_settings
+from mc_server_dashboard_api.core.adapters.api_process_lock import (
+    take_api_process_lock,
+)
 from mc_server_dashboard_api.core.adapters.database import (
     SqlAlchemyDatabasePing,
     create_engine,
@@ -792,7 +795,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def serve(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(
             settings.database.url,
             pool_size=settings.database.pool_size,
@@ -1658,6 +1661,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await version_fetcher.aclose()
             await assignment_fence_engine.dispose()
             await engine.dispose()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # One API process per database and store (STORAGE.md Section 4.3, issue
+        # #3903). The lock is taken before ``serve`` touches the store (the
+        # object-store probe, the claim, the startup sweep) and released only
+        # after all of it is torn down, a failed startup included, so another
+        # API process never overlaps this one's claim, sweeps or drain. The
+        # watcher shares the lock's one connection, so it stops just before the
+        # release.
+        api_process_lock = await take_api_process_lock(settings.database)
+        lock_watch_task = asyncio.create_task(api_process_lock.watch())
+        try:
+            async with serve(app):
+                yield
+        finally:
+            lock_watch_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await lock_watch_task
+            await api_process_lock.release()
 
     # The entire HTTP API is namespaced under ``/api`` (issue #498) so it can
     # never collide with an SPA client-side route: the SPA is served from this
