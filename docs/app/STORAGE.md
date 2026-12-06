@@ -631,9 +631,11 @@ backup of more, written before the writers' cap or stored past the platform,
 can cost up to about 5 GiB within the 8 GiB cap: a 256-byte path in each
 512-byte ustar header. The snapshot ingest has no entry cap either, and no path
 cap yet (issue #3975), so a snapshot that no Worker packs can cost up to about
-29 GiB within the data plane's 50 GiB body cap, at the same 256-byte path a
-header (297 bytes held a member, measured). The fs restore, probe and ingest keep
-nothing: the filesystem holds what they extracted.
+47 GiB within the data plane's 50 GiB body cap: directory members of names
+near the header limits' 16 Ki characters a member, which the object ingest
+admits and stores no key for, hold 0.94 of the bytes they take in the body
+(measured). The fs restore, probe and ingest keep nothing: the filesystem holds
+what they extracted.
 Past any of these limits restore and the
 probe raise `ArchiveUnreadableError`. They take a member at any depth the path
 length allows, on fs as on object: the fs adapter creates a member's
