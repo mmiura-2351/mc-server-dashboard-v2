@@ -2636,6 +2636,19 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # The Worker tracks no instance and could not end a container of
+                # the server it left (issue #3923), which is why it would refuse
+                # the final snapshot UNAVAILABLE too. A row that reads unknown is
+                # sent the stop again, never that snapshot, so the stop records
+                # the refusal, and the operator may release the server without
+                # the snapshot (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )
@@ -3091,10 +3104,10 @@ class StopServer:
         left unanswered (a timeout or a session end) keeps the row and the refusal
         alike (issue #4111): the snapshot the row is held for is still owed, and
         a stop while its Worker is gone must not mistake the row for one never
-        refused. A later refusal rewrites it. It is written only from here and
-        from the late result of a final snapshot, both under the stop-convergence
-        claim, so the value this reads before the dispatch is still the row's
-        when it answers.
+        refused. A later refusal rewrites it. It is written only from here,
+        from the late result of a final snapshot and from a stop refused over a
+        leftover (issue #4596), all under the stop-convergence claim, so the
+        value this reads before the dispatch is still the row's when it answers.
 
         A row whose Worker is not known to hold the store's working set
         (``awaiting_hydrate``: it has not hydrated the server under this assignment,
@@ -3375,6 +3388,9 @@ class StopServer:
     ) -> None:
         """Record on the row that the final snapshot was refused (issue #3697).
 
+        A stop refused over a leftover records the refusal the final snapshot
+        would draw for it (issue #4596).
+
         ``recorded`` is the value the row held before the dispatch; an unchanged
         value is not written again, so a refusal repeated every reconciler tick
         costs no write. The write's guard (still stopped, still this Worker's)
@@ -3519,6 +3535,15 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # A leftover the Worker could not end, recorded as ``_stop``
+                # records it (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )
