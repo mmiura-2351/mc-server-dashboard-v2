@@ -2446,6 +2446,35 @@ def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
     assert [error["loc"] for error in body["errors"]] == [["body", "query"]]
 
 
+async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+) -> None:
+    # A name that is not UTF-8 failed the search's JSON encoding with a 500
+    # (issue #4603). It is shown as the listing shows it (issue #4586). Through
+    # the real route, SearchFiles and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="a\udcffb.dat",
+        content=b"x",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: SearchFiles(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/search"), json={"query": "a", "by": "name"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"paths": ["a\x7fffb.dat"], "truncated": False}
+
+
 # --- per-resource grant (real checker) -------------------------------------
 
 

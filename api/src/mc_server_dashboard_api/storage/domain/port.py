@@ -240,6 +240,29 @@ class BackupEntry:
     modified_at: dt.datetime
 
 
+@dataclass(frozen=True)
+class KeptBackup:
+    """The backup archive ``DeleteServer`` kept under a server (issue #4165).
+
+    ``key`` is ``None`` when the server had no backup to keep.
+    """
+
+    key: BackupKey | None
+
+
+@dataclass(frozen=True)
+class StoredServer:
+    """One server the store holds data for, and its kept-backup record (#4165).
+
+    ``kept`` is ``None`` when the server holds no record that reads: a server
+    never deleted, or one deleted before ``DeleteServer`` wrote the record.
+    """
+
+    community_id: CommunityId
+    server_id: ServerId
+    kept: KeptBackup | None
+
+
 class SnapshotHandle(abc.ABC):
     """An opaque handle to an in-flight incoming snapshot transfer.
 
@@ -641,6 +664,27 @@ class BackupStore(abc.ABC):
 
         The archives :meth:`list_backups` lists, each with the time the
         row-less archive reclaim ages it by.
+        """
+
+    @abc.abstractmethod
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        """Record which archive ``DeleteServer`` keeps under the server (#4165).
+
+        Writes the ``kept-backup.json`` record at the server root in one atomic
+        step, replacing any earlier one, so a retried delete records its own
+        choice. ``None`` records that it keeps no archive.
+        """
+
+    @abc.abstractmethod
+    async def list_stored_servers(self) -> list[StoredServer]:
+        """Enumerate every server the store holds data for, with its record (#4165).
+
+        The row-less archive reclaim reads the record of each server with no row
+        to tell the archive its delete kept from one that landed after it. A
+        record that does not read as one, and a name that is not a server id, are
+        left out of what it says: the record reads as absent, the name is skipped.
         """
 
     @abc.abstractmethod

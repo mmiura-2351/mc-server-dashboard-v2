@@ -1,11 +1,14 @@
 package containerdriver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
@@ -14,16 +17,29 @@ import (
 // referencePathResolver answers for a working set by path, exactly as the launch
 // planning did before issue #3352: filepath.Glob for the args file and the legacy
 // jar (then in the domain's resolveForgeArgsfile / ResolveLegacyForgeJar) and
-// os.Stat for user_jvm_args.txt (then containerPathResolver.Exists). It is
-// retained here — in the test only — as the definition of the plan for a working
-// set nobody has tampered with: the descriptor-relative lookup that replaced it
-// must produce the same plan for every such layout.
+// os.Stat for user_jvm_args.txt (then containerPathResolver.Exists). It reads the
+// install record and the installer by path too (issue #4058). It is retained
+// here — in the test only — as the definition of the plan for a working set
+// nobody has tampered with: the descriptor-relative lookup that replaced it must
+// produce the same plan for every such layout.
 func referencePathResolver(workingDir string) execution.PathResolver {
 	return execution.PathResolver{
 		Resolve: func(rel string) string { return containerWorkDir + "/" + rel },
 		Exists: func(rel string) bool {
 			_, err := os.Stat(filepath.Join(workingDir, filepath.FromSlash(rel)))
 			return err == nil
+		},
+		Read: func(rel string, maxBytes int) ([]byte, bool) {
+			data, err := os.ReadFile(filepath.Join(workingDir, filepath.FromSlash(rel)))
+			return data, err == nil && len(data) <= maxBytes
+		},
+		Fingerprint: func(rel string) (string, bool) {
+			data, err := os.ReadFile(filepath.Join(workingDir, filepath.FromSlash(rel)))
+			if err != nil {
+				return "", false
+			}
+			sum := sha256.Sum256(data)
+			return hex.EncodeToString(sum[:]), true
 		},
 		Files: func(pattern string) ([]string, error) {
 			matches, err := filepath.Glob(filepath.Join(workingDir, filepath.FromSlash(pattern)))
@@ -118,8 +134,13 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 			if l.missing {
 				dir = filepath.Join(dir, "absent")
 			}
+			// Every file holds "x", so a record names the installer "x" at server.jar.
 			for _, f := range l.files {
-				plant(t, filepath.Join(dir, filepath.FromSlash(f)), "x")
+				content := "x"
+				if f == installed {
+					content = fingerprintOf("x")
+				}
+				plant(t, filepath.Join(dir, filepath.FromSlash(f)), content)
 			}
 			for _, d := range l.dirs {
 				mkdir(t, filepath.Join(dir, filepath.FromSlash(d)))
@@ -154,6 +175,9 @@ func TestLaunchPlanMatchesThePathBasedReference(t *testing.T) {
 				want := execution.LaunchPlan{LaunchArgs: l.wantLaunch}
 				if l.wantInstall != nil {
 					want = execution.LaunchPlan{NeedsInstall: true, InstallArgs: l.wantInstall}
+					if slices.Contains(l.files, "server.jar") {
+						want.InstallerFingerprint = fingerprintOf("x")
+					}
 				}
 				if !reflect.DeepEqual(plan, want) {
 					t.Fatalf("plan = %+v, want %+v", plan, want)

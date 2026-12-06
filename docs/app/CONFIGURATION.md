@@ -1011,8 +1011,11 @@ store's last-modified time, so the grace must also exceed how far the API's
 clock runs ahead of the store's. The 7-day default also spares, for a while,
 the archives a database restored to an earlier point no longer has rows for
 (STORAGE.md Section 4.3). A reclaim that fails at startup is logged and the
-API still starts. The archives left under a deleted server are not reclaimed
-(issue #4165).
+API still starts. Under a deleted server, the reclaim deletes each archive past
+the same grace except the one `DeleteServer` kept, which its `kept-backup.json`
+record names (STORAGE.md Section 2.1). Such an archive is one a backup that
+lost its lifecycle lock wrote after the delete. A server deleted before the
+record existed is skipped, with an INFO line on each pass.
 
 The sweep loop's first pass comes one full interval after startup, because the
 one-shot startup sweep and reclaim have just run. The resource-pack GC's first
@@ -1023,7 +1026,7 @@ passes of both follow the interval.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `storage_sweep.interval_seconds` | `86400` | | Loop resolution: how often the sweep wakes to reclaim orphan staging/snapshot prefixes, abort orphan in-progress multipart uploads and reclaim row-less backup archives, and how often the resource-pack GC wakes to reclaim stored packs no row names. A daily default matches the sibling GC loops and bounds accumulation without a restart. Must be positive. |
-| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How old a backup archive no row names must be before the row-less archive reclaim deletes it, by the store's last-modified time (7 days by default). The age counts from the archive's write, not from when it lost its row. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
+| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How old a backup archive no row names must be before the row-less archive reclaim deletes it, by the store's last-modified time (7 days by default). Under a deleted server, the same for every archive but the one its delete kept. The age counts from the archive's write, not from when it lost its row. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
 
 ---
 
@@ -1148,10 +1151,13 @@ working set to decide whether Forge is installed, so it never reads what a
 container of the server is still writing. Forge counts as installed only while
 the record of a completed install is present: `.mcsd_forge_installed` at the
 working-set root, which the driver writes once an installer exited 0 and left an
-args file or a legacy `forge-*.jar`. It is an ordinary file of the working set, so
-snapshots and hydrates carry it. A server without it, one installed by a Worker
-from before the record existed included, runs the installer on its next start
-and never launches what its working set holds. A Forge install, the first
+args file or a legacy `forge-*.jar`. It holds the SHA-256 of that installer, and
+counts only while it names the installer at the start's JAR relpath, or no
+installer is there. It is an ordinary file of the working set, so snapshots and
+hydrates carry it. A server without it, or whose installer is another one (a
+Forge update), runs the installer on its next start and never launches what its
+working set holds; so does one installed by a Worker from before the record
+named the installer. A Forge install, the first
 attempt or a retry, passes both checks before it removes that record and the
 stale install artifacts an earlier install left, and removes nothing when it is
 refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
