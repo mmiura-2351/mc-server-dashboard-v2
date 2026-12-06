@@ -34,8 +34,8 @@ here-document it reads a delimiter of letters, digits and ``_``, bare or in
 quotes, on a line neither continued nor quoted past its end, and a body that
 ends at the first line that is exactly the delimiter, with no line before it
 that holds only the delimiter and blanks. It reads the ``$(...)`` and
-backticks in an unquoted body too. Of several here-documents on one line, it
-may misread all but the first.
+backticks in an unquoted body too, but not a line continuation there. Of
+several here-documents on one line, it may misread all but the first.
 
 Other, rarer shell syntax is out of scope: the guard may misread it either
 way, letting through a call that a shell makes, or refusing a command that
