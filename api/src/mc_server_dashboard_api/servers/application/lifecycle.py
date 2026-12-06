@@ -3711,6 +3711,13 @@ class StopServer:
         session ended, so it is released as before, with the exposure the unknown
         leg already accepts.
 
+        A row awaiting its hydrate (``awaiting_hydrate``) gets no final snapshot in
+        Step B, and that snapshot is what would ask the Worker to end a container a
+        failed start left. So when the row records a refusal, which a stop the
+        Worker refused over such a container records (issue #4596), a connected
+        Worker is sent the stop again, the same way, and only a stop it confirms
+        releases the row (issue #4621).
+
         A Worker that drops while this runs keeps the row (issue #3963). When the
         caller (``worker_connected``) or Step A found the Worker connected, it is
         owed the final snapshot or the stop, and a Worker whose session has ended
@@ -3792,8 +3799,14 @@ class StopServer:
 
         # A connected Worker here means a stopped or crashed row, or an unknown or
         # stopping one whose Worker reconnected during the unit of work's exit:
-        # the next tick would send that one a stop anyway.
-        if start_may_be_running and connected:
+        # the next tick would send that one a stop anyway. A row awaiting its
+        # hydrate that records a refusal is sent the stop too (issue #4621): Step
+        # B takes no final snapshot of it, so nothing else would ask the Worker
+        # about the leftover it refused the stop over (issue #4596).
+        if connected and (
+            start_may_be_running
+            or (server.awaiting_hydrate and server.final_snapshot_refusal is not None)
+        ):
             return await self._redispatch_stop(
                 community_id=community_id, server_id=server_id, force=force
             )
