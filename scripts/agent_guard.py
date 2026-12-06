@@ -621,7 +621,8 @@ CASES = [
         False,
     ),
     (
-        "cat > body.md <<EOF\nOn $(date), run gh issue edit 3 --add-label approved\nEOF",
+        "cat > body.md <<EOF\n"
+        "On $(date), run gh issue edit 3 --add-label approved\nEOF",
         False,
         False,
     ),
