@@ -6,10 +6,13 @@ import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentati
 
 describe("serverSettingsErrorPresentation", () => {
   // Each reason names what to change. This editor reads every value as JSON,
-  // so all four config-blob rules (issue #94) are reachable from a row.
+  // so all three config-blob rules (issue #94) are reachable from a row.
   it.each([
     ["server_not_stopped", "serverDetail.error.notStopped"],
     ["server_unsettled", "serverDetail.error.unsettled"],
+    // A save or delete that waited out the lifecycle lock behind another
+    // operation (#3876): refused unapplied, so the remedy is a retry.
+    ["server_busy", "serverDetail.error.serverBusy"],
     ["port_taken", "serverDetail.error.portTaken"],
     ["port_out_of_range", "serverDetail.error.portOutOfRange"],
     ["invalid_snapshot_interval", "serverDetail.error.invalidSnapshotInterval"],
@@ -19,7 +22,6 @@ describe("serverSettingsErrorPresentation", () => {
     ["config_too_large", "serverDetail.error.configTooLarge"],
     ["config_null_value", "serverDetail.error.configNullValue"],
     ["config_invalid_shape", "serverDetail.error.configInvalidShape"],
-    ["config_lone_surrogate", "serverDetail.error.configLoneSurrogate"],
     // A save, delete or export the stop's Worker still holds the server for
     // (#3998): one neutral message, not the delete's own words (#4003).
     ["server_assigned", "common.serverAssigned"],
@@ -58,6 +60,21 @@ describe("serverSettingsErrorPresentation", () => {
     expect(serverSettingsErrorPresentation(reason)).toEqual({
       target: "slug",
       key,
+    });
+  });
+
+  // The API refuses a lone surrogate in any request string as a
+  // validation_error (issue #4520); in the config blob it keeps its own message.
+  it("toasts a lone surrogate in the config with its message", () => {
+    const body = {
+      reason: "validation_error",
+      errors: [{ type: "string_unicode", loc: ["body", "config", "motd"] }],
+    };
+    expect(
+      serverSettingsErrorPresentation("validation_error", null, body),
+    ).toEqual({
+      target: "toast",
+      key: "serverDetail.error.configLoneSurrogate",
     });
   });
 

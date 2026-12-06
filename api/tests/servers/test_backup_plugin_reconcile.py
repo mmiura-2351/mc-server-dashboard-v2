@@ -23,7 +23,7 @@ import json
 import threading
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,6 +35,7 @@ from mc_server_dashboard_api.servers.adapters.file_store import (
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import RestoreBackup
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
+from mc_server_dashboard_api.servers.application.plugins import SetPluginSide
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
     BackupHealth,
@@ -46,6 +47,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupRestoreIncompleteError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -321,14 +323,171 @@ async def test_restore_ingests_ghost_disabled_plugin_file() -> None:
     assert rows[0].enabled is False
 
 
-def _fabric_jar(mod_id: str) -> bytes:
+def _fabric_jar(mod_id: str, environment: str | None = None) -> bytes:
+    manifest: dict[str, object] = {"schemaVersion": 1, "id": mod_id, "version": "1.0.0"}
+    if environment is not None:
+        manifest["environment"] = environment
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            "fabric.mod.json",
-            json.dumps({"schemaVersion": 1, "id": mod_id, "version": "1.0.0"}),
-        )
+        zf.writestr("fabric.mod.json", json.dumps(manifest))
     return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "server_path"),
+    [
+        ("mods/client.jar", "mods/client.jar"),
+        # The disabled name, in the mixed case a hand-made backup may carry.
+        ("mods/Client.Jar.Disabled", "mods/Client.Jar.disabled"),
+    ],
+)
+async def test_restore_takes_a_client_only_ghost_out_of_the_working_set(
+    rel_path: str, server_path: str
+) -> None:
+    # A client-only row holds no working-set file, as SetPluginSide leaves it
+    # (issue #4570): the server must not load the jar. Its bytes stay in the
+    # cache, so a later side change to server puts the file back. A jar whose
+    # blob the cache does not hold is the only copy, so it stays. A later
+    # restore of the same backup, which finds the row already there, takes the
+    # jar out once the cache holds it.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("clientmod", environment="client")
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    def mods() -> dict[str, bytes]:
+        return {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+
+    async def restore() -> ServerPlugin:
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files[rel_path] = jar_bytes
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+        [row] = await plugins.list_for_server(server.id)
+        assert row.side == "client"
+        return row
+
+    await restore()
+    assert mods() == {}
+
+    blobs = dict(cache.blobs)
+    cache.blobs.clear()
+    await restore()
+    assert mods() == {rel_path: jar_bytes}
+
+    cache.blobs.update(blobs)
+    row = await restore()
+    assert mods() == {}
+
+    await SetPluginSide(
+        uow=uow, file_store=file_store, cache=cache, clock=FakeClock(_NOW)
+    )(community_id=_COMMUNITY, server_id=server.id, plugin_id=row.id, side="server")
+
+    assert mods() == {server_path: jar_bytes}
+
+
+@pytest.mark.parametrize(
+    ("restored", "rel_path", "kept"),
+    [
+        pytest.param(
+            _fabric_jar("xmod", environment="client"),
+            "mods/x.jar",
+            False,
+            id="same-jar",
+        ),
+        # Other bytes, which the server loads: the row names the restored jar.
+        pytest.param(
+            _fabric_jar("xmod", environment="*"),
+            "mods/x.jar.disabled",
+            True,
+            id="jar-for-both-sides",
+        ),
+    ],
+)
+async def test_restore_matches_a_client_only_row_to_its_disabled_jar(
+    restored: bytes, rel_path: str, kept: bool
+) -> None:
+    # A disabled mod set to client keeps its clean path, while a backup taken
+    # before the side change holds the jar under its disabled name. The restore
+    # matches the row to that jar rather than adding a second row for it, and
+    # takes a client-only jar out of the working set (issue #4577).
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("xmod", environment="client")
+    row = _plugin(
+        server_id=server.id,
+        rel_path="mods/x.jar",
+        filename="x.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=hashlib.sha256(jar_bytes).hexdigest(),
+    )
+    row.side = "client"
+    row.enabled = False
+    plugins.seed(row)
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar_bytes).hexdigest()] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    for _ in range(2):
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/x.jar.disabled"] = restored
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+
+    [after] = await plugins.list_for_server(server.id)
+    assert (after.id, after.rel_path, after.enabled) == (row.id, rel_path, False)
+    mods = {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+    assert mods == ({"mods/x.jar.disabled": restored} if kept else {})
+
+
+async def test_restore_enables_a_client_only_row_whose_jar_the_server_loads() -> None:
+    # A disabled mod set to client keeps its clean path, where a backup may hold
+    # a jar for both sides. The server loads that jar, so the row takes its
+    # enabled state from the jar's name, as a row matched to its disabled jar
+    # does (issue #4583): left disabled, it showed off a jar the server loaded.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    jar_bytes = _fabric_jar("xmod", environment="client")
+    row = _plugin(
+        server_id=server.id,
+        rel_path="mods/x.jar",
+        filename="x.jar",
+        checksum_sha512=hashlib.sha512(jar_bytes).hexdigest(),
+        sha256=hashlib.sha256(jar_bytes).hexdigest(),
+    )
+    row.side = "client"
+    row.enabled = False
+    plugins.seed(row)
+    file_store = FakeFileStore()
+    cache = FakePluginCacheStore()
+    cache.blobs[hashlib.sha256(jar_bytes).hexdigest()] = jar_bytes
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+    restored = _fabric_jar("xmod", environment="*")
+
+    for _ in range(2):
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/x.jar"] = restored
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+
+        [after] = await plugins.list_for_server(server.id)
+        assert (after.id, after.side, after.rel_path, after.enabled) == (
+            row.id,
+            "both",
+            "mods/x.jar",
+            True,
+        )
+        mods = {p: b for p, b in file_store.files.items() if p.startswith("mods/")}
+        assert mods == {"mods/x.jar": restored}
 
 
 # A ghost's display name is its jar's mod id, or its file's name less ``.jar``.
@@ -594,6 +753,62 @@ async def test_restore_updates_shifted_plugin_checksum() -> None:
     assert len(rows) == 1
     assert rows[0].id == existing.id
     assert rows[0].checksum_sha512 == hashlib.sha512(new_jar).hexdigest()
+
+
+class _UnstorableCache(FakePluginCacheStore):
+    """A plugin cache whose ``put`` fails the way a store outage does."""
+
+    async def put(self, sha256: str, stream: AsyncIterator[bytes]) -> None:
+        raise PluginCacheStorageUnavailableError(sha256)
+
+
+async def test_a_shifted_jar_the_cache_cannot_store_leaves_no_stale_blob() -> None:
+    # A row left naming the old jar's blob has the cache write the old jar over
+    # the restored one, and has a client-only jar taken out of the working set
+    # while the cache holds no copy of it (issue #4576). A later restore, with
+    # the cache back, stores the jar it finds, the old one included, and names
+    # its blob. A row that names one is not stored again.
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    old_jar = _fabric_jar("mod")
+    new_jar = _fabric_jar("mod", environment="client")
+    old_sha256 = hashlib.sha256(old_jar).hexdigest()
+    plugins.seed(
+        _plugin(
+            server_id=server.id,
+            rel_path="mods/mod.jar",
+            filename="mod.jar",
+            checksum_sha512=hashlib.sha512(old_jar).hexdigest(),
+            sha256=old_sha256,
+        )
+    )
+    file_store = FakeFileStore()
+    cache = _UnstorableCache()
+    cache.blobs[old_sha256] = old_jar
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    async def restore(cache: FakePluginCacheStore, jar: bytes) -> ServerPlugin:
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/mod.jar"] = jar
+        await _make_restore(uow, archive, file_store=file_store, cache=cache)(
+            community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+        )
+        [row] = await plugins.list_for_server(server.id)
+        return row
+
+    row = await restore(cache, new_jar)
+    assert row.sha256 is None
+    assert file_store.files["mods/mod.jar"] == new_jar
+
+    healthy = FakePluginCacheStore()
+    healthy.blobs.update(cache.blobs)
+    row = await restore(healthy, old_jar)
+    assert row.sha256 == old_sha256
+    assert healthy.puts == [old_sha256]
+
+    await restore(healthy, old_jar)
+    assert healthy.puts == [old_sha256]
 
 
 # --- where the restored jars are hashed and parsed (issues #3936, #4245) -----

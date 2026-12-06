@@ -138,6 +138,11 @@ _MAX_CONSECUTIVE_HANDLER_FAILURES = 5
 _HOLD_RETRY_INITIAL_SECONDS = 0.5
 _HOLD_RETRY_MAX_SECONDS = 10.0
 
+# The least time between two WARNINGs of one hold (issue #4216). Past the one at
+# its start, a hold whose retries keep failing says so again once this has
+# passed, so the logs show a Worker's reports stuck for minutes.
+_HOLD_WARNING_INTERVAL = dt.timedelta(minutes=1)
+
 # How long a message's first attempt may run before its hold starts (issue
 # #4042). A database that stopped answering fails a statement only at the
 # driver's bound, ``database.statement_timeout_seconds``, while a busy log stream
@@ -150,17 +155,20 @@ _HOLD_RETRY_MAX_SECONDS = 10.0
 _FIRST_ATTEMPT_TIMEOUT_SECONDS = 3.0
 
 # How long a registration's database work may run before its RegisterAck: the
-# assignment rebuild and the held-server lookup, together (issue #4050). The
-# driver's statement bound is past the Worker's 30 s wait for the ack, after which
-# it re-registers and starts the same stalled work again. So the work is cancelled
-# at this deadline, a third of that wait: a rebuild ends the registration with
-# UNAVAILABLE, which the Worker retries with backoff, and a lookup sends the ack
-# with no ids, as on any of its failures. Both are reads, so the cancel abandons no
-# write. A read cancelled on a stalled connection returns once SQLAlchemy has given
-# that connection 2 s to close, so the answer leaves within 12 s. The teardown of a
-# refused registration bounds its mark-unknown write by the same value (issue
-# #4091). That cancel does abandon a write: the teardown logs it as abandoned, and
-# a commit already sent may still land, its status frames unpublished.
+# assignment rebuild, the repeat of the previous session's mark-unknown (issue
+# #3745) and the held-server lookup, together (issue #4050). The driver's
+# statement bound is past the Worker's 30 s wait for the ack, after which it
+# re-registers and starts the same stalled work again. So the work is cancelled at
+# this deadline, a third of that wait: a rebuild or a repeated mark ends the
+# registration with UNAVAILABLE, which the Worker retries with backoff, and a
+# lookup sends the ack with no ids, as on any of its failures. The reads abandon
+# no write when cancelled. The repeated mark may: a commit already sent may still
+# land, its status frames unpublished, and its stamp is earlier than every report
+# of a later session, so it overwrites none. A statement cancelled on a stalled
+# connection returns once SQLAlchemy has given that connection 2 s to close, so
+# the answer leaves within 12 s. The teardown of a refused registration bounds its
+# mark-unknown write by the same value (issue #4091). That cancel abandons a
+# write the same way, and the teardown logs it as abandoned.
 _REGISTRATION_DATABASE_TIMEOUT_SECONDS = 10.0
 
 # Backpressure limit on the queue between the inbound reader task and the
@@ -206,14 +214,20 @@ _KEEPALIVE_TIMEOUT_MS = 20_000
 
 # Shutdown budget for the Session teardowns (issue #3555): the wait for every
 # handler to reach its teardown and for those teardowns to finish. A normal
-# mark-unknown write takes milliseconds, so this is wide headroom; past it the
-# drain cancels what is left. The engine's statement bound,
+# mark-unknown write takes milliseconds, so this is still wide headroom; past it
+# the drain cancels what is left. The engine's statement bound,
 # ``database.statement_timeout_seconds``, is far longer, so without this a held
-# row lock would block shutdown for minutes.
-_TEARDOWN_DRAIN_SECONDS = 10.0
+# row lock would block shutdown for minutes. It is this short so that the API's
+# shutdown fits Docker's 10 s stop default, since the api service has no
+# stop_grace_period (issue #4185): this 1 s and the settle's 2 s follow up to 5 s
+# for a backup the schedule drain cancels, which leaves 2 s for uvicorn's own
+# steps and a margin (CONFIGURATION.md Section 5.14).
+_TEARDOWN_DRAIN_SECONDS = 1.0
 
 # Bound on the wait for cancelled teardowns to settle once the budget is spent,
-# in case a DB driver does not honour the cancel promptly.
+# in case a DB driver does not honour the cancel promptly. A statement cancelled
+# on a stalled connection returns once SQLAlchemy has given that connection 2 s
+# to close, so a shorter settle would give up on a teardown still closing it.
 _TEARDOWN_SETTLE_SECONDS = 2.0
 
 # Floor on how often the server accepts client keepalive PINGs. The Worker
@@ -315,17 +329,20 @@ class _Hold:
     def __init__(self, queue: asyncio.Queue[_Received | None]) -> None:
         self._queue = queue
         self.active = False
+        self.started_at: dt.datetime | None = None
         self.logs = 0
         self.metrics = 0
 
-    def start(self) -> None:
+    def start(self, now: dt.datetime) -> None:
         """Start dropping, and purge the log lines and metrics already queued.
 
-        The queue is emptied and refilled with what is kept, in order, with no
-        await in between, so nothing else can reach it meanwhile.
+        ``now`` is when the hold starts, which its age counts from. The queue is
+        emptied and refilled with what is kept, in order, with no await in
+        between, so nothing else can reach it meanwhile.
         """
 
         self.active = True
+        self.started_at = now
         kept = []
         while not self._queue.empty():
             item = self._queue.get_nowait()
@@ -499,9 +516,13 @@ class WorkerSessionServicer(WorkerServiceServicer):
         handler = self._enter_handler()
         await self._authenticate(context)
 
-        worker_id, correlation_id, session, checked_ids = await self._register(
-            request_iterator, context
-        )
+        (
+            worker_id,
+            correlation_id,
+            session,
+            checked_ids,
+            previous_end,
+        ) = await self._register(request_iterator, context)
         # Tracks the in-flight outbound.get() so the finally can cancel it even if
         # this generator is cancelled mid-await (an abrupt gRPC RPC cancel): an
         # uncancelled get() would await the orphaned queue forever, leaking a
@@ -526,10 +547,22 @@ class WorkerSessionServicer(WorkerServiceServicer):
             try:
                 async with asyncio.timeout_at(deadline):
                     await self._rebuild_assignments(worker_id, session)
+                    # Repeat the previous session's teardown write, which may
+                    # have failed (issue #3745): the resync after the ack
+                    # reports only the servers the Worker still holds, so a
+                    # server it forgot meanwhile would keep its last report.
+                    # Stamped with that session's end, the write is earlier
+                    # than every report of this session or a newer one, so it
+                    # needs no session guard, and it selects no server that
+                    # the teardown's write, if it landed, already marked.
+                    if previous_end is not None:
+                        await self._state_sink.mark_worker_servers_unknown(
+                            worker_id=worker_id.value, observed_at=previous_end
+                        )
             except TimeoutError:
                 _LOG.warning(
-                    "the database did not answer the assignment rebuild within "
-                    "%.1fs; refusing the registration",
+                    "the database did not answer the registration's database "
+                    "work within %.1fs; refusing the registration",
                     _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
                     extra={"worker_id": worker_id.value},
                 )
@@ -541,7 +574,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 )
             except Exception:
                 _LOG.warning(
-                    "assignment rebuild failed; tearing down registration",
+                    "the registration's database work failed; tearing down "
+                    "registration",
                     extra={"worker_id": worker_id.value},
                     exc_info=True,
                 )
@@ -728,34 +762,38 @@ class WorkerSessionServicer(WorkerServiceServicer):
             # registration's database work is (issue #4091). That Worker is
             # alive and retries, and each refusal's write would otherwise hold a
             # pool connection for the driver's bounds while the database stalls.
-            # Its session carried no reports, and its next accepted registration
-            # re-establishes its state, so a write past the bound is abandoned.
+            # Its session carried no reports, and its next registration repeats
+            # the write (issue #3745), so a write past the bound is abandoned.
             # Any other ending keeps its write unbounded: that Worker may never
             # come back, and its servers would keep reading as last reported.
             # Entering the bound does not suspend, so the write is still entered
             # with no await after the check.
             # Logged here rather than raised: once the RPC's cancel has broken
-            # the shield, nothing awaits this task's outcome.
+            # the shield, nothing awaits this task's outcome. Only the bound
+            # running out is the skip; a TimeoutError the write raised itself is
+            # a failure like any other (issue #4216).
+            bound = asyncio.timeout(
+                _REGISTRATION_DATABASE_TIMEOUT_SECONDS if refused else None
+            )
             try:
-                async with asyncio.timeout(
-                    _REGISTRATION_DATABASE_TIMEOUT_SECONDS if refused else None
-                ):
+                async with bound:
                     await self._state_sink.mark_worker_servers_unknown(
                         worker_id=worker_id.value
                     )
-            except TimeoutError:
-                _LOG.warning(
-                    "the database did not answer the refused registration's "
-                    "mark-unknown within %.1fs; abandoning it",
-                    _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
-                    extra={"worker_id": worker_id.value},
-                )
-            except Exception:
-                _LOG.error(
-                    "failed to mark the disconnected worker's servers unknown",
-                    extra={"worker_id": worker_id.value},
-                    exc_info=True,
-                )
+            except Exception as exc:
+                if isinstance(exc, TimeoutError) and bound.expired():
+                    _LOG.warning(
+                        "the database did not answer the refused registration's "
+                        "mark-unknown within %.1fs; abandoning it",
+                        _REGISTRATION_DATABASE_TIMEOUT_SECONDS,
+                        extra={"worker_id": worker_id.value},
+                    )
+                else:
+                    _LOG.error(
+                        "failed to mark the disconnected worker's servers unknown",
+                        extra={"worker_id": worker_id.value},
+                        exc_info=True,
+                    )
         _LOG.info("worker disconnected", extra={"worker_id": worker_id.value})
 
     async def _read_inbound(
@@ -917,6 +955,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
         attempt may have committed, so its retry publishes the frame of a write
         it finds already made (issue #4062). Every attempt carries the message's
         ``received_at``, so a retry never stamps it later (issue #4118).
+        While its retries keep failing, the hold logs a WARNING again each time
+        ``_HOLD_WARNING_INTERVAL`` has passed since its last one, with its age,
+        its attempts and the last error's class (issue #4216).
         However the hold ends, one WARNING counts the log lines and metrics
         dropped meanwhile, those purged from the queue as it started included,
         if any (issue #4028). The hold also starts while a first attempt is
@@ -958,6 +999,9 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 return
             finally:
                 deadline.cancel()
+            # The hold has started, and the failure just handled logged a WARNING.
+            assert hold.started_at is not None
+            warned_at = self._clock.now()
             delay = _HOLD_RETRY_INITIAL_SECONDS
             while True:
                 with contextlib.suppress(TimeoutError):
@@ -1009,6 +1053,21 @@ class WorkerSessionServicer(WorkerServiceServicer):
                             extra={"worker_id": worker_id.value, "attempts": attempts},
                         )
                         raise
+                    now = self._clock.now()
+                    if now - warned_at >= _HOLD_WARNING_INTERVAL:
+                        warned_at = now
+                        _LOG.warning(
+                            "still holding a worker message while the database "
+                            "is unavailable",
+                            extra={
+                                "worker_id": worker_id.value,
+                                "held_seconds": round(
+                                    (now - hold.started_at).total_seconds()
+                                ),
+                                "attempts": attempts,
+                                "last_error": type(exc).__name__,
+                            },
+                        )
                     continue
                 _LOG.info(
                     "handled a held worker message",
@@ -1033,9 +1092,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 )
             hold.logs = hold.metrics = 0
 
-    @staticmethod
     def _start_hold(
-        worker_id: WorkerId, hold: _Hold, failure: Exception | None
+        self, worker_id: WorkerId, hold: _Hold, failure: Exception | None
     ) -> None:
         """Start ``hold``: one WARNING, with the first attempt's failure if one
         started it, then the purge."""
@@ -1045,7 +1103,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             extra={"worker_id": worker_id.value},
             exc_info=failure,
         )
-        hold.start()
+        hold.start(self._clock.now())
 
     async def _rebuild_assignments(
         self, worker_id: WorkerId, session: SessionToken
@@ -1084,7 +1142,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         self,
         request_iterator: AsyncIterator[pb.WorkerMessage],
         context: aio.ServicerContext,
-    ) -> tuple[WorkerId, str, SessionToken, list[str]]:
+    ) -> tuple[WorkerId, str, SessionToken, list[str], dt.datetime | None]:
         try:
             # Bounded (issue #1700): a credentialed client that connects and
             # never sends Register must not hold the RPC forever. The deadline
@@ -1126,6 +1184,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 "worker id must be a UUID (CONFIGURATION.md worker.id)",
             )
 
+        # The end of the Worker's previous session, whose teardown's write the
+        # registration repeats (issue #3745). ``None`` when this process has no
+        # record of the Worker, or while that session is still open: this
+        # registration supersedes it, and its teardown then writes nothing.
+        previous = self._registry.get(worker_id)
+        previous_end = None if previous is None else previous.disconnected_at
         now = self._clock.now()
         held_servers = {hs.server_id: hs.generation for hs in register.held_servers}
         session = self._registry.register(
@@ -1151,7 +1215,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         checked_ids = list(
             dict.fromkeys([*held_servers, *register.unheld_scratch_server_ids])
         )
-        return worker_id, first.correlation_id, session, checked_ids
+        return worker_id, first.correlation_id, session, checked_ids, previous_end
 
     async def _handle(
         self,

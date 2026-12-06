@@ -9,7 +9,9 @@ and wait out the reconciler grace, it hands the (server, worker, outcome, failur
 detail) to this Port so the held (stopped, stopped, assigned) row is released
 immediately and the Worker's own account of the failure reaches the release log
 (#2766). The result's code crosses too, so a late refusal that keeps the Worker
-(``BUSY`` or ``UNAVAILABLE``) holds the row instead (issue #3697).
+(``BUSY`` or ``UNAVAILABLE``) holds the row instead (issue #3697), and so does a
+late failure while the data plane still commits the snapshot's upload (issue
+#4004).
 
 The servicer depends on the fleet-domain Port; this adapter fulfils it against the
 ``StopServer`` use case's guarded clear, building a fresh use case per call from
@@ -48,6 +50,9 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     ControlPlane,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId, WorkerId
 
 _LOG = logging.getLogger(__name__)
@@ -83,6 +88,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         *,
         control_plane: ControlPlane,
         clock: Clock,
+        store_generation: StoreGenerationReader,
         stop_convergence: StopConvergenceGuard,
         unrecorded_stops: UnrecordedStops,
         unannounced_refusals: UnannouncedRefusals,
@@ -96,6 +102,10 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         self._session_factory = session_factory
         self._control_plane = control_plane
         self._clock = clock
+        # Where a late failure finds whether the data plane still commits an
+        # upload of the server from the reporting Worker (issue #4004): it then
+        # releases nothing.
+        self._store_generation = store_generation
         # Handed to the StopServer's unit of work like every other one built for
         # that use case (issue #3212), so the release this sink runs is
         # published (issue #3818).
@@ -120,6 +130,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         parsed = _parse_id(server_id, kind="server_id")
         parsed_worker = _parse_id(worker_id, kind="worker_id")
@@ -129,6 +140,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
             uow=SqlAlchemyUnitOfWork(self._session_factory, self._real_time_events),
             control_plane=self._control_plane,
             clock=self._clock,
+            store_generation=self._store_generation,
             stop_convergence=self._stop_convergence,
             unrecorded_stops=self._unrecorded_stops,
             unannounced_refusals=self._unannounced_refusals,
@@ -142,4 +154,5 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
                 answered_at=received_at,
             ),
             retry=retry,
+            hold=hold,
         )

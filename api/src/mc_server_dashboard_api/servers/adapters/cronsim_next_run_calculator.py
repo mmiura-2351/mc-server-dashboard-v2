@@ -2,8 +2,12 @@
 
 Wraps ``cronsim`` (the healthchecks.io cron engine) behind the domain Port:
 ``CronSim`` iterates occurrences strictly after its start instant and handles
-DST transitions Debian-cron style — a job in the spring-forward gap fires right
-after the jump, a job in the repeated fall-back hour fires once. The cron
+DST transitions Debian-cron style. When neither the minute nor the hour field
+starts with ``*``, a job in the spring-forward gap fires right after the jump,
+and a job in the repeated fall-back hour fires once. Otherwise local times are
+matched as they occur: a job in the gap does not fire that day, and one in the
+repeated hour fires on both passes (the Port's ``next_after`` gives
+examples). The cron
 dependency stays confined here; the domain remains stdlib-only (the
 import-linter contract pins that).
 """

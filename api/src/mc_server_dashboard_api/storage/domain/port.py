@@ -32,6 +32,7 @@ from typing import BinaryIO
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -239,6 +240,29 @@ class BackupEntry:
     modified_at: dt.datetime
 
 
+@dataclass(frozen=True)
+class KeptBackup:
+    """The backup archive ``DeleteServer`` kept under a server (issue #4165).
+
+    ``key`` is ``None`` when the server had no backup to keep.
+    """
+
+    key: BackupKey | None
+
+
+@dataclass(frozen=True)
+class StoredServer:
+    """One server the store holds data for, and its kept-backup record (#4165).
+
+    ``kept`` is ``None`` when the server holds no record that reads: a server
+    never deleted, or one deleted before ``DeleteServer`` wrote the record.
+    """
+
+    community_id: CommunityId
+    server_id: ServerId
+    kept: KeptBackup | None
+
+
 class SnapshotHandle(abc.ABC):
     """An opaque handle to an in-flight incoming snapshot transfer.
 
@@ -320,6 +344,7 @@ class WorkingSetStore(abc.ABC):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         """Atomically publish the staged snapshot, returning the new generation.
 
@@ -340,8 +365,10 @@ class WorkingSetStore(abc.ABC):
         generation (presence at a fresh-enough generation, generalizing the
         presence-only skip of issue #698). The reconciler reads the authoritative
         generation directly from Storage (``Storage.current_generation``), not from
-        a DB column. The bump is part of the publish, so the
-        persisted generation and ``current/`` never disagree. Refused publishes
+        a DB column. The bump is written under the publish's lock immediately
+        before the flip (issue #4495), so a publish that fails after it never
+        leaves the new ``current/`` at the old generation; one whose flip fails
+        leaves the prior ``current/`` one generation ahead. Refused publishes
         (integrity gate, incomplete transfer) do NOT bump.
 
         ``publisher`` records the id of the Worker producing this snapshot alongside
@@ -352,6 +379,14 @@ class WorkingSetStore(abc.ABC):
         does not declare its id, or an older Worker) records no publisher, so the
         guard cannot prove a foreign publisher and stays permissive — the structural
         #847 fix already prevents the genuine stale cross-worker publish.
+
+        ``declared_base`` is the base generation the publisher declared, the
+        generation its scratch was at when it packed (issue #4005). It is recorded
+        in the same marker, read back via :meth:`settled_stamp`, so a start can
+        tell that the Worker it places holds the lineage ``current`` was published
+        from even when that Worker never learnt the generation it minted. ``None``
+        records no base. Every other write of the marker (a restore, an at-rest
+        edit, a prune) drops it.
 
         ``expected_base`` closes the upload-window clobber the pre-stream guard
         cannot (issue #899). The data-plane publish guard evaluates the
@@ -427,17 +462,32 @@ class WorkingSetStore(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        """Return the whole generation marker, read as :meth:`settled_generation`.
+
+        The generation, the publisher and the base the publisher declared (issue
+        #4005), from one read of the marker under the per-server lock. A server
+        with no published snapshot reads generation 0 with neither.
+        """
+
+    @abc.abstractmethod
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
     ) -> str | None:
-        """Return the id of the Worker that published ``current`` (issue #847 bug 3).
+        """Return the publisher the generation marker records (issue #847 bug 3).
 
-        The value :meth:`commit_snapshot` recorded for the latest successful publish,
-        read back by the publish-time generation guard so it can distinguish a
-        same-Worker re-publish (lost-response self-heal) from a different-Worker
-        stale-scratch publish (A->B->A). ``None`` when nothing is published, or when
-        the last publish recorded no publisher (an older Worker) — in which case the
-        guard cannot prove a foreign publisher and stays permissive.
+        The id the latest write of the marker recorded: a :meth:`commit_snapshot`
+        records its Worker, and a restore or an at-rest edit an API sentinel. That
+        Worker published ``current`` unless its commit's flip failed after the bump
+        (issue #4495), which leaves the marker naming it while ``current`` still
+        holds the world from before. Read back by the publish-time generation
+        guard so it can distinguish a same-Worker re-publish (lost-response
+        self-heal) from a different-Worker stale-scratch publish (A->B->A).
+        ``None`` when nothing is published, or when the last publish recorded no
+        publisher (an older Worker) — in which case the guard cannot prove a
+        foreign publisher and stays permissive.
         """
 
     @abc.abstractmethod
@@ -614,6 +664,27 @@ class BackupStore(abc.ABC):
 
         The archives :meth:`list_backups` lists, each with the time the
         row-less archive reclaim ages it by.
+        """
+
+    @abc.abstractmethod
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        """Record which archive ``DeleteServer`` keeps under the server (#4165).
+
+        Writes the ``kept-backup.json`` record at the server root in one atomic
+        step, replacing any earlier one, so a retried delete records its own
+        choice. ``None`` records that it keeps no archive.
+        """
+
+    @abc.abstractmethod
+    async def list_stored_servers(self) -> list[StoredServer]:
+        """Enumerate every server the store holds data for, with its record (#4165).
+
+        The row-less archive reclaim reads the record of each server with no row
+        to tell the archive its delete kept from one that landed after it. A
+        record that does not read as one, and a name that is not a server id, are
+        left out of what it says: the record reads as absent, the name is skipped.
         """
 
     @abc.abstractmethod
@@ -811,13 +882,27 @@ class FileStore(abc.ABC):
     - a non-directory already occupying the target, or a component the mutation must
       descend through as a directory, is :class:`~.errors.PathOccupiedError` (the
       seam's 409), the same never-clobber conflict a rename onto an existing
-      destination returns.
+      destination returns. So is a directory at the ``to_path`` of
+      :meth:`rename_file` (issue #4351), and any entry at the ``to_path`` of
+      :meth:`rename_dir` (issue #3030).
 
-    Both of the last two are an **fs / remote-fs realization** (Section 7.3): object
-    storage keys carry no ``NAME_MAX`` and object storage has no real directories (a
-    directory is only the shared key-prefix of its files), so neither condition can
-    arise on the object backend and it raises neither — the same way the symlink
-    refusal above is vacuous there.
+    The over-long name is an **fs / remote-fs realization** (Section 7.3): object
+    storage keys carry no ``NAME_MAX``, so the object backend never raises
+    :class:`~.errors.NameTooLongError`, the same way the symlink refusal above is
+    vacuous there. :class:`~.errors.PathOccupiedError` is raised by both: a name is
+    a file or a directory, never both. Object storage has no real directories (a
+    directory is only the shared key-prefix of its files), so the object backend
+    checks for itself what fs gets from the kernel: a file key at a component the
+    mutation needs as a directory (issues #4318, #4324), and a prefix at a
+    :meth:`rename_file` or :meth:`rename_dir` destination (issues #4351, #3030).
+
+    **Every mutation bumps the generation first** (issue #3279): once its
+    refusals have passed, and before it changes ``current/``. A refusal leaves the
+    store as it was. A failure after the bump may have applied the mutation, in
+    part or in whole, and whatever it left live is live at the advanced
+    generation, so a Worker holding the old one hydrates instead of booting a
+    stale copy. A failure that changed nothing may still have advanced it: holders
+    then hydrate the same world again.
     """
 
     @abc.abstractmethod
@@ -988,6 +1073,9 @@ class FileStore(abc.ABC):
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time (issue #3365): an upload hands over
         the part its request spooled, so the file is never all in memory.
+
+        Raises :class:`~.errors.PathIsADirectoryError` when ``rel_path`` names a
+        directory (issues #542, #4608).
         """
 
     @abc.abstractmethod
@@ -1031,7 +1119,7 @@ class FileStore(abc.ABC):
         **Crash-atomicity (issue #1608):** the deletion is not crash-atomic
         across the subtree. fs uses ``shutil.rmtree`` (per-member unlinks);
         object uses a per-object delete loop. A crash mid-op leaves a
-        partially deleted subtree at a stale generation. Recovery: re-run the
+        partially deleted subtree at the advanced generation. Recovery: re-run the
         same delete (converges) or restore a backup (STORAGE.md Section 3.3).
         """
 
@@ -1049,7 +1137,8 @@ class FileStore(abc.ABC):
         change, so retaining versions would waste storage (the bytes are
         identical). The caller's content-addressed cache (plugin JARs) or backups
         cover recovery. Raises :class:`~.errors.NotFoundError` for a missing
-        source file.
+        source file. A file already at ``to_path`` is replaced; a directory there
+        raises :class:`~.errors.PathOccupiedError`.
 
         Atomic on fs (``rename(2)``); on object backends it is a copy+delete
         pair — not crash-atomic (issue #1608).
@@ -1067,7 +1156,10 @@ class FileStore(abc.ABC):
 
         Like :meth:`delete_dir`, no per-file version capture: whole-subtree
         recovery is the backups' job (Section 3.3). Raises
-        :class:`~.errors.NotFoundError` for a missing source directory.
+        :class:`~.errors.NotFoundError` for a missing source directory. Unlike
+        :meth:`rename_file`, it never replaces: any entry already at ``to_path``
+        — a file, or a directory, empty or not — raises
+        :class:`~.errors.PathOccupiedError` with nothing moved (issue #3030).
 
         Atomic on fs (``rename(2)``); on object backends it is a per-object
         copy+delete loop — not crash-atomic (issue #1608).
@@ -1088,8 +1180,11 @@ class FileStore(abc.ABC):
         the destination is the destination plus a path below the source. Only
         ``rel_path`` is resolved, as :meth:`list_dir` resolves it; what lies
         below is measured as stored, without a resolve per name, so a name no
-        ``RelPath`` can spell (a C0 or DEL character) counts like any other. A
-        symlink below is a name and is not followed.
+        ``RelPath`` can spell (a C0 or DEL character) counts like any other, and
+        on object so does the ``.dir`` marker :meth:`make_dir` writes, which a
+        move carries (issue #3979). A path's bytes are its object key's
+        (``member_name.key_bytes``). A symlink below is a name and is not
+        followed.
 
         No name more than ``max_depth`` levels below is measured, ``max_depth``
         being at least 1: a subtree that reaches that level answers it as its

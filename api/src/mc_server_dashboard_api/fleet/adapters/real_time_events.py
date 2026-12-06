@@ -16,9 +16,10 @@ pending, further drops do not queue more markers.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Collection
 
 from mc_server_dashboard_api.fleet.domain.real_time_events import (
     EventStream,
@@ -110,6 +111,14 @@ class _Subscription(EventSubscription):
         self._deregister(self)
 
 
+class _Turn:
+    """One server's publish turn, and how many committers hold or await it."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
 class InProcessRealTimeEvents(RealTimeEvents):
     """Single-process per-server pub/sub fan-out (no external transport)."""
 
@@ -119,6 +128,36 @@ class InProcessRealTimeEvents(RealTimeEvents):
         # Firehose subscribers see every server's events (the community stream);
         # they are not keyed by server, so they live in one flat set.
         self._firehose: set[_Subscription] = set()
+        # The publish turns some committer holds or awaits, by server id. One
+        # lock per server, never shared by two (issue #3307): a committer that
+        # waits for a server's turn holds that server's row lock, so the
+        # holder has already committed and only awaits the acknowledgement. A
+        # lock shared with another server could be held by a committer whose
+        # commit still waits for a row lock the waiter holds.
+        self._turns: dict[str, _Turn] = {}
+
+    @contextlib.asynccontextmanager
+    async def publish_turn(self, server_ids: Collection[str]) -> AsyncIterator[None]:
+        # Each server once (asyncio.Lock is not re-entrant), in one order.
+        ids = sorted(set(server_ids))
+        turns = [self._turns.setdefault(server_id, _Turn()) for server_id in ids]
+        for turn in turns:
+            turn.users += 1
+        held: list[_Turn] = []
+        try:
+            for turn in turns:
+                await turn.lock.acquire()
+                held.append(turn)
+            yield
+        finally:
+            # Also on a cancellation while waiting: the turns taken so far are
+            # released and every entry is forgotten once nobody uses it.
+            for turn in held:
+                turn.lock.release()
+            for server_id, turn in zip(ids, turns, strict=True):
+                turn.users -= 1
+                if not turn.users:
+                    del self._turns[server_id]
 
     def publish(self, *, server_id: str, event: RealTimeEvent) -> None:
         for sub in self._topics.get(server_id, ()):

@@ -17,12 +17,12 @@ import (
 	"io"
 )
 
-// Parse caps (RELAY.md Section 7): at most 1 KiB is read before a routing
-// decision, and every VarInt is bounded to 5 bytes (the maximum for a 32-bit
-// value). These guard the unauthenticated game listener against a malicious or
-// malformed peer.
+// Parse caps (RELAY.md Section 7): at most 1 KiB is read per packet before a
+// routing decision, and every VarInt is bounded to 5 bytes (the maximum for a
+// 32-bit value). These guard the unauthenticated game listener against a
+// malicious or malformed peer.
 const (
-	// MaxPreRouteBytes bounds the bytes buffered before the relay decides how to
+	// MaxPreRouteBytes bounds each packet read before the relay decides how to
 	// route a connection (RELAY.md Section 7).
 	MaxPreRouteBytes = 1024
 	// MaxStatusResponseBytes bounds a status response read from the trusted

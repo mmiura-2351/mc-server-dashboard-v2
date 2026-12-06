@@ -27,11 +27,12 @@ DB-gated (TESTING.md Section 5): run only when ``MCD_TEST_DATABASE_URL`` is set
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime as dt
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 
 import pytest
@@ -135,6 +136,14 @@ class _JournalingBus(InProcessRealTimeEvents):
     def __init__(self, journal: list[str]) -> None:
         super().__init__()
         self._journal = journal
+        # Set by every committer that asks for a publish turn (issue #3307).
+        self.turn_asked = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def publish_turn(self, server_ids: Collection[str]) -> AsyncIterator[None]:
+        self.turn_asked.set()
+        async with super().publish_turn(server_ids):
+            yield
 
     def publish(self, *, server_id: str, event: RealTimeEvent) -> None:
         if event.stream in (EventStream.STATUS, EventStream.SERVERS):
@@ -177,7 +186,12 @@ class _World:
         )
 
     def stop_server(self, control_plane: FakeControlPlane) -> StopServer:
-        return StopServer(uow=self.uow(), control_plane=control_plane, clock=self.clock)
+        return StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=self.uow(),
+            control_plane=control_plane,
+            clock=self.clock,
+        )
 
     async def server(
         self,
@@ -880,9 +894,9 @@ async def test_drain_publishes_a_stopped_intent_for_each_server_it_flips(
     await world.server("elsewhere", worker=uuid.uuid4(), reported="running")
     watching = world.watch_all()
 
-    await StopServersAssignedToWorker(uow=world.uow(), clock=world.clock)(
-        worker_id=WorkerId(worker)
-    )
+    await StopServersAssignedToWorker(
+        uow=world.uow(), clock=world.clock, control_plane=FakeControlPlane()
+    )(worker_id=WorkerId(worker))
 
     received = [(event.server_id, event.payload) for event in await _received(watching)]
     assert sorted(received, key=str) == sorted(
@@ -1152,6 +1166,7 @@ async def test_late_final_snapshot_release_publishes_the_release(
     server = await _wedged_stop(world, worker, "stopped")
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -1534,26 +1549,23 @@ async def test_observed_state_writes_lock_server_rows_in_id_order(
         assert statement.rstrip().endswith("FOR UPDATE")
 
 
-# --- Known residual: publish order across connections (issue #3307) ---------
+# --- Publish order across connections (issue #3307) ---------------------------
 
 
-async def test_publish_order_follows_commit_completion_not_commit_order(
-    world: _World,
+@pytest.mark.parametrize("earlier", ["report", "unit_of_work"])
+async def test_two_writes_of_a_server_publish_in_commit_order(
+    world: _World, earlier: str
 ) -> None:
-    """DOCUMENTS CURRENT BEHAVIOUR, not the desired one (issue #3307).
+    """The earlier commit's frame is published first, whoever made it (#3307).
 
-    Each write publishes right after its own commit returns, so two writers on
-    different connections publish in the order their commit acknowledgements
-    reach the event loop -- which can differ from the order the database
-    committed them in. Here the worker's ``running`` report commits first but
-    its commit is slow to return; the disconnect's ``unknown`` commits and
-    publishes in the meantime; ``running`` is then published last. The row
-    reads ``unknown`` and a subscriber is left on ``running`` until the next
-    frame, gap or snapshot (WEBUI_SPEC.md Section 2.6).
-
-    Closing this needs per-server sequencing of status frames (issue #3307).
-    When that lands, the final assertion flips: the last state a subscriber
-    holds must be ``unknown``.
+    The earlier writer -- a Worker's report through the state sink, or a unit
+    of work's write -- commits ``running``, but its commit is slow to return.
+    The disconnect then commits ``unknown`` on another connection. Each write
+    used to publish when its own commit returned, so the disconnect's frame
+    went out first and a subscriber was left on ``running`` while the row read
+    ``unknown``. The disconnect now waits for the earlier committer's publish
+    turn, so the server's stream and the community stream both end on the
+    committed state.
     """
 
     worker = uuid.uuid4()
@@ -1566,29 +1578,48 @@ async def test_publish_order_follows_commit_completion_not_commit_order(
             committed.set()
             await release.wait()
 
-    slow_report = ServersServerStateSink(
-        async_sessionmaker(
-            world.engine, expire_on_commit=False, class_=_SlowToAcknowledgeSession
-        ),
-        clock=world.clock,
-        real_time_events=world.bus,
+    slow: async_sessionmaker[AsyncSession] = async_sessionmaker(
+        world.engine, expire_on_commit=False, class_=_SlowToAcknowledgeSession
     )
-    watching = world.watch(server)
 
-    report = asyncio.create_task(
-        slow_report.record_observed_state(
-            server_id=str(server.id.value),
-            worker_id=str(worker),
-            state="running",
-            observed_at=world.clock.now(),
-        )
-    )
+    async def _write_running() -> bool:
+        if earlier == "report":
+            return await ServersServerStateSink(
+                slow, clock=world.clock, real_time_events=world.bus
+            ).record_observed_state(
+                server_id=str(server.id.value),
+                worker_id=str(worker),
+                state="running",
+                observed_at=world.clock.now(),
+            )
+        async with ServersUnitOfWork(slow, world.bus) as uow:
+            written = await uow.servers.record_observed_state(
+                server.id,
+                ObservedState.RUNNING,
+                world.clock.now(),
+                expected_worker=WorkerId(worker),
+            )
+            await uow.commit()
+        return written
+
+    watching, watching_all = world.watch(server), world.watch_all()
+
+    write = asyncio.create_task(_write_running())
     await committed.wait()
-    await world.sink().mark_worker_servers_unknown(worker_id=str(worker))
+    world.bus.turn_asked.clear()
+    disconnect = asyncio.create_task(
+        world.sink().mark_worker_servers_unknown(worker_id=str(worker))
+    )
+    # The acknowledgement is released once the disconnect waits for its turn,
+    # or, with no turn to wait for, once it has published.
+    asked = asyncio.create_task(world.bus.turn_asked.wait())
+    await asyncio.wait({asked, disconnect}, return_when=asyncio.FIRST_COMPLETED)
+    asked.cancel()
     release.set()
-    assert await report
+    assert await write
+    await disconnect
 
     assert await world.observed(server) is ObservedState.UNKNOWN
-    states = [event.payload["state"] for event in await _received(watching)]
-    # Stale: the database committed running, then unknown.
-    assert states == ["unknown", "running"]
+    for subscription in (watching, watching_all):
+        states = [event.payload["state"] for event in await _received(subscription)]
+        assert states == ["running", "unknown"]

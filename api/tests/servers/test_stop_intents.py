@@ -46,6 +46,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.requests import Request
 
+from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
     get_set_worker_drain,
     get_snapshot_uploads,
@@ -73,12 +74,16 @@ from mc_server_dashboard_api.servers.adapters.control_plane import (
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
     StartServer,
     StopServer,
     StopServersAssignedToWorker,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     RunSnapshotCadenceTick,
 )
@@ -423,6 +428,7 @@ class _Worker(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -433,6 +439,7 @@ class _Worker(FakeControlPlane):
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=server_properties_seed,
         )
         if self.start_hooks:
             replaced = await self.start_hooks.pop(0)()
@@ -467,12 +474,14 @@ class _Worker(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         outcome = await super().snapshot(
             worker_id=worker_id,
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         if self.snapshot_hooks:
             await self.snapshot_hooks.pop(0)()
@@ -500,9 +509,10 @@ class _World:
         )
         self.cp = _Worker(place_to=self.worker)
         self.intents = StopIntentCounter()
-        # The starts' lifecycle lock and start-intent lock. No exclusion by
-        # default: some tests run a whole start inside another start's commit,
-        # which the real locks forbid. ``None`` gives each use case its own.
+        # The starts' lifecycle lock, and the start-intent lock the starts and the
+        # drain share. No exclusion by default: some tests run a whole start inside
+        # another start's or a drain's commit, which the real locks forbid.
+        # ``None`` gives each use case its own.
         self.lock: LifecycleLock = NullLifecycleLock()
         self.intent_lock: StartIntentLock | None = None
         # The store generation the starts read; a test moves it as an at-rest edit
@@ -561,6 +571,7 @@ class _World:
 
     def stop_server(self) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=self.repo),
             control_plane=self.cp,
             clock=FakeClock(_NOW),
@@ -586,7 +597,9 @@ class _World:
         return await StopServersAssignedToWorker(
             uow=uow or FakeUnitOfWork(servers=self.repo),
             clock=FakeClock(_NOW),
+            control_plane=self.cp,
             stop_intents=self.intents,
+            start_intent_lock=self.intent_lock or StartIntentLock(),
         )(worker_id=self.worker)
 
     async def restart(self) -> Server:
@@ -705,6 +718,7 @@ async def test_a_stop_during_a_re_sent_starts_wait_takes_its_final_snapshot() ->
     world.cp.hold_stop_answer = asyncio.Event()
     stops: list[asyncio.Task[Server]] = []
     later = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=world.repo),
         control_plane=world.cp,
         clock=FakeClock(_NOW + dt.timedelta(seconds=1)),
@@ -744,6 +758,7 @@ async def test_a_drain_during_a_re_sent_starts_wait_leaves_the_final_snapshot() 
     drain = StopServersAssignedToWorker(
         uow=FakeUnitOfWork(servers=world.repo),
         clock=FakeClock(_NOW + dt.timedelta(seconds=1)),
+        control_plane=world.cp,
         stop_intents=world.intents,
     )
 
@@ -911,6 +926,7 @@ async def test_a_stop_whose_commit_landed_but_raised_keeps_the_start_unsent(
 
     async def ambiguous_stop() -> None:
         stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=_CommitLandsThenRaises(servers=world.repo, error=error),
             control_plane=world.cp,
             clock=FakeClock(_NOW),
@@ -955,6 +971,73 @@ async def test_a_drain_whose_commit_landed_but_raised_keeps_the_start_unsent(
     assert world.kinds() == ["hydrate"]
     assert world.stored() == (DesiredState.STOPPED, world.worker)
     assert world.cp.live == set()
+
+
+_EXIT_FAILS = pytest.mark.parametrize(
+    "error",
+    [ConnectionError("close failed"), asyncio.CancelledError()],
+    ids=["close-failed", "cancelled"],
+)
+
+
+@_EXIT_FAILS
+async def test_a_stop_whose_commit_returned_drops_the_load_though_the_exit_fails(
+    error: BaseException,
+) -> None:
+    # Issue #3849. The stop's commit returned, so the row is stopped, and only the
+    # unit of work's exit (its rollback and close) then raises or is cancelled.
+    # The drop of the Worker's load entry stands: it runs as the commit returns,
+    # before that exit (#840). Made after the exit, it was skipped, and the entry
+    # stayed counted for a stopped row until a reconnect rebuild.
+    world = _World(desired=DesiredState.RUNNING, assigned=True)
+    uow = _ExitRunsHook(servers=world.repo)
+
+    async def exit_fails() -> None:
+        raise error
+
+    async def arm() -> None:
+        # The community check's block closes first, then the flip's.
+        uow.on_next_exit = exit_fails
+
+    uow.on_next_exit = arm
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=world.cp,
+        clock=FakeClock(_NOW),
+        stop_intents=world.intents,
+    )
+
+    with pytest.raises(type(error)):
+        await stop(community_id=world.community, server_id=world.server_id)
+
+    assert world.stored() == (DesiredState.STOPPED, world.worker)
+    assert world.cp.decremented == [world.worker]
+
+
+@_EXIT_FAILS
+async def test_a_drain_whose_commit_returned_sheds_the_load_though_the_exit_fails(
+    error: BaseException,
+) -> None:
+    # The drain's form of the stop test above (issue #3849). Its caller used to
+    # shed the load of the ids the drain returned, so an exit that failed after
+    # the commit returned no ids, and nothing was shed.
+    world = _World(desired=DesiredState.RUNNING, assigned=True)
+    other = ServerId(uuid.uuid4())
+    world.repo.seed(world.row(other, desired=DesiredState.RUNNING, assigned=True))
+    uow = _ExitRunsHook(servers=world.repo)
+
+    async def exit_fails() -> None:
+        raise error
+
+    uow.on_next_exit = exit_fails
+
+    with pytest.raises(type(error)):
+        await world.drain(uow)
+
+    for server_id in (world.server_id, other):
+        assert world.repo.by_id[server_id].desired_state is DesiredState.STOPPED
+    assert world.cp.decremented == [world.worker, world.worker]
 
 
 async def test_a_re_sent_start_sees_a_drain_that_was_waiting_on_its_commit() -> None:
@@ -1762,8 +1845,12 @@ async def _write_straddles_a_failed_placement(
     *,
     then: str,
     other: _Worker,
+    at_lock: bool = False,
 ) -> asyncio.Task[Any]:
     """Run ``write`` up to its compare-and-set, then fail a placement under it.
+
+    With ``at_lock``, the write waits at the start-intent lock instead, which a
+    drain takes after its read and before its compare-and-set (issue #3854).
 
     Returns the write's task, released from its wait but not yet awaited.
     """
@@ -1773,9 +1860,19 @@ async def _write_straddles_a_failed_placement(
 
     async def write_waits_then_fail() -> CommandOutcome:
         nonlocal task
-        world.repo.pause_next_flip = gate
+        if at_lock:
+            paused = asyncio.Event()
+
+            async def pause() -> None:
+                paused.set()
+                await gate.wait()
+
+            _intent_lock(world).on_next_hold = pause
+        else:
+            world.repo.pause_next_flip = gate
+            paused = world.repo.flip_paused
         task = asyncio.create_task(write())
-        await _either(task, world.repo.flip_paused)
+        await _either(task, paused)
         return _HYDRATE_FAILED
 
     world.cp.hydrate_hooks.append(write_waits_then_fail)
@@ -1821,13 +1918,13 @@ async def test_a_stop_that_read_the_row_before_a_placement_undo_conflicts(
 async def test_a_drain_that_read_the_row_before_a_placement_undo_skips_it(
     then: str,
 ) -> None:
-    # The drain reports only the flips it made, and its caller sheds the load of
-    # those alone, so an empty report is no second decrement of W.
+    # The drain drops the load of only the flips it made, so a drain that flips
+    # nothing is no second decrement of W.
     world = _seeded("placement")
     elsewhere = WorkerId(uuid.uuid4())
     other = _Worker(place_to=elsewhere)
     drain = await _write_straddles_a_failed_placement(
-        world, world.drain, then=then, other=other
+        world, world.drain, then=then, other=other, at_lock=True
     )
 
     assert await drain == []
@@ -1993,6 +2090,7 @@ async def _withdraw_raising(
             await world.drain(uow)
         else:
             await StopServer(
+                store_generation=FakeStoreGenerationReader(),
                 uow=uow,
                 control_plane=world.cp,
                 clock=FakeClock(_NOW),
@@ -2086,6 +2184,47 @@ async def test_a_release_leaves_a_row_the_worker_reported_on_since_its_read() ->
 
     assert world.kinds() == ["snapshot"]
     assert world.stored() == (DesiredState.STOPPED, world.worker)
+
+
+async def test_a_stopping_release_leaves_a_row_the_worker_reported_on_since_its_read() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #3850: the same compare on the release of a row read stopping, with
+    # the Worker gone. It reconnects once the convergence has read the row, and
+    # reports running before the release, which used to win on its later stamp
+    # and release the row under the running instance as unknown.
+    world = _World(assigned=True, observed=ObservedState.STOPPING)
+    world.repo.by_id[world.server_id].observed_at = _NOW
+    world.cp._connected[world.worker] = False
+    reported = _NOW + dt.timedelta(seconds=1)
+    uow = _ExitRunsHook(servers=world.repo)
+
+    async def reconnect_and_report_running() -> None:
+        world.cp._connected[world.worker] = True
+        assert await world.repo.record_observed_state(
+            world.server_id,
+            ObservedState.RUNNING,
+            reported,
+            expected_worker=world.worker,
+        )
+
+    uow.on_next_exit = reconnect_and_report_running
+
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=world.cp,
+        clock=FakeClock(reported + dt.timedelta(seconds=1)),
+        stop_intents=world.intents,
+    ).clear_stale_assignment(
+        community_id=world.community,
+        server_id=world.server_id,
+        worker_connected=False,
+    )
+
+    assert world.kinds() == []
+    assert world.stored() == (DesiredState.STOPPED, world.worker)
+    assert world.repo.by_id[world.server_id].observed_state is ObservedState.RUNNING
 
 
 async def _withdrawal_not_yet_visible(world: _World, withdrawal: str) -> Hook:
@@ -2199,28 +2338,76 @@ async def test_a_drain_still_committing_cannot_let_a_failed_start_undo_a_newer_o
     # placed the server on the same Worker. A's hydrate then failed, and A's revert
     # found the count and the row as A had left them, and undid B's intent under
     # B's instance. The convergence now withdraws the intent itself before it
-    # releases, so B reads a newer count and A's revert leaves B alone.
+    # releases, so B reads a newer count and A's revert leaves B alone. B also
+    # waits for the drain's start-intent lock until the drain has bumped and
+    # dropped A's load (issue #3854), so B runs as a task.
     world = _seeded("start")
     world.repo.by_id[world.server_id].observed_state = observed
     drain_uow = _CommitLandsThenWaits(servers=world.repo, at=1)
     drains: list[asyncio.Task[list[ServerId]]] = []
+    newer: list[asyncio.Task[Server]] = []
+    newer_hydrates = asyncio.Event()
 
     async def drain_lands_then_stop_and_restart() -> CommandOutcome:
         drains.append(asyncio.create_task(world.drain(drain_uow)))
         await _either(drains[0], drain_uow.landed)
         await world.stop()
-        await world.start()
+        newer.append(asyncio.create_task(world.start()))
+        await _either(newer[0], _intent_lock(world).waited)
+        drain_uow.returns.set()
+        assert await drains[0] == [world.server_id]
+        # B has placed the server again when A's hydrate fails.
+        await _either(newer[0], newer_hydrates)
         return _HYDRATE_FAILED
 
-    world.cp.hydrate_hooks.append(drain_lands_then_stop_and_restart)
+    async def b_hydrates() -> None:
+        newer_hydrates.set()
+
+    world.cp.hydrate_hooks.extend([drain_lands_then_stop_and_restart, b_hydrates])
 
     await _fails(world, "start")
-    drain_uow.returns.set()
+    await newer[0]
 
-    assert await drains[0] == [world.server_id]
     assert world.stored() == (DesiredState.RUNNING, world.worker)
     assert world.cp.live == {world.server_id}
-    assert world.cp.decremented == []
+    # A's confirm, the drain's drop of it, and B's confirm. A's revert drops
+    # nothing.
+    assert world.cp.load == ["confirm", "drop", "confirm"]
+
+
+async def test_a_drain_returning_while_a_newer_start_hydrates_leaves_it_alone() -> None:
+    # Issue #3854 item 4. A drain's flip has landed, but its commit has not
+    # returned. An operator stop of the drained row runs its convergence and
+    # releases the row, and a newer start B places it on the same Worker. The
+    # drain then returned while B hydrated: its bump moved the count B had read,
+    # so B answered 409 and waited for the reconciler, and its decrement dropped
+    # B's load entry. The drain now holds the server's start-intent lock through
+    # its commit, bump and decrement, so B reads the count and confirms its load
+    # only after them.
+    world = _World(desired=DesiredState.RUNNING, assigned=True)
+    world.intent_lock = _IntentLock()
+    drain_uow = _CommitLandsThenWaits(servers=world.repo, at=1)
+    drain = asyncio.create_task(world.drain(drain_uow))
+    await _either(drain, drain_uow.landed)
+    await world.stop()
+    assert world.stored() == (DesiredState.STOPPED, None)
+
+    async def drain_returns() -> None:
+        drain_uow.returns.set()
+        assert await drain == [world.server_id]
+
+    world.after_hydrate(drain_returns)
+    newer = asyncio.create_task(world.start())
+    await _either(newer, _intent_lock(world).waited)
+    drain_uow.returns.set()
+
+    await newer
+
+    assert world.kinds() == ["stop", "snapshot", "hydrate", "start"]
+    assert world.stored() == (DesiredState.RUNNING, world.worker)
+    assert world.cp.live == {world.server_id}
+    # The drain's drop of the withdrawn intent's entry, then B's confirm.
+    assert world.cp.load == ["drop", "confirm"]
 
 
 @pytest.mark.parametrize("ending", ["refused", "crashed"])
@@ -2603,14 +2790,18 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     app = FastAPI()
     app.state.stop_intents = StopIntentCounter()
     app.state.start_intent_lock = StartIntentLock()
+    app.state.nothing_held = NothingHeld()
     app.state.engine = create_async_engine("postgresql+asyncpg://u:p@h/db")
     app.state.storage = object()
     app.state.real_time_events = InProcessRealTimeEvents()
     app.state.stop_dispatch_refusals = StopDispatchRefusals()
     app.state.unrecorded_stops = UnrecordedStops()
     app.state.unannounced_refusals = UnannouncedRefusals()
+    app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.worker_drain_locks = WorkerDrainLocks()
+    app.state.settings = Settings(database=DatabaseSettings(url="postgresql://x/y"))
+    app.state.listener_started_at = _NOW
     request = Request(scope={"type": "http", "app": app})
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
@@ -2624,7 +2815,9 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
             file_store=FakeFileStore(),
         )
         stop = get_stop_server(request, control_plane=FakeControlPlane())
-        drain = get_set_worker_drain(request, registry=registry)
+        drain = get_set_worker_drain(
+            request, registry=registry, control_plane=FakeControlPlane()
+        )
     finally:
         await app.state.engine.dispose()
 
@@ -2636,8 +2829,15 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     assert stop.stop_intents is app.state.stop_intents
     # Shared with every release, which forgets it (issue #4152).
     assert stop.unannounced_refusals is app.state.unannounced_refusals
+    # The operator stop's reconnect window (issue #3966).
+    assert (stop.listener_started_at, stop.grace_seconds) == (
+        _NOW,
+        app.state.settings.reconciler.grace_seconds,
+    )
     assert isinstance(drain.stopper, ServersAssignedServerStopper)
     assert drain.stopper.stop_servers.stop_intents is app.state.stop_intents
+    # The drain holds the starts' lock through its commit (issue #3854).
+    assert drain.stopper.stop_servers.start_intent_lock is app.state.start_intent_lock
 
 
 # --- an older start and a newer placement's mark (issue #3890, r2 finding 1) --
@@ -2731,6 +2931,7 @@ async def test_an_older_start_after_a_stale_clear_leaves_a_newer_placements_mark
 
     def stop_at(at: dt.datetime) -> StopServer:
         return StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=FakeUnitOfWork(servers=world.repo),
             control_plane=world.cp,
             clock=FakeClock(at),

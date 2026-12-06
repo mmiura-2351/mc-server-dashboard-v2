@@ -12,9 +12,13 @@
 import { ApiError, CREDENTIAL_REQUIRED_FOR_BODY } from "../api/client.ts";
 import type { TranslationKey } from "../i18n/index.ts";
 
-// `file_too_large` (413-only) and `worker_unavailable` (503-only) deliberately
-// use the status fallbacks below: their reason-specific messages would be
-// identical, while each remaining reason changes the presentation.
+// `file_too_large` (413-only) deliberately uses the 413 fallback below: its
+// reason-specific message would be identical, while each remaining reason
+// changes the presentation. A 503 maps by its reason here first:
+// `lifecycle_lock_lost` and `database_unavailable` to their shared messages,
+// `storage_unavailable` to the jar store's, and `upload_busy` to its own. Any
+// other 503, `worker_unavailable` included, takes the Worker fallback below; no
+// plugin or catalog route sends that reason (#4498).
 const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   plugin_already_exists: "plugins.error.alreadyExists",
   server_not_stopped: "plugins.error.notStopped",
@@ -36,8 +40,14 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   // Also a 503, but the jar store rather than the server's Worker: the status
   // fallback below would blame an agent that is fine.
   storage_unavailable: "plugins.error.storageUnavailable",
+  // Too many plugin and resource-pack uploads at once (#3917), for the same
+  // reason.
+  upload_busy: "plugins.error.uploadBusy",
   // The API's database is down (issue #4010), for the same reason.
   database_unavailable: "common.databaseUnavailable",
+  // The operation lost the server's lifecycle lock (issue #4498), for the
+  // same reason.
+  lifecycle_lock_lost: "common.lifecycleLockLost",
   not_found: "plugins.error.notFound",
   plugin_jar_missing: "plugins.error.jarMissing",
   // A 413 for a lapsed session the client's one refresh could not mend, not a

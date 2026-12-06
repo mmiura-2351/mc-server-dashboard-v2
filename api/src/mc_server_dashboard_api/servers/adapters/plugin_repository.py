@@ -27,6 +27,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
     has_enabled_geyser,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_repository import (
     CatalogProvenance,
@@ -151,13 +152,19 @@ class SqlAlchemyPluginRepository(PluginRepository):
         # share the same per-server slot (issue #1316): a disabled plugin still
         # occupies its base filename and must block a same-named install. Prefer an
         # exact-path match so the collision guards see the row actually at the
-        # queried path rather than its (self-excluded) suffix sibling.
-        clean = rel_path.removesuffix(".disabled")
+        # queried path rather than its (self-excluded) suffix sibling. The suffix
+        # is read in any case (issue #4566), so the rows that start with the clean
+        # path are matched to the slot here rather than in SQL.
+        clean = strip_disabled_suffix(rel_path)
         stmt = select(ServerPluginModel).where(
             ServerPluginModel.server_id == server_id.value,
-            ServerPluginModel.rel_path.in_((clean, f"{clean}.disabled")),
+            ServerPluginModel.rel_path.startswith(clean, autoescape=True),
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
+        rows = [
+            r
+            for r in (await self._session.execute(stmt)).scalars().all()
+            if strip_disabled_suffix(r.rel_path) == clean
+        ]
         row = next((r for r in rows if r.rel_path == rel_path), None)
         if row is None:
             row = next(iter(rows), None)

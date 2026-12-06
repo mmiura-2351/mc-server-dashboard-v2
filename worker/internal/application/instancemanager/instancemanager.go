@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -58,8 +59,10 @@ type resilientControl struct {
 	dial     func(ctx context.Context) (execution.ServerControl, error)
 	logger   *slog.Logger
 	serverID string
-	// clock times each command's round trip into trips (issue #4038): the command
-	// on the wire alone, not the redial in front of it.
+	// clock times each command into trips (issue #4038): any wait for another
+	// connection's command to the same server to finish (the server's RCON gate,
+	// issue #4257), plus the command's own round trip on the wire. It does not
+	// time the redial in front of it.
 	clock session.Clock
 	trips rconRoundTrips
 }
@@ -93,11 +96,14 @@ func (r *resilientControl) timed(ctx context.Context, line string) (string, erro
 
 func (r *resilientControl) Close() error { return r.inner.Close() }
 
-// rconRoundTrips is how long each command of a quiesce or a stop flush took on the
-// wire, keyed by command line and timed on the manager's clock (issue #4038). The
-// bracket's log lines carry it, so how close a live reply comes to rcon's 30 s
-// per-leg ceiling can be read off the Worker's log. A command that has not gone
-// out has no entry, and one that failed has the time it took to fail.
+// rconRoundTrips is how long each command of a quiesce or a stop flush took,
+// keyed by command line and timed on the manager's clock (issue #4038): any wait
+// for another connection's command to the same server to finish (the server's
+// RCON gate, issue #4257), plus the command's own round trip on the wire. The
+// bracket's log lines carry it. rcon's 30 s per-leg ceiling bounds only the
+// round trip, so a value above 30 s means the command first waited for the
+// gate. A command refused on a poisoned connection has no entry. One that
+// failed has the time it took to fail, its wait for the gate included.
 type rconRoundTrips map[string]time.Duration
 
 // attr is the round trips as save_off_ms, save_all_ms and save_on_ms. Its group
@@ -120,12 +126,14 @@ func (r rconRoundTrips) attr() slog.Attr {
 // control-plane stream (CONTROL_PLANE.md Section 5).
 type Transfer interface {
 	// Hydrate downloads the working set from url into workingDir (an empty/204
-	// response leaves it empty). It returns the authoritative store GENERATION the
-	// API served (the value of its response header, issue #763); 0 when the header
-	// is absent (a server with no published snapshot, or an older API). On a 200 it
-	// writes marker(generation) as the generation marker into the unpacked tree before
-	// swapping it in (issue #917); marker renders the signed form (issue #3349).
-	Hydrate(ctx context.Context, url, token, workingDir string, marker func(gen uint64) []byte) (uint64, error)
+	// response leaves it empty), naming workerID as the Worker it is for: the API
+	// serves it only to the Worker the server is assigned to (issue #4005). It
+	// returns the authoritative store GENERATION the API served (the value of its
+	// response header, issue #763); 0 when the header is absent (a server with no
+	// published snapshot, or an older API). On a 200 it writes marker(generation) as
+	// the generation marker into the unpacked tree before swapping it in (issue
+	// #917); marker renders the signed form (issue #3349).
+	Hydrate(ctx context.Context, url, token, workingDir, workerID string, marker func(gen uint64) []byte) (uint64, error)
 	// PackSnapshot packs workingDir into a tar spool file and returns its path.
 	// The returned cleanup function removes the spool; the caller must invoke it
 	// when the spool is no longer needed. Only the pack reads the working
@@ -148,7 +156,8 @@ type Transfer interface {
 
 // TunnelDialer is the relay dial-back Port (RELAY.md Section 5): for one player
 // session it dials the relay's tunnel listener over TLS, presents the token, dials
-// the local server's loopback game port, and splices the two. Dial returns once
+// the local server's game port as its container was published with it, and
+// splices the two. Dial returns once
 // the splice is established (or with an error on dial/handshake failure); the
 // splice runs on the adapter's own long-lived context, off this command, and is
 // torn down on Worker shutdown.
@@ -156,15 +165,14 @@ type TunnelDialer interface {
 	Dial(ctx context.Context, spec TunnelSpec) error
 }
 
-// TunnelSpec carries everything one TunnelDial needs: the local server's working
-// dir (for its published game port) and the relay endpoint, token, and optional
-// CA bundle to dial back to (RELAY.md Section 5).
+// TunnelSpec carries everything one TunnelDial needs: the local server (whose
+// published game port the dialer resolves) and the relay endpoint, token, and
+// optional CA bundle to dial back to (RELAY.md Section 5).
 type TunnelSpec struct {
-	ServerID   string
-	WorkingDir string
-	Endpoint   string
-	Token      string
-	CAPEM      string
+	ServerID string
+	Endpoint string
+	Token    string
+	CAPEM    string
 }
 
 // BedrockTunneler is the Bedrock relay QUIC tunnel Port
@@ -174,9 +182,10 @@ type TunnelSpec struct {
 // while it drops; Close tears it down gracefully (CONNECTION_CLOSE plus every
 // per-flow socket). Both run off the caller: Open returns once the tunnel is
 // registered, not once the handshake completes, and Close only signals
-// teardown, so neither blocks the calling command. A crash calls Close with the
-// Manager's mu held (forwardStatus, issue #3729), so Close must not call back
-// into the Manager.
+// teardown, so neither blocks the calling command. An OpenBedrockTunnel calls
+// Open, and a CloseBedrockTunnel or a crash calls Close, with the Manager's mu
+// held (handleOpenBedrockTunnel, handleCloseBedrockTunnel, forwardStatus; issue
+// #3729), so neither may block or call back into the Manager.
 type BedrockTunneler interface {
 	Open(spec BedrockTunnelSpec) error
 	Close(serverID string)
@@ -282,6 +291,16 @@ type Manager struct {
 	readWorkingDir func(dir string) ([]os.DirEntry, error)
 	readGeneration func(key *GenerationKey, workingDir, serverID string, log *slog.Logger) uint64
 
+	// syncfs and fsyncFd are the system calls the running-id snapshot makes its
+	// working set durable with (syncOps), and markerTempSuffix names each generation-
+	// marker temp this manager writes. New sets them to unix.Syncfs, unix.Fsync and
+	// randomMarkerTempSuffix. They are fields, not package vars, so they belong to the
+	// manager under test (issue #4017): the snapshot's committed tail may outlive its
+	// command, so a test that wrote shared state could race a tail still reading it.
+	syncfs           func(fd int) error
+	fsyncFd          func(fd int) error
+	markerTempSuffix func() string
+
 	// snapshotContextHook, when non-nil, replaces snapshotContext so a test can end a
 	// snapshot command's deadline at a chosen moment instead of by the clock.
 	// snapshotBodyExited runs once a snapshot's body has exited, and
@@ -316,6 +335,12 @@ type Manager struct {
 	// join them: "signalled" is not "gone", and a signal a goroutine cannot act on
 	// yet still has to be waited out. A converger caught mid-round is still driving
 	// driver calls, and a pump past its WaitGroup Done still holds its frame.
+	// background also counts each StopServer and restart stop leg executing on a
+	// command lane, a goroutine the manager did not start (joinStop, issue #3168).
+	// A restart's relaunch also runs under shutdown, on its command's lane rather
+	// than a goroutine of the manager's, so it outlives the session that sent it
+	// (issue #3304). Close cancels it, but background does not count it, so Close
+	// does not wait for it.
 	shutdown       context.Context
 	stopBackground context.CancelFunc
 	background     sync.WaitGroup
@@ -396,9 +421,9 @@ type Manager struct {
 	// container with auto-save off: the container is not a Compose service, so
 	// nothing stops it on the way out. Close drains this map and issues the save-on
 	// itself, beside its join rather than in front of it and bounded by
-	// closingSaveOnTimeout, so its worst-case bound is unchanged — and it reaches the
-	// one lane no timer can, the operator stop that Runner.serve abandons without
-	// waiting (#3168).
+	// closingSaveOnTimeout, so its worst-case bound is unchanged — and it also
+	// reaches a stop Close does not wait for, one that began only after the
+	// shutdown did (#3168).
 	pendingSaveOn map[string]saveOnTarget
 	// unsettledSaveOff maps each server a save-off may still be in effect on to the
 	// GENERATION of its latest one: a flush issued it (marked with its pendingSaveOn
@@ -424,11 +449,12 @@ type Manager struct {
 	// it the drain would need a loop, and the loop's termination would be an argument
 	// about whether some other lane can keep re-arming.
 	saveOnSealed bool
-	// closingSaveOnTimeout bounds each save-on Close issues from pendingSaveOn,
-	// which is the whole of the latency this change can add to a shutdown. A field
-	// (not the const it defaults to) so a test can shrink it, mirroring
-	// fsckRetryDelay. Read only by Close, which has already set closed under mu, so
-	// it needs no synchronisation of its own.
+	// closingSaveOnTimeout bounds each save-on Close issues from pendingSaveOn, and
+	// for each running snapshot it cancels (issue #3176), which is the whole of the
+	// latency these restores can add to a shutdown. A field (not the const it
+	// defaults to) so a test can shrink it, mirroring fsckRetryDelay. Read only by
+	// Close, which has already set closed under mu, so it needs no synchronisation
+	// of its own.
 	closingSaveOnTimeout time.Duration
 	// closed records that Close has run, so a command still in flight during
 	// shutdown does not spawn a background goroutine nothing will ever join — a
@@ -483,6 +509,14 @@ type Manager struct {
 	// nothing else: a running snapshot takes no reservation (above), so a stop or a
 	// restart still proceeds over a body that is stuck. The body clears it on exit.
 	runningSnapshots map[string]bool
+	// snapshotSaveOffs holds each running snapshot whose quiesce has armed its
+	// save-off, until the attempt releases its runningSnapshots mark (issue #3176).
+	// Close reads it once, in the critical section that sets closed, and cancels each
+	// attempt before it restores the save-on that attempt owes. That one read is
+	// final: a quiesce arms under the same mu and is refused once closed is set, so
+	// it then sends no save-off at all. The mark admits one attempt per running id,
+	// so one entry per id is enough.
+	snapshotSaveOffs map[string]*snapshotAttempt
 	// bootSwept names the servers whose containers this boot's orphan sweep removed
 	// (WithSweptServers). The first ResyncStatus reports them stopped and clears it,
 	// so the report is made once per boot (issues #3486, #3514).
@@ -627,8 +661,12 @@ func New(drivers map[string]execution.ExecutionDriver, scratchDir string, region
 		scanRegion:         scanRegionState,
 		readWorkingDir:     os.ReadDir,
 		readGeneration:     recordedGeneration,
+		syncfs:             unix.Syncfs,
+		fsyncFd:            unix.Fsync,
+		markerTempSuffix:   randomMarkerTempSuffix,
 		genKey:             &GenerationKey{},
 		runningSnapshots:   map[string]bool{},
+		snapshotSaveOffs:   map[string]*snapshotAttempt{},
 		instances:          map[string]execution.Instance{},
 		startCmds:          map[string]session.Command{},
 		orphans:            map[string]orphanEntry{},
@@ -681,6 +719,24 @@ func (m *Manager) goBackground(fn func()) bool {
 	return true
 }
 
+// joinStop counts a stop that is about to run on a command lane in the work Close
+// joins, so a shutdown waits for a StopServer or a restart's stop leg exactly as it
+// waits for the converger's retry stop (issue #3168): both run the same
+// attemptStop. The caller runs the returned func once the stop has returned. On a
+// closed manager it counts nothing and returns a no-op, for the reason goBackground
+// gives: the Add happens under the mu Close sets closed under, so a stop that
+// registers before Close takes the lock is waited for, and one that registers
+// later runs unjoined, its kill still handed to the driver's backend.
+func (m *Manager) joinStop() (done func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return func() {}
+	}
+	m.background.Add(1)
+	return m.background.Done
+}
+
 // Close ends EVERY goroutine the manager started and waits for them to exit: the
 // failed-stop-orphan convergers (issue #2493), the status dispatcher New starts,
 // the deleted-scratch reclaims ReclaimDeletedScratches and a delete report start
@@ -695,14 +751,17 @@ func (m *Manager) goBackground(fn func()) bool {
 //
 // The wait is the point: a converger caught mid-round is inside a driver call, so
 // returning on the signal alone would leave exactly the window this closes. The
-// probe is bound to the same cancelled context and returns at once, but a retry
-// stop already in flight is not interruptible by design — the driver detaches the
+// probe is bound to the same cancelled context and returns at once, but a stop
+// already in flight is not interruptible by design — the driver detaches the
 // escalation from its caller's context so a dropped stream cannot abandon a
 // half-stopped container (issue #770) — so Close can take that stop's remaining
-// budget to return. Waiting out a stop the Worker is already driving is the right
-// end of that trade: the alternative is exiting while a SIGKILL escalation is
-// half-issued. The pumps and the dispatcher add nothing to that bound: each parks
-// on the shutdown alongside its own wait and leaves at once. A reclaim in flight
+// budget to return. That holds for a converger's retry stop and, through joinStop,
+// for a StopServer or a restart's stop leg executing on a command lane (issue
+// #3168): all three run the same attemptStop. Waiting out a stop the Worker is
+// already driving is the right end of that trade: the alternative is exiting while
+// a SIGKILL escalation is half-issued. The pumps and the dispatcher add nothing to
+// that bound: each parks on the shutdown alongside its own wait and leaves at
+// once. A reclaim in flight
 // does add to it, for the same reason and by the same trade, but only for the ONE
 // id it is on: that id's body is uninterruptible filesystem work, and the
 // alternative is exiting mid-RemoveAll and leaving a half-removed working set
@@ -726,13 +785,14 @@ func (m *Manager) goBackground(fn func()) bool {
 // long between SIGTERM and SIGKILL, and the two numbers are a pair: change this
 // bound and the compose value is wrong, and vice versa.
 //
-// The bound is 550 s (CloseBound). A retry stop already inside inst.Stop costs
+// The bound is 550 s (CloseBound). A stop already inside inst.Stop costs
 // flushTimeout + stopDeadline + the kill call + the post-kill exit confirmation +
 // restoreSaveTimeout (90 + 370 + 30 + 30 + 30 s at the containerdriver defaults;
 // stopDeadline is the progress-aware stop's 360 s cap plus 10 s, issue #3436).
 // Those last three ADD rather than share: the kill runs on a context detached from
 // stopDeadline so it reaches the daemon even when the earlier phases consumed the
-// whole budget, and waitExitDone honours no context at all. The one reclaim id in
+// whole budget, and waitExitDone honours no context at all. Stops in flight run
+// side by side, so several cost what the longest one does. The one reclaim id in
 // flight costs a RemoveAll per tree instead (3.4 s for a 4 GB / 21k-file working
 // set, measured warm on ext4). Docker's 10 s default cut both.
 //
@@ -748,7 +808,7 @@ func (m *Manager) goBackground(fn func()) bool {
 //     registration's reclaim finishes the removal. The sweep order in
 //     reclaimDeletedScratches is what makes this true at every point in the body
 //     rather than most of them.
-//   - a retry stop cut between the flush's save-off and restoreSaveOnAfterFailedStop
+//   - a stop cut between the flush's save-off and restoreSaveOnAfterFailedStop
 //     leaves a SURVIVING MC container with auto-save disabled: the container is not
 //     a compose service, so nothing stops it on the way out, and
 //     containerdriver.sweepSaveOn (issue #1710) issues its RCON save-on to every
@@ -764,15 +824,23 @@ func (m *Manager) goBackground(fn func()) bool {
 //     server does not answer, which leaves this bound where it was.
 //
 // The cost is bounded: the value is a CEILING, not a wait, so a Close with nothing
-// in flight still returns in milliseconds and the timer is never observed. What it
-// does NOT reach is the same escalation dispatched as an operator StopServer: that
-// runs on a session lane nothing joins, so it is abandoned the moment run()
-// returns, at any value. Closing that one is a change to the lanes, not to this
-// timer (#3168) — though the auto-save half of it is already covered, because the
-// drain above is keyed on the outstanding save-off rather than on which lane
-// issued it, and so is its kill: Close hands every stop in flight, joined or not,
-// to the driver's backend first (StopHandOff, issue #3436), so the daemon still
-// SIGKILLs a server that never finishes after the Worker is gone.
+// in flight still returns in milliseconds and the timer is never observed. It
+// covers the same escalation dispatched as an operator StopServer or a restart's
+// stop leg: Close joins a stop that is executing when the shutdown begins, whoever
+// dispatched it (#3168). What it does NOT reach is a stop that registers with
+// joinStop only after Close has set closed, which runs unjoined. The drain above
+// is keyed on the outstanding save-off rather than on which stop issued it, and so
+// is the kill: Close hands every stop in flight, joined or not, to the driver's
+// backend first (StopHandOff, issue #3436), so the daemon still SIGKILLs a server
+// that never finishes after the Worker is gone.
+//
+// A RUNNING SNAPSHOT'S save-off is the same debt on a session lane: its save-on is
+// the body's deferred restore or the command's, both on a session lane nothing
+// joins, and its bracket spans the settle and the whole pack. Close does not join
+// that lane. It cancels each snapshot whose save-off is armed
+// (snapshotSaveOffs), then sends the save-on itself (issue #3176), beside the join
+// and under the same closingSaveOnTimeout, which leaves this bound where it was. The
+// snapshot is lost, as it already was.
 //
 // TWO CASES REMAIN UNCOVERED, by the drain and by the timer alike, because neither
 // is a shutdown: a host power loss inside the bracket, and the MC server crashing
@@ -790,13 +858,17 @@ func (m *Manager) goBackground(fn func()) bool {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
+	snapshots := maps.Clone(m.snapshotSaveOffs)
 	m.mu.Unlock()
 	// Hand every stop still in flight to its backend FIRST (issue #3436). A driver
 	// that escalates a stop from inside this process would otherwise take the final
-	// SIGKILL down with it: an operator stop rides a session lane nothing joins
-	// (#3168), so the Worker can exit seconds into it, and a hung server would stay
-	// up until the next boot's Sweep. The hand-off runs beside the rest of Close and
-	// is bounded by stopHandOffTimeout, so it adds nothing to CloseBound; Close
+	// SIGKILL down with it whenever the process exits first: a Worker killed at its
+	// stop_grace_period, or a stop that registered only after closed was set, which
+	// the join below does not wait for (#3168). A hung server would then stay up
+	// until the next boot's Sweep. For a joined stop the join is what keeps the
+	// process, and with it the hand-off's retries, alive until the stop ends. The
+	// hand-off runs beside the rest of Close and is bounded by stopHandOffTimeout,
+	// so it adds nothing to CloseBound; Close
 	// returns only once it is done, so the request reaches the daemon before the
 	// process exits.
 	handOffs := m.handOffStops()
@@ -807,12 +879,14 @@ func (m *Manager) Close() {
 	// already waiting out, so a Close that had work to do pays nothing for them and
 	// one with nothing outstanding starts none.
 	//
-	// THE LEDGER IS READ TWICE, and the second read is why. A stop dispatched before
-	// the shutdown began has its own RCON dial between the command and its save-off —
-	// a TCP connect and an AUTH handshake, up to rcon's 30 s ceiling each — so it can open
-	// a bracket long after the first read, and its lane is one Close never joins
-	// (#3168): the Worker would exit under a survivor with auto-save off. The second
-	// read happens after the join, when nothing Close joins is left to arm anything,
+	// THE LEDGER IS READ TWICE, and the second read is why. A stop has its own RCON
+	// dial between the command and its save-off — a TCP connect and an AUTH
+	// handshake, up to rcon's 30 s ceiling each — so it can open a bracket long after
+	// the first read. A stop the join waits for (#3168) closes that bracket itself
+	// before the join ends, unless its own restore fails and leaves the entry; a stop
+	// that registered only after closed was set is not joined at all, and the Worker
+	// would exit under a survivor with auto-save off. The second read happens
+	// after the join, when nothing Close joins is left to arm anything,
 	// and it SEALS the ledger in the same critical section, so a flush that arrives
 	// later declines to disable auto-save instead. Two passes, no loop, and the
 	// termination argument is local: after the seal no debt can exist.
@@ -851,6 +925,24 @@ func (m *Manager) Close() {
 		}
 	}
 	settle(m.takePendingSaveOn())
+	// A running snapshot's save-off is the same debt on a lane Close does not join
+	// (issue #3176). Each one is CANCELLED FIRST, synchronously, and only then
+	// is its save-on sent: the pack checks the context before every write and the
+	// upload does not start on a done context, so nothing the pack reads after the
+	// save-on can reach the store. A read stuck in a system call is not interrupted,
+	// which is why the order, not the pack's progress, is what makes the save-on
+	// safe. The restore shares the restores WaitGroup and closingSaveOnTimeout with
+	// the drain above, so the bound is unchanged.
+	for serverID, att := range snapshots {
+		att.cancel()
+		if dial := att.owedSaveOn(); dial != nil {
+			restores.Add(1)
+			go func() {
+				defer restores.Done()
+				m.restoreSnapshotSaveOnWhileClosing(serverID, att, dial)
+			}()
+		}
+	}
 	m.background.Wait()
 	settle(m.sealPendingSaveOn())
 	restores.Wait()
@@ -931,19 +1023,26 @@ type snapshotAttempt struct {
 	committed bool
 	abandoned bool
 	// dial reconnects RCON with the credentials the quiesce resolved. It is set
-	// just before save-off goes out: a save-off written to the wire whose reply is
-	// lost may have been applied (the policy of issue #3485), so from then on a
-	// save-on is owed until the body's restore confirms one.
+	// when the quiesce arms its save-off (armSnapshotSaveOff), just before save-off
+	// goes out: a save-off written to the wire whose reply is lost may have been
+	// applied (the policy of issue #3485), so from then on a save-on is owed until
+	// the body's restore confirms one.
 	dial     func(context.Context) (execution.ServerControl, error)
 	restored bool
 	holds    int
 	release  func()
+	// cancel ends the command's context (snapshotContext), so Close can stop the
+	// snapshot before it restores save-on (issue #3176). written is closed once the
+	// quiesce's save-off has returned, whatever it returned, so Close's save-on cannot
+	// overtake it: the same edge as saveOnTarget.written. Both are set at creation.
+	cancel  context.CancelFunc
+	written chan struct{}
 }
 
 // newSnapshotAttempt returns an attempt held by its body and its handler; release
-// runs once both have dropped it.
-func newSnapshotAttempt(release func()) *snapshotAttempt {
-	return &snapshotAttempt{holds: 2, release: release}
+// runs once both have dropped it. cancel ends the command's context.
+func newSnapshotAttempt(release func(), cancel context.CancelFunc) *snapshotAttempt {
+	return &snapshotAttempt{holds: 2, release: release, cancel: cancel, written: make(chan struct{})}
 }
 
 // drop gives up one holder's share of the claim, releasing it with the last.
@@ -980,11 +1079,22 @@ func (a *snapshotAttempt) abandon() (committed bool) {
 	return false
 }
 
-// saveOffSent records how to restore save-on once save-off may have been applied.
-func (a *snapshotAttempt) saveOffSent(dial func(context.Context) (execution.ServerControl, error)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.dial = dial
+// armSnapshotSaveOff records that serverID's running snapshot is about to send
+// save-off, and how to restore save-on once it may have been applied, so Close can
+// find the attempt (issue #3176). It reports false once Close has run: the caller
+// must then not disable auto-save at all, since Close has already read the map for
+// the last time and nothing would restore it.
+func (m *Manager) armSnapshotSaveOff(serverID string, att *snapshotAttempt, dial func(context.Context) (execution.ServerControl, error)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return false
+	}
+	att.mu.Lock()
+	att.dial = dial
+	att.mu.Unlock()
+	m.snapshotSaveOffs[serverID] = att
+	return true
 }
 
 // saveOnRestored records that the body's own restore confirmed a save-on.
@@ -1231,13 +1341,19 @@ func (m *Manager) handleHydrate(ctx context.Context, cmd session.Command) sessio
 		return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "hydrate", err))
 	}
 	marker := func(gen uint64) []byte { return m.genKey.seal(cmd.ServerID, gen) }
-	gen, err := m.transfer.Hydrate(transferCtx, cmd.TransferURL, cmd.TransferToken, workingDir, marker)
+	gen, err := m.transfer.Hydrate(transferCtx, cmd.TransferURL, cmd.TransferToken, workingDir, m.workerID, marker)
 	if err != nil {
 		// Only an error the transfer marked as from before its swap says the working
 		// dir is as it was (issue #4041). Any other may come from the swap, so the
 		// API is told the swap began, the safe direction.
-		return failHydrate(cmd.CommandID, !errors.Is(err, scratchformat.ErrBeforeSwap),
+		res := failHydrate(cmd.CommandID, !errors.Is(err, scratchformat.ErrBeforeSwap),
 			fmt.Sprintf("instancemanager: hydrate: %v", err))
+		// A stored working set the snapshot walk would refuse to pack is named, so
+		// the API answers the start with it (issue #3976).
+		if errors.Is(err, scratchformat.ErrMemberNameRefused) {
+			res.TransferFailureReason = session.TransferFailureReasonMemberNameRefused
+		}
+		return res
 	}
 	// Record the generation the working set is now at (issue #763): the API served
 	// the authoritative store at this generation, so the local scratch matches it.
@@ -1294,7 +1410,7 @@ func (m *Manager) recordGeneration(ctx context.Context, workingDir, serverID str
 		return false
 	}
 	defer unlock()
-	if err := writeGeneration(m.genKey, workingDir, serverID, gen); err != nil {
+	if err := writeGeneration(m.genKey, workingDir, serverID, gen, m.markerTempSuffix); err != nil {
 		m.logger.Warn("could not record working-set generation",
 			"server_id", serverID, "generation", gen, "error", err)
 		return false
@@ -1360,7 +1476,7 @@ func (m *Manager) recordGenerationIfUnchanged(ctx context.Context, ref *workingD
 		warnSkipped()
 		return false
 	}
-	if err := writeGenerationGuarded(m.genKey, workingDir, serverID, gen, guard); err != nil {
+	if err := writeGenerationGuarded(m.genKey, workingDir, serverID, gen, m.markerTempSuffix, guard); err != nil {
 		if errors.Is(err, errWorkingDirReplaced) {
 			warnSkipped()
 			return false
@@ -1409,7 +1525,7 @@ func (m *Manager) handOffStops() *sync.WaitGroup {
 }
 
 // CloseBound is Manager.Close's worst case on a driver whose longest stop is
-// maxStop: a retry stop already inside inst.Stop, then the save-on restore a
+// maxStop: a stop already inside inst.Stop, then the save-on restore a
 // failed stop runs after it (restoreSaveTimeout). compose.yaml's
 // stop_grace_period on the Worker must cover it (issues #2934, #3436); a test in
 // cmd/worker pins that against containerdriver.MaxStopDuration.
@@ -1424,7 +1540,7 @@ func CloseBound(maxStop time.Duration) time.Duration {
 //
 //   - restoreSaveTimeout is spent inside a Close that is already waiting out the
 //     escalation it follows, so it is hidden. This one has nothing to hide behind —
-//     Close joins no command lane at all — so whatever it spends is added to the
+//     the join may hold no stop at all — so whatever it spends is added to the
 //     Worker's shutdown, which is the cost the whole change exists to avoid.
 //   - the work is one rcon.Dial (TCP connect plus the AUTH handshake) and one
 //     Execute round trip, both of which are sub-second whenever the server answers
@@ -1574,7 +1690,10 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 	}
 	release := func() {
 		m.mu.Lock()
+		// The mark admits one attempt per running id, so an armed entry here is this
+		// attempt's (issue #3176).
 		delete(m.runningSnapshots, cmd.ServerID)
+		delete(m.snapshotSaveOffs, cmd.ServerID)
 		m.mu.Unlock()
 	}
 	if !running {
@@ -1601,9 +1720,11 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 	// attempt keeps the id's claim — the reservation of a stopped id, the
 	// runningSnapshots mark of a running one — until both the body has exited and
 	// the handler's save-on recovery has finished, and an abandoned body skips its
-	// destructive tail (snapshotAttempt). Close does not wait for either. The
-	// deadline is taken once the id is claimed, so it also bounds the leftover guard
-	// below, and with it the ending of a stopped server's leftovers.
+	// destructive tail (snapshotAttempt). Close does not wait for either, but it
+	// cancels a running snapshot whose save-off is armed and restores the save-on it
+	// owes itself (issue #3176). The deadline is taken once the id is claimed, so it
+	// also bounds the leftover guard below, and with it the ending of a stopped
+	// server's leftovers.
 	newContext := m.snapshotContext
 	if hook := m.snapshotContextHook; hook != nil {
 		newContext = hook
@@ -1650,7 +1771,7 @@ func (m *Manager) handleSnapshot(ctx context.Context, cmd session.Command) sessi
 		if hook := m.snapshotReleased; hook != nil {
 			hook(cmd.ServerID)
 		}
-	})
+	}, cancel)
 	done := make(chan session.CommandResult, 1)
 	go func() {
 		res := m.snapshotBody(ctx, cmdCtx, cmd, running, att)
@@ -2015,7 +2136,7 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		removeSpool()
 		treeDurable := true
 		syncStart := time.Now()
-		if err := syncWorkingSet(ctx, workingDir); err != nil {
+		if err := (syncOps{syncfs: m.syncfs, fsync: m.fsyncFd}).syncWorkingSet(ctx, workingDir); err != nil {
 			treeDurable = false
 			m.logger.Warn("snapshot could not make the working set durable; it is published, but the generation marker is not advanced",
 				"server_id", cmd.ServerID, "error", err, trips.attr())
@@ -2180,6 +2301,12 @@ func (m *Manager) checkWorkingSet(ctx context.Context, serverID, workingDir stri
 // running server would be left with auto-save permanently OFF (#694 hard
 // requirement). A final failure is logged loudly: auto-save stuck off is
 // operator-actionable.
+//
+// That restore runs on the snapshot's session lane, which a Worker shutdown does
+// not join, so the bracket is also armed with Close before save-off goes out
+// (armSnapshotSaveOff, issue #3176): Close cancels the snapshot, then restores the
+// save-on itself. Once the Worker is closing, the bracket is not opened: no
+// save-off is sent and the world is reported not quiesced.
 func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir string, att *snapshotAttempt, trips rconRoundTrips) (bool, func(), error) {
 	driverName, mcVersion := m.controlTargetFor(serverID)
 	raw, err := m.openControl(ctx, serverID, driverName, mcVersion)
@@ -2209,16 +2336,24 @@ func (m *Manager) quiesceRunning(ctx context.Context, serverID, workingDir strin
 		trips:    trips,
 	}
 
-	saveOff := true
+	// Arm the debt before save-off goes on the wire, so Close finds this attempt
+	// (issue #3176). Refused, the Worker is closing: Close has read the map for the
+	// last time, so nothing would restore a save-off sent now, and none is sent.
+	saveOff := m.armSnapshotSaveOff(serverID, att, dial)
 	var cause error
-	att.saveOffSent(dial)
-	if _, err := ctrl.Execute(ctx, "save-off"); err != nil {
-		m.logger.Warn("snapshot save-off failed; snapshot will not be quiesced",
-			"server_id", serverID, "error", err, trips.attr())
-		saveOff = false
-		cause = fmt.Errorf("save-off: %w", err)
+	if !saveOff {
+		cause = errors.New("worker closing")
 	} else {
-		if _, err := ctrl.Execute(ctx, "save-all"); err != nil {
+		_, err := ctrl.Execute(ctx, "save-off")
+		// Close's restore holds on this edge, so it is closed as soon as the write is
+		// back, on an error too: a round trip that failed may still have landed.
+		close(att.written)
+		if err != nil {
+			m.logger.Warn("snapshot save-off failed; snapshot will not be quiesced",
+				"server_id", serverID, "error", err, trips.attr())
+			saveOff = false
+			cause = fmt.Errorf("save-off: %w", err)
+		} else if _, err := ctrl.Execute(ctx, "save-all"); err != nil {
 			m.logger.Warn("snapshot save-all failed", "server_id", serverID, "error", err, trips.attr())
 			cause = fmt.Errorf("save-all: %w", err)
 		} else {
@@ -2529,6 +2664,39 @@ func (m *Manager) restoreSaveOnWhileClosing(serverID string, target saveOnTarget
 		"server_id", serverID)
 }
 
+// restoreSnapshotSaveOnWhileClosing re-enables auto-save on a server whose running
+// snapshot Close has just cancelled (issue #3176). It keeps restoreSaveOnWhileClosing's
+// two rules under one closingSaveOnTimeout: it holds until the quiesce's save-off
+// has returned, and declines if that has not happened within the budget, since a
+// save-on the save-off overtakes leaves auto-save off. The same budget covers the
+// wait for the server's RCON gate (issue #4257). It dials with the quiesce's own
+// credentials (dial), not openControl, because server.properties sits on the
+// storage that may be stuck (issue #3511).
+func (m *Manager) restoreSnapshotSaveOnWhileClosing(serverID string, att *snapshotAttempt, dial func(context.Context) (execution.ServerControl, error)) {
+	ctx, cancel := context.WithTimeout(context.Background(), m.closingSaveOnTimeout)
+	defer cancel()
+	select {
+	case <-att.written:
+	case <-ctx.Done():
+		m.logger.Error("worker closing: auto-save NOT restored on a cancelled snapshot; the server never confirmed its save-off, so a restore could be overtaken by it",
+			"server_id", serverID, "timeout", m.closingSaveOnTimeout)
+		return
+	}
+	ctrl, err := dial(ctx)
+	if err == nil {
+		_, err = ctrl.Execute(ctx, "save-on")
+		_ = ctrl.Close()
+	}
+	if err != nil {
+		m.logger.Error("worker closing: auto-save NOT restored on a cancelled snapshot; the server runs with auto-save disabled until the next Worker boot",
+			"server_id", serverID, "error", err)
+		return
+	}
+	att.saveOnRestored()
+	m.logger.Warn("worker closing: cancelled the running snapshot and re-enabled auto-save",
+		"server_id", serverID)
+}
+
 // dialAndSaveOn dials a FRESH RCON connection for serverID and issues save-on on
 // a context detached from ctx and bounded by restoreSaveTimeout, so a cancelled
 // request — or a Worker already shutting down — still re-enables auto-save. It is
@@ -2571,6 +2739,11 @@ func (m *Manager) dialAndSaveOn(ctx context.Context, timeout time.Duration, serv
 //	    never precede the save-off it undoes.
 //	A save-off is never written for a bracket the seal refused, and no bracket is
 //	opened after the seal.
+//
+// The invariant covers the stop's bracket. A running snapshot's bracket has its own
+// drain under the same two rules (issue #3176): snapshotSaveOffs instead of the
+// ledger, Close's restore holds on snapshotAttempt.written, and no bracket is armed
+// once closed is set, which takes the seal's place.
 //
 // written is that second clause's mechanism: the flush creates the entry before the
 // command goes on the wire and closes this channel once the Execute has returned,
@@ -2797,8 +2970,9 @@ type regionState map[string]struct {
 // between the listing and the open is not followed out of the working set.
 //
 // A directory gone or of another kind by the time the scan opens it, one removed
-// between its open and its listing, or a region file gone by the time the scan
-// lstats it, ends the scan with errSettleUncertain:
+// between its open and its listing, one whose listing changed while it was read,
+// or a region file gone by the time the scan lstats it, ends the scan with
+// errSettleUncertain:
 // the scan is incomplete, and an incomplete scan must never be one of the two that
 // certify a settled save — a skipped directory may be a region directory still
 // being written. So server code that keeps swapping names under the scan keeps its
@@ -2823,8 +2997,8 @@ func scanRegionState(root string) (regionState, error) {
 }
 
 // errSettleUncertain is a scan that met an entry gone or of another kind since its
-// directory was listed: it is incomplete, and says nothing about whether the save
-// has settled.
+// directory was listed, or a directory whose listing changed while it was read: it
+// is incomplete, and says nothing about whether the save has settled.
 var errSettleUncertain = errors.New("instancemanager: an entry changed under the settle scan")
 
 // settleDirFlags opens a directory of the settle scan without following a link.
@@ -2837,16 +3011,20 @@ const settleDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix
 // shape is the server's to choose.
 const settleScanMaxDepth = 128
 
-// settleOpenDirAt opens the directory name below dirFd, and settleStatAt lstats the
-// entry name below dirFd; both resolve that one name only. They are variables so a
-// test can swap an entry at an exact point of the scan without racing real
-// filesystem timings; production never reassigns them.
+// settleOpenDirAt opens the directory name below dirFd, settleStatAt lstats the
+// entry name below dirFd, and settleReadDir lists the open directory d; the first
+// two resolve that one name only. They are variables so a test can swap an entry
+// at an exact point of the scan without racing real filesystem timings;
+// production never reassigns them.
 var (
 	settleOpenDirAt = func(dirFd int, name string) (int, error) {
 		return unix.Openat(dirFd, name, settleDirFlags, 0)
 	}
 	settleStatAt = func(dirFd int, name string, st *unix.Stat_t) error {
 		return unix.Fstatat(dirFd, name, st, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	settleReadDir = func(d *os.File) ([]os.DirEntry, error) {
+		return d.ReadDir(-1)
 	}
 )
 
@@ -2857,13 +3035,28 @@ var (
 func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 	dir := os.NewFile(uintptr(dirFd), path)
 	defer func() { _ = dir.Close() }()
-	entries, err := dir.ReadDir(-1)
+	// A listing that takes several getdents64 calls is not atomic against a rename
+	// between them: a directory and a file exchanged by renameat2(RENAME_EXCHANGE)
+	// can both list as files, and the scan would skip the directory unopened (issue
+	// #3390). So the directory is listed twice, and two listings that disagree make
+	// the scan uncertain.
+	entries, err := settleReadDir(dir)
+	var again []os.DirEntry
+	if err == nil {
+		// The rewind also drops what os.File buffered from the first listing.
+		if _, err = dir.Seek(0, io.SeekStart); err == nil {
+			again, err = settleReadDir(dir)
+		}
+	}
 	if errors.Is(err, unix.ENOENT) {
 		// Removed since its open.
 		return errSettleUncertain
 	}
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: path, Err: err}
+	}
+	if !sameListing(entries, again) {
+		return errSettleUncertain
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -2903,6 +3096,30 @@ func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 		}{time.Unix(st.Mtim.Unix()), st.Size}
 	}
 	return nil
+}
+
+// sameListing reports whether two listings of one directory hold the same
+// (name, type) pairs, in any order: os.File.ReadDir does not sort.
+func sameListing(a, b []os.DirEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	type listed struct {
+		name string
+		typ  os.FileMode
+	}
+	counts := make(map[listed]int, len(a))
+	for _, e := range a {
+		counts[listed{e.Name(), e.Type()}]++
+	}
+	for _, e := range b {
+		k := listed{e.Name(), e.Type()}
+		if counts[k] == 0 {
+			return false
+		}
+		counts[k]--
+	}
+	return true
 }
 
 // regionStateEqual reports whether two region-state scans are identical: the same
@@ -3070,6 +3287,26 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 				"skipped for a working set this Worker does not hold", workingDir))
 	}
 
+	// Seed server.properties when the working set has none (issue #2826): the
+	// seed is what the API gives a newly created server, its assigned game port
+	// and the RCON triple. Without it the driver resolves the ports from
+	// Minecraft's defaults, 25565 and 25575, and the file the server then
+	// generates has RCON off, so the server either collides with the relay's
+	// port or runs with no console. It is written past the guard above, so only
+	// into a working set the Worker holds, and as an EditFile is. Anything at the
+	// name, a link or a FIFO included, is left for the driver to judge. A write
+	// that fails fails the launch, as a failed edit does. The seed holds the
+	// RCON password, so the log line names the server only.
+	if len(cmd.PropertiesSeed) > 0 && serverPropertiesAbsent(workingDir) {
+		if res := m.writeFile(ctx, cmd.CommandID, cmd.ServerID, serverPropertiesFile, cmd.PropertiesSeed); !res.Success {
+			m.releaseFailedLaunch(ctx, cmd.ServerID)
+			res.ErrorMessage = fmt.Sprintf("instancemanager: start refused: writing the %s seed before the launch: %s",
+				serverPropertiesFile, res.ErrorMessage)
+			return res
+		}
+		m.logger.Warn("launch seeded server.properties: the working set had none", "server_id", cmd.ServerID)
+	}
+
 	// Write the launch's edits (issue #3271): the player-group files the API
 	// regenerated for a change made while the server ran. The reservation rules
 	// out a running instance of the server, which could write the files from its
@@ -3129,6 +3366,25 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
 }
 
+// serverPropertiesFile is the server's own config file in the root of its
+// working set (serverproperties.FileName, an adapter this layer does not import).
+const serverPropertiesFile = "server.properties"
+
+// serverPropertiesAbsent reports whether nothing at all is at server.properties
+// in workingDir, judged without following a link: the one case in which the
+// driver takes Minecraft's default ports instead of reading the file (issue
+// #2826). A link, dangling or not, a FIFO, a directory and a file are all
+// something, and so is a name that cannot be looked at.
+func serverPropertiesAbsent(workingDir string) bool {
+	dirFd, err := nofollow.OpenDir(workingDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(dirFd) }()
+	var st unix.Stat_t
+	return errors.Is(unix.Fstatat(dirFd, serverPropertiesFile, &st, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
+}
+
 // startPumps launches the per-instance fan-in goroutines for an instance:
 // status events, captured logs (if the instance is a LogSource), and periodic
 // metrics (always; up-only when the instance is not a StatsSource). The status
@@ -3160,6 +3416,17 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 	inst, driver, mcVersion, outcome := m.takeStoppableReserve(cmd.ServerID)
 	switch outcome {
 	case takeNotFound:
+		// No instance or orphan is tracked, but a start the daemon did not answer
+		// may have left a container running against the working set (issue #3672).
+		// The API releases the server on this answer, and a start may then place it
+		// on another Worker, so it is given only once no container of the server
+		// may run here (issue #3923). What the driver left behind is ended first,
+		// as a stop's final snapshot does (issue #4053): no start follows a stop,
+		// so nothing else would end it.
+		defer m.release(cmd.ServerID)
+		if err := m.endLeftovers(ctx, cmd.ServerID, filepath.Join(m.scratchDir, cmd.ServerID)); err != nil {
+			return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "stop", err))
+		}
 		return fail(cmd.CommandID, session.CommandErrorServerNotFound,
 			"instancemanager: server not running")
 	case takeInFlight:
@@ -3176,6 +3443,9 @@ func (m *Manager) handleStop(ctx context.Context, cmd session.Command, graceful 
 		return fail(cmd.CommandID, session.CommandErrorBusy,
 			"instancemanager: a lifecycle command is already in flight for this server")
 	}
+	// A shutdown waits for this stop, its release included (issue #3168).
+	done := m.joinStop()
+	defer done()
 	// The id is now reserved across the eviction -> stop-confirmed window so the
 	// detached stop is the sole writer; released on every return below (issue #780).
 	defer m.release(cmd.ServerID)
@@ -3789,8 +4059,9 @@ const orphanPendingMsg = "instancemanager: server has a failed-stop orphan pendi
 // termination, issue #251), reserving the id in the same critical section. If neither
 // is tracked it reports takeInFlight when the id is already reserved (another
 // lifecycle command — typically the original detached stop — is in flight) and
-// takeNotFound only for genuinely unknown ids. The caller must release on every
-// return path.
+// takeNotFound only for genuinely unknown ids, which it reserves too, so the
+// caller can end a container no instance tracks (issue #3923). The caller must
+// release on every return path but takeInFlight.
 //
 // The returned driver is the execution driver name for the instance and
 // mcVersion its Minecraft version: read from startCmds for a running instance
@@ -3824,6 +4095,7 @@ func (m *Manager) takeStoppableReserve(serverID string) (execution.Instance, str
 		m.reserved[serverID] = reservation{leg: legStopping, inst: entry.inst}
 		return entry.inst, entry.driver, entry.mcVersion, takeFound
 	}
+	m.reserved[serverID] = reservation{leg: legNone}
 	return nil, "", "", takeNotFound
 }
 
@@ -3858,9 +4130,10 @@ func (m *Manager) attemptStop(ctx context.Context, serverID string, inst executi
 	// The flush's save-off stays in pendingSaveOn until it is settled: a confirmed
 	// termination below leaves nobody to restore it for, and a failure keeps it until
 	// restoreSaveOnAfterFailedStop succeeds. A restore that fails leaves it for the next
-	// attempt and for Close (issue #3485). Never cleared before that restore — Close
-	// joins no command lane, so a drain landing in between would find an empty map and
-	// let the process exit under a survivor with auto-save still off (issue #3166).
+	// attempt and for Close (issue #3485). Never cleared before that restore — a drain
+	// landing in between would find an empty map, and if the restore then failed, or
+	// the stop is one Close does not join (#3168), let the process exit under a
+	// survivor with auto-save still off (issue #3166).
 	if err != nil {
 		// Record the orphan and hand it to a converger, so the Worker keeps working
 		// the stop on its own instead of waiting for an operator to notice (issue
@@ -4009,7 +4282,15 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	// orphan as a plain StopServer would, so the reconciler's retry path can still
 	// terminate it rather than double-instancing over it (issue #251). The reservation
 	// is dropped on this failure path; the orphan record then guards the id instead.
-	if err := m.attemptStop(ctx, cmd.ServerID, inst, true, start.Driver, start.MinecraftVersion); err != nil {
+	//
+	// A shutdown waits for the stop leg as it does for a StopServer (issue #3168),
+	// but not for the relaunch, so the join ends as soon as the stop returns. It is
+	// taken here rather than at the take, where the restoreRunning returns above
+	// would leave it counted.
+	done := m.joinStop()
+	err := m.attemptStop(ctx, cmd.ServerID, inst, true, start.Driver, start.MinecraftVersion)
+	done()
+	if err != nil {
 		m.release(cmd.ServerID)
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: restart stop: %v", err))
@@ -4028,7 +4309,13 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 	// CommandResult error plus the observed stopped/crashed status event, and
 	// desired-state reconciliation (bringing the server back to its intended
 	// state) is the API's job, not the Worker's.
-	res := m.launchReserved(ctx, start, driver, launchMode, cmd.LaunchEdits)
+	//
+	// The relaunch runs on the manager's lifetime, not the session's (issue
+	// #3304). The stop above is already detached, so a session that drops during
+	// it would otherwise leave a stopped server whose relaunch fails at once on
+	// the dead context, down until the reconciler redispatches a start. Only
+	// Close cancels it, and Close does not wait for it.
+	res := m.launchReserved(m.shutdown, start, driver, launchMode, cmd.LaunchEdits)
 	// Carry the RestartServer's correlation id so the API can match the result to
 	// the command it issued, not the internal StartServer command.
 	res.CommandID = cmd.CommandID
@@ -4049,6 +4336,11 @@ func (m *Manager) handleRestart(ctx context.Context, cmd session.Command) sessio
 func (m *Manager) notRunningRefusal(serverID string) (session.CommandErrorCode, string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.notRunningRefusalLocked(serverID)
+}
+
+// notRunningRefusalLocked is notRunningRefusal for a caller that holds mu.
+func (m *Manager) notRunningRefusalLocked(serverID string) (session.CommandErrorCode, string, bool) {
 	if _, running := m.instances[serverID]; running {
 		return 0, "", false
 	}
@@ -4102,8 +4394,8 @@ func (m *Manager) handleServerCommand(ctx context.Context, cmd session.Command) 
 // handleTunnelDial opens a relay dial-back tunnel for one player session (RELAY.md
 // Section 5). The server must be running locally — a not-running server returns
 // SERVER_NOT_FOUND, a failed-stop orphan INVALID_STATE (issue #2466) — and the
-// dialer resolves its published loopback game port from the working dir, dials
-// the relay endpoint, presents the token, and splices the
+// dialer resolves the game port its container was published with (issue
+// #4513), dials the relay endpoint, presents the token, and splices the
 // two. It returns once the splice is established; the splice itself runs on the
 // dialer's own long-lived context, off this command, so it outlives the result. A
 // TunnelDial is a quick command: it bypasses the slow-lane cap (session layer) so
@@ -4127,13 +4419,12 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 	}
 
 	if err := m.tunnel.Dial(ctx, TunnelSpec{
-		ServerID:   cmd.ServerID,
-		WorkingDir: filepath.Join(m.scratchDir, cmd.ServerID),
-		Endpoint:   cmd.TunnelEndpoint,
-		Token:      cmd.TunnelToken,
-		CAPEM:      cmd.TunnelCAPEM,
+		ServerID: cmd.ServerID,
+		Endpoint: cmd.TunnelEndpoint,
+		Token:    cmd.TunnelToken,
+		CAPEM:    cmd.TunnelCAPEM,
 	}); err != nil {
-		return fail(cmd.CommandID, serverPropertiesErrorCode(err),
+		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: tunnel dial: %v", err))
 	}
 	return session.CommandResult{CommandID: cmd.CommandID, Success: true}
@@ -4165,8 +4456,18 @@ func (m *Manager) handleTunnelDial(ctx context.Context, cmd session.Command) ses
 // A done ctx means the session that sent the command has dropped, so the Open
 // is stale and opens nothing: run late, it could reopen a tunnel a newer
 // session has closed (issue #3658).
+//
+// The running check, the ctx check and the Open share one mu section (issue
+// #3729). A crash closes the tunnel under mu (forwardStatus), so it lands
+// either before the check, which then refuses, or after the Open, whose tunnel
+// it then closes. A new session's ResyncStatus takes mu before that session
+// receives any command, so an Open that passed its ctx check reaches the
+// tunneler before the new session's Close can run, and one that takes mu
+// later finds its ctx done.
 func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
-	if code, msg, refused := m.notRunningRefusal(cmd.ServerID); refused {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if code, msg, refused := m.notRunningRefusalLocked(cmd.ServerID); refused {
 		return fail(cmd.CommandID, code, msg)
 	}
 	if m.bedrock == nil {
@@ -4210,7 +4511,15 @@ func (m *Manager) handleOpenBedrockTunnel(ctx context.Context, cmd session.Comma
 // nothing: run late, it could take down a tunnel a newer session has opened
 // (issue #3658). The stop path's own teardown calls the tunneler directly and
 // is unaffected.
+//
+// The ctx check and the Close share one mu section, as Open's do (issue
+// #3729). A new session's ResyncStatus takes mu before that session receives
+// any command, so a Close that passed its ctx check reaches the tunneler
+// before the new session's Open can run, and one that takes mu later finds
+// its ctx done.
 func (m *Manager) handleCloseBedrockTunnel(ctx context.Context, cmd session.Command) session.CommandResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return fail(cmd.CommandID, session.CommandErrorInternal,
 			fmt.Sprintf("instancemanager: bedrock tunnel close: %v; not closed", err))
@@ -4310,6 +4619,17 @@ func (m *Manager) handleEditFile(ctx context.Context, cmd session.Command) sessi
 	return m.writeFile(ctx, cmd.CommandID, cmd.ServerID, cmd.Path, cmd.Content)
 }
 
+// maxEditDepth and maxEditPath bound the path an edit writes, at the snapshot
+// walk's bounds (datatransfer's maxPackDepth and maxMemberPath, issue #3976): an
+// edit that created a directory deeper than 128 levels, or a path longer than 847
+// bytes as scratchformat.PathBytes counts it (issue #3979), would leave a working
+// set the next snapshot refuses. The root is level 0 and only directories count,
+// so a file may sit in a directory at maxEditDepth.
+const (
+	maxEditDepth = 128
+	maxEditPath  = 847
+)
+
 // writeFile is the write an EditFile makes, and each of a launch's edits
 // (launchReserved, issue #3271). It answers the EditFile's result: a success, or
 // the coded failure, the refusals of a path or of what is at it carrying their
@@ -4325,6 +4645,13 @@ func (m *Manager) writeFile(ctx context.Context, commandID, serverID, path strin
 	if err != nil {
 		return fail(commandID, session.CommandErrorFileAccessDenied,
 			fmt.Sprintf("instancemanager: edit file: %v", err))
+	}
+	// Judged on the clean path below the root, before any directory is created.
+	rel := filepath.ToSlash(strings.TrimPrefix(target, root+string(os.PathSeparator)))
+	if depth := strings.Count(rel, "/"); depth > maxEditDepth || scratchformat.PathBytes(rel) > maxEditPath {
+		return fail(commandID, session.CommandErrorFileAccessDenied,
+			fmt.Sprintf("instancemanager: edit file: a path deeper than %d directories or longer than %d bytes cannot be snapshotted",
+				maxEditDepth, maxEditPath))
 	}
 
 	// Resolve (and, for missing intermediate dirs, create) the parent as a dirfd
@@ -5101,12 +5428,10 @@ func (m *Manager) pump(serverID string, inst execution.Instance, done chan struc
 // CloseBedrockTunnel for the crash is lost if the session drops first, and
 // nothing re-sends it. Only the release closes it: a crash that comes after a
 // stop or restart took inst over leaves the tunnel to that stop, and to the
-// relaunch that may have reopened it since. The close stays under mu, so an
-// OpenBedrockTunnel whose running check, under mu, comes after the release sees
-// the release, or opens for a replacement only after the close. An Open that
-// passed its running check before the crash can still reopen the tunnel after
-// this close, since the handler calls the tunneler once mu is released (tracked
-// in issue #3729).
+// relaunch that may have reopened it since. The close stays under mu, and an
+// OpenBedrockTunnel runs its running check and its Open in one mu section, so
+// an Open that comes before the release is closed by it, and one that comes
+// after sees the release, or opens for a replacement only after the close.
 func (m *Manager) forwardStatus(serverID string, inst execution.Instance, ev execution.StatusEvent) {
 	crashed := ev.State == execution.StateCrashed
 	if crashed {
@@ -5608,10 +5933,11 @@ func startErrorCode(err error) session.CommandErrorCode {
 }
 
 // serverPropertiesErrorCode classifies the failure of a step that reads the
-// server's server.properties before it can act: the RCON open (its credentials)
-// and the relay tunnel dial (its game port). A refused file is reported with its
-// own code so the user is told to restore a regular one (issue #3347); anything
-// else stays internal.
+// server's server.properties before it can act: the RCON open (its
+// credentials). The relay tunnel dial reads no file: it dials the game port the
+// launch container was published with (issue #4513). A refused file is reported
+// with its own code so the user is told to restore a regular one (issue #3347);
+// anything else stays internal.
 func serverPropertiesErrorCode(err error) session.CommandErrorCode {
 	if errors.Is(err, execution.ErrServerPropertiesUnreadable) {
 		return session.CommandErrorServerPropertiesUnreadable

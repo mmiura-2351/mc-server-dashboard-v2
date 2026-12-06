@@ -66,11 +66,17 @@ class ServerStateSink(abc.ABC):
         ``worker_id`` is the reporting worker; the adapter applies the write
         only when it is the server's assigned worker, so a stale or misrouted
         report from a worker that no longer owns the server cannot overwrite
-        authoritative state (defense-in-depth).
+        authoritative state (defense-in-depth). When a dropped report says the
+        worker runs the server (starting, running or stopping) and the server's
+        desired state is stopped, the adapter sends that worker a stop for it,
+        at most one in flight per worker and server, and leaves the row as it
+        is (issue #3740).
         """
 
     @abc.abstractmethod
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         """Set observed=unknown for every server assigned to ``worker_id``.
 
         Invoked when the worker disconnects: its servers' observed state is no
@@ -80,11 +86,14 @@ class ServerStateSink(abc.ABC):
         anew. Each server whose state this changes is relayed to subscribed
         clients as a live status event, once committed.
 
-        The write is stamped when called, before its first await, and leaves
-        a server observed later than that stamp (issue #4092). The caller
-        calls it right after finding the worker's session current, so a newer
+        The write is stamped with ``observed_at``, or when called if that is
+        ``None``, before its first await, and leaves a server observed later
+        than that stamp (issue #4092). The teardown calls it with no stamp
+        right after finding the worker's session current, so a newer
         session's report is stamped later and survives the write however late
-        it lands.
+        it lands. The worker's next registration repeats a write that session
+        owed with the session's end as the stamp, which comes before every
+        report of the registering session (issue #3745).
         """
 
     @abc.abstractmethod

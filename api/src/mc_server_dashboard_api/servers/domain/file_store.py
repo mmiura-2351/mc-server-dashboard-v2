@@ -18,7 +18,14 @@ traversal escape (issue #2432).
 Every method, read or write, raises :class:`ServerFileStorageUnavailableError`
 when the store itself could not serve the request (issue #3233). After a write
 that says nothing about whether the mutation was applied: it may have been, in
-part or in whole.
+part or in whole. Every write advances the store generation before it changes
+anything (issue #3279), so whatever a failed write left in place is at an
+advanced generation, and the next start hydrates it rather than letting a Worker
+boot an older copy, even when a repeat finds nothing left to write. A caller must
+not treat the failure as "nothing happened": a plugin change or removal reads the
+working set back to learn what stands (issues #4231, #3317), and a file route's
+repeat finishes the change or answers a 404 or a 409 that shows what stands
+(issue #3317).
 """
 
 from __future__ import annotations
@@ -203,7 +210,9 @@ class FileStore(abc.ABC):
         No version capture on either side: the bytes are unchanged by a rename,
         so retaining versions would waste storage. The caller's content-addressed
         cache (plugin JARs) or backups cover recovery. Raises
-        :class:`ServerFileNotFoundError` for a missing source file.
+        :class:`ServerFileNotFoundError` for a missing source file. A file already
+        at ``to_path`` is replaced; a directory there raises
+        :class:`FileAlreadyExistsError`.
         """
 
     @abc.abstractmethod
@@ -219,7 +228,9 @@ class FileStore(abc.ABC):
 
         No per-file version capture (the Storage Port contract); whole-subtree
         recovery is the backups' job. Raises :class:`ServerFileNotFoundError`
-        for a missing source directory.
+        for a missing source directory. Unlike :meth:`rename_file`, it never
+        replaces: any entry already at ``to_path`` raises
+        :class:`FileAlreadyExistsError` with nothing moved (#3030).
         """
 
     @abc.abstractmethod
@@ -324,6 +335,8 @@ class FileStore(abc.ABC):
     ) -> None:
         """Restore a file to a retained version (file:rollback, FR-FILE-3).
 
-        Raises :class:`ServerFileNotFoundError` for an unknown path/version and
-        :class:`InvalidVersionIdError` for a malformed ``version_id``.
+        Raises :class:`ServerFileNotFoundError` for an unknown path/version,
+        :class:`InvalidVersionIdError` for a malformed ``version_id``, and
+        :class:`FileAlreadyExistsError` when a file now occupies a component the
+        path needs as a directory (issue #4318).
         """

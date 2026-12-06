@@ -114,6 +114,7 @@ class _HeldFirstSnapshot(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self._snapshots += 1
         outcome = await super().snapshot(
@@ -121,6 +122,7 @@ class _HeldFirstSnapshot(FakeControlPlane):
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         if self._snapshots > 1:
             return outcome
@@ -151,6 +153,7 @@ def _stop_server(
     repo: FakeServerRepository, cp: ControlPlane, guard: StopConvergenceGuard
 ) -> StopServer:
     return StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=cp,
         clock=FakeClock(_NOW),
@@ -421,6 +424,7 @@ class _Worker:
             ),
             data_plane_base_url="http://data-plane.test",
             worker_credential="test-credential",
+            hydrate_timeout_seconds=30,
             snapshot_timeout_seconds=snapshot_timeout_seconds,
         )
 
@@ -477,6 +481,7 @@ class _Sink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await _stop_server(
             self._repo, self._worker.cp, self._worker.guard
@@ -489,6 +494,7 @@ class _Sink(LateSnapshotResultSink):
                 answered_at=received_at,
             ),
             retry=retry,
+            hold=hold,
         )
 
 

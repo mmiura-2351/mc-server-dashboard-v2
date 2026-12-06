@@ -21,9 +21,10 @@ types — the fleet domain never imports the ``mcsd`` stubs.
 from __future__ import annotations
 
 import abc
+import contextlib
 import datetime as dt
 import enum
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 
 
@@ -190,6 +191,20 @@ class RealTimeEvents(abc.ABC):
         and will receive a :data:`EventStream.GAP` marker, so a slow subscriber
         can never back-pressure the caller (the gRPC session path). A server with
         no subscribers drops the event.
+        """
+
+    @abc.abstractmethod
+    def publish_turn(
+        self, server_ids: Collection[str]
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """Hold the publish turn of each of ``server_ids`` for the block (#3307).
+
+        A committer of state writes holds the turns of the servers it wrote
+        from just before its commit until it has published their events, so
+        two committers of one server publish in the order they took its turn.
+        Each server's turn is granted in the order it was asked for, and the
+        turns of several servers are always taken in one order, so two
+        committers of overlapping servers cannot deadlock on each other's turns.
         """
 
     @abc.abstractmethod

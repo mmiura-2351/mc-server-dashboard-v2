@@ -125,6 +125,10 @@ export function fileOperationErrorPresentation(
         // The API's database is down (issue #4010), not the server's Worker.
         case "database_unavailable":
           return { key: "common.databaseUnavailable" };
+        // The operation lost the server's lifecycle lock (issue #4498): the
+        // Worker is fine, and retrying is the remedy.
+        case "lifecycle_lock_lost":
+          return { key: "common.lifecycleLockLost" };
         default:
           return { key: "files.error.workerUnavailable" };
       }
@@ -170,6 +174,22 @@ export function fileRollbackErrorPresentation(
     error.status === 409 &&
     error.reason === "server_not_stopped"
     ? { key: "files.error.rollbackServerMustBeStopped" }
+    : undefined;
+}
+
+/**
+ * Select the toast a failed delete, rename or rollback shows in place of the
+ * operation's, or `undefined` when it shows the operation's (issue #3317). The
+ * store stopped answering during the change, which may have landed in part or
+ * in full, so checking comes before trying again.
+ */
+export function fileChangeErrorPresentation(
+  error: unknown,
+): FileErrorPresentation | undefined {
+  return error instanceof ApiError &&
+    error.status === 503 &&
+    error.reason === "storage_unavailable"
+    ? { key: "files.error.storageMayHaveApplied" }
     : undefined;
 }
 

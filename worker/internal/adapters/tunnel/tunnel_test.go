@@ -14,8 +14,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
-	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -180,28 +179,23 @@ func (g *fakeGame) port() string {
 	return port
 }
 
-// newDialerForGame builds a Dialer whose gameDial targets the fake game listener
-// regardless of the computed loopback address, and writes a server.properties so
-// the (unused-for-routing here) port read still resolves.
-func newDialerForTest(ctx context.Context, t *testing.T, game *fakeGame) (*Dialer, string) {
+// newDialerForTest builds a no-network Dialer whose game port resolver answers
+// the fake game listener's port.
+func newDialerForTest(ctx context.Context, t *testing.T, game *fakeGame) *Dialer {
 	t.Helper()
-	workingDir := t.TempDir()
-	writeServerPort(t, workingDir, game.port())
-	d := New(ctx, "0.0.0.0", nil, discardLogger(t))
-	return d, workingDir
+	return New(ctx, "0.0.0.0", nil, recordedPort(t, game), discardLogger(t))
 }
 
-func writeServerPort(t *testing.T, workingDir, port string) {
+// recordedPort is a game port resolver answering game's listen port, standing in
+// for the container driver's record of the port the server's launch container
+// was created with (issue #4513).
+func recordedPort(t *testing.T, game *fakeGame) func(string) (int, error) {
 	t.Helper()
-	writeProperties(t, workingDir, "server-port="+port+"\n")
-}
-
-// writeProperties writes an arbitrary server.properties body into workingDir.
-func writeProperties(t *testing.T, workingDir, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(workingDir, "server.properties"), []byte(body), 0o600); err != nil {
-		t.Fatalf("write server.properties: %v", err)
+	port, err := strconv.Atoi(game.port())
+	if err != nil {
+		t.Fatalf("game port %q: %v", game.port(), err)
 	}
+	return func(string) (int, error) { return port, nil }
 }
 
 // TestDialSplicesBothDirections is the happy path: a good token is accepted, the
@@ -212,10 +206,10 @@ func TestDialSplicesBothDirections(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok-123")
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
 	if err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
+		ServerID: "s1",
 		Endpoint: relay.addr(), Token: "tok-123", CAPEM: relay.caPEM,
 	}); err != nil {
 		t.Fatalf("Dial = %v, want nil", err)
@@ -251,14 +245,12 @@ func TestDialUsesContainerHostOverNetwork(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok")
 	game := newFakeGame(t)
-	workingDir := t.TempDir()
-	writeServerPort(t, workingDir, game.port())
 
 	// gameHost returns the container name for the server, mirroring the container
 	// driver's GameHost over a configured network.
 	d := New(ctx, "0.0.0.0", func(serverID string) string {
 		return "mcsd-" + serverID
-	}, discardLogger(t))
+	}, recordedPort(t, game), discardLogger(t))
 
 	// Capture the address the game dial targets, then route the connection to the
 	// fake game listener so the splice still establishes (the container name does
@@ -271,7 +263,7 @@ func TestDialUsesContainerHostOverNetwork(t *testing.T) {
 	}
 
 	if err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
+		ServerID: "s1",
 		Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
 	}); err != nil {
 		t.Fatalf("Dial = %v, want nil", err)
@@ -292,11 +284,9 @@ func TestDialUsesLoopbackWithoutNetwork(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok")
 	game := newFakeGame(t)
-	workingDir := t.TempDir()
-	writeServerPort(t, workingDir, game.port())
 
 	// gameBindIP 0.0.0.0 and an empty gameHost: dialHost must resolve to loopback.
-	d := New(ctx, "0.0.0.0", func(string) string { return "" }, discardLogger(t))
+	d := New(ctx, "0.0.0.0", func(string) string { return "" }, recordedPort(t, game), discardLogger(t))
 
 	gotAddr := make(chan string, 1)
 	d.gameDial = func(dctx context.Context, addr string) (net.Conn, error) {
@@ -306,7 +296,7 @@ func TestDialUsesLoopbackWithoutNetwork(t *testing.T) {
 	}
 
 	if err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
+		ServerID: "s1",
 		Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
 	}); err != nil {
 		t.Fatalf("Dial = %v, want nil", err)
@@ -326,9 +316,9 @@ func TestHalfClosePropagates(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok")
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
-	if err := d.Dial(ctx, Spec{ServerID: "s1", WorkingDir: workingDir, Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
+	if err := d.Dial(ctx, Spec{ServerID: "s1", Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
 		t.Fatalf("Dial = %v", err)
 	}
 	relayConn := <-relay.accepted
@@ -392,7 +382,7 @@ func TestSpliceClosesBothConnsOnCleanEOF(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok")
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
 	// Inject close-recording wrappers so the test can assert Close() was called
 	// on each conn by splice(), not just CloseWrite().
@@ -417,7 +407,7 @@ func TestSpliceClosesBothConnsOnCleanEOF(t *testing.T) {
 		return &wrappedGame, nil
 	}
 
-	if err := d.Dial(ctx, Spec{ServerID: "s1", WorkingDir: workingDir, Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
+	if err := d.Dial(ctx, Spec{ServerID: "s1", Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
 		t.Fatalf("Dial = %v", err)
 	}
 	relayConn := <-relay.accepted
@@ -516,9 +506,9 @@ func TestDialRejectsBadToken(t *testing.T) {
 
 	relay := newFakeRelay(t, "good-tok")
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
-	err := d.Dial(ctx, Spec{ServerID: "s1", WorkingDir: workingDir, Endpoint: relay.addr(), Token: "bad-tok", CAPEM: relay.caPEM})
+	err := d.Dial(ctx, Spec{ServerID: "s1", Endpoint: relay.addr(), Token: "bad-tok", CAPEM: relay.caPEM})
 	if err == nil {
 		t.Fatal("Dial with bad token = nil, want handshake error")
 	}
@@ -538,13 +528,13 @@ func TestDialHandshakeTimeout(t *testing.T) {
 	relay := newFakeRelay(t, "tok")
 	relay.noOK = true
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
 	// A short caller deadline drives the timeout fast (the 5 s internal bound is the
 	// ceiling; the caller's sooner deadline wins).
 	dialCtx, dialCancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer dialCancel()
-	err := d.Dial(dialCtx, Spec{ServerID: "s1", WorkingDir: workingDir, Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM})
+	err := d.Dial(dialCtx, Spec{ServerID: "s1", Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM})
 	if err == nil {
 		t.Fatal("Dial against a silent relay = nil, want timeout error")
 	}
@@ -557,10 +547,10 @@ func TestDialRejectsInvalidCAPEM(t *testing.T) {
 	defer cancel()
 
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
 	err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
+		ServerID: "s1",
 		Endpoint: "127.0.0.1:1", Token: "tok", CAPEM: "-----BEGIN CERTIFICATE-----\nnot-a-cert\n-----END CERTIFICATE-----\n",
 	})
 	if err == nil {
@@ -583,9 +573,9 @@ func TestShutdownClosesTunnels(t *testing.T) {
 
 	relay := newFakeRelay(t, "tok")
 	game := newFakeGame(t)
-	d, workingDir := newDialerForTest(ctx, t, game)
+	d := newDialerForTest(ctx, t, game)
 
-	if err := d.Dial(ctx, Spec{ServerID: "s1", WorkingDir: workingDir, Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
+	if err := d.Dial(ctx, Spec{ServerID: "s1", Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM}); err != nil {
 		t.Fatalf("Dial = %v", err)
 	}
 	relayConn := <-relay.accepted
@@ -598,164 +588,6 @@ func TestShutdownClosesTunnels(t *testing.T) {
 	buf := make([]byte, 1)
 	if _, err := relayConn.Read(buf); err == nil {
 		t.Fatal("relay conn still readable after shutdown; tunnel was not closed")
-	}
-}
-
-// TestDialUsesColonSpelledGamePort: the port dialed is the one the Minecraft
-// server bound, in whatever Java-recognized spelling the file uses — the shared
-// parser reads "server-port:<port>" exactly as the server does (issue #2811).
-func TestDialUsesColonSpelledGamePort(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	relay := newFakeRelay(t, "tok")
-	game := newFakeGame(t)
-	workingDir := t.TempDir()
-	writeProperties(t, workingDir, "server-port:"+game.port()+"\n")
-	d := New(ctx, "0.0.0.0", nil, discardLogger(t))
-
-	gotAddr := make(chan string, 1)
-	d.gameDial = func(dctx context.Context, addr string) (net.Conn, error) {
-		gotAddr <- addr
-		var dialer net.Dialer
-		return dialer.DialContext(dctx, "tcp", game.ln.Addr().String())
-	}
-
-	if err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
-		Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
-	}); err != nil {
-		t.Fatalf("Dial = %v, want nil", err)
-	}
-
-	want := net.JoinHostPort("127.0.0.1", game.port())
-	if got := <-gotAddr; got != want {
-		t.Fatalf("game dial target = %q, want %q", got, want)
-	}
-}
-
-// TestDialFailsOnUnreadableProperties: an unreadable server.properties fails the
-// dial with a message naming the file instead of silently falling back to 25565
-// — the relay's own port, which would splice the player back into the relay
-// while the container driver refuses to start that very server (issues #2792,
-// #2621). A directory in the file's place stands in for any such I/O failure.
-func TestDialFailsOnUnreadableProperties(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	relay := newFakeRelay(t, "tok")
-	workingDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(workingDir, "server.properties"), 0o700); err != nil {
-		t.Fatalf("mkdir server.properties: %v", err)
-	}
-	d := New(ctx, "0.0.0.0", nil, discardLogger(t))
-
-	var dialed atomic.Bool
-	d.gameDial = func(context.Context, string) (net.Conn, error) {
-		dialed.Store(true)
-		return nil, io.ErrUnexpectedEOF
-	}
-
-	err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
-		Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
-	})
-	if err == nil {
-		t.Fatalf("Dial = nil error, want a failure naming server.properties")
-	}
-	if !strings.Contains(err.Error(), "server.properties") {
-		t.Errorf("Dial error = %v, want it to name server.properties", err)
-	}
-	if dialed.Load() {
-		t.Error("the game port was dialed; want no dial at all when the port is unknown")
-	}
-}
-
-// TestDialReadsGamePortPastAnOverlongLine: a line longer than bufio.Scanner's
-// token cap used to truncate the parse and lose server-port, sending the tunnel
-// to the 25565 default. The shared parser reads the whole file (issue #2811).
-func TestDialReadsGamePortPastAnOverlongLine(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	relay := newFakeRelay(t, "tok")
-	game := newFakeGame(t)
-	workingDir := t.TempDir()
-	writeProperties(t, workingDir,
-		"motd="+strings.Repeat("x", bufio.MaxScanTokenSize+1)+"\nserver-port="+game.port()+"\n")
-	d := New(ctx, "0.0.0.0", nil, discardLogger(t))
-
-	gotAddr := make(chan string, 1)
-	d.gameDial = func(dctx context.Context, addr string) (net.Conn, error) {
-		gotAddr <- addr
-		var dialer net.Dialer
-		return dialer.DialContext(dctx, "tcp", game.ln.Addr().String())
-	}
-
-	if err := d.Dial(ctx, Spec{
-		ServerID: "s1", WorkingDir: workingDir,
-		Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
-	}); err != nil {
-		t.Fatalf("Dial = %v, want nil", err)
-	}
-
-	want := net.JoinHostPort("127.0.0.1", game.port())
-	if got := <-gotAddr; got != want {
-		t.Fatalf("game dial target = %q, want %q", got, want)
-	}
-}
-
-// TestDialResolvesServerPortAsANumber: server-port is resolved as the Minecraft
-// server resolves it (serverproperties.GamePort) and the game address is built
-// from the number, so no text from the file reaches the dial or its error -- not
-// the password a backslash-continued server-port line folds into the value. A
-// non-integer value dials the default 25565 the server falls back to; an
-// out-of-range one fails before any dial, naming server-port but not the value
-// (issue #3417).
-func TestDialResolvesServerPortAsANumber(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		body     string
-		wantAddr string // empty: the dial is refused before the game port is dialed
-		leak     string
-	}{
-		{name: "normal", body: "server-port=26590\n", wantAddr: "127.0.0.1:26590"},
-		{name: "continued port line", body: "server-port=26590\\\nrcon.password=SECRET\n", wantAddr: "127.0.0.1:25565", leak: "SECRET"},
-		{name: "non-numeric", body: "server-port=notaport\n", wantAddr: "127.0.0.1:25565", leak: "notaport"},
-		{name: "out of range", body: "server-port=70000\n", leak: "70000"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			relay := newFakeRelay(t, "tok")
-			workingDir := t.TempDir()
-			writeProperties(t, workingDir, tc.body)
-			d := New(ctx, "0.0.0.0", nil, discardLogger(t))
-
-			var gotAddr string
-			d.gameDial = func(_ context.Context, addr string) (net.Conn, error) {
-				gotAddr = addr
-				return nil, io.ErrUnexpectedEOF
-			}
-
-			err := d.Dial(ctx, Spec{
-				ServerID: "s1", WorkingDir: workingDir,
-				Endpoint: relay.addr(), Token: "tok", CAPEM: relay.caPEM,
-			})
-			if err == nil {
-				t.Fatal("Dial = nil error, want the stubbed game dial (or the port) to fail it")
-			}
-			if gotAddr != tc.wantAddr {
-				t.Errorf("game dial target = %q, want %q", gotAddr, tc.wantAddr)
-			}
-			if tc.leak != "" && strings.Contains(err.Error(), tc.leak) {
-				t.Errorf("Dial error = %q, must not carry %q", err, tc.leak)
-			}
-			if tc.wantAddr == "" && !strings.Contains(err.Error(), "server-port") {
-				t.Errorf("Dial error = %q, want it to name server-port", err)
-			}
-		})
 	}
 }
 

@@ -3,6 +3,7 @@ package instancemanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -193,6 +194,39 @@ func TestScanRegionStateIsUncertainAboutARegionFileGoneMidScan(t *testing.T) {
 			_ = os.Remove(path)
 		}
 		return orig(dirFd, name, st)
+	}
+
+	if state, err := scanRegionState(root); !errors.Is(err, errSettleUncertain) {
+		t.Fatalf("scanRegionState = %v, %v; want errSettleUncertain", state, err)
+	}
+}
+
+// A listing split across getdents64 calls is not atomic against
+// renameat2(RENAME_EXCHANGE): world can list both region and the file it is
+// exchanged with as files, so the scan opens neither and finds no region file.
+// The scan is incomplete and must say so (issue #3390).
+func TestScanRegionStateIsUncertainAboutAnInconsistentListing(t *testing.T) {
+	root := t.TempDir()
+	world := filepath.Join(root, "world")
+	settleWrite(t, filepath.Join(world, "region", "r.0.0.mca"), "a")
+	settleWrite(t, filepath.Join(world, "rpartner"), "")
+	decoy := t.TempDir()
+	settleWrite(t, filepath.Join(decoy, "region"), "")
+	settleWrite(t, filepath.Join(decoy, "rpartner"), "")
+	split, err := os.ReadDir(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := settleReadDir
+	t.Cleanup(func() { settleReadDir = orig })
+	reads := 0
+	settleReadDir = func(d *os.File) ([]os.DirEntry, error) {
+		if d.Name() == world {
+			if reads++; reads == 1 {
+				return split, nil
+			}
+		}
+		return orig(d)
 	}
 
 	if state, err := scanRegionState(root); !errors.Is(err, errSettleUncertain) {
@@ -518,7 +552,7 @@ func TestSettleTimeoutWarnNamesItsCaller(t *testing.T) {
 			m.flushBeforeStopWithDriver(context.Background(), s1, "container", "")
 		}},
 		{"snapshot quiesce", "stop flush", func(m *Manager) {
-			_, restore, _ := m.quiesceRunning(context.Background(), s1, t.TempDir(), &snapshotAttempt{}, rconRoundTrips{})
+			_, restore, _ := m.quiesceRunning(context.Background(), s1, t.TempDir(), newSnapshotAttempt(func() {}, func() {}), rconRoundTrips{})
 			restore()
 		}},
 	} {
@@ -537,5 +571,44 @@ func TestSettleTimeoutWarnNamesItsCaller(t *testing.T) {
 				t.Fatalf("WARNs = %q, want the settle timeout named %q", warns, tc.caller)
 			}
 		})
+	}
+}
+
+// BenchmarkScanRegionState scans a working set shaped like a modded server's:
+// three dimensions with 256 files in each of region, entities and poi, 200 player
+// files, and 400 plugin directories of five files each.
+func BenchmarkScanRegionState(b *testing.B) {
+	root := b.TempDir()
+	write := func(path string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, dim := range []string{"world", "world/DIM-1", "world/DIM1"} {
+		for _, kind := range []string{"region", "entities", "poi"} {
+			for x := -8; x < 8; x++ {
+				for z := -8; z < 8; z++ {
+					write(filepath.Join(root, dim, kind, fmt.Sprintf("r.%d.%d.mca", x, z)))
+				}
+			}
+		}
+	}
+	for i := range 200 {
+		write(filepath.Join(root, "world", "playerdata", fmt.Sprintf("%08x-0000-4000-8000-000000000000.dat", i)))
+	}
+	for d := range 400 {
+		for f := range 5 {
+			write(filepath.Join(root, "plugins", fmt.Sprintf("plugin%03d", d), fmt.Sprintf("file%d.yml", f)))
+		}
+	}
+
+	for b.Loop() {
+		state, err := scanRegionState(root)
+		if err != nil || len(state) != 3*3*256 {
+			b.Fatalf("scanRegionState = %d files, %v", len(state), err)
+		}
 	}
 }

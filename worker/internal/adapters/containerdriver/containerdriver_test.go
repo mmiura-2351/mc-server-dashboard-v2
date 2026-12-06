@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/rcon"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/serverproperties"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
 )
@@ -696,7 +695,8 @@ func TestQueryPlayerCountReusesConnection(t *testing.T) {
 	ctrl := &fakeMetricsControl{listReply: "There are 4 of a max of 20 players online: a, b, c, d"}
 	var dials int
 	inst := &instance{
-		spec: execution.InstanceSpec{ServerID: "s1"},
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			dials++
 			return ctrl, nil
@@ -725,7 +725,8 @@ func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
 	controls := []execution.ServerControl{broken, fresh}
 	var dials int
 	inst := &instance{
-		spec: execution.InstanceSpec{ServerID: "s1"},
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			// Indexing panics on a third dial, so a hot-loop redial fails the test.
 			ctrl := controls[dials]
@@ -755,8 +756,9 @@ func TestQueryPlayerCountRedialsAfterPoison(t *testing.T) {
 func TestQueryPlayerCountDegradesToZeroOnDialFailure(t *testing.T) {
 	var dials int
 	inst := &instance{
-		spec:   execution.InstanceSpec{ServerID: "s1"},
-		logger: slog.New(slog.DiscardHandler),
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
+		logger:   slog.New(slog.DiscardHandler),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			dials++
 			return nil, errors.New("rcon not ready")
@@ -785,8 +787,9 @@ func TestQueryPlayerCountLogsOpenFailureOncePerCause(t *testing.T) {
 	var dials int
 	logged := &syncBuffer{}
 	inst := &instance{
-		spec:   execution.InstanceSpec{ServerID: "s1"},
-		logger: slog.New(slog.NewTextHandler(logged, nil)),
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
+		logger:   slog.New(slog.NewTextHandler(logged, nil)),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			err := results[dials]
 			dials++
@@ -837,8 +840,9 @@ func TestQueryPlayerCountDedupsOpenFailureAcrossEphemeralPorts(t *testing.T) {
 	var dials int
 	logged := &syncBuffer{}
 	inst := &instance{
-		spec:   execution.InstanceSpec{ServerID: "s1"},
-		logger: slog.New(slog.NewTextHandler(logged, nil)),
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
+		logger:   slog.New(slog.NewTextHandler(logged, nil)),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			err := results[dials]
 			dials++
@@ -856,132 +860,19 @@ func TestQueryPlayerCountDedupsOpenFailureAcrossEphemeralPorts(t *testing.T) {
 	}
 }
 
+// launchedS1 records the default ports as those server s1's launch container was
+// created with, for an instance a test builds without Start.
+func launchedS1() *launchPorts {
+	return &launchPorts{ports: map[string]serverPorts{
+		"s1": {game: serverproperties.DefaultGamePort, rcon: serverproperties.DefaultRCONPort},
+	}}
+}
+
 // defaultRCONPort is the default RCON port as the container port mappings spell it.
 var defaultRCONPort = strconv.Itoa(serverproperties.DefaultRCONPort)
 
 // defaultGamePort is the default game port as the container port mappings spell it.
 var defaultGamePort = strconv.Itoa(serverproperties.DefaultGamePort)
-
-// openRealControl opens RCON the way cmd/worker wires the driver: through the
-// real server.properties reader in the instance's working dir.
-func openRealControl(ctx context.Context, spec execution.InstanceSpec, rconHost string) (execution.ServerControl, error) {
-	return rcon.OpenFromWorkingDir(ctx, spec.WorkingDir, rconHost, spec.MinecraftVersion)
-}
-
-// hangUpOnDefaultRCONPort listens on the default RCON port (25575) at a loopback
-// address other than 127.0.0.1, which a real server on this host may hold, and
-// hangs up on every connection, so an RCON open that dials it fails during the
-// handshake. It returns the host and a channel that receives once per connection.
-// It skips the test when no candidate address is free.
-func hangUpOnDefaultRCONPort(t *testing.T) (string, <-chan struct{}) {
-	t.Helper()
-	for _, host := range []string{"127.0.84.45", "127.0.84.46", "127.0.84.47"} {
-		ln, err := net.Listen("tcp", net.JoinHostPort(host, defaultRCONPort))
-		if err != nil {
-			continue
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		dialed := make(chan struct{}, 8)
-		go func() {
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				dialed <- struct{}{}
-				_ = conn.Close()
-			}
-		}()
-		return host, dialed
-	}
-	t.Skip("no loopback address free on the default RCON port")
-	return "", nil
-}
-
-// A non-integer rcon.port is dialed at the default port, as Minecraft itself
-// falls back to it, on both the graceful-stop and the player-count path, through
-// the real server.properties reader; and whatever the open then logs carries no
-// properties content -- not the second password a backslash-continued port line
-// folds into the value, not a plain non-numeric value (issue #3345).
-func TestRCONOpenWithANonIntegerPortDialsTheDefaultAndLogsNoPropertiesContent(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		body string
-		leak []string
-	}{
-		{
-			name: "continued port line",
-			body: "enable-rcon=true\nrcon.password=FIRST_SECRET\nrcon.port=25575\\\nrcon.password=SECOND_SECRET\n",
-			leak: []string{"SECRET", "rcon.password="},
-		},
-		{name: "non-numeric port", body: "enable-rcon=true\nrcon.password=pw\nrcon.port=notaport\n", leak: []string{"notaport"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			host, dialed := hangUpOnDefaultRCONPort(t)
-			dir := t.TempDir()
-			writeProperties(t, dir, tc.body)
-			logged := &syncBuffer{}
-			inst := &instance{
-				spec:        execution.InstanceSpec{ServerID: "s1", WorkingDir: dir},
-				rconHost:    host,
-				logger:      slog.New(slog.NewTextHandler(logged, nil)),
-				openControl: openRealControl,
-			}
-
-			if inst.tryRCONStop(context.Background()) {
-				t.Fatal("tryRCONStop = true, want false: the peer hangs up during the handshake")
-			}
-			inst.queryPlayerCount(context.Background())
-
-			for path := range 2 {
-				select {
-				case <-dialed:
-				default:
-					t.Fatalf("connections to %s:%s = %d, want 2 (stop and poll both dial the default port)", host, defaultRCONPort, path)
-				}
-			}
-			out := logged.String()
-			for _, leak := range tc.leak {
-				if strings.Contains(out, leak) {
-					t.Fatalf("log = %q, must not contain %q", out, leak)
-				}
-			}
-			for _, want := range []string{"graceful stop: open rcon failed", "player count: open rcon failed"} {
-				if !strings.Contains(out, want) {
-					t.Fatalf("log = %q, want it to contain %q", out, want)
-				}
-			}
-		})
-	}
-}
-
-// An integer rcon.port no server can bind is refused on both paths with a log
-// line naming rcon.port but not the value (issue #3345).
-func TestRCONOpenWithAnOutOfRangePortLogsNoPropertiesContent(t *testing.T) {
-	dir := t.TempDir()
-	writeProperties(t, dir, "enable-rcon=true\nrcon.password=pw\nrcon.port=70000\n")
-	logged := &syncBuffer{}
-	inst := &instance{
-		spec:        execution.InstanceSpec{ServerID: "s1", WorkingDir: dir},
-		logger:      slog.New(slog.NewTextHandler(logged, nil)),
-		openControl: openRealControl,
-	}
-
-	if inst.tryRCONStop(context.Background()) {
-		t.Fatal("tryRCONStop = true, want false for an out-of-range rcon.port")
-	}
-	inst.queryPlayerCount(context.Background())
-
-	out := logged.String()
-	if strings.Contains(out, "70000") {
-		t.Fatalf("log = %q, must not contain the port value", out)
-	}
-	for _, want := range []string{"graceful stop: open rcon failed", "player count: open rcon failed", "rcon.port"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("log = %q, want it to contain %q", out, want)
-		}
-	}
-}
 
 // A graceful stop whose RCON open fails falls back to a signal, and says so in the
 // Worker log with the cause, so a refused server.properties (issue #3345) does not
@@ -989,8 +880,9 @@ func TestRCONOpenWithAnOutOfRangePortLogsNoPropertiesContent(t *testing.T) {
 func TestTryRCONStopLogsOpenFailure(t *testing.T) {
 	logged := &syncBuffer{}
 	inst := &instance{
-		spec:   execution.InstanceSpec{ServerID: "s1"},
-		logger: slog.New(slog.NewTextHandler(logged, nil)),
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
+		logger:   slog.New(slog.NewTextHandler(logged, nil)),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			return nil, errors.New("rcon: read server.properties: serverproperties: /scratch/s1/server.properties too many levels of symbolic links")
 		},
@@ -1013,7 +905,8 @@ func TestCloseMetricsControlReleasesAndLatches(t *testing.T) {
 	ctrl := &fakeMetricsControl{listReply: "There are 1 of a max of 20 players online: a"}
 	var dials int
 	inst := &instance{
-		spec: execution.InstanceSpec{ServerID: "s1"},
+		spec:     execution.InstanceSpec{ServerID: "s1"},
+		launched: launchedS1(),
 		openControl: func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
 			dials++
 			return ctrl, nil
@@ -2068,8 +1961,7 @@ func writeProperties(t *testing.T, dir, content string) {
 }
 
 // When driver.container.network is unset the driver attaches no network and
-// publishes RCON on the host loopback (current behavior); RconHost is empty so
-// the RCON dial falls back to loopback.
+// publishes RCON on the host loopback (current behavior), where RCON is dialed.
 func TestStartNoNetworkPublishesRCON(t *testing.T) {
 	docker := newFakeDocker()
 	d := newTestDriver(docker, nil, errors.New("no rcon"))
@@ -2084,8 +1976,8 @@ func TestStartNoNetworkPublishesRCON(t *testing.T) {
 	if !hasPort(docker.createSpec.Ports, defaultRCONPort) {
 		t.Errorf("Ports = %v, want an RCON publication when no network", docker.createSpec.Ports)
 	}
-	if got := d.RconHost("s1"); got != "" {
-		t.Errorf("RconHost = %q, want empty (loopback) when no network", got)
+	if got, err := d.RconAddr("s1"); got != "127.0.0.1:"+defaultRCONPort || err != nil {
+		t.Errorf("RconAddr = %q, %v, want the loopback when no network", got, err)
 	}
 	if got := d.GameHost("s1"); got != "" {
 		t.Errorf("GameHost = %q, want empty (loopback) when no network", got)
@@ -2115,8 +2007,8 @@ func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 	if !hasPort(docker.createSpec.Ports, defaultGamePort) {
 		t.Errorf("Ports = %v, want the game-port publication kept", docker.createSpec.Ports)
 	}
-	if got := d.RconHost("s1"); got != "mcsd-s1" {
-		t.Errorf("RconHost = %q, want container name mcsd-s1", got)
+	if got, err := d.RconAddr("s1"); got != "mcsd-s1:"+defaultRCONPort || err != nil {
+		t.Errorf("RconAddr = %q, %v, want container name mcsd-s1", got, err)
 	}
 	if got := d.GameHost("s1"); got != "mcsd-s1" {
 		t.Errorf("GameHost = %q, want container name mcsd-s1 (relay tunnel dial, issue #979)", got)
@@ -2127,9 +2019,9 @@ func TestStartWithNetworkDropsRCONPublication(t *testing.T) {
 // the loopback, so the in-band stop reaches the MC container across the network.
 func TestGracefulStopUsesContainerRconHost(t *testing.T) {
 	docker := newFakeDocker()
-	var gotHost string
-	d := New(docker, images(), func(_ context.Context, _ execution.InstanceSpec, rconHost string) (execution.ServerControl, error) {
-		gotHost = rconHost
+	var gotAddr string
+	d := New(docker, images(), func(_ context.Context, _ execution.InstanceSpec, rconAddr string) (execution.ServerControl, error) {
+		gotAddr = rconAddr
 		return &fakeControl{}, nil
 	}, Options{WorkerID: "w1", StopTimeout: 50 * time.Millisecond, ReadinessTimeout: 20 * time.Millisecond, Network: "mcsd"})
 
@@ -2143,8 +2035,8 @@ func TestGracefulStopUsesContainerRconHost(t *testing.T) {
 	if err := inst.Stop(context.Background(), true); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if gotHost != "mcsd-s1" {
-		t.Errorf("graceful-stop rcon host = %q, want mcsd-s1", gotHost)
+	if gotAddr != "mcsd-s1:"+defaultRCONPort {
+		t.Errorf("graceful-stop rcon address = %q, want mcsd-s1:%s", gotAddr, defaultRCONPort)
 	}
 }
 
@@ -3338,13 +3230,17 @@ func TestSweepBoundsWedgedStop(t *testing.T) {
 
 // A running orphan receives a best-effort RCON save-on before the docker stop
 // (issue #1710): a worker crash mid-snapshot may have left auto-save disabled.
-// The save-on must precede the stop so the MC shutdown hook can auto-save.
+// The save-on must precede the stop so the MC shutdown hook can auto-save. It
+// dials the RCON port the container was created with, which its label records
+// (issue #4513).
 func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 	docker := newFakeDocker()
-	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running"}}
+	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running", Labels: map[string]string{labelRCONPort: "26591"}}}
 	var rconLines []string
+	var dialed []string
 	ctrl := &fakeRconControl{reply: "ok", lines: &rconLines}
-	d := New(docker, images(), func(_ context.Context, _ execution.InstanceSpec, _ string) (execution.ServerControl, error) {
+	d := New(docker, images(), func(_ context.Context, _ execution.InstanceSpec, rconAddr string) (execution.ServerControl, error) {
+		dialed = append(dialed, rconAddr)
 		return ctrl, nil
 	}, Options{
 		WorkerID:        "w1",
@@ -3356,9 +3252,12 @@ func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 	if _, err := d.Sweep(context.Background()); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
-	// save-on must have been issued via RCON.
+	// save-on must have been issued via RCON, at the recorded port.
 	if len(rconLines) != 1 || rconLines[0] != "save-on" {
 		t.Fatalf("rcon lines = %v, want [save-on]", rconLines)
+	}
+	if len(dialed) != 1 || dialed[0] != "127.0.0.1:26591" {
+		t.Fatalf("rcon dials = %v, want [127.0.0.1:26591]", dialed)
 	}
 	// The stop and remove must still proceed.
 	if len(docker.stopped) != 1 || docker.stopped[0] != "a" {
@@ -3382,7 +3281,7 @@ func TestSweepSaveOnDialsWithTheContainersMinecraftVersion(t *testing.T) {
 		ID:     "a",
 		Name:   "/mcsd-s1",
 		State:  "running",
-		Labels: map[string]string{labelWorkerID: "w1", labelServerID: "s1", labelMCVersion: "1.20.1"},
+		Labels: map[string]string{labelWorkerID: "w1", labelServerID: "s1", labelMCVersion: "1.20.1", labelRCONPort: defaultRCONPort},
 	}}
 	var dialed []execution.InstanceSpec
 	var rconLines []string

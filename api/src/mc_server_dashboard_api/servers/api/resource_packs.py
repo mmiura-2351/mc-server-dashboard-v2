@@ -41,6 +41,7 @@ from mc_server_dashboard_api.dependencies import (
     get_download_resource_pack,
     get_get_resource_pack_assignment,
     get_list_resource_packs,
+    get_plugin_and_pack_upload_admission,
     get_settings,
     get_unassign_resource_pack,
     get_upload_resource_pack,
@@ -64,6 +65,9 @@ from mc_server_dashboard_api.http_streaming import (
 )
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.servers.api.server_assigned import server_assigned
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
+)
 from mc_server_dashboard_api.servers.application.resource_packs import (
     MAX_RESOURCE_PACK_BYTES,
     AssignResourcePack,
@@ -89,6 +93,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
+    UploadBusyError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.resource_pack import (
@@ -170,6 +175,9 @@ async def upload_resource_pack(
     use_case: Annotated[UploadResourcePack, Depends(get_upload_resource_pack)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     base_url: Annotated[str, Depends(_public_base_url)],
+    admission: Annotated[
+        ArchiveUploadAdmission, Depends(get_plugin_and_pack_upload_admission)
+    ],
 ) -> ResourcePackResponse:
     """Upload a resource pack (server:update in any community, issue #1176).
 
@@ -178,6 +186,13 @@ async def upload_resource_pack(
     #4002), over 200 characters, or carries a control character, a line or
     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
     (issues #3922, #3988).
+
+    **Only a few at a time (issue #3917).** The pack is validated on the small
+    pool the archive uploads validate on. This route and the plugin upload admit
+    at most four uploads at a time between them, apart from the archive uploads'
+    four. One past that is 503 ``upload_busy``, refused after the filename and
+    the display name are checked and before the upload is read, with nothing
+    stored; sending it again shortly is the remedy.
     """
 
     # The name goes into the object key, the public download URL and the GC's
@@ -195,12 +210,15 @@ async def upload_resource_pack(
         raise _unprocessable("invalid_display_name")
 
     try:
-        pack = await use_case(
-            filename=filename,
-            display_name=stored_name,
-            content=file.file,
-            uploaded_by=user.id.value,
-        )
+        with admission.slot():
+            pack = await use_case(
+                filename=filename,
+                display_name=stored_name,
+                content=file.file,
+                uploaded_by=user.id.value,
+            )
+    except UploadBusyError as exc:
+        raise _service_unavailable("upload_busy") from exc
     except InvalidResourcePackError as exc:
         raise _unprocessable("invalid_resource_pack") from exc
     except FileTooLargeError as exc:
@@ -658,10 +676,21 @@ async def assign_resource_pack(
     except ServerBusyError as exc:
         raise _conflict("server_busy") from exc
     except WorkingSetSeedFailedError as exc:
-        # Writing server.properties failed before the assignment committed, so the
-        # row rolled back (issue #2458): a mapped 503 the caller retries, as for
-        # the other working-set writes, not an unmapped 500. Only the row is known
-        # to be undone -- the storage write may have replaced the file first.
+        # Writing server.properties failed after the assignment committed (issue
+        # #4496): a mapped 503, as for the other working-set writes, not an
+        # unmapped 500 (issue #2458). The file may not carry the pack yet, and
+        # assigning again writes it. The assignment stands, so it is audited as
+        # the success path does, as a server update's seed_failed is (#3483).
+        await recorder.record(
+            AuditEvent(
+                operation=ops.RESOURCE_PACK_ASSIGN,
+                outcome=Outcome.SUCCESS,
+                actor_id=auth_user.user_id.value,
+                community_id=community_id,
+                target_type=ops.TARGET_SERVER,
+                target_id=server_id,
+            )
+        )
         raise _service_unavailable("seed_failed") from exc
     except ServerFileStorageUnavailableError as exc:
         # The server.properties READ hit a store outage (issue #3233). It runs
@@ -673,6 +702,7 @@ async def assign_resource_pack(
             operation=ops.RESOURCE_PACK_ASSIGN,
             outcome=Outcome.SUCCESS,
             actor_id=auth_user.user_id.value,
+            community_id=community_id,
             target_type=ops.TARGET_SERVER,
             target_id=server_id,
         )
@@ -743,6 +773,7 @@ async def unassign_resource_pack(
             operation=ops.RESOURCE_PACK_UNASSIGN,
             outcome=Outcome.SUCCESS,
             actor_id=auth_user.user_id.value,
+            community_id=community_id,
             target_type=ops.TARGET_SERVER,
             target_id=server_id,
         )

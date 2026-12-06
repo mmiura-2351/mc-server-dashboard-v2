@@ -10,11 +10,13 @@
  * also get the scheduled-backup retention editor (keep-N / tiered / clear, the
  * #1841 API), which prunes only `scheduled` backups (#1843).
  *
- * Restore requires the server stopped (the API answers 409 `server_not_stopped`
- * otherwise) and released by the stop's Worker (409 `server_assigned`, #3998).
- * Rather than a fragile auto-chain, the restore dialog explains the
- * requirement, offers a one-click stop while the server is not stopped, and asks
- * the user to retry once it has stopped — the honest two-step (WEBUI_SPEC.md 6.7).
+ * Restore requires the server at rest, by `atRestWriteRefusal`: under a stopped
+ * intent and reading stopped, crashed or unknown (the API answers 409
+ * `server_not_stopped` otherwise, #4546), and released by the stop's Worker
+ * (409 `server_assigned`, #3998). Rather than a fragile auto-chain, the restore
+ * dialog explains the requirement, offers a one-click stop while the server is
+ * not at rest, and asks the user to retry once it is — the honest two-step
+ * (WEBUI_SPEC.md 6.7).
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,8 +29,8 @@ import {
   postFormWithProgress,
 } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
+import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
-import { schedulesKey } from "../api/scheduleQueryKeys.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -116,23 +118,21 @@ export function ServerBackupsTab({
   // The restore dialog's one-click stop hits the lifecycle stop endpoint, gated
   // on server:stop. Without it the user must ask an operator to stop the server.
   const canStop = can("server:stop", { serverId });
-  // The keep-all warning (#4084) reads the schedule list, which needs
-  // schedule:read: without it the tab cannot tell whether a backup schedule
-  // runs, so it shows no warning.
-  const canReadSchedules = can("schedule:read", { serverId });
 
-  const stopped = normalizeState(server.observed_state) === "stopped";
+  const writeRefusal = atRestWriteRefusal(
+    normalizeState(server.observed_state),
+    normalizeState(server.desired_state),
+    server.assigned_worker_id !== null,
+  );
+  // The API takes a restore from a server at rest under a stopped intent,
+  // crashed or unknown as well as stopped (#4546).
+  const stopped = writeRefusal !== "not_at_rest";
   // A stop holds its Worker until the final snapshot settles, and the API
   // refuses a restore and a manual backup until the release (409
   // server_assigned, #3998): the server reads stopped by then, so the dialog
   // holds its confirm and the toolbar holds Create (#4146). A running server's
   // Create stays offered: it takes the snapshot path.
-  const held =
-    atRestWriteRefusal(
-      normalizeState(server.observed_state),
-      normalizeState(server.desired_state),
-      server.assigned_worker_id !== null,
-    ) === "server_assigned";
+  const held = writeRefusal === "server_assigned";
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const createHeldId = useId();
 
@@ -175,19 +175,6 @@ export function ServerBackupsTab({
       ),
   });
 
-  const schedulesQuery = useQuery({
-    queryKey: schedulesKey(communityId, serverId),
-    enabled: canRead && canReadSchedules,
-    queryFn: ({ signal }) =>
-      api.get(
-        apiPath(
-          "/api/communities/{community_id}/servers/{server_id}/schedules",
-          { community_id: communityId, server_id: serverId },
-        ),
-        { signal },
-      ),
-  });
-
   const refresh = () => {
     queryClient.invalidateQueries({
       queryKey: backupsKey(communityId, serverId),
@@ -195,6 +182,18 @@ export function ServerBackupsTab({
     queryClient.invalidateQueries({
       queryKey: backupStatsKey(communityId, serverId),
     });
+  };
+
+  // A backup the API no longer has, such as one a keep-last prune deleted after
+  // the list was read (#4494): no retry can reach it, so the list is read again
+  // (#4530).
+  const onRowError = (error: unknown) => {
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("backups.error.gone"), "error");
+      refresh();
+      return;
+    }
+    onError(error);
   };
 
   const create = useMutation({
@@ -258,7 +257,7 @@ export function ServerBackupsTab({
       );
       saveUrlAs(grant.download_url, `${backup.id}.tar.gz`);
     },
-    onError,
+    onError: onRowError,
   });
 
   const remove = useMutation({
@@ -277,7 +276,7 @@ export function ServerBackupsTab({
       showToast(t("backups.deleted"), "success");
       refresh();
     },
-    onError,
+    onError: onRowError,
   });
 
   if (!canRead) {
@@ -397,14 +396,13 @@ export function ServerBackupsTab({
         )}
       </div>
 
-      {schedulesQuery.data !== undefined &&
-        backupsGrowUnbounded(schedulesQuery.data, server.backup_retention) && (
-          <UnboundedBackupsWarning>
-            {canSchedule && (
-              <span>{t("backups.retention.unboundedSetBelow")}</span>
-            )}
-          </UnboundedBackupsWarning>
-        )}
+      {backupsGrowUnbounded(server) && (
+        <UnboundedBackupsWarning>
+          {canSchedule && (
+            <span>{t("backups.retention.unboundedSetBelow")}</span>
+          )}
+        </UnboundedBackupsWarning>
+      )}
 
       {canSchedule && (
         <div className="card backups-retention">
@@ -653,11 +651,14 @@ function readRetention(policy: ServerResponse["backup_retention"]): {
   return { mode: "none", keepLast: "", daily: "", weekly: "", monthly: "" };
 }
 
-/** Parse a tier field: blank counts as 0; a non-integer or negative is invalid. */
+/**
+ * Parse a tier field: blank counts as 0; a non-integer, a negative, or a count
+ * over {@link MAX_RETENTION_COUNT} is invalid.
+ */
 function tierValue(raw: string): number | null {
   if (raw.trim() === "") return 0;
   const n = Number(raw);
-  return Number.isInteger(n) && n >= 0 ? n : null;
+  return Number.isInteger(n) && n >= 0 && n <= MAX_RETENTION_COUNT ? n : null;
 }
 
 // The scheduled-backup retention policy (#1841 API / #1843 UI), gated on
@@ -666,7 +667,8 @@ function tierValue(raw: string): number | null {
 // `scheduled` backups. The editor is keyed on the persisted policy so a save
 // remounts it with the stored value; nothing mutates on mount. The
 // client-side check mirrors the API's keep_last >= 1 XOR (each tier >= 0, at
-// least one > 0) rule, with the server's invalid_retention_policy as a backstop.
+// least one > 0) rule, with the server's invalid_retention_policy as a backstop,
+// and the API's bound of MAX_RETENTION_COUNT on each count (#4519).
 function RetentionEditor({
   server,
   communityId,
@@ -722,10 +724,11 @@ function RetentionEditor({
     onSuccess: (policy) => {
       showToast(t("backups.retention.saved"), "success");
       onWritten(policy);
-      // A pruning PUT deletes scheduled-backup rows synchronously before
-      // responding, so the backups table and stats strip must refetch too —
-      // otherwise stale deleted rows remain visible until a manual refresh.
-      // The list's key is a prefix of the statistics', so this covers both.
+      // The PUT starts a prune of the scheduled backups, which runs on after
+      // it answers (#4168), so the backups table and stats strip refetch too:
+      // they show what the prune has deleted so far, and a later refetch the
+      // rest. The list's key is a prefix of the statistics', so this covers
+      // both.
       queryClient.invalidateQueries({
         queryKey: backupsKey(communityId, server.id),
       });
@@ -750,8 +753,15 @@ function RetentionEditor({
     }
     if (mode === "keepLast") {
       const n = Number(keepLast);
-      if (keepLast.trim() === "" || !Number.isInteger(n) || n < 1) {
-        setError(t("backups.retention.error.keepLast"));
+      if (
+        keepLast.trim() === "" ||
+        !Number.isInteger(n) ||
+        n < 1 ||
+        n > MAX_RETENTION_COUNT
+      ) {
+        setError(
+          t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+        );
         return;
       }
       save.mutate({ keep_last: n });
@@ -761,7 +771,9 @@ function RetentionEditor({
     const w = tierValue(weekly);
     const m = tierValue(monthly);
     if (d === null || w === null || m === null || d + w + m === 0) {
-      setError(t("backups.retention.error.tiered"));
+      setError(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      );
       return;
     }
     save.mutate({ daily: d, weekly: w, monthly: m });
@@ -799,6 +811,7 @@ function RetentionEditor({
           <input
             type="number"
             min={1}
+            max={MAX_RETENTION_COUNT}
             aria-label={t("backups.retention.keepLastLabel")}
             value={keepLast}
             onChange={(e) => setKeepLast(e.target.value)}
@@ -813,6 +826,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.dailyLabel")}
               value={daily}
               onChange={(e) => setDaily(e.target.value)}
@@ -823,6 +837,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.weeklyLabel")}
               value={weekly}
               onChange={(e) => setWeekly(e.target.value)}
@@ -833,6 +848,7 @@ function RetentionEditor({
             <input
               type="number"
               min={0}
+              max={MAX_RETENTION_COUNT}
               aria-label={t("backups.retention.monthlyLabel")}
               value={monthly}
               onChange={(e) => setMonthly(e.target.value)}
@@ -866,17 +882,20 @@ function RetentionEditor({
   );
 }
 
-// Restore is stopped-only. While the server is not stopped this dialog explains
-// the requirement and offers a one-click stop; the user retries restore once it
-// has settled (the honest two-step — no auto-chain). When stopped it is a
-// typed-confirm restore, whose confirm is held, with the reason, while the
-// stop's Worker is still assigned (#4003). A 409 server_not_stopped (state
+// Restore is at-rest-only, by `atRestWriteRefusal` (#4546). While the server is
+// not at rest this dialog explains the requirement and offers a one-click stop;
+// the user retries restore once it has settled (the honest two-step — no
+// auto-chain). At rest it is a typed-confirm restore, whose confirm is held,
+// with the reason, while the stop's Worker is still assigned (#4003). A 409 server_not_stopped (state
 // changed mid-flight) is surfaced specifically.
 //
 // A quarantined backup (health === "quarantined") is known-damaged: the restore
 // is gated behind an extra explicit acknowledgement and sent with force=true,
 // the operator override the API requires for a corrupt backup (#745). A healthy
-// (or unknown) backup keeps the existing typed-confirm path with no force.
+// (or unknown) backup keeps the existing typed-confirm path with no force, until
+// the API refuses it as corrupt (500 working_set_corrupt) and quarantines it:
+// the dialog then turns to the forced restore, and the list is read again so
+// the row shows Damaged (#4547).
 function RestoreDialog({
   backup,
   server,
@@ -902,8 +921,9 @@ function RestoreDialog({
   const queryClient = useQueryClient();
   const [typed, setTyped] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  const [refusedCorrupt, setRefusedCorrupt] = useState(false);
   const phrase = t("backups.restoreDialog.phrase");
-  const quarantined = backup.health === "quarantined";
+  const quarantined = backup.health === "quarantined" || refusedCorrupt;
   const heldId = useId();
 
   const invalidateServer = () => {
@@ -943,6 +963,17 @@ function RestoreDialog({
         return;
       }
       const problem = error instanceof ApiError ? error : undefined;
+      // No retry can restore a backup the API no longer has (#4530).
+      if (problem?.reason === "not_found") {
+        showToast(t("backups.error.gone"), "error");
+        onDone();
+        onClose();
+        return;
+      }
+      if (problem?.reason === "working_set_corrupt") {
+        setRefusedCorrupt(true);
+        onDone();
+      }
       showToast(
         t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
         "error",

@@ -125,6 +125,11 @@ type Command struct {
 	// LaunchEdits are the files a StartServer or RestartServer writes into the
 	// working set right before it launches (issue #3271); empty writes nothing.
 	LaunchEdits []FileEdit
+	// PropertiesSeed is the server.properties a StartServer writes into the
+	// working set before it launches when the set has none, and a restart's
+	// relaunch on the same terms (issue #2826); empty writes nothing. It holds the
+	// RCON password, so it is never logged.
+	PropertiesSeed []byte
 	// TunnelEndpoint is the relay tunnel endpoint to dial for a TunnelDial,
 	// host:port (RELAY.md Section 5).
 	TunnelEndpoint string
@@ -205,6 +210,10 @@ type CommandResult struct {
 	// hydrate failed before it, and the working dir is as it was. nil means
 	// "not said", which the API reads as true.
 	SwapBegan *bool
+	// TransferFailureReason refines a CommandErrorTransferFailed failure into the
+	// condition the Worker named (issue #3976). The zero value
+	// (TransferFailureReasonUnspecified) names none.
+	TransferFailureReason TransferFailureReason
 }
 
 // FileListing is a directory listing returned by a ListFiles command. Truncated
@@ -283,9 +292,9 @@ const (
 	CommandErrorCommandDropped
 	// CommandErrorServerPropertiesUnreadable marks a command that failed because the
 	// server's server.properties is not a regular file or is too large to read
-	// (issue #3347): a StartServer, a RestartServer's relaunch, a ServerCommand, a
-	// running SnapshotTrigger or a TunnelDial. Distinct from CommandErrorInternal so
-	// the user is told to restore a regular file.
+	// (issue #3347): a StartServer, a RestartServer's relaunch, a ServerCommand or a
+	// running SnapshotTrigger. Distinct from CommandErrorInternal so the user is
+	// told to restore a regular file.
 	CommandErrorServerPropertiesUnreadable
 	// CommandErrorExpired marks a command the session did not execute because its
 	// ExpiresAfter budget ran out while it waited in its lane or for a cap slot
@@ -375,6 +384,20 @@ func (r FileAccessReason) String() string {
 		return fmt.Sprintf("FileAccessReason(%d)", int(r))
 	}
 }
+
+// TransferFailureReason refines a CommandErrorTransferFailed failure (issue
+// #3976). The adapter maps each value to the generated enum.
+type TransferFailureReason int
+
+const (
+	// TransferFailureReasonUnspecified is the zero value: a transfer failure the
+	// Worker does not name.
+	TransferFailureReasonUnspecified TransferFailureReason = iota
+	// TransferFailureReasonMemberNameRefused marks a hydrate that refused the
+	// stored working set because it holds a member the snapshot walk would refuse
+	// to pack (scratchformat.ErrMemberNameRefused).
+	TransferFailureReasonMemberNameRefused
+)
 
 // StatusEvent is an observed server-state transition the session emits as a
 // StatusChange event (CONTROL_PLANE.md Section 6). State is the wire state name

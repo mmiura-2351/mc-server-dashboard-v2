@@ -24,6 +24,7 @@ from mc_server_dashboard_api.servers.application import (
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
+from mc_server_dashboard_api.servers.application.files import _guard_content_dir
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
 from mc_server_dashboard_api.servers.application.plugins import (
     GetPlugin,
@@ -36,6 +37,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    ContentDirProtectedError,
     FileTooLargeError,
     InvalidFilePathError,
     LifecycleLockLostError,
@@ -1108,6 +1110,36 @@ async def test_enable_plugin() -> None:
     assert result.rel_path == "mods/test.jar"
 
 
+async def test_toggle_takes_a_disabled_suffix_in_any_case() -> None:
+    # A restore admits ``.jar.disabled`` in any case; enabling strips it and
+    # disabling appends one lowercase ``.disabled`` (issue #4566).
+    uow = FakeUnitOfWork()
+    server = _server(server_type=ServerType.PAPER)
+    uow.servers.seed(server)
+    fs = FakeFileStore()
+    fs.files["plugins/Mixed.Jar.Disabled"] = b"jar"
+    p = _plugin(
+        server_id=server.id, enabled=False, rel_path="plugins/Mixed.Jar.Disabled"
+    )
+    uow.plugins.seed(p)
+    uc = TogglePlugin(
+        uow=uow, file_store=fs, cache=FakePluginCacheStore(), clock=FakeClock(_NOW)
+    )
+
+    enabled = await uc(
+        community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id, enable=True
+    )
+    assert enabled.rel_path == "plugins/Mixed.Jar"
+    assert fs.files == {"plugins/Mixed.Jar": b"jar"}
+    disabled = await uc(
+        community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id, enable=False
+    )
+    assert disabled.rel_path == "plugins/Mixed.Jar.disabled"
+    assert fs.files == {"plugins/Mixed.Jar.disabled": b"jar"}
+    with pytest.raises(ContentDirProtectedError):
+        _guard_content_dir(ServerType.PAPER, disabled.rel_path)
+
+
 async def test_toggle_noop_if_already_desired_state() -> None:
     uow = FakeUnitOfWork()
     server = _server()
@@ -1584,8 +1616,10 @@ async def test_install_failed_commit_leaves_no_orphan_jar() -> None:
     assert fs.files == {}
 
 
-async def test_remove_failed_commit_leaves_jar_intact() -> None:
-    """A failed DB commit must not delete the working-set jar (#1706)."""
+async def test_remove_failed_commit_comes_after_the_jar_is_gone() -> None:
+    """A removal deletes the jar before the row (#3317), the reverse of #1706:
+    a failed DB commit leaves the row without its jar, never a jar that no row
+    describes, and a repeat finds the jar gone and deletes the row."""
     uow = _FailingCommitUoW()
     server = _server()
     uow.servers.seed(server)
@@ -1596,8 +1630,7 @@ async def test_remove_failed_commit_leaves_jar_intact() -> None:
     uc = RemovePlugin(uow=uow, file_store=fs, clock=FakeClock(_NOW))
     with pytest.raises(RuntimeError, match="simulated commit failure"):
         await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=p.id)
-    # The jar must still exist on disk.
-    assert "mods/test.jar" in fs.files
+    assert "mods/test.jar" not in fs.files
 
 
 async def test_toggle_failed_commit_leaves_file_unchanged() -> None:

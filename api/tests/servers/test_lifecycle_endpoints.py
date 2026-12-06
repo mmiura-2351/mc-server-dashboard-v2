@@ -9,6 +9,7 @@ command failure 409, not-running 409), and the success serialisation.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
@@ -51,10 +52,12 @@ from mc_server_dashboard_api.dependencies import (
     get_start_server,
     get_stop_server,
 )
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
     CatalogJarProvisioner,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import (
+    RestartServer,
     SendServerCommand,
     StartServer,
     StopServer,
@@ -72,6 +75,8 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    FileAccessReason,
+    TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -89,6 +94,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     SnapshotUploadInFlightError,
     WorkingSetSeedFailedError,
 )
+from mc_server_dashboard_api.servers.domain.groups import GroupKind
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
@@ -579,6 +585,9 @@ def test_stop_force_true_forwards_to_use_case() -> None:
 # --- stop of a row already desired=stopped (issue #3491) ---------------------
 
 
+_GRACE_SECONDS = 660
+
+
 def _desired_stopped(
     community: uuid.UUID, observed: ObservedState, *, assigned: bool
 ) -> Server:
@@ -596,10 +605,18 @@ def _post_real_stop(
     *,
     recorder: RecordingAuditRecorder | None = None,
     servers: FakeServerRepository | None = None,
+    listener_started_at: dt.datetime | None = None,
 ) -> httpx2.Response:
     uow = FakeUnitOfWork(servers=servers)
     uow.servers.seed(server)
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        listener_started_at=listener_started_at,
+        grace_seconds=_GRACE_SECONDS,
+    )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_stop_server] = lambda: use_case
     if recorder is not None:
@@ -725,6 +742,31 @@ def test_a_stop_of_a_held_server_whose_worker_is_gone_is_503_and_names_the_exits
     [event] = recorder.events
     assert event.operation == ops.SERVER_STOP
     assert event.outcome is Outcome.ERROR
+
+
+def test_a_second_stop_before_the_worker_re_registers_is_503_and_keeps_it() -> None:
+    # Issue #3966: right after an API start, the first stop of a server whose
+    # Worker has not registered with this process yet answers 503 and leaves it
+    # (stopped, unknown, assigned). The second stop does not release it without
+    # the final snapshot while the Worker may still be on its way back.
+    server = _desired_stopped(uuid.uuid4(), ObservedState.UNKNOWN, assigned=True)
+    worker = server.assigned_worker_id
+    assert worker is not None
+    cp = FakeControlPlane(connected={worker: False})
+    servers = FakeServerRepository()
+
+    resp = _post_real_stop(
+        server,
+        cp,
+        servers=servers,
+        listener_started_at=_NOW - dt.timedelta(seconds=_GRACE_SECONDS - 90),
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "worker_not_yet_reconnected"
+    assert resp.headers["Retry-After"] == "90"
+    assert cp.dispatched == []
+    assert servers.by_id[server.id].assigned_worker_id == worker
 
 
 def test_stop_on_an_unassigned_desired_stopped_server_is_still_409() -> None:
@@ -997,6 +1039,132 @@ def test_a_start_whose_hydrate_finds_the_server_live_is_409_invalid_transition()
 
     assert resp.status_code == 409
     assert resp.json()["reason"] == "invalid_transition"
+
+
+# --- a start whose hydrate refuses the stored files (issue #3976) -----------
+
+
+def test_a_start_whose_hydrate_refuses_the_stored_files_is_409_naming_it() -> None:
+    # The stored working set holds a member the Worker's snapshot walk would refuse,
+    # so the Worker refused the hydrate before its swap and named the refusal. The
+    # start answers with that reason instead of the generic command_failed.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        outcomes={
+            "hydrate": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="instancemanager: hydrate: datatransfer: unpack: member "
+                '"d/d" is nested deeper than 128 directories',
+                swap_began=False,
+                transfer_failure_reason=TransferFailureReason.MEMBER_NAME_REFUSED,
+            )
+        },
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "member_name_refused"
+    assert "nested deeper" not in resp.text
+
+
+def test_a_restart_whose_launch_file_is_a_directory_is_409_naming_it() -> None:
+    # Issue #3299. The restart stopped the server, and the relaunch could not write
+    # the player-group file it carried: the server's own code had put a directory
+    # at the name. The Worker says so (FILE_ACCESS_DENIED / IS_A_DIRECTORY), and
+    # the restart answers with its own reason instead of the generic
+    # command_failed, without echoing the Worker's message.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community), assigned_worker_id=WorkerId(uuid.uuid4())
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        outcomes={
+            "restart": CommandOutcome(
+                status=CommandStatus.FILE_ACCESS_DENIED,
+                message='instancemanager: start refused: writing "ops.json" before '
+                'the launch: instancemanager: "ops.json" is a directory',
+                file_access_reason=FileAccessReason.IS_A_DIRECTORY,
+            )
+        },
+    )
+    use_case = RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_restart_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "restart"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "launch_file_is_a_directory"
+    assert "ops.json" not in resp.text
+
+
+def test_a_start_whose_owed_player_file_is_a_directory_is_409_naming_it(
+    tmp_path: Path,
+) -> None:
+    # Issue #4608. A stopped server owes its ops.json a group change, and a
+    # directory is at that name in the stored files. The start's regeneration
+    # cannot write it, and no retry clears it, so the start answers the same
+    # reason the Worker's refusal of the launch write does (issue #3299), not the
+    # retryable 503 seed_failed.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+
+    async def _seed() -> None:
+        await file_store.write_file(
+            community_id=server.community_id,
+            server_id=server.id,
+            rel_path="eula.txt",
+            content=b"eula=true\n",
+        )
+        await file_store.make_dir(
+            community_id=server.community_id, server_id=server.id, rel_path="ops.json"
+        )
+        await uow.groups.mark_sync_pending([server.id], GroupKind.OP)
+
+    asyncio.run(_seed())
+    use_case = StartServer(
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=WorkerId(uuid.uuid4())),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=file_store,
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "launch_file_is_a_directory"
 
 
 # --- the start guard the Web UI gates Start on (issue #3860) ----------------
@@ -1487,6 +1655,7 @@ def test_a_stop_of_another_communitys_converging_server_is_404_unaudited() -> No
     # and is converging.
     server, uow, guard = _held_in_flight()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=FakeControlPlane(),
         clock=FakeClock(_NOW),
@@ -1508,7 +1677,10 @@ def test_a_stop_of_another_communitys_converging_server_is_404_unaudited() -> No
 def test_a_release_of_another_communitys_converging_server_is_404_unaudited() -> None:
     server, uow, guard = _held_in_flight()
     use_case = ReleaseHeldServer(
-        uow=uow, stop_convergence=guard, unannounced_refusals=UnannouncedRefusals()
+        uow=uow,
+        stop_convergence=guard,
+        unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
     )
     app, recorder = _release_app(use_case)
 

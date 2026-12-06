@@ -18,8 +18,15 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 
 import pytest
+from fastapi import FastAPI
+from httpx2 import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
@@ -30,15 +37,31 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.community.domain.value_objects import CommunityName
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.dependencies import (
+    get_create_schedule,
+    get_current_user,
+    get_membership_visibility,
+    get_permission_checker,
+)
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
+)
+from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
+    CronsimNextRunCalculator,
+)
+from mc_server_dashboard_api.servers.adapters.repositories import (
+    SqlAlchemyServerRepository,
 )
 from mc_server_dashboard_api.servers.adapters.schedule_models import ScheduleModel
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
-from mc_server_dashboard_api.servers.application.schedules import DeleteSchedule
+from mc_server_dashboard_api.servers.application.schedules import (
+    CreateSchedule,
+    DeleteSchedule,
+)
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.schedule import (
     Cadence,
@@ -51,12 +74,14 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     WarningStep,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from tests.identity.fakes import make_user
 from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.fakes import (
     FakeClock,
     FakeFileStore,
     FakeVersionValidator,
 )
+from tests.servers.test_schedule_endpoints import _FakeChecker, _FakeVisibility
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -621,7 +646,7 @@ async def test_delete_use_case_removes_a_corrupt_row(engine: AsyncEngine) -> Non
         engine, server_id=server_id, name="corrupt", next_run_at=_NOW
     )
 
-    await DeleteSchedule(uow=ServersUnitOfWork(factory))(
+    await DeleteSchedule(uow=ServersUnitOfWork(factory, InProcessRealTimeEvents()))(
         community_id=server.community_id,
         server_id=ServerId(server_id),
         schedule_id=ScheduleId(bad_id),
@@ -801,3 +826,81 @@ async def test_deleting_server_cascades_to_schedules_and_runs(
         ).scalar_one()
     assert schedules == 0
     assert runs == 0
+
+
+class _VanishingServerRepository(SqlAlchemyServerRepository):
+    """A server repository that deletes the server right after handing it back.
+
+    Reproduces the race deterministically, with no sleeps: the use case's
+    existence check finds the server, then another request's delete commits on
+    its own connection before the schedule INSERT (issue #4515).
+    """
+
+    def __init__(self, session: AsyncSession, engine: AsyncEngine) -> None:
+        super().__init__(session)
+        self._engine = engine
+
+    async def get_by_id(self, server_id: ServerId) -> Server | None:
+        server = await super().get_by_id(server_id)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("DELETE FROM server WHERE id = :id"), {"id": server_id.value}
+            )
+        return server
+
+
+class _VanishingServerUnitOfWork(ServersUnitOfWork):
+    """A servers UnitOfWork wired with :class:`_VanishingServerRepository`."""
+
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession], engine: AsyncEngine
+    ) -> None:
+        super().__init__(session_factory)
+        self._engine = engine
+
+    async def __aenter__(self) -> _VanishingServerUnitOfWork:
+        await super().__aenter__()
+        assert self._session is not None
+        self.servers = _VanishingServerRepository(self._session, self._engine)
+        return self
+
+
+async def test_create_whose_server_vanishes_before_the_insert_answers_404(
+    engine: AsyncEngine, shared_app: FastAPI
+) -> None:
+    # The INSERT names a server a racer deleted after the existence check, so
+    # fk_schedule_server_id_server refuses it at commit. That is the missing
+    # server the check would have reported a moment later: the same 404 as a
+    # create on an unknown server id, not a raw IntegrityError (500).
+    server_id = await _seed_server(engine)
+    factory = create_session_factory(engine)
+    async with ServersUnitOfWork(factory) as uow:
+        server = await uow.servers.get_by_id(ServerId(server_id))
+    assert server is not None
+    create = CreateSchedule(
+        uow=_VanishingServerUnitOfWork(factory, engine),
+        clock=FakeClock(_NOW),
+        calculator=CronsimNextRunCalculator(),
+    )
+    overrides = shared_app.dependency_overrides
+    overrides[get_current_user] = lambda: make_user()
+    overrides[get_membership_visibility] = lambda: _FakeVisibility(member=True)
+    overrides[get_permission_checker] = lambda: _FakeChecker(allow=True)
+    overrides[get_create_schedule] = lambda: create
+    base = f"/api/communities/{server.community_id.value}/servers"
+    body = {"name": "nightly", "action": "restart", "interval_seconds": 3600}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=shared_app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        missing = await client.post(f"{base}/{uuid.uuid4()}/schedules", json=body)
+        raced = await client.post(f"{base}/{server_id}/schedules", json=body)
+
+    assert missing.status_code == 404
+    assert (raced.status_code, raced.json()) == (missing.status_code, missing.json())
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(text("SELECT count(*) FROM schedule"))
+        ).scalar_one()
+    assert stored == 0

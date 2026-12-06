@@ -26,10 +26,11 @@ snapshot: the snapshot is skipped, not deferred (CONFIGURATION.md Section 5.6).
 If the API restarts meanwhile, the release comes no earlier than the API's start
 plus ``grace_seconds`` (issue #3916).
 The returned count is the number of servers this call *marked*, not the number
-already stopped. Confirm convergence PER SERVER, not by assigned load: this
-call's placement-load decrement (see :meth:`_shed_placement_load`) drops ``GET
-/workers`` assigned load to 0 synchronously, before any stop runs, so load is not
-a convergence signal. Instead watch each drain-marked server reach unassigned, at
+already stopped. Confirm convergence PER SERVER, not by assigned load: the stop
+pass drops each marked server's placement load as its commit returns (issue
+#3849), so ``GET /workers`` assigned load reaches 0 synchronously, before any
+stop runs, and load is not a convergence signal. Instead watch each drain-marked
+server reach unassigned, at
 ``observed=stopped`` (``crashed`` for one that crashed, ``unknown`` when its
 Worker went away first) (the admin servers list / per-server detail).
 
@@ -38,8 +39,10 @@ before the flag flipped can commit ``desired=running`` + assignment after the st
 pass listed its targets, leaving a server running on the draining Worker that the
 reconciler never acts on (desired matches observed). Since the flag flips only
 AFTER those stops commit (see :meth:`__call__`), that window spans the stop
-transaction as well as the placements already in flight when the call arrived —
-the deliberate cost of the two sides never disagreeing on a failed drain.
+transaction and the drain record's write as well as the placements already in
+flight when the call arrived — the deliberate cost of the two sides never
+disagreeing on a failed drain. The stops drop their load as they commit, so until
+the flag flips a Worker that was full can take such a placement too.
 Re-issuing the PUT (idempotent re-drain) catches it either way.
 
 Un-draining (``draining=False``) only re-enables placement: it deletes the drain
@@ -100,20 +103,18 @@ class SetWorkerDrain:
         Otherwise returns the count of servers this call marked ``desired=stopped``
         — always ``0`` when ``draining`` is ``False`` (un-drain flips no server).
 
-        Ordering, on drain: the stops first, THEN the drain record, THEN the flag,
-        THEN the placement-load decrements. The stops go through the
-        :class:`AssignedServerStopper` Port and have COMMITTED when it returns, so
+        Ordering, on drain: the stops first, THEN the drain record, THEN the flag.
+        The stops go through the :class:`AssignedServerStopper` Port and have
+        COMMITTED when it returns, with their placement load dropped, so
         recording the drain and flipping the in-memory flag afterwards keeps the
         sides consistent: a failed commit rolls the servers back and leaves the
         Worker exactly as it was, rather than advertising — now or after an API
         restart — a draining Worker whose servers are still ``desired=running``, a
         state nothing converges. The drain record commits before the flag flips, so
         the live view never shows a drain a restart would forget; on un-drain the
-        record is deleted before the flag clears, for the same reason. The
-        decrements come last, after the flag rather than before it, so no interval
-        advertises freed capacity on a Worker still eligible for placement (see
-        :meth:`_shed_placement_load`). If the record write fails, the decrements
-        still run for the stops that committed, and the Worker stays undrained.
+        record is deleted before the flag clears, for the same reason. If the
+        record write fails, the stops that committed keep their load dropped, and
+        the Worker stays undrained.
 
         Toggles of one Worker run one at a time under its :class:`WorkerDrainLocks`
         lock, so the record and the flag always end at the same toggle's intent.
@@ -131,34 +132,6 @@ class SetWorkerDrain:
                 self.registry.set_draining(worker_id, False)
                 return 0
             stopped_ids = await self.stopper.stop_assigned(worker_id)
-            try:
-                await self.drain_store.drain(worker_id)
-                self.registry.set_draining(worker_id, True)
-            finally:
-                # The stops have committed whatever the record write does, so their
-                # load is shed even when it fails: a retry finds those servers
-                # already stopped and could never shed it again.
-                self._shed_placement_load(worker_id, stopped_ids)
+            await self.drain_store.drain(worker_id)
+            self.registry.set_draining(worker_id, True)
             return len(stopped_ids)
-
-    def _shed_placement_load(self, worker_id: WorkerId, server_ids: list[str]) -> None:
-        """Drop each stopped server from the Worker's placement load.
-
-        Drain owns the ``desired=running -> stopped`` flip, so it owns the decrement
-        that pairs with it — mirroring ``StopServer.__call__`` (lifecycle.py). The
-        in-memory load is "servers assigned with desired=running" (the tally rebuilt
-        on reconnect via ``set_assignment``), so flipping desired=stopped without
-        decrementing leaves the load inflated until the next reconnect. Only the
-        flips the Port reports are shed, and those are exactly the ones that applied
-        AND committed: a failed commit rolls its flips back and reports nothing, so
-        no decrement leaks against a server still running. The reconciler's
-        ``redispatch_stop`` deliberately does NOT decrement again (it assumes the
-        original stop already did), so this is the single decrement for the drain
-        path. ``decrement_assignment`` drops the per-server committed row; it is a
-        harmless no-op when a same-instant reconnect rebuild already excluded this
-        server (idempotent pop), the same self-healing race class StopServer's
-        decrement carries.
-        """
-
-        for server_id in server_ids:
-            self.registry.decrement_assignment(worker_id, server_id)

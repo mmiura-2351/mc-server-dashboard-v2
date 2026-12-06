@@ -203,6 +203,61 @@ func (FileEntryKind) EnumDescriptor() ([]byte, []int) {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{2}
 }
 
+// TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
+// API can answer a start with the reason instead of a generic failure.
+type TransferFailureReason int32
+
+const (
+	// Unspecified is the default: a transfer failure the Worker does not name, and
+	// every failure that is not a TRANSFER_FAILED.
+	TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED TransferFailureReason = 0
+	// A HydrateTrigger refused the stored working set because it holds a member
+	// the Worker's snapshot walk would refuse to pack: a directory deeper than the
+	// member-name rule's depth or a path longer than its path bound
+	// (proto/contract/member_name_limits.json). The Worker refuses it before its
+	// swap, so swap_began is false and the working dir is as it was.
+	TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED TransferFailureReason = 1
+)
+
+// Enum value maps for TransferFailureReason.
+var (
+	TransferFailureReason_name = map[int32]string{
+		0: "TRANSFER_FAILURE_REASON_UNSPECIFIED",
+		1: "TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED",
+	}
+	TransferFailureReason_value = map[string]int32{
+		"TRANSFER_FAILURE_REASON_UNSPECIFIED":         0,
+		"TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED": 1,
+	}
+)
+
+func (x TransferFailureReason) Enum() *TransferFailureReason {
+	p := new(TransferFailureReason)
+	*p = x
+	return p
+}
+
+func (x TransferFailureReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TransferFailureReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[3].Descriptor()
+}
+
+func (TransferFailureReason) Type() protoreflect.EnumType {
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[3]
+}
+
+func (x TransferFailureReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TransferFailureReason.Descriptor instead.
+func (TransferFailureReason) EnumDescriptor() ([]byte, []int) {
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{3}
+}
+
 // FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548). The Worker
 // emits FILE_ACCESS_DENIED for several conditions that are NOT path-syntax
 // problems; this enum carries which one so the API maps each to an honest
@@ -259,11 +314,11 @@ func (x FileAccessReason) String() string {
 }
 
 func (FileAccessReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[3].Descriptor()
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[4].Descriptor()
 }
 
 func (FileAccessReason) Type() protoreflect.EnumType {
-	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[3]
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[4]
 }
 
 func (x FileAccessReason) Number() protoreflect.EnumNumber {
@@ -272,7 +327,7 @@ func (x FileAccessReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileAccessReason.Descriptor instead.
 func (FileAccessReason) EnumDescriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{3}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{4}
 }
 
 // CommandErrorCode classifies a command failure.
@@ -319,9 +374,9 @@ const (
 	// The server's server.properties cannot be read as it is: it is not a regular
 	// file (a symlink, FIFO, socket, device or directory the server's own code put
 	// there) or it is larger than the Worker's read cap (issue #3347). A
-	// StartServer and a RestartServer's relaunch publish its ports, a
+	// StartServer and a RestartServer's relaunch publish its ports, and a
 	// ServerCommand and a running SnapshotTrigger's quiesce open RCON with its
-	// password, and a TunnelDial resolves its game port, so each fails on it.
+	// password, so each fails on it.
 	// Distinct from INTERNAL so the user is told to restore a regular file; the
 	// message names the refusal but never carries the file's content.
 	CommandErrorCode_COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE CommandErrorCode = 11
@@ -391,11 +446,11 @@ func (x CommandErrorCode) String() string {
 }
 
 func (CommandErrorCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[4].Descriptor()
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[5].Descriptor()
 }
 
 func (CommandErrorCode) Type() protoreflect.EnumType {
-	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[4]
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[5]
 }
 
 func (x CommandErrorCode) Number() protoreflect.EnumNumber {
@@ -404,7 +459,7 @@ func (x CommandErrorCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CommandErrorCode.Descriptor instead.
 func (CommandErrorCode) EnumDescriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{4}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{5}
 }
 
 // CrashReason classifies a SERVER_STATE_CRASHED transition (issue #1093). The
@@ -471,11 +526,11 @@ func (x CrashReason) String() string {
 }
 
 func (CrashReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[5].Descriptor()
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[6].Descriptor()
 }
 
 func (CrashReason) Type() protoreflect.EnumType {
-	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[5]
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[6]
 }
 
 func (x CrashReason) Number() protoreflect.EnumNumber {
@@ -484,7 +539,7 @@ func (x CrashReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CrashReason.Descriptor instead.
 func (CrashReason) EnumDescriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{5}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{6}
 }
 
 // ServerState is the observed runtime state of a server (FR-SRV-4:
@@ -545,11 +600,11 @@ func (x ServerState) String() string {
 }
 
 func (ServerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[6].Descriptor()
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[7].Descriptor()
 }
 
 func (ServerState) Type() protoreflect.EnumType {
-	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[6]
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[7]
 }
 
 func (x ServerState) Number() protoreflect.EnumNumber {
@@ -558,7 +613,7 @@ func (x ServerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ServerState.Descriptor instead.
 func (ServerState) EnumDescriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{6}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{7}
 }
 
 // LogStream identifies which output stream a LogLine came from.
@@ -595,11 +650,11 @@ func (x LogStream) String() string {
 }
 
 func (LogStream) Descriptor() protoreflect.EnumDescriptor {
-	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[7].Descriptor()
+	return file_mcsd_controlplane_v1_control_plane_proto_enumTypes[8].Descriptor()
 }
 
 func (LogStream) Type() protoreflect.EnumType {
-	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[7]
+	return &file_mcsd_controlplane_v1_control_plane_proto_enumTypes[8]
 }
 
 func (x LogStream) Number() protoreflect.EnumNumber {
@@ -608,7 +663,7 @@ func (x LogStream) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LogStream.Descriptor instead.
 func (LogStream) EnumDescriptor() ([]byte, []int) {
-	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{7}
+	return file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{8}
 }
 
 // WorkerMessage is every message a Worker sends to the API over the stream.
@@ -1594,8 +1649,18 @@ type StartServer struct {
 	// EditFile is. A write that fails fails the start, and nothing is launched.
 	// Empty means nothing is written.
 	EditsBeforeLaunch []*EditFile `protobuf:"bytes,7,rep,name=edits_before_launch,json=editsBeforeLaunch,proto3" json:"edits_before_launch,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// server_properties_seed is the server.properties a newly created server is
+	// seeded with, rendered by the API from the server's assigned game port and a
+	// fresh RCON password (issue #2826). The Worker writes it into the working set
+	// before the launch only when nothing is at server.properties, so the server
+	// binds its assigned port with RCON on instead of Minecraft's defaults. A file,
+	// link or anything else at the name is left as it is. The Worker records it
+	// with the start, so a RestartServer's relaunch writes it on the same terms.
+	// Empty means nothing is written: a server with no assigned port. It holds the
+	// RCON password, so neither side logs it.
+	ServerPropertiesSeed []byte `protobuf:"bytes,8,opt,name=server_properties_seed,json=serverPropertiesSeed,proto3" json:"server_properties_seed,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *StartServer) Reset() {
@@ -1673,6 +1738,13 @@ func (x *StartServer) GetCpuMillis() uint32 {
 func (x *StartServer) GetEditsBeforeLaunch() []*EditFile {
 	if x != nil {
 		return x.EditsBeforeLaunch
+	}
+	return nil
+}
+
+func (x *StartServer) GetServerPropertiesSeed() []byte {
+	if x != nil {
+		return x.ServerPropertiesSeed
 	}
 	return nil
 }
@@ -2512,7 +2584,8 @@ type isCommandResult_Result interface {
 }
 
 type CommandResult_CommandOutput struct {
-	// command_output is the console/RCON output for a ServerCommand.
+	// command_output is the console/RCON output for a ServerCommand, escaped to
+	// UTF-8 as FileEntry.name is.
 	CommandOutput string `protobuf:"bytes,3,opt,name=command_output,json=commandOutput,proto3,oneof"`
 }
 
@@ -2594,7 +2667,9 @@ func (x *FileListing) GetTruncated() bool {
 // authoritative-Storage listing into one response shape (name, kind, size).
 type FileEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// name is the entry's base name (no path separators).
+	// name is the entry's base name (no path separators), escaped to UTF-8: each
+	// byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
+	// digits, and a DEL is DEL "7f" (issue #4586).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// size is the entry's own size in bytes (a symlink's is the length of its
 	// target string, never followed); 0 for a directory.
@@ -2662,7 +2737,9 @@ type CommandError struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// code classifies the failure for programmatic handling.
 	Code CommandErrorCode `protobuf:"varint,1,opt,name=code,proto3,enum=mcsd.controlplane.v1.CommandErrorCode" json:"code,omitempty"`
-	// message is a human-readable explanation for logs and operators.
+	// message is a human-readable explanation for logs and operators, escaped to
+	// UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
+	// #4604).
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
 	// condition the Worker hit (is-a-directory, symlink refusal, oversized
@@ -2682,9 +2759,15 @@ type CommandError struct {
 	// unpack does, and the working dir is as it was. The field is OPTIONAL so that
 	// absent, which is what an older Worker sends, reads as "unknown", which the API
 	// treats as true.
-	SwapBegan     *bool `protobuf:"varint,4,opt,name=swap_began,json=swapBegan,proto3,oneof" json:"swap_began,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SwapBegan *bool `protobuf:"varint,4,opt,name=swap_began,json=swapBegan,proto3,oneof" json:"swap_began,omitempty"`
+	// transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
+	// the Worker named (issue #3976). It is UNSPECIFIED for every other code and
+	// for a transfer failure the Worker does not name. The field is additive: an
+	// older Worker never sets it, and the API then answers as for any failed
+	// transfer.
+	TransferFailureReason TransferFailureReason `protobuf:"varint,5,opt,name=transfer_failure_reason,json=transferFailureReason,proto3,enum=mcsd.controlplane.v1.TransferFailureReason" json:"transfer_failure_reason,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *CommandError) Reset() {
@@ -2743,6 +2826,13 @@ func (x *CommandError) GetSwapBegan() bool {
 		return *x.SwapBegan
 	}
 	return false
+}
+
+func (x *CommandError) GetTransferFailureReason() TransferFailureReason {
+	if x != nil {
+		return x.TransferFailureReason
+	}
+	return TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED
 }
 
 // Event is an asynchronous report from a Worker, not tied to a command.
@@ -2947,7 +3037,8 @@ func (x *StatusChange) GetCrashReason() CrashReason {
 // LogLine is a single line of a server's console output (FR-MON-2).
 type LogLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// line is the raw log text without a trailing newline.
+	// line is the raw log text without a trailing newline, escaped to UTF-8 as
+	// FileEntry.name is.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	// stream distinguishes stdout from stderr.
 	Stream        LogStream `protobuf:"varint,2,opt,name=stream,proto3,enum=mcsd.controlplane.v1.LogStream" json:"stream,omitempty"`
@@ -3169,7 +3260,7 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14close_bedrock_tunnel\x18\x0e \x01(\v2(.mcsd.controlplane.v1.CloseBedrockTunnelH\x00R\x12closeBedrockTunnel\x12b\n" +
 	"\x16reclaim_deleted_server\x18\x10 \x01(\v2*.mcsd.controlplane.v1.ReclaimDeletedServerH\x00R\x14reclaimDeletedServer\x12>\n" +
 	"\rexpires_after\x18\x0f \x01(\v2\x19.google.protobuf.DurationR\fexpiresAfterB\t\n" +
-	"\acommand\"\xfe\x02\n" +
+	"\acommand\"\xb4\x03\n" +
 	"\vStartServer\x12A\n" +
 	"\x06driver\x18\x01 \x01(\x0e2).mcsd.controlplane.v1.ExecutionDriverKindR\x06driver\x12\x1f\n" +
 	"\vjar_relpath\x18\x02 \x01(\tR\n" +
@@ -3180,7 +3271,8 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x12memory_limit_bytes\x18\x05 \x01(\x04R\x10memoryLimitBytes\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\x06 \x01(\rR\tcpuMillis\x12N\n" +
-	"\x13edits_before_launch\x18\a \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\"\"\n" +
+	"\x13edits_before_launch\x18\a \x03(\v2\x1e.mcsd.controlplane.v1.EditFileR\x11editsBeforeLaunch\x124\n" +
+	"\x16server_properties_seed\x18\b \x01(\fR\x14serverPropertiesSeed\"\"\n" +
 	"\n" +
 	"StopServer\x12\x14\n" +
 	"\x05force\x18\x01 \x01(\bR\x05force\"_\n" +
@@ -3234,13 +3326,14 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\tFileEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x04R\x04size\x127\n" +
-	"\x04kind\x18\x04 \x01(\x0e2#.mcsd.controlplane.v1.FileEntryKindR\x04kindJ\x04\b\x02\x10\x03R\x06is_dir\"\xed\x01\n" +
+	"\x04kind\x18\x04 \x01(\x0e2#.mcsd.controlplane.v1.FileEntryKindR\x04kindJ\x04\b\x02\x10\x03R\x06is_dir\"\xd2\x02\n" +
 	"\fCommandError\x12:\n" +
 	"\x04code\x18\x01 \x01(\x0e2&.mcsd.controlplane.v1.CommandErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12T\n" +
 	"\x12file_access_reason\x18\x03 \x01(\x0e2&.mcsd.controlplane.v1.FileAccessReasonR\x10fileAccessReason\x12\"\n" +
 	"\n" +
-	"swap_began\x18\x04 \x01(\bH\x00R\tswapBegan\x88\x01\x01B\r\n" +
+	"swap_began\x18\x04 \x01(\bH\x00R\tswapBegan\x88\x01\x01\x12c\n" +
+	"\x17transfer_failure_reason\x18\x05 \x01(\x0e2+.mcsd.controlplane.v1.TransferFailureReasonR\x15transferFailureReasonB\r\n" +
 	"\v_swap_began\"\xb0\x02\n" +
 	"\x05Event\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12I\n" +
@@ -3275,7 +3368,10 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14FILE_ENTRY_KIND_FILE\x10\x01\x12\x1d\n" +
 	"\x19FILE_ENTRY_KIND_DIRECTORY\x10\x02\x12\x1b\n" +
 	"\x17FILE_ENTRY_KIND_SYMLINK\x10\x03\x12\x19\n" +
-	"\x15FILE_ENTRY_KIND_OTHER\x10\x04*\xd7\x01\n" +
+	"\x15FILE_ENTRY_KIND_OTHER\x10\x04*q\n" +
+	"\x15TransferFailureReason\x12'\n" +
+	"#TRANSFER_FAILURE_REASON_UNSPECIFIED\x10\x00\x12/\n" +
+	"+TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED\x10\x01*\xd7\x01\n" +
 	"\x10FileAccessReason\x12\"\n" +
 	"\x1eFILE_ACCESS_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!FILE_ACCESS_REASON_IS_A_DIRECTORY\x10\x01\x12&\n" +
@@ -3334,102 +3430,104 @@ func file_mcsd_controlplane_v1_control_plane_proto_rawDescGZIP() []byte {
 	return file_mcsd_controlplane_v1_control_plane_proto_rawDescData
 }
 
-var file_mcsd_controlplane_v1_control_plane_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_mcsd_controlplane_v1_control_plane_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
 var file_mcsd_controlplane_v1_control_plane_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_mcsd_controlplane_v1_control_plane_proto_goTypes = []any{
 	(ExecutionDriverKind)(0),      // 0: mcsd.controlplane.v1.ExecutionDriverKind
 	(LaunchMode)(0),               // 1: mcsd.controlplane.v1.LaunchMode
 	(FileEntryKind)(0),            // 2: mcsd.controlplane.v1.FileEntryKind
-	(FileAccessReason)(0),         // 3: mcsd.controlplane.v1.FileAccessReason
-	(CommandErrorCode)(0),         // 4: mcsd.controlplane.v1.CommandErrorCode
-	(CrashReason)(0),              // 5: mcsd.controlplane.v1.CrashReason
-	(ServerState)(0),              // 6: mcsd.controlplane.v1.ServerState
-	(LogStream)(0),                // 7: mcsd.controlplane.v1.LogStream
-	(*WorkerMessage)(nil),         // 8: mcsd.controlplane.v1.WorkerMessage
-	(*ApiMessage)(nil),            // 9: mcsd.controlplane.v1.ApiMessage
-	(*Register)(nil),              // 10: mcsd.controlplane.v1.Register
-	(*HeldServer)(nil),            // 11: mcsd.controlplane.v1.HeldServer
-	(*WorkerCapabilities)(nil),    // 12: mcsd.controlplane.v1.WorkerCapabilities
-	(*HostResources)(nil),         // 13: mcsd.controlplane.v1.HostResources
-	(*RegisterAck)(nil),           // 14: mcsd.controlplane.v1.RegisterAck
-	(*ApiCommand)(nil),            // 15: mcsd.controlplane.v1.ApiCommand
-	(*StartServer)(nil),           // 16: mcsd.controlplane.v1.StartServer
-	(*StopServer)(nil),            // 17: mcsd.controlplane.v1.StopServer
-	(*RestartServer)(nil),         // 18: mcsd.controlplane.v1.RestartServer
-	(*ServerCommand)(nil),         // 19: mcsd.controlplane.v1.ServerCommand
-	(*HydrateTrigger)(nil),        // 20: mcsd.controlplane.v1.HydrateTrigger
-	(*SnapshotTrigger)(nil),       // 21: mcsd.controlplane.v1.SnapshotTrigger
-	(*ReadFile)(nil),              // 22: mcsd.controlplane.v1.ReadFile
-	(*EditFile)(nil),              // 23: mcsd.controlplane.v1.EditFile
-	(*ListFiles)(nil),             // 24: mcsd.controlplane.v1.ListFiles
-	(*TunnelDial)(nil),            // 25: mcsd.controlplane.v1.TunnelDial
-	(*OpenBedrockTunnel)(nil),     // 26: mcsd.controlplane.v1.OpenBedrockTunnel
-	(*CloseBedrockTunnel)(nil),    // 27: mcsd.controlplane.v1.CloseBedrockTunnel
-	(*ReclaimDeletedServer)(nil),  // 28: mcsd.controlplane.v1.ReclaimDeletedServer
-	(*CommandResult)(nil),         // 29: mcsd.controlplane.v1.CommandResult
-	(*FileListing)(nil),           // 30: mcsd.controlplane.v1.FileListing
-	(*FileEntry)(nil),             // 31: mcsd.controlplane.v1.FileEntry
-	(*CommandError)(nil),          // 32: mcsd.controlplane.v1.CommandError
-	(*Event)(nil),                 // 33: mcsd.controlplane.v1.Event
-	(*StatusChange)(nil),          // 34: mcsd.controlplane.v1.StatusChange
-	(*LogLine)(nil),               // 35: mcsd.controlplane.v1.LogLine
-	(*Metrics)(nil),               // 36: mcsd.controlplane.v1.Metrics
-	(*Heartbeat)(nil),             // 37: mcsd.controlplane.v1.Heartbeat
-	(*timestamppb.Timestamp)(nil), // 38: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 39: google.protobuf.Duration
+	(TransferFailureReason)(0),    // 3: mcsd.controlplane.v1.TransferFailureReason
+	(FileAccessReason)(0),         // 4: mcsd.controlplane.v1.FileAccessReason
+	(CommandErrorCode)(0),         // 5: mcsd.controlplane.v1.CommandErrorCode
+	(CrashReason)(0),              // 6: mcsd.controlplane.v1.CrashReason
+	(ServerState)(0),              // 7: mcsd.controlplane.v1.ServerState
+	(LogStream)(0),                // 8: mcsd.controlplane.v1.LogStream
+	(*WorkerMessage)(nil),         // 9: mcsd.controlplane.v1.WorkerMessage
+	(*ApiMessage)(nil),            // 10: mcsd.controlplane.v1.ApiMessage
+	(*Register)(nil),              // 11: mcsd.controlplane.v1.Register
+	(*HeldServer)(nil),            // 12: mcsd.controlplane.v1.HeldServer
+	(*WorkerCapabilities)(nil),    // 13: mcsd.controlplane.v1.WorkerCapabilities
+	(*HostResources)(nil),         // 14: mcsd.controlplane.v1.HostResources
+	(*RegisterAck)(nil),           // 15: mcsd.controlplane.v1.RegisterAck
+	(*ApiCommand)(nil),            // 16: mcsd.controlplane.v1.ApiCommand
+	(*StartServer)(nil),           // 17: mcsd.controlplane.v1.StartServer
+	(*StopServer)(nil),            // 18: mcsd.controlplane.v1.StopServer
+	(*RestartServer)(nil),         // 19: mcsd.controlplane.v1.RestartServer
+	(*ServerCommand)(nil),         // 20: mcsd.controlplane.v1.ServerCommand
+	(*HydrateTrigger)(nil),        // 21: mcsd.controlplane.v1.HydrateTrigger
+	(*SnapshotTrigger)(nil),       // 22: mcsd.controlplane.v1.SnapshotTrigger
+	(*ReadFile)(nil),              // 23: mcsd.controlplane.v1.ReadFile
+	(*EditFile)(nil),              // 24: mcsd.controlplane.v1.EditFile
+	(*ListFiles)(nil),             // 25: mcsd.controlplane.v1.ListFiles
+	(*TunnelDial)(nil),            // 26: mcsd.controlplane.v1.TunnelDial
+	(*OpenBedrockTunnel)(nil),     // 27: mcsd.controlplane.v1.OpenBedrockTunnel
+	(*CloseBedrockTunnel)(nil),    // 28: mcsd.controlplane.v1.CloseBedrockTunnel
+	(*ReclaimDeletedServer)(nil),  // 29: mcsd.controlplane.v1.ReclaimDeletedServer
+	(*CommandResult)(nil),         // 30: mcsd.controlplane.v1.CommandResult
+	(*FileListing)(nil),           // 31: mcsd.controlplane.v1.FileListing
+	(*FileEntry)(nil),             // 32: mcsd.controlplane.v1.FileEntry
+	(*CommandError)(nil),          // 33: mcsd.controlplane.v1.CommandError
+	(*Event)(nil),                 // 34: mcsd.controlplane.v1.Event
+	(*StatusChange)(nil),          // 35: mcsd.controlplane.v1.StatusChange
+	(*LogLine)(nil),               // 36: mcsd.controlplane.v1.LogLine
+	(*Metrics)(nil),               // 37: mcsd.controlplane.v1.Metrics
+	(*Heartbeat)(nil),             // 38: mcsd.controlplane.v1.Heartbeat
+	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
 }
 var file_mcsd_controlplane_v1_control_plane_proto_depIdxs = []int32{
-	38, // 0: mcsd.controlplane.v1.WorkerMessage.emitted_at:type_name -> google.protobuf.Timestamp
-	10, // 1: mcsd.controlplane.v1.WorkerMessage.register:type_name -> mcsd.controlplane.v1.Register
-	29, // 2: mcsd.controlplane.v1.WorkerMessage.command_result:type_name -> mcsd.controlplane.v1.CommandResult
-	33, // 3: mcsd.controlplane.v1.WorkerMessage.event:type_name -> mcsd.controlplane.v1.Event
-	38, // 4: mcsd.controlplane.v1.ApiMessage.sent_at:type_name -> google.protobuf.Timestamp
-	14, // 5: mcsd.controlplane.v1.ApiMessage.register_ack:type_name -> mcsd.controlplane.v1.RegisterAck
-	15, // 6: mcsd.controlplane.v1.ApiMessage.api_command:type_name -> mcsd.controlplane.v1.ApiCommand
-	12, // 7: mcsd.controlplane.v1.Register.capabilities:type_name -> mcsd.controlplane.v1.WorkerCapabilities
-	11, // 8: mcsd.controlplane.v1.Register.held_servers:type_name -> mcsd.controlplane.v1.HeldServer
+	39, // 0: mcsd.controlplane.v1.WorkerMessage.emitted_at:type_name -> google.protobuf.Timestamp
+	11, // 1: mcsd.controlplane.v1.WorkerMessage.register:type_name -> mcsd.controlplane.v1.Register
+	30, // 2: mcsd.controlplane.v1.WorkerMessage.command_result:type_name -> mcsd.controlplane.v1.CommandResult
+	34, // 3: mcsd.controlplane.v1.WorkerMessage.event:type_name -> mcsd.controlplane.v1.Event
+	39, // 4: mcsd.controlplane.v1.ApiMessage.sent_at:type_name -> google.protobuf.Timestamp
+	15, // 5: mcsd.controlplane.v1.ApiMessage.register_ack:type_name -> mcsd.controlplane.v1.RegisterAck
+	16, // 6: mcsd.controlplane.v1.ApiMessage.api_command:type_name -> mcsd.controlplane.v1.ApiCommand
+	13, // 7: mcsd.controlplane.v1.Register.capabilities:type_name -> mcsd.controlplane.v1.WorkerCapabilities
+	12, // 8: mcsd.controlplane.v1.Register.held_servers:type_name -> mcsd.controlplane.v1.HeldServer
 	0,  // 9: mcsd.controlplane.v1.WorkerCapabilities.drivers:type_name -> mcsd.controlplane.v1.ExecutionDriverKind
-	13, // 10: mcsd.controlplane.v1.WorkerCapabilities.resources:type_name -> mcsd.controlplane.v1.HostResources
-	39, // 11: mcsd.controlplane.v1.RegisterAck.heartbeat_interval:type_name -> google.protobuf.Duration
-	39, // 12: mcsd.controlplane.v1.RegisterAck.transfer_deadline:type_name -> google.protobuf.Duration
-	16, // 13: mcsd.controlplane.v1.ApiCommand.start:type_name -> mcsd.controlplane.v1.StartServer
-	17, // 14: mcsd.controlplane.v1.ApiCommand.stop:type_name -> mcsd.controlplane.v1.StopServer
-	18, // 15: mcsd.controlplane.v1.ApiCommand.restart:type_name -> mcsd.controlplane.v1.RestartServer
-	19, // 16: mcsd.controlplane.v1.ApiCommand.server_command:type_name -> mcsd.controlplane.v1.ServerCommand
-	20, // 17: mcsd.controlplane.v1.ApiCommand.hydrate:type_name -> mcsd.controlplane.v1.HydrateTrigger
-	21, // 18: mcsd.controlplane.v1.ApiCommand.snapshot:type_name -> mcsd.controlplane.v1.SnapshotTrigger
-	22, // 19: mcsd.controlplane.v1.ApiCommand.read_file:type_name -> mcsd.controlplane.v1.ReadFile
-	23, // 20: mcsd.controlplane.v1.ApiCommand.edit_file:type_name -> mcsd.controlplane.v1.EditFile
-	24, // 21: mcsd.controlplane.v1.ApiCommand.list_files:type_name -> mcsd.controlplane.v1.ListFiles
-	25, // 22: mcsd.controlplane.v1.ApiCommand.tunnel_dial:type_name -> mcsd.controlplane.v1.TunnelDial
-	26, // 23: mcsd.controlplane.v1.ApiCommand.open_bedrock_tunnel:type_name -> mcsd.controlplane.v1.OpenBedrockTunnel
-	27, // 24: mcsd.controlplane.v1.ApiCommand.close_bedrock_tunnel:type_name -> mcsd.controlplane.v1.CloseBedrockTunnel
-	28, // 25: mcsd.controlplane.v1.ApiCommand.reclaim_deleted_server:type_name -> mcsd.controlplane.v1.ReclaimDeletedServer
-	39, // 26: mcsd.controlplane.v1.ApiCommand.expires_after:type_name -> google.protobuf.Duration
+	14, // 10: mcsd.controlplane.v1.WorkerCapabilities.resources:type_name -> mcsd.controlplane.v1.HostResources
+	40, // 11: mcsd.controlplane.v1.RegisterAck.heartbeat_interval:type_name -> google.protobuf.Duration
+	40, // 12: mcsd.controlplane.v1.RegisterAck.transfer_deadline:type_name -> google.protobuf.Duration
+	17, // 13: mcsd.controlplane.v1.ApiCommand.start:type_name -> mcsd.controlplane.v1.StartServer
+	18, // 14: mcsd.controlplane.v1.ApiCommand.stop:type_name -> mcsd.controlplane.v1.StopServer
+	19, // 15: mcsd.controlplane.v1.ApiCommand.restart:type_name -> mcsd.controlplane.v1.RestartServer
+	20, // 16: mcsd.controlplane.v1.ApiCommand.server_command:type_name -> mcsd.controlplane.v1.ServerCommand
+	21, // 17: mcsd.controlplane.v1.ApiCommand.hydrate:type_name -> mcsd.controlplane.v1.HydrateTrigger
+	22, // 18: mcsd.controlplane.v1.ApiCommand.snapshot:type_name -> mcsd.controlplane.v1.SnapshotTrigger
+	23, // 19: mcsd.controlplane.v1.ApiCommand.read_file:type_name -> mcsd.controlplane.v1.ReadFile
+	24, // 20: mcsd.controlplane.v1.ApiCommand.edit_file:type_name -> mcsd.controlplane.v1.EditFile
+	25, // 21: mcsd.controlplane.v1.ApiCommand.list_files:type_name -> mcsd.controlplane.v1.ListFiles
+	26, // 22: mcsd.controlplane.v1.ApiCommand.tunnel_dial:type_name -> mcsd.controlplane.v1.TunnelDial
+	27, // 23: mcsd.controlplane.v1.ApiCommand.open_bedrock_tunnel:type_name -> mcsd.controlplane.v1.OpenBedrockTunnel
+	28, // 24: mcsd.controlplane.v1.ApiCommand.close_bedrock_tunnel:type_name -> mcsd.controlplane.v1.CloseBedrockTunnel
+	29, // 25: mcsd.controlplane.v1.ApiCommand.reclaim_deleted_server:type_name -> mcsd.controlplane.v1.ReclaimDeletedServer
+	40, // 26: mcsd.controlplane.v1.ApiCommand.expires_after:type_name -> google.protobuf.Duration
 	0,  // 27: mcsd.controlplane.v1.StartServer.driver:type_name -> mcsd.controlplane.v1.ExecutionDriverKind
 	1,  // 28: mcsd.controlplane.v1.StartServer.launch_mode:type_name -> mcsd.controlplane.v1.LaunchMode
-	23, // 29: mcsd.controlplane.v1.StartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
-	23, // 30: mcsd.controlplane.v1.RestartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
-	32, // 31: mcsd.controlplane.v1.CommandResult.error:type_name -> mcsd.controlplane.v1.CommandError
-	30, // 32: mcsd.controlplane.v1.CommandResult.file_listing:type_name -> mcsd.controlplane.v1.FileListing
-	31, // 33: mcsd.controlplane.v1.FileListing.entries:type_name -> mcsd.controlplane.v1.FileEntry
+	24, // 29: mcsd.controlplane.v1.StartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
+	24, // 30: mcsd.controlplane.v1.RestartServer.edits_before_launch:type_name -> mcsd.controlplane.v1.EditFile
+	33, // 31: mcsd.controlplane.v1.CommandResult.error:type_name -> mcsd.controlplane.v1.CommandError
+	31, // 32: mcsd.controlplane.v1.CommandResult.file_listing:type_name -> mcsd.controlplane.v1.FileListing
+	32, // 33: mcsd.controlplane.v1.FileListing.entries:type_name -> mcsd.controlplane.v1.FileEntry
 	2,  // 34: mcsd.controlplane.v1.FileEntry.kind:type_name -> mcsd.controlplane.v1.FileEntryKind
-	4,  // 35: mcsd.controlplane.v1.CommandError.code:type_name -> mcsd.controlplane.v1.CommandErrorCode
-	3,  // 36: mcsd.controlplane.v1.CommandError.file_access_reason:type_name -> mcsd.controlplane.v1.FileAccessReason
-	34, // 37: mcsd.controlplane.v1.Event.status_change:type_name -> mcsd.controlplane.v1.StatusChange
-	35, // 38: mcsd.controlplane.v1.Event.log_line:type_name -> mcsd.controlplane.v1.LogLine
-	36, // 39: mcsd.controlplane.v1.Event.metrics:type_name -> mcsd.controlplane.v1.Metrics
-	37, // 40: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
-	6,  // 41: mcsd.controlplane.v1.StatusChange.state:type_name -> mcsd.controlplane.v1.ServerState
-	5,  // 42: mcsd.controlplane.v1.StatusChange.crash_reason:type_name -> mcsd.controlplane.v1.CrashReason
-	7,  // 43: mcsd.controlplane.v1.LogLine.stream:type_name -> mcsd.controlplane.v1.LogStream
-	8,  // 44: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
-	9,  // 45: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
-	45, // [45:46] is the sub-list for method output_type
-	44, // [44:45] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	5,  // 35: mcsd.controlplane.v1.CommandError.code:type_name -> mcsd.controlplane.v1.CommandErrorCode
+	4,  // 36: mcsd.controlplane.v1.CommandError.file_access_reason:type_name -> mcsd.controlplane.v1.FileAccessReason
+	3,  // 37: mcsd.controlplane.v1.CommandError.transfer_failure_reason:type_name -> mcsd.controlplane.v1.TransferFailureReason
+	35, // 38: mcsd.controlplane.v1.Event.status_change:type_name -> mcsd.controlplane.v1.StatusChange
+	36, // 39: mcsd.controlplane.v1.Event.log_line:type_name -> mcsd.controlplane.v1.LogLine
+	37, // 40: mcsd.controlplane.v1.Event.metrics:type_name -> mcsd.controlplane.v1.Metrics
+	38, // 41: mcsd.controlplane.v1.Event.heartbeat:type_name -> mcsd.controlplane.v1.Heartbeat
+	7,  // 42: mcsd.controlplane.v1.StatusChange.state:type_name -> mcsd.controlplane.v1.ServerState
+	6,  // 43: mcsd.controlplane.v1.StatusChange.crash_reason:type_name -> mcsd.controlplane.v1.CrashReason
+	8,  // 44: mcsd.controlplane.v1.LogLine.stream:type_name -> mcsd.controlplane.v1.LogStream
+	9,  // 45: mcsd.controlplane.v1.WorkerService.Session:input_type -> mcsd.controlplane.v1.WorkerMessage
+	10, // 46: mcsd.controlplane.v1.WorkerService.Session:output_type -> mcsd.controlplane.v1.ApiMessage
+	46, // [46:47] is the sub-list for method output_type
+	45, // [45:46] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_mcsd_controlplane_v1_control_plane_proto_init() }
@@ -3478,7 +3576,7 @@ func file_mcsd_controlplane_v1_control_plane_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mcsd_controlplane_v1_control_plane_proto_rawDesc), len(file_mcsd_controlplane_v1_control_plane_proto_rawDesc)),
-			NumEnums:      8,
+			NumEnums:      9,
 			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,

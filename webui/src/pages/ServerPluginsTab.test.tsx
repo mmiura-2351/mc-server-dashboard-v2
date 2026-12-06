@@ -13,6 +13,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -621,6 +622,49 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     });
   });
 
+  it("refetches the list after an apply a storage outage stopped (#3317)", async () => {
+    // The apply installed the dep, then met the outage: the list the API
+    // serves afterwards holds the dep it installed.
+    let plugins = [plugin()];
+    mockApi.get.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/validate")) {
+        return Promise.resolve(EMPTY_VALIDATION);
+      }
+      if (url.endsWith("/plugins/updates")) {
+        return Promise.resolve({ updates: [] });
+      }
+      if (url.endsWith("/plugins")) {
+        return Promise.resolve({ plugins });
+      }
+      return Promise.resolve({});
+    });
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve/apply")) {
+        plugins = [
+          plugin(),
+          plugin({ id: "p2", display_name: "Fabric API", rel_path: "x" }),
+        ];
+        return Promise.reject(
+          new ApiError(503, { reason: "storage_unavailable" }),
+        );
+      }
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.resolve(RESOLVE_PLAN);
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+    await screen.findByText(/fabric-api → fabric-api 0.92.0/);
+    fireEvent.click(screen.getByText("Install dependencies"));
+
+    expect(
+      await screen.findByText(t("plugins.error.storageUnavailable")),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Fabric API")).toBeInTheDocument();
+  });
+
   it("surfaces a blocked conflict and disables apply", async () => {
     mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
     mockApi.post.mockImplementation((url: string) => {
@@ -1072,6 +1116,40 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
         "server",
       );
     });
+  });
+});
+
+// Another member removed it first (#4530).
+describe("ServerPluginsTab a plugin the API no longer has", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("re-reads the list after a remove that finds it gone", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.delete.mockImplementation(() => {
+      mockGets({ plugins: [], validation: EMPTY_VALIDATION });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("plugins.remove") }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: t("plugins.removeDialog.confirm"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        t("plugins.error.notFound").replaceAll("{Noun}", "Mod"),
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("Sodium")).not.toBeInTheDocument(),
+    );
   });
 });
 

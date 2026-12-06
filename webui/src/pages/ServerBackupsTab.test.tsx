@@ -18,6 +18,7 @@ import {
   vi,
 } from "vitest";
 import { ApiError } from "../api/client.ts";
+import { MAX_RETENTION_COUNT } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
@@ -490,6 +491,26 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
       ).toBeInTheDocument();
       expect(clicks).toHaveLength(0);
     });
+
+    // The same stale row as a delete's (#4530).
+    it("re-reads the list and says so when the backup is gone", async () => {
+      routeGet();
+      mockApi.post.mockImplementation(() => {
+        routeGet({ backups: [] });
+        return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      });
+      await openBackups();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.download") }),
+      );
+
+      expect(
+        (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+      ).not.toBeNull();
+      expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+      expect(clicks).toHaveLength(0);
+    });
   });
 
   it("deletes after typed confirm with a DELETE to the backup", async () => {
@@ -516,9 +537,39 @@ describe("ServerBackupsTab create / upload / download / delete", () => {
       ),
     );
   });
+
+  // A keep-last prune runs after its PUT answers (#4494), so the list can hold
+  // a backup the API no longer has (#4530).
+  it("re-reads the list and says so when the deleted backup is gone", async () => {
+    routeGet();
+    mockApi.delete.mockImplementation(() => {
+      routeGet({ backups: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.delete") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.deleteDialog.phrase")),
+      { target: { value: "DELETE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.deleteDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("backups.error.generic")),
+    ).not.toBeInTheDocument();
+  });
 });
 
-describe("ServerBackupsTab restore (stopped-only two-step)", () => {
+describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
   it("blocks restore while running and offers a stop button", async () => {
     routeGet({ srv: { observed_state: "running" } });
     mockApi.post.mockResolvedValue(undefined);
@@ -546,36 +597,41 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
     );
   });
 
-  it("restores after typed confirm when stopped", async () => {
-    routeGet({
-      srv: {
-        observed_state: "stopped",
-        desired_state: "stopped",
-        assigned_worker_id: null,
-      },
-    });
-    mockApi.post.mockResolvedValue(undefined);
-    await openBackups();
+  // The API takes a restore from any server at rest and released, and a
+  // server that crashed and was then stopped is one (#4546).
+  it.each(["stopped", "crashed"])(
+    "restores after typed confirm when %s under a stopped intent",
+    async (observed) => {
+      routeGet({
+        srv: {
+          observed_state: observed,
+          desired_state: "stopped",
+          assigned_worker_id: null,
+        },
+      });
+      mockApi.post.mockResolvedValue(undefined);
+      await openBackups();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: t("backups.restore") }),
-    );
-    const confirm = screen.getByRole("button", {
-      name: t("backups.restoreDialog.confirm"),
-    });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(
-      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
-      { target: { value: "RESTORE" } },
-    );
-    fireEvent.click(confirm);
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("backups.restore") }),
+      );
+      const confirm = screen.getByRole("button", {
+        name: t("backups.restoreDialog.confirm"),
+      });
+      expect(confirm).toBeDisabled();
+      fireEvent.change(
+        screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+        { target: { value: "RESTORE" } },
+      );
+      fireEvent.click(confirm);
 
-    await waitFor(() =>
-      expect(mockApi.post).toHaveBeenCalledWith(
-        `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore`,
-      ),
-    );
-  });
+      await waitFor(() =>
+        expect(mockApi.post).toHaveBeenCalledWith(
+          `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore`,
+        ),
+      );
+    },
+  );
 
   it("gates a quarantined restore behind acknowledgement and sends force=true (#745)", async () => {
     routeGet({
@@ -718,7 +774,7 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
     {
       name: "held, its Worker gone",
       srv: {
-        observed_state: "unknown",
+        observed_state: "stopping",
         desired_state: "stopped",
         assigned_worker_id: "worker-a",
         final_snapshot_refusal: "busy",
@@ -831,6 +887,98 @@ describe("ServerBackupsTab restore (stopped-only two-step)", () => {
     expect(
       screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
     ).toHaveValue("RESTORE");
+  });
+
+  // No retry can restore a backup the API no longer has (#4530).
+  it("closes the dialog and re-reads the list when the backup is gone", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({ srv: stopped });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ srv: stopped, backups: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(
+      screen.queryByPlaceholderText(t("backups.restoreDialog.phrase")),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
+  });
+
+  // The API refuses an unverified backup whose world is corrupt and marks it
+  // quarantined, and ?force=true restores it anyway (#4547).
+  it("re-reads the list and offers the forced restore when the backup is corrupt", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({ srv: stopped, backups: [backup({ health: "unknown" })] });
+    mockApi.post
+      .mockImplementationOnce(() => {
+        routeGet({
+          srv: stopped,
+          backups: [backup({ health: "quarantined" })],
+        });
+        return Promise.reject(
+          new ApiError(500, { reason: "working_set_corrupt" }),
+        );
+      })
+      .mockResolvedValueOnce(undefined);
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.restoreCorrupt"))).closest(
+        ".toast",
+      ),
+    ).not.toBeNull();
+    expect(
+      await screen.findByText(t("backups.health.quarantined")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(t("backups.restoreDialog.damagedWarning")),
+    ).toBeInTheDocument();
+    const confirm = screen.getByRole("button", {
+      name: t("backups.restoreDialog.damagedConfirm"),
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenLastCalledWith(
+        `/api/communities/${CID}/servers/${SID}/backups/${BID}/restore?force=true`,
+      ),
+    );
   });
 });
 
@@ -1358,7 +1506,9 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     fireEvent.click(saveButton());
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(mockApi.put).not.toHaveBeenCalled();
   });
@@ -1372,7 +1522,28 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
     fireEvent.click(saveButton());
 
     expect(
-      await screen.findByText(t("backups.retention.error.tiered")),
+      await screen.findByText(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      ),
+    ).toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
+  it("rejects a tier over the maximum inline without calling the API (#4519)", async () => {
+    routeGet();
+    await openBackups();
+
+    fireEvent.change(await modeSelect(), { target: { value: "tiered" } });
+    fireEvent.change(
+      screen.getByLabelText(t("backups.retention.monthlyLabel")),
+      { target: { value: "10001" } },
+    );
+    fireEvent.click(saveButton());
+
+    expect(
+      await screen.findByText(
+        t("backups.retention.error.tiered", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(mockApi.put).not.toHaveBeenCalled();
   });
@@ -1398,7 +1569,7 @@ describe("ServerBackupsTab retention editor (#1843)", () => {
 });
 
 describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
-  // The fields the warning reads, plus those the Schedules tab's row renders.
+  // The fields the Schedules tab's row renders.
   function schedule(overrides: Record<string, unknown> = {}) {
     return {
       id: "sch1",
@@ -1418,7 +1589,11 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     screen.queryByText(t("backups.retention.unboundedWarning"));
   const setBelow = () =>
     screen.queryByText(t("backups.retention.unboundedSetBelow"));
-  const KEEP_ALL = { backup_retention: null };
+  // No retention policy, and an enabled backup schedule (#4167).
+  const KEEP_ALL = {
+    backup_retention: null,
+    has_enabled_backup_schedule: true,
+  };
 
   // Re-route the reads and refetch every query, as a later visit would.
   async function reload(
@@ -1430,38 +1605,25 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
   }
 
   it("warns only while an enabled backup schedule runs with no retention", async () => {
-    routeGet({ srv: KEEP_ALL, schedules: [schedule()] });
+    routeGet({ srv: KEEP_ALL });
     const { queryClient } = await openBackups();
     expect(
       await screen.findByText(t("backups.retention.unboundedWarning")),
     ).toBeInTheDocument();
 
-    // A disabled backup schedule takes no backups.
+    // No enabled backup schedule takes backups.
     await reload(queryClient, {
-      srv: KEEP_ALL,
-      schedules: [schedule({ enabled: false })],
+      srv: { ...KEEP_ALL, has_enabled_backup_schedule: false },
     });
     await waitFor(() => expect(warning()).not.toBeInTheDocument());
 
     // A retention policy bounds what an enabled one keeps.
-    await reload(queryClient, { srv: KEEP_ALL, schedules: [schedule()] });
+    await reload(queryClient, { srv: KEEP_ALL });
     expect(
       await screen.findByText(t("backups.retention.unboundedWarning")),
     ).toBeInTheDocument();
     await reload(queryClient, {
-      srv: { backup_retention: { keep_last: 7 } },
-      schedules: [schedule()],
-    });
-    await waitFor(() => expect(warning()).not.toBeInTheDocument());
-
-    // An enabled schedule of another action takes no backups.
-    await reload(queryClient, { srv: KEEP_ALL, schedules: [schedule()] });
-    expect(
-      await screen.findByText(t("backups.retention.unboundedWarning")),
-    ).toBeInTheDocument();
-    await reload(queryClient, {
-      srv: KEEP_ALL,
-      schedules: [schedule({ action: "restart" })],
+      srv: { ...KEEP_ALL, backup_retention: { keep_last: 7 } },
     });
     await waitFor(() => expect(warning()).not.toBeInTheDocument());
   });
@@ -1553,18 +1715,19 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     ).toBeInTheDocument();
   });
 
-  it("reads no schedules and shows no warning without schedule:read", async () => {
+  it("warns a member without schedule:read, from the server read (#4167)", async () => {
     mockCan = (code) => code !== "schedule:read";
     routeGet({ srv: KEEP_ALL, schedules: [schedule()] });
     await openBackups();
 
-    expect((await screen.findAllByText("1.5 GiB")).length).toBe(2);
+    expect(
+      await screen.findByText(t("backups.retention.unboundedWarning")),
+    ).toBeInTheDocument();
     expect(
       mockApi.get.mock.calls.some((call) =>
         (call[0] as string).endsWith("/schedules"),
       ),
     ).toBe(false);
-    expect(warning()).not.toBeInTheDocument();
   });
 
   // The Schedules tab's create dialog sets the policy; the server read that
@@ -1581,7 +1744,7 @@ describe("ServerBackupsTab keep-all retention warning (#4084)", () => {
     );
     mockApi.put.mockImplementation(() => {
       routeGet({
-        srv: { backup_retention: { keep_last: 7 } },
+        srv: { ...KEEP_ALL, backup_retention: { keep_last: 7 } },
         schedules: [
           schedule(),
           schedule({ id: "sch2", name: "hourly backup" }),

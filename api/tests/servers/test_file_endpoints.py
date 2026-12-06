@@ -22,6 +22,7 @@ import base64
 import datetime as dt
 import errno
 import io
+import json
 import os
 import random
 import tarfile
@@ -101,8 +102,12 @@ from mc_server_dashboard_api.servers.application.files import (
     DeleteFile,
     DirListing,
     DownloadFile,
+    ListDir,
+    MakeDir,
     ReadFile,
     RenameFile,
+    RollbackFile,
+    SearchFiles,
     SearchResult,
     UploadFile,
     WriteFile,
@@ -149,7 +154,7 @@ from tests.community.fakes import FakeAuthzUnitOfWork
 from tests.identity.fakes import FakeClock, make_user
 from tests.identity.fakes import FakeUnitOfWork as IdentityFakeUnitOfWork
 from tests.servers import archive_cap_shapes
-from tests.servers.fakes import FakeFileStore, FakeUnitOfWork
+from tests.servers.fakes import FakeControlPlane, FakeFileStore, FakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
 from tests.servers.test_files import _UNREADABLE_ARCHIVES
 from tests.servers.upload_filenames import (
@@ -521,6 +526,37 @@ def test_list_surfaces_truncated_flag() -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["truncated"] is True
+
+
+async def test_a_listed_name_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+) -> None:
+    # A name is bytes, and one that is not UTF-8 failed the listing's JSON
+    # encoding with a 500 (issue #4586). It is shown as an object key holds it.
+    # Through the real route, ListDir and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="a\udcffb.dat",
+        content=b"x",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_list_dir] = lambda: ListDir(
+        uow=uow, control_plane=FakeControlPlane(), file_store=file_store
+    )
+
+    resp = _client(app).get(
+        _url(community, server), params={"path": ".", "list": "true"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["entries"] == [
+        {"name": "a\x7fffb.dat", "kind": "file", "size": 1}
+    ]
 
 
 def test_list_disconnected_worker_is_503() -> None:
@@ -1067,6 +1103,98 @@ def test_rollback_forwards_the_path_refusal_reason() -> None:
     assert resp.json()["reason"] == "reserved_name"
 
 
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_a_rollback_below_a_file_is_409_destination_exists(
+    backend: str, tmp_path: Path
+) -> None:
+    # A rollback writes the version back at its path. Once ``a`` is a file, that
+    # path needs ``a`` as a directory (issue #4318): fs refused it and the route
+    # answered 500; the object backend wrote below the file and listed ``a``
+    # twice. Through the real route, RollbackFile and Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id,
+        server_id=server_id,
+        rel_path="a/b.txt",
+        content=b"v1",
+    )
+    await file_store.write_file(
+        community_id=community_id,
+        server_id=server_id,
+        rel_path="a/b.txt",
+        content=b"v2",
+    )
+    [version_id] = await file_store.list_versions(
+        community_id=community_id, server_id=server_id, rel_path="a/b.txt"
+    )
+    await file_store.delete_dir(
+        community_id=community_id, server_id=server_id, rel_path="a"
+    )
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a", content=b"file"
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/rollback"),
+        params={"path": "a/b.txt"},
+        json={"version_id": version_id},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert (
+        await file_store.read_file(
+            community_id=community_id, server_id=server_id, rel_path="a"
+        )
+        == b"file"
+    )
+    root = await file_store.list_dir(
+        community_id=community_id, server_id=server_id, rel_path="."
+    )
+    assert [(e.name, e.kind) for e in root] == [("a", FileEntryKind.FILE)]
+
+
+def test_a_rollback_of_a_managed_jar_is_409_content_dir_protected() -> None:
+    # The Plugin API alone manages a top-level jar in the content directory. A
+    # rollback there restored a removed plugin's jar with no row, or put old
+    # bytes behind a live row's sha256 (issue #4542). Through the real route
+    # and RollbackFile.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    paper = _stopped_server(community, server)
+    paper.server_type = ServerType.PAPER
+    uow = FakeUnitOfWork()
+    uow.servers.seed(paper)
+    file_store = FakeFileStore()
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/rollback"),
+        params={"path": "plugins/Essentials.jar"},
+        json={"version_id": "v1"},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "content_dir_protected"
+    assert "rollback" not in [op for _, op in file_store.events]
+
+
 # --- upload ----------------------------------------------------------------
 
 
@@ -1236,6 +1364,99 @@ def test_upload_extract_of_headers_tarfile_cannot_hold_is_422_and_writes_nothing
     assert resp.json()["reason"] == "invalid_archive"
     assert resp.json().get("detail") == detail
     assert store.writes == []
+
+
+async def test_upload_extract_of_a_member_below_a_file_is_409_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    # fs refuses a write below a file only when it reaches that member, which left
+    # the members before it written and answered 500 (issue #4317). Through the
+    # real route, UploadFile and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a.txt", content=b"a"
+    )
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name in ("first.txt", "a.txt/x"):
+            info = tarfile.TarInfo(name)
+            info.size = 1
+            tf.addfile(info, io.BytesIO(b"x"))
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": ".", "extract": "true"},
+        files={"file": ("pack.tar.gz", buf.getvalue(), "application/gzip")},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert not await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path="first.txt"
+    )
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize("extract", [False, True])
+async def test_an_upload_below_a_file_is_409_destination_exists(
+    backend: str, extract: bool, tmp_path: Path
+) -> None:
+    # An upload into a path that is a file needs that name as a directory (issue
+    # #4318). fs refused it and the route answered 500; the object backend wrote
+    # below the file and listed the name twice. Through the real route,
+    # UploadFile and Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(
+        storage=FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community_id, server_id = ServerCommunityId(community), ServerScopeId(server)
+    await file_store.write_file(
+        community_id=community_id, server_id=server_id, rel_path="a.txt", content=b"a"
+    )
+    if extract:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            info = tarfile.TarInfo("x.txt")
+            info.size = 1
+            tf.addfile(info, io.BytesIO(b"x"))
+        upload = ("pack.tar.gz", buf.getvalue(), "application/gzip")
+    else:
+        upload = ("x.txt", b"x", "text/plain")
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_upload_file] = lambda: UploadFile(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/upload"),
+        params={"path": "a.txt", "extract": str(extract).lower()},
+        files={"file": upload},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert (
+        await file_store.read_file(
+            community_id=community_id, server_id=server_id, rel_path="a.txt"
+        )
+        == b"a"
+    )
+    root = await file_store.list_dir(
+        community_id=community_id, server_id=server_id, rel_path="."
+    )
+    assert [(e.name, e.kind) for e in root] == [("a.txt", FileEntryKind.FILE)]
 
 
 # --- download --------------------------------------------------------------
@@ -2109,6 +2330,34 @@ def test_mkdir_success_records_audit() -> None:
     assert [e.operation for e in recorder.events] == [ops.FILE_MKDIR]
 
 
+@pytest.mark.parametrize("path", ["plugins/Foo.jar", "plugins/Foo.jar/sub"])
+def test_a_mkdir_at_or_below_a_managed_jar_name_is_409_content_dir_protected(
+    path: str,
+) -> None:
+    # A folder at a managed jar's name -- made directly, or as the missing parent
+    # of a deeper one -- could be made but then neither deleted nor renamed,
+    # since both refuse that name (issue #4557). Through the real route and
+    # MakeDir.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    paper = _stopped_server(community, server)
+    paper.server_type = ServerType.PAPER
+    uow = FakeUnitOfWork()
+    uow.servers.seed(paper)
+    file_store = FakeFileStore()
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_make_dir] = lambda: MakeDir(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/directories"), params={"path": path}
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "content_dir_protected"
+    assert "make-dir" not in [op for _, op in file_store.events]
+
+
 # --- search (issue #259) ---------------------------------------------------
 
 
@@ -2174,6 +2423,56 @@ def test_search_success_records_audit() -> None:
     assert resp.status_code == 200
     assert [e.operation for e in recorder.events] == [ops.FILE_SEARCH]
     assert recorder.events[0].outcome is Outcome.SUCCESS
+
+
+def test_search_refuses_a_lone_surrogate_in_the_query() -> None:
+    # A lone surrogate has no UTF-8 encoding, so the real use case, which
+    # encodes the query, would fail on it (issue #4520).
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: SearchFiles(
+        uow=uow, file_store=FakeFileStore()
+    )
+    resp = _client(app).post(
+        _url(community, server, "/search"),
+        content=json.dumps({"query": "a\ud800b", "by": "content"}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["reason"] == "validation_error"
+    assert [error["loc"] for error in body["errors"]] == [["body", "query"]]
+
+
+async def test_a_found_name_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+) -> None:
+    # A name that is not UTF-8 failed the search's JSON encoding with a 500
+    # (issue #4603). It is shown as the listing shows it (issue #4586). Through
+    # the real route, SearchFiles and fs Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    await file_store.write_file(
+        community_id=ServerCommunityId(community),
+        server_id=ServerScopeId(server),
+        rel_path="a\udcffb.dat",
+        content=b"x",
+    )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_search_files] = lambda: SearchFiles(
+        uow=uow, file_store=file_store
+    )
+
+    resp = _client(app).post(
+        _url(community, server, "/search"), json={"query": "a", "by": "name"}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"paths": ["a\x7fffb.dat"], "truncated": False}
 
 
 # --- per-resource grant (real checker) -------------------------------------
@@ -2263,8 +2562,19 @@ def _real_write_app(
     return app
 
 
-@pytest.mark.parametrize("bad", ["foo\x00bar", "config\r\nx", "a\x1fb"])
-def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
+@pytest.mark.parametrize(
+    ("bad", "reason"),
+    [
+        # The request rule refuses a NUL in any request string first (issue
+        # #4520).
+        ("foo\x00bar", "validation_error"),
+        ("config\r\nx", "invalid_path"),
+        ("a\x1fb", "invalid_path"),
+    ],
+)
+def test_write_control_char_path_is_422(
+    tmp_path: object, bad: str, reason: str
+) -> None:
     community, server = uuid.uuid4(), uuid.uuid4()
     app = _real_write_app(tmp_path, community, server)
     client = _client(app)
@@ -2275,7 +2585,7 @@ def test_write_control_char_path_is_422(tmp_path: object, bad: str) -> None:
         json={"content_base64": ""},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_path"
+    assert resp.json()["reason"] == reason
 
 
 def test_write_unicode_path_is_accepted(tmp_path: object) -> None:
@@ -3393,8 +3703,9 @@ def _outage() -> ServerFileStorageUnavailableError:
 _Request = tuple[str, str, dict[str, object]]
 
 # Every route whose store outage is answered 503: the reads, which leave nothing
-# behind, and the writes a repeat converges for. Each entry is the ``_app``
-# keyword naming the use case, then the request that reaches it.
+# behind, and the writes, whose repeat finishes the change or answers a 404 or a
+# 409 showing what stands (issue #3317). Each entry is the ``_app`` keyword
+# naming the use case, then the request that reaches it.
 _OUTAGE_503_ROUTES: dict[str, tuple[str, _Request]] = {
     "list": ("list_", ("GET", "", {"params": {"path": ".", "list": "true"}})),
     "read": ("read", ("GET", "", {"params": {"path": "f"}})),
@@ -3409,6 +3720,12 @@ _OUTAGE_503_ROUTES: dict[str, tuple[str, _Request]] = {
     ),
     "mkdir": ("mkdir", ("POST", "/directories", {"params": {"path": "d"}})),
     "search": ("search", ("POST", "/search", {"json": {"query": "x"}})),
+    "rename": ("rename", ("POST", "/rename", {"json": {"from": "a", "to": "b"}})),
+    "delete": ("delete", ("DELETE", "", {"params": {"path": "f"}})),
+    "rollback": (
+        "rollback",
+        ("POST", "/rollback", {"params": {"path": "f"}, "json": {"version_id": "v1"}}),
+    ),
 }
 
 
@@ -3479,48 +3796,14 @@ def test_download_probe_store_outage_is_503_storage_unavailable(method: str) -> 
     assert recorder.events == []
 
 
-@pytest.mark.parametrize(
-    ("keyword", "request_"),
-    [
-        ("rename", ("POST", "/rename", {"json": {"from": "a", "to": "b"}})),
-        ("delete", ("DELETE", "", {"params": {"path": "f"}})),
-        (
-            "rollback",
-            (
-                "POST",
-                "/rollback",
-                {"params": {"path": "f"}, "json": {"version_id": "v1"}},
-            ),
-        ),
-    ],
-)
-def test_store_outage_on_a_non_convergent_write_stays_500(
-    keyword: str, request_: _Request
-) -> None:
-    """A rename, a delete or a rollback interrupted after its mutation can
-    answer a repeat with a 409 or a 404 (pinned at the seam in
-    ``test_file_store_storage_unavailable.py``), so the outage is deliberately
-    not the 503 that would invite one. It reaches the edge as the servers type
-    and is reported as the 500 it always was."""
-
-    method, suffix, kwargs = request_
-    app = _app(member=True, allow=True, **{keyword: _FakeUseCase(error=_outage())})  # type: ignore[arg-type]
-    client = _client(app)
-
-    resp = client.request(method, _url(uuid.uuid4(), uuid.uuid4(), suffix), **kwargs)  # type: ignore[arg-type]
-
-    assert resp.status_code == 500
-    assert resp.json()["reason"] == "internal_error"
-
-
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
 def test_a_rename_whose_subtree_cannot_be_measured_answers_as_a_failed_move(
     tmp_path: Path,
 ) -> None:
     """A growing rename measures the moved subtree first (issue #3973). A
     directory below it the walk cannot open is a standing fault, so it answers
-    what a failed move always has at this route: the 500 (#3233). Through the
-    real route, RenameFile and fs Storage."""
+    the 500 a standing fault answers on every route, not the outage's 503
+    (#3233). Through the real route, RenameFile and fs Storage."""
 
     community, server = uuid.uuid4(), uuid.uuid4()
     uow = FakeUnitOfWork()

@@ -17,6 +17,7 @@ import random
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -88,6 +89,8 @@ from mc_server_dashboard_api.gc_pass import ResumePoint
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitMiddleware
 from mc_server_dashboard_api.http_problem import (
     install_problem_handlers,
+    install_problem_openapi,
+    problem_openapi_response,
     problem_response,
     unhandled_exception_middleware,
 )
@@ -142,6 +145,9 @@ from mc_server_dashboard_api.servers.adapters.jar_provisioner import (
 from mc_server_dashboard_api.servers.adapters.late_snapshot_result_sink import (
     ServersLateSnapshotResultSink,
 )
+from mc_server_dashboard_api.servers.adapters.late_stop_result_sink import (
+    ServersLateStopResultSink,
+)
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
 from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNotifier
 from mc_server_dashboard_api.servers.adapters.plugin_cache_gc_loop import (
@@ -195,9 +201,13 @@ from mc_server_dashboard_api.servers.api import servers
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     PruneScheduledBackups,
+    RetentionPrunes,
 )
 from mc_server_dashboard_api.servers.application.bedrock_sweep import (
     SweepBedrockPorts,
+)
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
 )
 from mc_server_dashboard_api.servers.application.game_sessions import PruneGameSessions
 from mc_server_dashboard_api.servers.application.lifecycle import (
@@ -206,6 +216,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.plugin_cache_gc import (
     RunPluginCacheGc,
 )
@@ -794,8 +805,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # raises too, so the problem handler answers it 503 (issue #4010).
         translate_connect_outages(engine)
         app.state.engine = engine
-        # The data-plane assignment fence reads the server row while holding the
-        # storage per-server publish lock (issue #3544), so it gets its own
+        # The data plane reads a server's assignment on this engine: the snapshot
+        # publish's fence, which reads the row while holding the storage
+        # per-server publish lock (issue #3544), and the hydrate's check that it
+        # serves the assigned Worker (issue #4005). The fence gets its own
         # connection rather than a slot in the pool that operations waiting on
         # that lock can hold. One is enough: each read is a single short query.
         assignment_fence_engine = create_engine(
@@ -814,6 +827,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one in it, and every start that hydrates a Worker waits in it for that
         # Worker's uploads first, so each start below reads it from here.
         app.state.snapshot_uploads = SnapshotUploads()
+        # The retention prunes policy writes start after they commit (issue
+        # #4168), cancelled at shutdown below.
+        retention_prunes = RetentionPrunes()
+        app.state.retention_prunes = retention_prunes
         app.state.resource_pack_store = resource_pack_store
         app.state.plugin_cache_store = plugin_cache_store
         app.state.version_catalog = version_catalog
@@ -824,6 +841,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Readiness flag for /readyz (issue #282): the control-plane gRPC server
         # has not started yet; flipped True once start() returns below.
         app.state.grpc_started = False
+        # When the control-plane listener started (issue #3966), set below once it
+        # has; ``None`` while no listener runs.
+        app.state.listener_started_at = None
         # Boot-time reachability probe for object storage (issue #945): a
         # misconfigured or unreachable S3 endpoint must fail fast with a clear
         # diagnostic rather than degrading silently at the first runtime op.
@@ -934,10 +954,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # the next refused attempt, whichever flow makes it, announces the
         # refusal, and a release by any of them forgets it.
         app.state.unannounced_refusals = UnannouncedRefusals()
+        # Process-wide count of a hold's final snapshots that met a session end
+        # (issue #4007), shared by every StopServer that takes a final snapshot:
+        # the reconciler builds one per retry, so a private count never passes 1.
+        app.state.final_snapshot_session_ends = FinalSnapshotSessionEnds()
         # Shared control-plane command-routing state: the servicer registers
         # sessions and resolves results on it; the GrpcControlPlane adapter
         # dispatches through it. The lifecycle use cases reach it via the adapter.
-        control_plane_state = ControlPlaneState()
+        # An EXPIRED answer to a server's latest stop that arrives after the
+        # dispatch timed out goes into the shared refusal journal, so the
+        # reconciler replays that stop on the short grace (issue #3736).
+        control_plane_state = ControlPlaneState(
+            late_stop_sink=ServersLateStopResultSink(app.state.stop_dispatch_refusals)
+        )
         # Process-wide per-server exclusion over the stop convergence flows (issue
         # #3491): every StopServer — HTTP, schedule runner, reconciler, and the
         # late-snapshot sink — shares it, so one flow's release cannot land while
@@ -957,6 +986,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # late-snapshot sink's StopServer keeps a private one by design: its
         # release neither bumps nor reads it.
         app.state.stop_intents = StopIntentCounter()
+        # Process-wide record of which Worker holds nothing for each server
+        # (issues #3387, #4312): the snapshot scheduler writes it and skips such
+        # a server, every StartServer forgets a server's mark as it enqueues a
+        # start, and every StopServer's release with the Worker gone reads it.
+        app.state.nothing_held = NothingHeld()
         # Process-wide per-server lock over a start intent's commit and a failed
         # start's revert of it (issue #3741): every StartServer takes it, so a
         # revert's check and write cannot straddle a newer start's commit.
@@ -1010,6 +1044,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             relay_registration=relay_registration,
             bedrock_tunnel_table=bedrock_tunnel_table,
             bedrock_tunnel_port=settings.relay.bedrock_tunnel_port,
+            # Stops a Worker's live instance of a stopped server it does not
+            # own (issue #3740), on the stop command's own budget.
+            stop_control_plane=FleetControlPlaneAdapter(
+                registry=registry,
+                control_plane=app.state.control_plane,
+                stop_timeout_seconds=settings.control.stop_timeout_seconds,
+            ),
         )
         # A final-snapshot result that arrives after its dispatch timed out — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound
@@ -1017,7 +1058,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # SUCCESS — releases the held assignment immediately instead of waiting out
         # the reconciler grace (issue #891). The sink runs the same guarded
         # clear the final-snapshot path uses; its control-plane dependency is only
-        # the StopServer constructor's (the clear dispatches no command). Injected
+        # the StopServer constructor's (the clear dispatches no command). A late
+        # failure releases nothing while the data plane still commits an upload
+        # of the server from that Worker (issue #4004), which the sink reads in the
+        # count the data plane keeps. Injected
         # after construction because the state, the GrpcControlPlane adapter, and
         # this sink form a construction chain.
         control_plane_state.set_late_snapshot_sink(
@@ -1028,6 +1072,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     control_plane=app.state.control_plane,
                 ),
                 clock=ServersSystemClock(),
+                store_generation=StorageGenerationReader(
+                    storage=storage, uploads=app.state.snapshot_uploads
+                ),
                 real_time_events=real_time_events,
                 stop_convergence=app.state.stop_convergence,
                 unrecorded_stops=app.state.unrecorded_stops,
@@ -1049,7 +1096,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage_sweep_task: asyncio.Task[None] | None = None
         session_prune_task: asyncio.Task[None] | None = None
         # Periodic login_attempt prune (SECURITY.md Section 3). Ungated on the
-        # control plane: unlike the snapshot/backup loops it drives only the
+        # control plane: unlike the snapshot/schedule loops it drives only the
         # database, so it must run on every API process to keep the append-only
         # table bounded against a failures-only attack — which never triggers the
         # on-success prune in the login use case (FR-AUTH-4).
@@ -1135,8 +1182,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await grpc_server.start()
             # No Worker can have registered with this process before now, so the
             # reconciler measures a disconnected Worker's releases from no earlier
-            # than this (issue #3916).
+            # than this (issue #3916), and an operator stop releases a Worker's
+            # server without the final snapshot only once a grace has passed since
+            # it, or once the Worker has registered (issue #3966).
             listener_started_at = ServersSystemClock().now()
+            app.state.listener_started_at = listener_started_at
             app.state.grpc_server = grpc_server
             app.state.grpc_started = True
             logging.getLogger(__name__).info(
@@ -1161,6 +1211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 clock=ServersSystemClock(),
                 default_interval_seconds=settings.snapshot.default_interval_seconds,
                 min_interval_seconds=settings.snapshot.min_interval_seconds,
+                nothing_held=app.state.nothing_held,
             )
             snapshot_task = asyncio.create_task(
                 run_snapshot_loop(
@@ -1221,6 +1272,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         bedrock_tunnel_sync=bedrock_tunnel_syncer,
                         stop_intents=app.state.stop_intents,
                         start_intent_lock=app.state.start_intent_lock,
+                        nothing_held=app.state.nothing_held,
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1228,12 +1280,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         ),
                         control_plane=schedule_control_plane,
                         clock=ServersSystemClock(),
+                        store_generation=StorageGenerationReader(
+                            storage=storage,
+                            uploads=app.state.snapshot_uploads,
+                        ),
                         bedrock_tunnel_sync=bedrock_tunnel_syncer,
                         stop_refusals=app.state.stop_dispatch_refusals,
                         unrecorded_stops=app.state.unrecorded_stops,
                         unannounced_refusals=app.state.unannounced_refusals,
+                        final_snapshot_session_ends=(
+                            app.state.final_snapshot_session_ends
+                        ),
                         stop_convergence=app.state.stop_convergence,
                         stop_intents=app.state.stop_intents,
+                        nothing_held=app.state.nothing_held,
                     ),
                     restart_server=RestartServer(
                         uow=ServersUnitOfWork(create_session_factory(engine)),
@@ -1267,6 +1327,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     uow=ServersUnitOfWork(create_session_factory(engine)),
                     control_plane=schedule_control_plane,
                 ),
+                # The warning pass runs beside the tick (issue #4531), so it
+                # reads the schedules through a unit of work of its own.
+                warning_uow=ServersUnitOfWork(create_session_factory(engine)),
                 make_execute=_make_schedule_execute,
                 calculator=CronsimNextRunCalculator(),
                 audit=LoggingAuditRecorder(
@@ -1357,6 +1420,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     bedrock_tunnel_sync=bedrock_tunnel_syncer,
                     stop_intents=app.state.stop_intents,
                     start_intent_lock=app.state.start_intent_lock,
+                    nothing_held=app.state.nothing_held,
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
@@ -1364,12 +1428,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     control_plane=reconciler_control_plane,
                     clock=ServersSystemClock(),
+                    store_generation=StorageGenerationReader(
+                        storage=storage,
+                        uploads=app.state.snapshot_uploads,
+                    ),
                     bedrock_tunnel_sync=bedrock_tunnel_syncer,
                     stop_refusals=app.state.stop_dispatch_refusals,
                     unrecorded_stops=app.state.unrecorded_stops,
                     unannounced_refusals=app.state.unannounced_refusals,
+                    final_snapshot_session_ends=app.state.final_snapshot_session_ends,
                     stop_convergence=app.state.stop_convergence,
                     stop_intents=app.state.stop_intents,
+                    nothing_held=app.state.nothing_held,
                 ),
                 control_plane=reconciler_control_plane,
                 store_generation=StorageGenerationReader(
@@ -1573,6 +1643,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 snapshot_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await snapshot_task
+            # A policy write's prune still running is cancelled, not drained:
+            # the next run deletes what it left (issue #4168).
+            await retention_prunes.aclose()
             if grpc_server is not None:
                 await grpc_server.stop(grace=None)
                 # Drop the stopped server (issue #3775): grpc.aio keeps its
@@ -1616,6 +1689,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Render every error response as RFC 9457 problem+json (issue #371): one body
     # shape for application errors, framework HTTPExceptions, and 422 validation.
     install_problem_handlers(app)
+    # The OpenAPI document declares that one shape (issue #2883).
+    install_problem_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).
@@ -1662,34 +1737,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # exact ``/users/me`` paths still register before templated
     # ``/users/{user_id}``).
     api_router = APIRouter(prefix="/api")
+    # Every route of a router included with this requires a credential, and
+    # answers 401 without a valid one (issue #2883).
+    unauthorized: dict[int | str, dict[str, Any]] = {
+        status.HTTP_401_UNAUTHORIZED: problem_openapi_response("No valid credential")
+    }
     api_router.include_router(health.router)
     api_router.include_router(readiness.router)
-    api_router.include_router(meta.router)
-    api_router.include_router(users.router)
-    api_router.include_router(admin_users.router)
+    api_router.include_router(meta.router, responses=unauthorized)
+    api_router.include_router(users.registration_router)
+    api_router.include_router(users.router, responses=unauthorized)
+    api_router.include_router(admin_users.router, responses=unauthorized)
     api_router.include_router(auth.router)
-    api_router.include_router(communities.router)
-    api_router.include_router(admin_communities.router)
-    api_router.include_router(me.router)
-    api_router.include_router(members.router)
-    api_router.include_router(roles.router)
-    api_router.include_router(grants.router)
-    api_router.include_router(servers.router)
-    api_router.include_router(server_ports.router)
-    api_router.include_router(server_files.router)
-    api_router.include_router(server_backups.router)
-    api_router.include_router(server_groups.router)
-    api_router.include_router(server_schedules.router)
-    api_router.include_router(server_plugins.router)
-    api_router.include_router(server_catalog.router)
-    api_router.include_router(server_resource_packs.router)
+    api_router.include_router(communities.router, responses=unauthorized)
+    api_router.include_router(admin_communities.router, responses=unauthorized)
+    api_router.include_router(me.router, responses=unauthorized)
+    api_router.include_router(members.router, responses=unauthorized)
+    api_router.include_router(roles.router, responses=unauthorized)
+    api_router.include_router(grants.router, responses=unauthorized)
+    api_router.include_router(servers.router, responses=unauthorized)
+    api_router.include_router(server_ports.router, responses=unauthorized)
+    api_router.include_router(server_files.router, responses=unauthorized)
+    api_router.include_router(server_backups.router, responses=unauthorized)
+    api_router.include_router(server_groups.router, responses=unauthorized)
+    api_router.include_router(server_schedules.router, responses=unauthorized)
+    api_router.include_router(server_plugins.router, responses=unauthorized)
+    api_router.include_router(server_catalog.router, responses=unauthorized)
+    api_router.include_router(server_resource_packs.router, responses=unauthorized)
     api_router.include_router(server_resource_packs.public_router)
-    api_router.include_router(server_resource_packs.assignment_router)
-    api_router.include_router(workers.router)
+    api_router.include_router(
+        server_resource_packs.assignment_router, responses=unauthorized
+    )
+    api_router.include_router(workers.router, responses=unauthorized)
     api_router.include_router(server_events.router)
-    api_router.include_router(transfers.router)
-    api_router.include_router(versions_api.router)
-    api_router.include_router(audit.router)
+    api_router.include_router(transfers.router, responses=unauthorized)
+    api_router.include_router(versions_api.router, responses=unauthorized)
+    api_router.include_router(audit.router, responses=unauthorized)
     app.include_router(api_router)
     # Serve the built Web UI from the same origin when a dist dir is configured
     # (WEBUI_SPEC 7.7, issue #490). Mounted last so the ``/api`` router and the

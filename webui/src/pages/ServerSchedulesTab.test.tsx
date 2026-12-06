@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
 } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
@@ -95,6 +96,7 @@ function server(overrides: Record<string, unknown> = {}) {
     final_snapshot_failure: null,
     final_snapshot_failed_worker_id: null,
     creation_incomplete: false,
+    has_enabled_backup_schedule: false,
     config: {},
     join_hostname: null,
     bedrock_address: null,
@@ -142,15 +144,10 @@ function run(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// Route api.get by path: run history, the backups list and server read the
-// create dialog's retention step makes, and the schedule list.
+// Route api.get by path: run history, the backups list the create dialog's
+// retention step reads, and the schedule list.
 function routeGet(
-  opts: {
-    schedules?: object[];
-    runs?: object[];
-    backups?: object[];
-    srv?: object;
-  } = {},
+  opts: { schedules?: object[]; runs?: object[]; backups?: object[] } = {},
 ) {
   mockApi.get.mockImplementation((path: string) => {
     if (path.endsWith("/runs")) {
@@ -158,11 +155,6 @@ function routeGet(
     }
     if (path.endsWith("/backups")) {
       return Promise.resolve({ backups: opts.backups ?? [] });
-    }
-    // The retention step's read before its PUT: by default still keep-all,
-    // as the keep-all server a test renders for the step.
-    if (path.endsWith(`/servers/${SID}`)) {
-      return Promise.resolve(opts.srv ?? server({ backup_retention: null }));
     }
     return Promise.resolve(opts.schedules ?? [schedule()]);
   });
@@ -768,6 +760,34 @@ describe("ServerSchedulesTab toggle/delete/history", () => {
     expect(mockApi.delete.mock.calls[0][0]).toContain("/schedules/sch1");
   });
 
+  // Another member deleted it first (#4530).
+  it("re-reads the list and says so when the deleted schedule is gone", async () => {
+    routeGet();
+    mockApi.delete.mockImplementation(() => {
+      routeGet({ schedules: [] });
+      return Promise.reject(new ApiError(404, { reason: "not_found" }));
+    });
+    renderTab(canFor(ALL_CODES));
+
+    await screen.findByText("nightly backup");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: t("schedules.deleteDialog.confirm"),
+      }),
+    );
+
+    expect(
+      (await screen.findByText(t("schedules.error.gone"))).closest(".toast"),
+    ).not.toBeNull();
+    expect(await screen.findByText(t("schedules.empty"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("schedules.error.generic")),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows run history with outcome, detail, and timestamps", async () => {
     routeGet({ runs: [run()] });
     renderTab(canFor(ALL_CODES));
@@ -1367,6 +1387,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     Array.from({ length: count }, (_, i) => ({
       id: `b${i}`,
       source: "scheduled",
+      size_bytes: 1024,
     }));
   const createButton = () =>
     screen.getByRole("button", { name: t("schedules.dialog.create") });
@@ -1379,6 +1400,11 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     within(screen.getByRole("dialog")).getByRole("status");
   const warning = () =>
     screen.queryByText(t("backups.retention.unboundedWarning"));
+  // No retention policy, and an enabled backup schedule (#4167).
+  const KEEP_ALL = {
+    backup_retention: null,
+    has_enabled_backup_schedule: true,
+  };
   const createCalls = () =>
     mockApi.post.mock.calls.filter(
       (call) => !(call[0] as string).includes("/preview"),
@@ -1409,19 +1435,16 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
 
   it("warns only for an enabled backup schedule on a server with no retention", async () => {
     routeGet({ schedules: [schedule()] });
-    const keepAll = renderTab(
-      canFor(ALL_CODES),
-      server({ backup_retention: null }),
-    );
+    const keepAll = renderTab(canFor(ALL_CODES), server(KEEP_ALL));
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     keepAll.unmount();
 
-    // A disabled backup schedule takes no backups.
+    // No enabled backup schedule takes backups.
     routeGet({ schedules: [schedule({ enabled: false })] });
     const disabled = renderTab(
       canFor(ALL_CODES),
-      server({ backup_retention: null }),
+      server({ ...KEEP_ALL, has_enabled_backup_schedule: false }),
     );
     await screen.findByText("nightly backup");
     expect(warning()).not.toBeInTheDocument();
@@ -1429,17 +1452,10 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
 
     // A retention policy bounds what the schedule keeps.
     routeGet({ schedules: [schedule()] });
-    const bounded = renderTab(
+    renderTab(
       canFor(ALL_CODES),
-      server({ backup_retention: { keep_last: 7 } }),
+      server({ ...KEEP_ALL, backup_retention: { keep_last: 7 } }),
     );
-    await screen.findByText("nightly backup");
-    expect(warning()).not.toBeInTheDocument();
-    bounded.unmount();
-
-    // An enabled schedule of another action takes no backups.
-    routeGet({ schedules: [schedule({ action: "restart" })] });
-    renderTab(canFor(ALL_CODES), server({ backup_retention: null }));
     await screen.findByText("nightly backup");
     expect(warning()).not.toBeInTheDocument();
   });
@@ -1452,13 +1468,13 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     routeGet({ schedules: [schedule()] });
     const editor = renderTab(
       canFor([...ALL_CODES, "backup:read"]),
-      server({ backup_retention: null }),
+      server(KEEP_ALL),
     );
     await screen.findByText("nightly backup");
     expect(link()).toHaveAttribute("href", "/#backups");
     editor.unmount();
 
-    renderTab(canFor(["schedule:read"]), server({ backup_retention: null }));
+    renderTab(canFor(["schedule:read"]), server(KEEP_ALL));
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     expect(link()).not.toBeInTheDocument();
@@ -1473,7 +1489,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     routeGet({ schedules: [schedule()] });
     const noRead = renderTab(
       canFor(["schedule:read", "backup:schedule"]),
-      server({ backup_retention: null }),
+      server(KEEP_ALL),
     );
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
@@ -1481,13 +1497,21 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     noRead.unmount();
 
     // backup:read without backup:schedule: the editor is not offered.
-    renderTab(
+    const noSchedule = renderTab(
       canFor(["schedule:read", "backup:read"]),
-      server({ backup_retention: null }),
+      server(KEEP_ALL),
     );
     await screen.findByText("nightly backup");
     expect(warning()).toBeInTheDocument();
     expect(link()).not.toBeInTheDocument();
+    noSchedule.unmount();
+
+    // Both, without schedule:read: the warning reads the server, not the
+    // list the member cannot see (#4167).
+    renderTab(canFor(["backup:read", "backup:schedule"]), server(KEEP_ALL));
+    expect(screen.getByText(t("schedules.noRead"))).toBeInTheDocument();
+    expect(warning()).toBeInTheDocument();
+    expect(link()).toHaveAttribute("href", "/#backups");
   });
 
   it("prefills keep-last 7 and sets it after creating the backup schedule", async () => {
@@ -1508,7 +1532,10 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     const [path, init] = mockApi.put.mock.calls[0];
     expect(path).toBe(RETENTION_PATH);
-    expect(JSON.parse(init.body)).toEqual({ keep_last: 7 });
+    expect(JSON.parse(init.body)).toEqual({
+      keep_last: 7,
+      only_if_unset: true,
+    });
     // The schedule is created first; the retention follows it.
     expect(createCalls().length).toBe(1);
     const createOrder =
@@ -1534,6 +1561,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
       keep_last: 3,
+      only_if_unset: true,
     });
   });
 
@@ -1569,7 +1597,9 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await submitCreate();
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(createCalls().length).toBe(0);
     expect(mockApi.put).not.toHaveBeenCalled();
@@ -1588,20 +1618,19 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await submitCreate();
 
     expect(
-      await screen.findByText(t("backups.retention.error.keepLast")),
+      await screen.findByText(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      ),
     ).toBeInTheDocument();
     expect(createCalls().length).toBe(0);
     expect(mockApi.put).not.toHaveBeenCalled();
   });
 
-  it("keeps the created schedule and the warning when the retention cannot be set", async () => {
+  it("keeps the created schedule when the retention cannot be set", async () => {
     let schedules: object[] = [];
     mockApi.get.mockImplementation((path: string) => {
       if (path.endsWith("/backups")) {
         return Promise.resolve({ backups: [] });
-      }
-      if (path.endsWith(`/servers/${SID}`)) {
-        return Promise.resolve(server({ backup_retention: null }));
       }
       return Promise.resolve(schedules);
     });
@@ -1629,7 +1658,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     ).not.toBeInTheDocument();
     expect(mockApi.delete).not.toHaveBeenCalled();
     expect(await screen.findByText("nightly backup")).toBeInTheDocument();
-    expect(warning()).toBeInTheDocument();
   });
 
   it("offers no retention step on a server that already has a policy", async () => {
@@ -1694,11 +1722,14 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   });
 
   it("asks to confirm the scheduled backups the policy deletes now", async () => {
-    // Ten scheduled backups and two manual ones: keep-last 7 prunes three.
+    // Nine sized scheduled backups, one scheduled of unknown size, one manual
+    // and one uploaded: keep-last 7 prunes two. The prune leaves the one of
+    // unknown size (#4162) and never deletes manual or uploaded backups.
     routeGet({
       schedules: [],
       backups: [
-        ...scheduled(10),
+        ...scheduled(9),
+        { id: "n1", source: "scheduled", size_bytes: null },
         { id: "m1", source: "manual" },
         { id: "u1", source: "uploaded" },
       ],
@@ -1710,7 +1741,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await openBackupCreate();
     expect(
       await screen.findByText(
-        t("schedules.dialog.retentionPrune", { count: 3 }),
+        t("schedules.dialog.retentionPrune", { count: 2 }),
       ),
     ).toBeInTheDocument();
     expect(createButton()).toBeDisabled();
@@ -1722,6 +1753,7 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
     expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
       keep_last: 7,
+      only_if_unset: true,
     });
   });
 
@@ -2213,12 +2245,13 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
   });
 
   it("leaves a policy that was set after the dialog read the server", async () => {
-    // Another session set a tiered policy; the cached server still reads none.
-    routeGet({
-      schedules: [],
-      srv: server({ backup_retention: { daily: 7, weekly: 4, monthly: 0 } }),
-    });
+    // Another session set a policy; the cached server still reads none. The
+    // PUT sets the policy only while none is set, so it is refused (#4168).
+    routeGet({ schedules: [] });
     routePost({ create: schedule() });
+    mockApi.put.mockRejectedValue(
+      new ApiError(409, { reason: "retention_already_set" }),
+    );
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     renderTab(CAN_COUNT, server({ backup_retention: null }));
 
@@ -2231,7 +2264,12 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(t("schedules.created"))).not.toBeInTheDocument();
     expect(createCalls().length).toBe(1);
-    expect(mockApi.put).not.toHaveBeenCalled();
+    expect(mockApi.put).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(mockApi.put.mock.calls[0][1].body)).toEqual({
+      keep_last: 7,
+      only_if_unset: true,
+    });
+    expect(mockApi.delete).not.toHaveBeenCalled();
     expect(
       screen.queryByText(t("schedules.error.retentionNotSet")),
     ).not.toBeInTheDocument();
@@ -2240,31 +2278,6 @@ describe("ServerSchedulesTab keep-all retention (#4084)", () => {
       invalidate.mock.calls.map(([filters]) => filters?.queryKey),
     ).toContainEqual(["server", CID, SID]);
     invalidate.mockRestore();
-  });
-
-  it("keeps the schedule when the server cannot be read before the write", async () => {
-    routeGet({ schedules: [] });
-    const get = mockApi.get.getMockImplementation() as (
-      path: string,
-    ) => Promise<unknown>;
-    mockApi.get.mockImplementation((path: string) =>
-      path.endsWith(`/servers/${SID}`)
-        ? Promise.reject(new ApiError(503, { reason: "db_unavailable" }))
-        : get(path),
-    );
-    routePost({ create: schedule() });
-    renderTab(CAN_COUNT, server({ backup_retention: null }));
-
-    await openBackupCreate();
-    await submitCreate();
-
-    expect(
-      await screen.findByText(t("schedules.error.retentionNotSet")),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: t("schedules.dialog.create") }),
-    ).not.toBeInTheDocument();
-    expect(mockApi.put).not.toHaveBeenCalled();
   });
 
   it("refreshes the server list, backups list and statistics after the policy prunes", async () => {

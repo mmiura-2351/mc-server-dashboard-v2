@@ -1,12 +1,12 @@
 """Platform-admin community-oversight endpoint (issue #489).
 
 The cross-cutting admin axis (FR-AUTHZ-5) gates this, the same posture as
-``/users`` and ``/admin/users``: the route depends on ``require_platform_admin``
+``/admin/users``: the route depends on ``require_platform_admin``
 (non-admin -> 403). It is the platform-axis counterpart to ``GET /communities``,
 which stays membership-scoped (FR-MEM-4): an admin sees *all* communities here,
 regardless of membership (WEBUI_SPEC.md Section 3 persona).
 
-Read-only and paginated (``limit``/``offset``, mirroring ``GET /users``); like
+Read-only and paginated (``limit``/``offset``, mirroring ``GET /admin/users``); like
 the other admin reads it records no audit event (only mutations do, e.g.
 ``admin_users.py``). Each row carries the operational counts the persistence
 layer can supply cheaply in grouped queries: ``member_count`` and

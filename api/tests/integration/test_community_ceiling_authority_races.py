@@ -10,6 +10,11 @@ conferral commits, so the revocation either waits for the conferral (which then
 commits first, while the actor still held the permission) or, had it committed
 first, the conferral is rejected. A conferral never commits after the revocation.
 
+The same holds for the gate that admitted the conferral, ``role:manage`` or
+``grant:manage`` (#3245): the route checks it before the conferral's
+transaction, so a revocation can commit in between, and the conferral's own
+check under the ceiling's locks then refuses it.
+
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (a real PostgreSQL); skipped
 otherwise (TESTING.md Section 5), mirroring ``test_community_stale_role_writes.py``.
 """
@@ -33,6 +38,9 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from mc_server_dashboard_api.community.adapters.clock import SystemClock
+from mc_server_dashboard_api.community.adapters.permission_checker import (
+    RoleGrantPermissionChecker,
+)
 from mc_server_dashboard_api.community.adapters.repositories import (
     SqlAlchemyMembershipRepository,
     SqlAlchemyResourceGrantRepository,
@@ -67,17 +75,19 @@ from mc_server_dashboard_api.community.domain.entities import (
     Role,
 )
 from mc_server_dashboard_api.community.domain.errors import (
+    GatePermissionMissingError,
     GrantTargetNotMemberError,
-    LastOwnerRemovalError,
     MemberRolesChangedError,
     MembershipNotFoundError,
     PermissionCeilingExceededError,
 )
 from mc_server_dashboard_api.community.domain.value_objects import (
+    AuthUser,
     CommunityId,
     MembershipId,
     Permission,
     ResourceGrantId,
+    ResourceRef,
     RoleId,
     RoleName,
     UserId,
@@ -543,6 +553,76 @@ async def test_assignment_never_commits_a_permission_its_role_gained_meanwhile(
     await _race(world, _assign_role, _add_delete_to_starters)
 
 
+async def _create_empty_role(world: _World, uow: SqlAlchemyUnitOfWork) -> object:
+    return await CreateRole(uow=uow, clock=SystemClock())(
+        community_id=world.community_id,
+        actor_id=world.manager,
+        name="Launchers",
+        permissions=set(),
+    )
+
+
+async def _conferred_rows(engine: AsyncEngine) -> list[list[object]]:
+    # Every row a conferral writes: roles, role assignments and grants.
+    async with engine.connect() as conn:
+        return [
+            list(
+                (
+                    await conn.execute(
+                        text(f"SELECT to_jsonb(t) FROM {table} t ORDER BY 1")
+                    )
+                ).scalars()
+            )
+            for table in ("role", "membership_role", "resource_grant")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("conferral", "gate"),
+    [
+        (_create_role, _ROLE_MANAGE),
+        (_create_empty_role, _ROLE_MANAGE),
+        (_update_role, _ROLE_MANAGE),
+        (_assign_role, _ROLE_MANAGE),
+        (_create_grant, _GRANT_MANAGE),
+    ],
+    ids=[
+        "create-role",
+        "create-role-no-permissions",
+        "permission-edit",
+        "assign-role",
+        "create-grant",
+    ],
+)
+async def test_conferral_admitted_before_its_gate_is_revoked_is_refused(
+    engine: AsyncEngine, conferral: _Conferral, gate: Permission
+) -> None:
+    # The route's gate admits the manager in a transaction of its own. The owner
+    # then takes the gate's permission, and only it, from Managers before the
+    # conferral's transaction starts. The manager keeps server:start, so the
+    # ceiling alone would let the conferral commit (#3245).
+    world = await _world(engine)
+    checker = RoleGrantPermissionChecker(SqlAlchemyUnitOfWork(world.factory))
+    assert await checker.can(
+        user=AuthUser(user_id=world.manager),
+        operation=gate,
+        resource=ResourceRef(community_id=world.community_id),
+    )
+    await UpdateRole(uow=SqlAlchemyUnitOfWork(world.factory), clock=SystemClock())(
+        community_id=world.community_id,
+        role_id=world.managers,
+        actor_id=world.owner,
+        permissions={_ROLE_MANAGE, _GRANT_MANAGE, _STOP, _START} - {gate},
+    )
+    before = await _conferred_rows(engine)
+
+    with pytest.raises(GatePermissionMissingError) as refused:
+        await conferral(world, SqlAlchemyUnitOfWork(world.factory))
+
+    assert refused.value.permission == gate.value
+    assert await _conferred_rows(engine) == before
+
+
 async def _add_co_owner(world: _World) -> UserId:
     co_owner = UserId(uuid.uuid4())
     await _insert_user(world.engine, co_owner.value, "co_owner")
@@ -674,7 +754,8 @@ async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None
     # holds its own actor's. A third transaction holds the lower membership until
     # both wait, the change of that membership first: had the other change locked
     # the higher one before waiting, the two would deadlock. The second to run
-    # would take the last Owner role (#4097).
+    # would take the last Owner role (#4097), but its actor lost role:manage with
+    # the Owner role the first took (#3245).
     world = await _world(engine)
     owners = [world.owner, await _add_co_owner(world)]
     async with SqlAlchemyUnitOfWork(world.factory) as uow:
@@ -716,7 +797,7 @@ async def test_crossed_role_changes_do_not_deadlock(engine: AsyncEngine) -> None
     demoted, refused = await asyncio.gather(first, second, return_exceptions=True)
 
     assert isinstance(demoted, MemberRolesChange), demoted
-    assert isinstance(refused, LastOwnerRemovalError), refused
+    assert isinstance(refused, GatePermissionMissingError), refused
 
 
 async def test_concurrent_role_changes_of_a_member_lose_neither(

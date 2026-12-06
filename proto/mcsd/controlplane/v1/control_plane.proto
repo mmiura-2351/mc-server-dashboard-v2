@@ -327,6 +327,17 @@ message StartServer {
   // EditFile is. A write that fails fails the start, and nothing is launched.
   // Empty means nothing is written.
   repeated EditFile edits_before_launch = 7;
+
+  // server_properties_seed is the server.properties a newly created server is
+  // seeded with, rendered by the API from the server's assigned game port and a
+  // fresh RCON password (issue #2826). The Worker writes it into the working set
+  // before the launch only when nothing is at server.properties, so the server
+  // binds its assigned port with RCON on instead of Minecraft's defaults. A file,
+  // link or anything else at the name is left as it is. The Worker records it
+  // with the start, so a RestartServer's relaunch writes it on the same terms.
+  // Empty means nothing is written: a server with no assigned port. It holds the
+  // RCON password, so neither side logs it.
+  bytes server_properties_seed = 8;
 }
 
 // LaunchMode selects how the Worker launches a server's process (issue #305).
@@ -522,7 +533,8 @@ message CommandResult {
 
   // result carries command-specific output, when the command produces any.
   oneof result {
-    // command_output is the console/RCON output for a ServerCommand.
+    // command_output is the console/RCON output for a ServerCommand, escaped to
+    // UTF-8 as FileEntry.name is.
     string command_output = 3;
     // file_content is the bytes read for a ReadFile.
     bytes file_content = 4;
@@ -569,7 +581,9 @@ message FileEntry {
   reserved 2;
   reserved "is_dir";
 
-  // name is the entry's base name (no path separators).
+  // name is the entry's base name (no path separators), escaped to UTF-8: each
+  // byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
+  // digits, and a DEL is DEL "7f" (issue #4586).
   string name = 1;
 
   // size is the entry's own size in bytes (a symlink's is the length of its
@@ -601,7 +615,9 @@ enum FileEntryKind {
 message CommandError {
   // code classifies the failure for programmatic handling.
   CommandErrorCode code = 1;
-  // message is a human-readable explanation for logs and operators.
+  // message is a human-readable explanation for logs and operators, escaped to
+  // UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
+  // #4604).
   string message = 2;
   // file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
   // condition the Worker hit (is-a-directory, symlink refusal, oversized
@@ -622,6 +638,26 @@ message CommandError {
   // absent, which is what an older Worker sends, reads as "unknown", which the API
   // treats as true.
   optional bool swap_began = 4;
+  // transfer_failure_reason refines a TRANSFER_FAILED failure into the condition
+  // the Worker named (issue #3976). It is UNSPECIFIED for every other code and
+  // for a transfer failure the Worker does not name. The field is additive: an
+  // older Worker never sets it, and the API then answers as for any failed
+  // transfer.
+  TransferFailureReason transfer_failure_reason = 5;
+}
+
+// TransferFailureReason refines a TRANSFER_FAILED failure (issue #3976), so the
+// API can answer a start with the reason instead of a generic failure.
+enum TransferFailureReason {
+  // Unspecified is the default: a transfer failure the Worker does not name, and
+  // every failure that is not a TRANSFER_FAILED.
+  TRANSFER_FAILURE_REASON_UNSPECIFIED = 0;
+  // A HydrateTrigger refused the stored working set because it holds a member
+  // the Worker's snapshot walk would refuse to pack: a directory deeper than the
+  // member-name rule's depth or a path longer than its path bound
+  // (proto/contract/member_name_limits.json). The Worker refuses it before its
+  // swap, so swap_began is false and the working dir is as it was.
+  TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED = 1;
 }
 
 // FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548). The Worker
@@ -691,9 +727,9 @@ enum CommandErrorCode {
   // The server's server.properties cannot be read as it is: it is not a regular
   // file (a symlink, FIFO, socket, device or directory the server's own code put
   // there) or it is larger than the Worker's read cap (issue #3347). A
-  // StartServer and a RestartServer's relaunch publish its ports, a
+  // StartServer and a RestartServer's relaunch publish its ports, and a
   // ServerCommand and a running SnapshotTrigger's quiesce open RCON with its
-  // password, and a TunnelDial resolves its game port, so each fails on it.
+  // password, so each fails on it.
   // Distinct from INTERNAL so the user is told to restore a regular file; the
   // message names the refusal but never carries the file's content.
   COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE = 11;
@@ -808,7 +844,8 @@ enum ServerState {
 
 // LogLine is a single line of a server's console output (FR-MON-2).
 message LogLine {
-  // line is the raw log text without a trailing newline.
+  // line is the raw log text without a trailing newline, escaped to UTF-8 as
+  // FileEntry.name is.
   string line = 1;
   // stream distinguishes stdout from stderr.
   LogStream stream = 2;

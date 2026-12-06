@@ -41,6 +41,7 @@ import aioboto3
 import pytest
 from botocore.exceptions import ClientError
 
+from mc_server_dashboard_api.member_name import MAX_PATH_BYTES, member_name_refusal
 from mc_server_dashboard_api.storage.adapters.object_client import (
     make_s3_client_factory,
 )
@@ -439,6 +440,79 @@ async def test_ranged_backup_read_returns_only_the_requested_bytes() -> None:
 
     assert tail == full[-10:]
     assert single == full[5:6]
+
+
+async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() -> None:
+    # The upload gate reads `\` as an ordinary name character, so a backup may
+    # hold `world\..\x.dat` (issue #4274). A store that rewrote it to
+    # `world/../x.dat` refused every restore of that backup (issue #4500).
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    members = {"server.properties": b"x=1\n", "world\\..\\x.dat": b"from-backup"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert hydrated == members
+    assert (
+        await storage.read_file(community, server, RelPath("world\\..\\x.dat"))
+        == b"from-backup"
+    )
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> None:
+    # A backup may hold DEL and a name byte that is not UTF-8, which botocore
+    # cannot send in a key (issue #4503). The adapter escapes both into its keys.
+    # The byte takes three bytes there, so 85 of them make a 255-byte key
+    # segment, the longest SeaweedFS's filer holds by default: a longer one
+    # fails as "entry name too long".
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    longest = "world/" + "\udcff" * 85
+    members = {"x\x7fy": b"del", "world/a\udcffb.dat": b"ff", longest: b"long"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert _name_bytes(hydrated) == _name_bytes(members)
+    assert await storage.read_file(community, server, RelPath(longest)) == b"long"
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def test_a_backup_member_at_the_path_cap_restores() -> None:
+    # The longest path the member-name rule admits is what a 1024-byte key
+    # carries below a restore's 177-byte staging prefix (issue #4278): a backup
+    # the upload gate accepts restores. Components of 200 bytes stay under the
+    # filer's 255-byte segment limit.
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    parts, left = [], MAX_PATH_BYTES
+    while left > 201:
+        parts.append("p" * 200)
+        left -= 201
+    longest = "/".join([*parts, "p" * left])
+    assert len(longest) == MAX_PATH_BYTES
+    assert member_name_refusal(longest, is_dir=False) is None
+    members = {"server.properties": b"x=1\n", longest: b"long"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert hydrated == members
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+def _name_bytes(files: dict[str, bytes]) -> dict[bytes, bytes]:
+    return {
+        name.encode("utf-8", "surrogateescape"): data for name, data in files.items()
+    }
 
 
 async def _put_backup(

@@ -1444,7 +1444,18 @@ def _nested(levels: int) -> object:
         ),
         pytest.param(_plugin_entry(source_project_id=5), id="not-a-string"),
         # A JSON field nests at most 8 levels (issue #4332).
-        pytest.param(_plugin_entry(dependencies=_nested(9)), id="nests-9-levels"),
+        pytest.param(
+            _plugin_entry(dependencies=[{"a": _nested(7)}]), id="nests-9-levels"
+        ),
+        # Each JSON field is a list of what the plugin validation reads in it
+        # (issue #4504).
+        pytest.param(_plugin_entry(dependencies="a"), id="dependencies-a-string"),
+        pytest.param(_plugin_entry(dependencies=[1]), id="dependencies-of-numbers"),
+        pytest.param(_plugin_entry(provides=5), id="provides-a-number"),
+        pytest.param(_plugin_entry(mc_versions=[5]), id="mc-versions-of-numbers"),
+        pytest.param(
+            _plugin_entry(catalog_dependencies=5), id="catalog-dependencies-a-number"
+        ),
         # A display name is fitted from the file's name when the entry's shows
         # nothing, so a file's name that shows nothing either refuses the entry.
         pytest.param(
@@ -1473,7 +1484,37 @@ async def test_import_refuses_an_unsafe_plugin_entry(entry: object) -> None:
             ),
         )
     assert len(dst_uow.servers.by_id) == 0
+    assert dst_uow.plugins.by_id == {}
     assert dst_store.files == {}
+
+
+# A plugin row's file is a jar, the name the Files tab leaves to the Plugin API
+# alone, so a ``rel_path`` that names no jar refuses the import (issue #4504).
+@pytest.mark.parametrize("rel_path", ["plugins/Foo.zip", "plugins/Foo"])
+async def test_import_refuses_a_plugin_rel_path_that_names_no_jar(
+    rel_path: str,
+) -> None:
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    with pytest.raises(InvalidExportMetadataError):
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="imported",
+            content=io.BytesIO(
+                _zip(
+                    {
+                        EXPORT_METADATA_FILENAME: _metadata(
+                            server_type="paper",
+                            plugins=[_plugin_entry(rel_path=rel_path)],
+                        )
+                    }
+                )
+            ),
+        )
+    assert len(dst_uow.servers.by_id) == 0
+    assert dst_uow.plugins.by_id == {}
 
 
 async def test_import_refuses_metadata_nested_deeper_than_the_parser_goes() -> None:
@@ -2230,7 +2271,7 @@ def _exactly(size: int) -> str:
     [
         (_deep(129), "path_too_deep"),
         ("world/" + "n" * 256, "name_too_long"),
-        (_exactly(4096), "path_too_long"),
+        (_exactly(848), "path_too_long"),
     ],
 )
 async def test_import_member_the_rule_refuses_creates_no_row(
@@ -2276,7 +2317,7 @@ async def test_import_member_naming_the_root_creates_no_row(member: str) -> None
 
 
 @pytest.mark.parametrize(
-    "member", [_deep(128), "world/" + "n" * 255, _exactly(4095), "a\\b", "a\x85b"]
+    "member", [_deep(128), "world/" + "n" * 255, _exactly(847), "a\\b", "a\x85b"]
 )
 async def test_import_member_the_rule_admits_is_published(member: str) -> None:
     community = uuid.uuid4()

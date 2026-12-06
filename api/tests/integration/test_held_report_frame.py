@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import logging
 import os
 import time
@@ -64,9 +65,11 @@ from mc_server_dashboard_api.servers.application.unrecorded_stops import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.errors import FinalSnapshotRefusedError
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
 )
@@ -100,7 +103,8 @@ from tests.integration.test_observed_state_status_events import (  # noqa: F401
     _World,
     world,
 )
-from tests.servers.fakes import FakeControlPlane
+from tests.servers.fakes import FakeControlPlane, FakeStoreGenerationReader
+from tests.servers.test_lifecycle import _ScriptedSnapshots, _session_ended
 
 _DB_URL = os.environ.get("MCD_TEST_DATABASE_URL")
 
@@ -415,6 +419,7 @@ async def test_a_late_snapshot_release_whose_commit_answer_was_lost_is_announced
         state = ControlPlaneState(
             late_snapshot_sink=ServersLateSnapshotResultSink(
                 create_session_factory(engine),
+                store_generation=FakeStoreGenerationReader(),
                 control_plane=FakeControlPlane(),
                 clock=world.clock,
                 stop_convergence=StopConvergenceGuard(),
@@ -496,8 +501,11 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
     caplog.set_level(logging.INFO, logger=_LIFECYCLE_LOGGER)
     worker = uuid.UUID(_WORKER_ID)
     server = await _wedged_stop(world, worker, "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -514,6 +522,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
         message=None,
         received_at=world.clock.now(),
         retry=True,
+        hold=held.updated_at,
     )
 
     assert [event.payload for event in await _received(watching)] == [_RELEASED]
@@ -535,6 +544,7 @@ async def test_a_retry_leaves_a_row_another_worker_holds(
     server = await _wedged_stop(world, holder, "stopped")
     sink = ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -568,6 +578,7 @@ _BUSY_REFUSAL = {"final_snapshot_refusal": "busy"}
 def _late_sink(world: _World) -> ServersLateSnapshotResultSink:  # noqa: F811
     return ServersLateSnapshotResultSink(
         create_session_factory(world.engine),
+        store_generation=FakeStoreGenerationReader(),
         control_plane=FakeControlPlane(),
         clock=world.clock,
         stop_convergence=StopConvergenceGuard(),
@@ -578,7 +589,11 @@ def _late_sink(world: _World) -> ServersLateSnapshotResultSink:  # noqa: F811
 
 
 async def _late_refusal(
-    sink: ServersLateSnapshotResultSink, server_id: str, *, retry: bool
+    sink: ServersLateSnapshotResultSink,
+    server_id: str,
+    *,
+    retry: bool,
+    hold: dt.datetime | None = None,
 ) -> None:
     await sink.clear_held_assignment_on_late_snapshot(
         server_id=server_id,
@@ -587,6 +602,7 @@ async def _late_refusal(
         message="a leftover container may still run",
         received_at=_T0,
         retry=retry,
+        hold=hold,
     )
 
 
@@ -600,11 +616,14 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
     # shows the hold without a reload.
     caplog.set_level(logging.INFO, logger=_GRPC_SERVER_LOGGER)
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     watching = world.watch(server)
     async with _first_commit_answer_lost() as (proxy, engine):
         state = ControlPlaneState(
             late_snapshot_sink=ServersLateSnapshotResultSink(
                 create_session_factory(engine),
+                store_generation=FakeStoreGenerationReader(),
                 control_plane=FakeControlPlane(),
                 clock=world.clock,
                 stop_convergence=StopConvergenceGuard(),
@@ -626,6 +645,7 @@ async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced(
                 "snapshot-1",
                 WorkerId(_WORKER_ID),
                 snapshot_server_id=str(server.id.value),
+                hold=held.updated_at,
             )
             state.discard_pending("snapshot-1")
             await call.write(
@@ -677,9 +697,13 @@ async def test_a_retry_that_records_the_refusal_publishes_one_frame(
     # The refusal a retry repeats did not land: the retry records it, and
     # stages its one frame, not a second for being a retry.
     server = await _wedged_stop(world, uuid.UUID(_WORKER_ID), "stopped")
+    held = await _load(world.engine, server.id)
+    assert held is not None
     watching = world.watch(server)
 
-    await _late_refusal(_late_sink(world), str(server.id.value), retry=True)
+    await _late_refusal(
+        _late_sink(world), str(server.id.value), retry=True, hold=held.updated_at
+    )
 
     assert [event.payload for event in await _received(watching)] == [_BUSY_REFUSAL]
     row = await _load(world.engine, server.id)
@@ -701,6 +725,7 @@ async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once
     frames: list[list[object]] = []
     async with _first_commit_answer_lost() as (proxy, engine):
         stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=SqlAlchemyUnitOfWork(create_session_factory(engine), world.bus),
             control_plane=FakeControlPlane(
                 outcomes={"snapshot": CommandOutcome(status=CommandStatus.BUSY)}
@@ -727,3 +752,51 @@ async def test_an_in_time_refusal_whose_commit_answer_was_lost_is_announced_once
     row = await _load(world.engine, server.id)
     assert row is not None and row.assigned_worker_id is not None
     assert row.assigned_worker_id.value == uuid.UUID(_WORKER_ID)
+
+
+# --- A session-end record after a lost COMMIT answer (issue #4507) ------------
+
+
+async def test_a_session_end_record_whose_commit_answer_was_lost_is_announced_once(
+    world: _World,  # noqa: F811
+) -> None:
+    # The stale-stop arm's final snapshot meets a session end every time, and
+    # the third records it on the row (issue #4007). The COMMIT of that record
+    # lands with its answer lost: nothing is published. The next session end
+    # finds the record on the row and announces it all the same, and the one
+    # after it publishes nothing.
+    worker = uuid.UUID(_WORKER_ID)
+    server = await _wedged_stop(world, worker, "stopped")
+    frames: list[list[object]] = []
+    async with _first_commit_answer_lost() as (proxy, engine):
+        stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=SqlAlchemyUnitOfWork(create_session_factory(engine), world.bus),
+            control_plane=_ScriptedSnapshots(
+                [_session_ended(worker) for _ in range(5)]
+            ),
+            clock=world.clock,
+        )
+        for attempt in range(5):
+            watching = world.watch(server)
+            with pytest.raises(WorkerUnavailableError):
+                await stop.clear_stale_assignment(
+                    community_id=world.community,
+                    server_id=server.id,
+                    worker_connected=True,
+                )
+            frames.append([event.payload for event in await _received(watching)])
+            if attempt == 2:
+                # The cut answer was the record's COMMIT, which landed.
+                assert proxy.cuts == 1
+                row = await _load(world.engine, server.id)
+                assert row is not None
+                assert row.final_snapshot_failure == FinalSnapshotFailure(
+                    reason="session_ended", worker_id=ServerWorkerId(worker)
+                )
+
+    session_ended = {
+        "final_snapshot_failure": "session_ended",
+        "final_snapshot_failed_worker_id": _WORKER_ID,
+    }
+    assert frames == [[], [], [], [session_ended], []]

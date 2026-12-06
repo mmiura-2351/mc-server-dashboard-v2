@@ -31,6 +31,17 @@ class PathTraversalError(StorageError):
     """
 
 
+class PathIsADirectoryError(PathTraversalError):
+    """A ``write_file`` target names a directory (issue #4608).
+
+    Both backends refuse to write file bytes over a directory (issue #542): the fs
+    adapter finds a directory at the name, the object adapter finds keys under the
+    name's prefix. A subclass of :class:`PathTraversalError`, so every caller that
+    refuses it as an invalid path still does; the servers seam names it apart so
+    that a start whose player-group file is a directory can say so.
+    """
+
+
 class SymlinkRefusedError(StorageError):
     """A ``rel_path`` resolves through a symlink at some component (issue #2432).
 
@@ -75,19 +86,25 @@ class NameTooLongError(StorageError):
 
 
 class PathOccupiedError(StorageError):
-    """A non-directory occupies a path component a mutation needs (issue #2433).
+    """An existing entry occupies a path component a mutation needs (issue #2433).
 
     ``make_dir`` / ``write_file`` / a rename destination has to create or descend
     through a directory, but a regular file already sits at that name (``EEXIST`` on
-    the target, ``ENOTDIR`` on an ancestor). The raw errno used to escape as a 500;
-    it is a conflict — something is in the way — so the seam maps it to
-    :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching the
-    never-clobber 409 a rename onto an existing destination already returns.
+    the target, ``ENOTDIR`` on an ancestor). A file rename whose destination is a
+    directory is the same case (``EISDIR``, issue #4351), and so is a directory
+    rename onto any existing entry, a directory included (issue #3030). The raw
+    errno used to escape as a 500; it is a conflict — something is in the way —
+    so the seam maps it to
+    :class:`~...servers.domain.errors.FileAlreadyExistsError` (409), matching
+    the never-clobber 409 a rename onto an existing destination already returns.
 
-    An fs / remote-fs realization: object storage has no real directories — a
-    directory is only the shared key-prefix of its files (STORAGE.md Section 7.3) —
-    so a file and a "directory" never collide there and the object adapter never
-    raises this.
+    Object storage has no real directories — a directory is only the shared
+    key-prefix of its files (STORAGE.md Section 7.3) — so the object adapter checks
+    for itself: it raises this for a file key at a component the mutation needs as
+    a directory (issues #4318, #4324), and for a file rename onto a name that is
+    such a prefix (issue #4351). Either would otherwise leave the name as both a
+    file and a directory. It raises this as well for a directory rename onto such
+    a prefix, which its copy loop would otherwise merge into (issue #3030).
     """
 
 
@@ -164,6 +181,20 @@ class ObjectStoreUnreachableError(ObjectStoreUnavailableError, StorageUnreachabl
     uploads, and a body that fails mid-stream, still raise the wider
     :class:`ObjectStoreUnavailableError` for it. A subclass of both parents, so
     every handler of the wider object-store type still catches it.
+    """
+
+
+class ObjectKeyUnencodableError(StorageError):
+    """An object key that is not UTF-8, so no request can carry it (issue #4503).
+
+    botocore encodes a key as UTF-8 while it builds the request, so a key holding
+    a surrogate escape (a name byte that is not UTF-8) raises ``UnicodeEncodeError``
+    before anything is sent. The object client raises this for it instead. It is
+    permanent, not :class:`StorageUnavailableError`: no retry changes the key.
+
+    The adapter escapes such a name in the keys it writes (STORAGE.md Section
+    7.3), so only a name looked up or written under a snapshot prefix from before
+    the escaping reaches this.
     """
 
 

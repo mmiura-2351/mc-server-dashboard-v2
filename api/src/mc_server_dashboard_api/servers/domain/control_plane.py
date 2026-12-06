@@ -23,6 +23,7 @@ from mc_server_dashboard_api.servers.domain.committed_resources import (
 )
 from mc_server_dashboard_api.servers.domain.errors import ServerError
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
@@ -75,8 +76,10 @@ class WorkerUnavailableError(ServerError):
     the command awaited its answer: it may have reached the Worker and run, or
     still sat queued, unsent; the API cannot tell. ``False`` means the Worker was
     not connected at dispatch, so nothing was queued, or the cause was a timeout.
-    Its upload, if any, died with the session either way, so ``upload_may_be_live``
-    stays ``False`` for it.
+    Either way the Worker's transfer, if any, ended with the session, so
+    ``upload_may_be_live`` stays ``False`` for it. A body the data plane already
+    holds may still be committed: the data plane's count of uploads tracks that,
+    not this flag (issue #4004).
 
     ``worker_state`` is what the lifecycle routes tell the client about the
     Worker (issue #3820), set by whoever knows the cause: never inferred from the
@@ -109,7 +112,9 @@ class UnavailableWorkerState(enum.Enum):
 
     # Not connected at dispatch, or its session ended while the command waited.
     NOT_CONNECTED = "not_connected"
-    # Connected, but the command was not answered within its deadline.
+    # Connected, but the command was not answered within its deadline, or a
+    # final snapshot it answered as failed still had its upload committed when
+    # the deadline ran out (issue #4004).
     NO_ANSWER = "no_answer"
 
 
@@ -183,6 +188,20 @@ class FileAccessReason(enum.Enum):
     PAYLOAD_TOO_LARGE = "payload_too_large"
 
 
+class TransferFailureReason(enum.Enum):
+    """Refines a ``TRANSFER_FAILED`` outcome (issue #3976).
+
+    Same names as the wire/fleet enum, a distinct type on this side of the seam.
+    ``UNSPECIFIED`` is a transfer failure the Worker did not name.
+    """
+
+    UNSPECIFIED = "unspecified"
+    # A hydrate refused the stored working set: it holds a member the Worker's
+    # snapshot walk would refuse to pack, past the member-name rule's depth or
+    # path bound.
+    MEMBER_NAME_REFUSED = "member_name_refused"
+
+
 @dataclass(frozen=True)
 class FileEntry:
     """One child of a running server's directory listing (file:read).
@@ -239,6 +258,8 @@ class CommandOutcome:
     # have": the Worker says it on a hydrate's TRANSFER_FAILED only, and an older
     # Worker never does.
     swap_began: bool | None = None
+    # Refines a TRANSFER_FAILED status (issue #3976); UNSPECIFIED otherwise.
+    transfer_failure_reason: TransferFailureReason = TransferFailureReason.UNSPECIFIED
     # The instant the API read the Worker's answer, before any await, as it
     # stamps a Worker's report (issues #4117, #4118). The observed state a
     # lifecycle operation converges from the answer is stamped with it, so a
@@ -376,6 +397,36 @@ class ControlPlane(abc.ABC):
         """
 
     @abc.abstractmethod
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        """Drop ``worker_id``'s entry for ``server_id`` (issue #4005).
+
+        Called on a successful snapshot that declared nothing: the Worker deleted
+        the scratch (the stopped-id branch), or could not stamp its marker over the
+        tree it packed. The entry recorded earlier in the session is that publish's
+        base, which the store's stamp records, so if kept it would let a start skip
+        the hydrate over a scratch that is gone. The forget lasts until the
+        Worker's next registration, which advertises whatever scratch survives at
+        the marker it carries. A failed snapshot forgets nothing: the Worker still
+        holds the tree it packed.
+        """
+
+    @abc.abstractmethod
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        """Whether the API recorded ``worker_id``'s held entry itself (issue #4005).
+
+        True when :meth:`record_held_generation` wrote the entry for
+        ``server_id`` in the Worker's current registration: from a hydrate the
+        API served or a snapshot on which the Worker declared what it holds.
+        False for a generation the Worker advertised at registration, and for no
+        entry. A re-registration resets it. :func:`may_skip_hydrate` takes the
+        store stamp's base only for a recorded entry.
+        """
+
+    @abc.abstractmethod
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -387,7 +438,9 @@ class ControlPlane(abc.ABC):
         a same-worker restart (``redispatch_start``): it skips the destructive hydrate
         only when the held generation is at least the authoritative store generation
         (the Worker's scratch is at least as fresh as the store, so hydrating would
-        clobber the newer scratch with the last snapshot). ``None`` for a
+        clobber the newer scratch with the last snapshot), or is the base the store's
+        stamp records for that Worker's own publish and was recorded in the
+        Worker's current registration (issue #4005). ``None`` for a
         disconnected/unknown Worker, and ``None`` once the Worker re-registers
         without that id (e.g. its scratch was wiped or GC'd) — so the start hydrates
         rather than booting an empty/absent working set. A held generation older than
@@ -397,16 +450,18 @@ class ControlPlane(abc.ABC):
 
     @abc.abstractmethod
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
         """Return whether ``worker_id`` holds a working set a start may skip-hydrate.
 
-        ``True`` exactly when the SAME ``held_generation >= store_generation`` test
-        the lifecycle layer uses to skip the destructive hydrate on a same-worker
-        restart (issue #763) holds — i.e. the Worker reports holding a generation at
-        least as fresh as the authoritative store, so the start is command-only (no
-        hydrate). ``False`` when nothing is held (``held_generation`` is ``None``) or
-        the held generation is stale.
+        ``True`` exactly when :func:`may_skip_hydrate`, the test the lifecycle layer
+        uses to skip the destructive hydrate on a same-worker restart (issues #763,
+        #4005), holds for the held generation — i.e. the Worker reports holding a
+        generation at least as fresh as the authoritative store, or, recorded in
+        its current registration, the one the store's stamp names as the base of
+        its own publish, so the start is command-only (no hydrate). ``False``
+        when nothing is held (``held_generation`` is ``None``) or the held
+        generation is stale.
 
         The reconciler consults this to pick the SHORT held-start grace for a
         ``redispatch_start`` that will skip hydrate, versus the full grace for one
@@ -454,6 +509,7 @@ class ControlPlane(abc.ABC):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         """Dispatch StartServer to ``worker_id`` and await the result (FR-SRV-2).
 
@@ -469,6 +525,11 @@ class ControlPlane(abc.ABC):
 
         ``edits`` are written into the working set right before the launch, and a
         write that fails fails the start without launching (issue #3271).
+
+        ``server_properties_seed`` is written before the launch only when the
+        working set has no ``server.properties``, and by a restart's relaunch on
+        the same terms (issue #2826). Empty writes nothing. It holds the RCON
+        password and is never logged.
 
         The command is queued for the Worker before the first suspension. The
         start's last check is synchronous with that enqueue, so a stop sent later
@@ -532,6 +593,15 @@ class ControlPlane(abc.ABC):
         """
 
     @abc.abstractmethod
+    def snapshot_timeout_seconds(self) -> float:
+        """The budget of a stop's final snapshot (issue #847).
+
+        A final snapshot that fails then waits for the Worker's uploads of the
+        server out of what the dispatch left of it (issue #4004), so the stop
+        takes no longer than the budget.
+        """
+
+    @abc.abstractmethod
     def command_expiry_margin_seconds(self) -> float:
         """How much of an awaited command's budget the Worker never gets (#3305).
 
@@ -548,6 +618,7 @@ class ControlPlane(abc.ABC):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         """Trigger a working-set snapshot and await it (FR-DATA-4, FR-DATA-7).
 
@@ -558,6 +629,10 @@ class ControlPlane(abc.ABC):
         left running for a stopped server (issue #4053). Periodic and on-demand
         snapshots leave ``final=False``: they end nothing, and a stale late result of
         theirs can never clear a subsequent final-snapshot hold.
+
+        ``hold`` names the hold a final snapshot settles: the row's ``updated_at``
+        as read before the dispatch (issue #4081). It stays in the API, with a late
+        result's record, so a held retry of that result releases only that hold.
         """
 
     @abc.abstractmethod

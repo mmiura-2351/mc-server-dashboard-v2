@@ -27,6 +27,8 @@ describe("backupErrorPresentation", () => {
       "server_properties_unreadable",
       "backups.error.serverPropertiesUnreadable",
     ],
+    // A running server's backup the busy Worker did not get to (issue #4547).
+    [409, "command_expired", "backups.error.commandExpired"],
     [422, "invalid_archive", "backups.error.invalidArchive"],
     [422, "platform_managed_path", "backups.error.platformManagedPath"],
     // A member at the Worker's generation-marker name (issue #3433).
@@ -61,6 +63,14 @@ describe("backupErrorPresentation", () => {
     expect(key).toBe("common.databaseUnavailable");
     expect(en[key]).toMatch(/database.*try again/i);
     expect(ja[key]).toMatch(/データベース.*お試しください/);
+  });
+
+  // A create, restore, upload or delete that lost the server's lifecycle lock
+  // (issue #4498): retrying is the remedy, and the server host is fine.
+  it("names an interrupted operation for a 503 lifecycle_lock_lost", () => {
+    expect(backupErrorPresentation(503, "lifecycle_lock_lost")).toBe(
+      "common.lifecycleLockLost",
+    );
   });
 
   // A working set whose archive would pass the 8 GiB backup cap (issue #3859)

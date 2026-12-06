@@ -28,6 +28,59 @@ export const MAX_EDIT_BYTES = 4 * 1024 * 1024;
  */
 export const ANONYMOUS_MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
+/**
+ * The longest server name, in characters (issue #3915). It mirrors the API's
+ * `MAX_SERVER_NAME_LENGTH` (`servers/domain/value_objects.py`), which the
+ * server-name rule checks and the OpenAPI document does not declare;
+ * `api/tests/servers/test_server_endpoints.py` pins the two together.
+ */
+export const MAX_SERVER_NAME_LENGTH = 100;
+
+/**
+ * What the API trims a server name of: the characters Python's `str.strip()`
+ * removes. JavaScript's `trim()` is a different set: it strips U+FEFF, and
+ * keeps U+001C–U+001F and U+0085 (issue #4511).
+ */
+const API_TRIMMED = new Set(
+  "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004" +
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000",
+);
+
+/** `name` trimmed of {@link API_TRIMMED} at both ends, as the API trims it. */
+function trimAsApi(name: string): string {
+  let start = 0;
+  let end = name.length;
+  while (start < end && API_TRIMMED.has(name[start])) start++;
+  while (end > start && API_TRIMMED.has(name[end - 1])) end--;
+  return name.slice(start, end);
+}
+
+/**
+ * Whether `name` fits {@link MAX_SERVER_NAME_LENGTH} as the API counts it: in
+ * code points, once trimmed as the API trims it. An input's `maxLength`
+ * counts UTF-16 code units, so it would take an emoji as two.
+ */
+export function serverNameFits(name: string): boolean {
+  return [...trimAsApi(name)].length <= MAX_SERVER_NAME_LENGTH;
+}
+
+/**
+ * Whether the API refuses `name` as blank: once trimmed as the API trims it,
+ * it has no character outside the format characters (Unicode `Cf`) and the
+ * spaces and separators (`Zs`, `Zl`, `Zp`), so it shows as empty (issues
+ * #4002, #4511).
+ */
+export function serverNameBlank(name: string): boolean {
+  return !/[^\p{Cf}\p{Zs}\p{Zl}\p{Zp}]/u.test(trimAsApi(name));
+}
+
+/**
+ * The largest count a retention policy takes: `keep_last` and each of `daily`,
+ * `weekly` and `monthly` (issue #4519). A sanity bound, not a product limit;
+ * `limits.test.ts` pins it to the `maximum` the OpenAPI document declares.
+ */
+export const MAX_RETENTION_COUNT = 10000;
+
 /** The size of `text` as the API measures it: its UTF-8 encoding, in bytes. */
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;

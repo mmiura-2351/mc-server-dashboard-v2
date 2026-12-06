@@ -15,9 +15,12 @@
  * `command_expired`, a command the busy Worker did not get to in time (issue
  * #3305) — `final_snapshot_refused`, a held server's final snapshot that
  * its Worker refused again (issue #4056) — `server_assigned`, the export
- * mint of a server a stop still holds (issue #4146) — and
+ * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
- * (issue #4068).
+ * (issue #4068) — `member_name_refused`, a start whose stored files hold a
+ * folder or path the host could not save (issue #3976) — and
+ * `launch_file_is_a_directory`, a start or restart whose player-group file
+ * has a folder at its name (issue #3299).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -28,10 +31,14 @@
  * verb-specific message (issue #2441).
  *
  * 503 responses with a recognized `reason` (`no_eligible_worker`,
- * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092).
+ * `worker_unavailable`, `jar_unavailable`) get their own message (issue #1092),
+ * and so do a start's `storage_unavailable` and `seed_failed` (issue #3317) and
+ * a stop's `worker_not_yet_reconnected` (issue #3966).
  * `worker_unavailable` — the API's rendering of a dispatch to a Worker that is
- * not connected or did not answer in time, and of a Worker that answered that
- * its container backend did not cooperate (issue #3673) — is verb-specific on
+ * not connected or did not answer in time, of a stop's final snapshot that a
+ * connected Worker answered as failed while its upload was still being
+ * committed (issue #4004), and of a Worker that answered that its container
+ * backend did not cooperate (issue #3673) — is verb-specific on
  * stop and restart for the same reason some 409s are: the intent was already
  * committed, so "try again" is wrong (issue #2440). On those two verbs a Worker
  * the API names `not_connected` gets a message of its own (issue #3820). All
@@ -124,11 +131,12 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // deliberately NOT verb-specific and not `command_failed`'s message: the host
 // never ran the command, so nothing was half-done and there is no state to go
 // and check. What the API committed before dispatch still differs per verb. A
-// start whose start command expired is compensated back to stopped, and a
 // restart commits no state change and left the server as it was, so nothing is
-// pending on either. A start whose hydrate expired keeps desired=running on its
-// Worker for the reconciler instead (issue #3890), so a retry of that one
-// answers `invalid_transition` (the start entry below). A stop keeps
+// pending. A start, whether its start command or its hydrate expired, keeps
+// desired=running on its Worker for the reconciler (issues #3890, #3923), so a
+// retry answers `invalid_transition`: start has its own entry in
+// VERB_SPECIFIC_409_MESSAGE, which says the system retries it and a stop
+// cancels it. A stop keeps
 // desired=stopped committed over a server that is still running. Its refusal is
 // recorded (stop_dispatch_refusals.py), so the reconciler's `redispatch_stop`
 // replays the stop on its own after the short refused-stop grace, even past
@@ -160,6 +168,19 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // ended. No retry clears it, so the message names the remedy, deleting the
 // server and creating or importing it again (issue #4068).
 //
+// `member_name_refused` is a start whose hydrate refused the stored files: they
+// hold a folder nested deeper than 128 levels or a path longer than 847
+// bytes, which the host's snapshot could never save (issue #3976). Only a start
+// reaches it, and it is compensated back to stopped. No retry clears it, so the
+// message names the remedy: delete or move that folder while the server is
+// stopped.
+//
+// `launch_file_is_a_directory` is a start, or a restart's relaunch, that could
+// not write the server's ops.json or whitelist.json because a folder is at that
+// name (issue #3299). Nothing was launched, and a restart had already stopped
+// the server. No retry clears it, so the message names the remedy on both
+// verbs: delete that folder in the Files tab while the server is stopped.
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -179,6 +200,8 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   final_snapshot_refused: "dashboard.lifecycle.finalSnapshotRefused",
   server_assigned: "common.serverAssigned",
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
+  member_name_refused: "dashboard.lifecycle.memberNameRefused",
+  launch_file_is_a_directory: "dashboard.lifecycle.launchFileIsADirectory",
 };
 
 // Reasons whose honest message depends on the verb, consulted before
@@ -233,15 +256,15 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
 // "…will be applied automatically" promise the stop/restart entries make would
 // have been FALSE there. #2435 scoped start out and kept the plain busy
 // message; this message replaces it with one honest for BOTH paths: it says
-// the start MAY still be applied on its own and
-// tells the operator to start it again only if the server stays stopped, rather
-// than the generic "wait and try again" — which on the pending path lands the
-// retry on `invalid_transition` (see the invalid_transition entry below). The
-// 503 `worker_unavailable` start path has the identical pre/post ambiguity and
-// deliberately stays verb-agnostic (VERB_SPECIFIC_503_MESSAGE); the difference
-// is that a timeout answers nothing at all, and the Worker's own UNAVAILABLE
-// says only that its container backend did not cooperate, whereas a BUSY at
-// least tells us the host is busy, which is what this message can honestly say.
+// the start stays pending, that the system retries it on that host, and that
+// stopping the server cancels it (issue #3923). It does not ask for another
+// start, which on the pending path lands on `invalid_transition` (see the
+// invalid_transition entry below). The 503 `worker_unavailable` start path
+// usually leaves the start pending too, and has its own message in
+// VERB_SPECIFIC_503_MESSAGE; the difference is that a timeout answers nothing
+// at all, and the Worker's own UNAVAILABLE says only that its container backend
+// did not cooperate, whereas a BUSY at least tells us the host is busy, which
+// is what this message can honestly say.
 //
 // `invalid_transition` on start is start-only for the same reason: StartServer
 // raises it when desired_state is ALREADY running (lifecycle.py, the entry
@@ -291,6 +314,9 @@ const VERB_SPECIFIC_409_MESSAGE: Record<
     stop: "dashboard.lifecycle.stopPending",
     start: "dashboard.lifecycle.startPending",
   },
+  command_expired: {
+    start: "dashboard.lifecycle.startExpired",
+  },
   invalid_transition: {
     start: "dashboard.lifecycle.startAlreadyRunning",
   },
@@ -311,12 +337,30 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
   jar_unavailable: "dashboard.lifecycle.jarUnavailable",
   // The API's database is down (issue #4010).
   database_unavailable: "common.databaseUnavailable",
+  // Stop-only: a stop that would release a server from a Worker that has not
+  // re-registered since the API restarted, within a grace of that restart
+  // (issue #3966). It released nothing, since the Worker may still come back
+  // with the server running.
+  worker_not_yet_reconnected: "dashboard.lifecycle.stopWorkerNotYetReconnected",
+  // The next two are start-only: of the routes this mapping serves, only start
+  // touches the server's files. Both are raised before the desired-state flip,
+  // so nothing started and a retry repeats the step (issue #3317).
+  //
+  // The start's EULA read or `accept_eula` write found the store holding the
+  // server's files down.
+  storage_unavailable: "dashboard.lifecycle.storageUnavailable",
+  // The start could not write a player-group change the server was owed into
+  // its ops.json or whitelist.json (issue #3223). Not the create wizard's
+  // `seed_failed` message: here the server is intact, so no delete is owed.
+  seed_failed: "dashboard.lifecycle.seedFailed",
 };
 
 // The 503 counterpart of VERB_SPECIFIC_409_MESSAGE, consulted the same way and
 // falling through to SPECIFIC_503_MESSAGE (issue #2440). `worker_unavailable` is
 // the API's rendering of a dispatch to a Worker that is NOT CONNECTED or lost
-// its session, of one that TIMED OUT, and of a Worker that answered UNAVAILABLE
+// its session, of one that TIMED OUT, of a stop's final snapshot that one
+// answered as FAILED while its upload was still being committed (issue #4004),
+// and of a Worker that answered UNAVAILABLE
 // because its container backend did not cooperate (issue #3673;
 // servers/api/servers.py `_SERVICE_UNAVAILABLE_REASONS`, command_dispatch.py
 // `_SANITIZED_REASONS`); the generic message asks for a retry, which is wrong
@@ -327,8 +371,10 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 //             and nothing is compensated (lifecycle.py StopServer): the
 //             `control_plane.stop` call, or, converging a server already
 //             desired-stopped (`_clear_stale_assignment`), the final snapshot
-//             whose timeout raises WorkerUnavailableError. So the stop intent is
-//             pending on every worker-unavailable stop, with no ambiguity.
+//             whose timeout, or whose failure while its upload is still being
+//             committed (issue #4004), raises WorkerUnavailableError. So the
+//             stop intent is pending on every worker-unavailable stop, with no
+//             ambiguity.
 // - restart — desired stays running (restart commits no state change), so a
 //             Worker that stopped the server and failed to relaunch it (its
 //             relaunch answered UNAVAILABLE among the rest) leaves the server
@@ -336,19 +382,14 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 //             Worker stays connected — the same reasoning as the 409 entry
 //             above. A Worker that is not connected gets no such restart; see
 //             WORKER_NOT_CONNECTED_503_MESSAGE below.
-// - start   — absent DELIBERATELY. A PRE-dispatch unavailable (a failed hydrate,
-//             or a connect that never reached the Worker) IS compensated back to
-//             stopped, and so is a start the Worker itself answered UNAVAILABLE,
-//             so nothing is pending and "try again" is right; a POST-dispatch
-//             timeout or lost session, and a hydrate the Worker answered
-//             UNAVAILABLE (its leftover container may still run, issue #3890),
-//             keep desired=running plus the assignment for redispatch_start, so a
-//             start IS pending. All arrive as a bare
-//             `worker_unavailable` and the client cannot tell them apart — the
-//             `worker_state` member does not split them either, since each state
-//             arises both before and after the dispatch. It is the same
-//             ambiguity #2445 tracks for the BUSY start, so start stays on the
-//             verb-agnostic message here too.
+// - start   — a hydrate or a start the Worker answered UNAVAILABLE, or left
+//             unanswered, keeps desired=running plus the assignment for
+//             redispatch_start (issues #3890, #3923), so the start IS pending
+//             and a retry answers `invalid_transition`. A hydrate the Worker
+//             was not connected for is compensated back to stopped, which
+//             WORKER_NOT_CONNECTED_503_MESSAGE words for, and so is one this
+//             API could not send for want of its data-plane settings, which
+//             arrives bare: the message says when starting again is right.
 //
 // The wording is NOT the *Pending pair the 409 entries use. Those failures were
 // reported by a Worker that answered, so the toast can say what the server did;
@@ -365,8 +406,9 @@ const SPECIFIC_503_MESSAGE: Record<string, TranslationKey> = {
 // connected — so that string is conditional ("if it stays down", "as long as
 // the host stays connected") rather than a promise to bring it back.
 //
-// `no_eligible_worker` and `jar_unavailable` are absent: both are raised by
-// StartServer before any intent is committed, so nothing is ever pending.
+// `no_eligible_worker`, `jar_unavailable`, `storage_unavailable` and
+// `seed_failed` are absent: all are raised by StartServer before any intent is
+// committed, so nothing is ever pending.
 const VERB_SPECIFIC_503_MESSAGE: Record<
   string,
   Partial<Record<LifecycleAction, TranslationKey>>
@@ -374,6 +416,7 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
   worker_unavailable: {
     stop: "dashboard.lifecycle.stopUnconfirmed",
     restart: "dashboard.lifecycle.restartUnconfirmed",
+    start: "dashboard.lifecycle.startUnconfirmed",
   },
 };
 
@@ -389,21 +432,30 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 //
 // - stop    — the intent stands, as above, but nothing is re-sent while the
 //             Worker is gone. The reconciler releases the server from it once
-//             its grace lapses, or a second stop does at once, and a start then
-//             places it on another Worker. A Worker back before the release
-//             gets the stop and the final snapshot, which a retried stop takes
-//             at once, including for a server whose process is already gone
-//             and is owed only that snapshot (issue #3983); one back after it
-//             keeps its instance, and nothing stops it.
+//             its grace lapses, or a second stop does at once (after an API
+//             restart, only once the Worker has re-registered or a grace has
+//             passed since the restart: `worker_not_yet_reconnected` until
+//             then, issue #3966), and a start then
+//             places it on another Worker. While an upload of the server from
+//             that Worker is still being committed, neither releases it, and
+//             that second stop answers 409 (issue #4483). A Worker back before
+//             the release gets the stop and the final snapshot, which a retried
+//             stop takes at once, including for a server whose process is
+//             already gone and is owed only that snapshot (issue #3983); one
+//             back after it keeps its instance, and nothing stops it.
 // - restart — desired stays running, but an undelivered restart is never
 //             re-sent, so the operator restarts it once the Worker is back, or
 //             moves it (stop, stop again, start).
+// - start   — a hydrate sent to a Worker that was not connected is compensated
+//             back to stopped, while one whose session ended while it waited
+//             keeps the start pending until the Worker is back (issue #3923).
+//             The client cannot tell them apart, so the message covers both.
 //
 // Both say moving is safe only once the old host is known to be down: the
 // release stops nothing there, so an instance still alive on it would run
 // beside the new one, and nothing fences it. The copy carries the steps and
 // that precondition itself rather than pointing to the docs, which not every
-// member can read. Start is absent for the reason given above. `no_answer`, and no member at all (the Worker's own UNAVAILABLE
+// member can read. `no_answer`, and no member at all (the Worker's own UNAVAILABLE
 // answer, or a cause the API cannot name), keep the unconfirmed messages.
 const WORKER_NOT_CONNECTED_503_MESSAGE: Record<
   string,
@@ -412,6 +464,7 @@ const WORKER_NOT_CONNECTED_503_MESSAGE: Record<
   worker_unavailable: {
     stop: "dashboard.lifecycle.stopWorkerOffline",
     restart: "dashboard.lifecycle.restartWorkerOffline",
+    start: "dashboard.lifecycle.startWorkerOffline",
   },
 };
 
@@ -520,8 +573,9 @@ export function lifecycleErrorMessage(
 
 // The 409s of the release of a held server without its final snapshot (issue
 // #4055). Neither is the lifecycle race the state-changed toast names:
-// `invalid_transition` says no refusal holds the server any more (its snapshot
-// may have succeeded since, or someone else released it), and
+// `invalid_transition` says neither a refusal nor session ends (#4007) hold the
+// server any more (its snapshot may have succeeded since, or someone else
+// released it), and
 // `transition_conflict` that a stop or a final snapshot of it is still in
 // flight, which the release must not cut short (issue #4057).
 const RELEASE_409_MESSAGE: Record<string, TranslationKey> = {

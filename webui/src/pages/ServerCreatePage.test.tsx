@@ -721,7 +721,13 @@ describe("create error surfacing", () => {
     mockApi.post.mockRejectedValue(
       new ApiError(422, {
         reason: "validation_error",
-        errors: [{ loc: ["body", "name"], msg: "String too short" }],
+        errors: [
+          {
+            loc: ["body", "name"],
+            msg: "String too short",
+            type: "string_too_short",
+          },
+        ],
       }),
     );
     renderPage();
@@ -729,7 +735,80 @@ describe("create error surfacing", () => {
     fireEvent.click(
       screen.getByRole("button", { name: t("serverCreate.create") }),
     );
-    expect(await screen.findByText("String too short")).toBeInTheDocument();
+    expect(
+      await screen.findByText(t("common.fieldError.tooShort")),
+    ).toBeInTheDocument();
+  });
+
+  // A port the schema bounds refuse lands on the port field (issue #4544).
+  it("maps a structural validation_error on game_port to the port field", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(422, {
+        reason: "validation_error",
+        errors: [
+          {
+            loc: ["body", "game_port"],
+            msg: "Input should be less than or equal to 65535",
+            type: "less_than_equal",
+          },
+        ],
+      }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    const alert = await screen.findByText(t("common.fieldError.tooLarge"));
+    expect(alert.closest(".field")).toContainElement(
+      screen.getByLabelText(t("serverCreate.portLabel")),
+    );
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+});
+
+describe("Step 2 — server name length (#3915)", () => {
+  // The API takes a name of at most 100 characters, counted as code points, so
+  // an emoji counts once (an input's maxLength would count it twice).
+  it("blocks submit on a name over 100 characters", async () => {
+    renderPage();
+    await reachConfigStep("\u{1F600}".repeat(100));
+    const create = screen.getByRole("button", {
+      name: t("serverCreate.create"),
+    });
+    const tooLong = t("serverCreate.nameTooLong", { max: 100 });
+    expect(create).toBeEnabled();
+    expect(screen.queryByText(tooLong)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByText(tooLong)).toBeInTheDocument();
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(mockApi.post).not.toHaveBeenCalled();
+  });
+
+  // An earlier refusal of the name must not hide why Create is held (#4511).
+  it("shows the length message over an earlier server error", async () => {
+    mockApi.post.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_server_name" }),
+    );
+    renderPage();
+    await reachConfigStep();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverCreate.create") }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.error.invalid_server_name"),
+    );
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("serverCreate.nameTooLong", { max: 100 }),
+    );
   });
 });
 
@@ -880,6 +959,21 @@ describe("import tab", () => {
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
+  it("blocks the import of a name over 100 characters (#3915)", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+    fireEvent.change(
+      await screen.findByLabelText(t("serverCreate.nameLabel")),
+      { target: { value: "a".repeat(101) } },
+    );
+    expect(
+      screen.getByText(t("serverCreate.nameTooLong", { max: 100 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("serverCreate.import.submit") }),
+    ).toBeDisabled();
+  });
+
   it("resets upload progress on successful import (#1984)", async () => {
     resetUploadProgress();
     mockPostFormWithProgress.mockResolvedValue({ id: "s-imported" });
@@ -1008,6 +1102,24 @@ describe("import tab", () => {
       screen.getByLabelText(t("serverCreate.nameLabel")),
     );
     expect(document.querySelector(".toast")).toBeNull();
+  });
+
+  // An earlier refusal of the name must not hide why Import is held (#4511).
+  it("shows the length message over an earlier server error", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(422, { reason: "invalid_server_name" }),
+    );
+    await submitImport();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      t("serverCreate.error.invalid_server_name"),
+    );
+
+    fireEvent.change(screen.getByLabelText(t("serverCreate.nameLabel")), {
+      target: { value: "a".repeat(101) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      t("serverCreate.nameTooLong", { max: 100 }),
+    );
   });
 });
 

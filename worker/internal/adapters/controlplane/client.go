@@ -14,8 +14,10 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -247,18 +249,24 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 		case result.FileContent != nil:
 			cr.Result = &controlplanev1.CommandResult_FileContent{FileContent: result.FileContent}
 		case result.Output != "":
-			cr.Result = &controlplanev1.CommandResult_CommandOutput{CommandOutput: result.Output}
+			// The console output is the game server's text (escapeText).
+			cr.Result = &controlplanev1.CommandResult_CommandOutput{CommandOutput: escapeText(result.Output)}
 		}
 	} else {
 		cr.Error = &controlplanev1.CommandError{
-			Code:    mapErrorCode(result.ErrorCode),
-			Message: result.ErrorMessage,
+			Code: mapErrorCode(result.ErrorCode),
+			// The message can quote a file name or a daemon's text (escapeText,
+			// issue #4604).
+			Message: escapeText(result.ErrorMessage),
 			// FileAccessReason refines a FILE_ACCESS_DENIED failure (issue #548);
 			// it is UNSPECIFIED for every other code, the proto3 default.
 			FileAccessReason: mapFileAccessReason(result.FileAccessReason),
 			// SwapBegan is carried through verbatim (issue #4041): nil stays
 			// absent, which the API reads as "may have begun".
 			SwapBegan: result.SwapBegan,
+			// TransferFailureReason refines a TRANSFER_FAILED failure (issue
+			// #3976); it is UNSPECIFIED for every other code.
+			TransferFailureReason: mapTransferFailureReason(result.TransferFailureReason),
 		}
 	}
 	msg := &controlplanev1.WorkerMessage{
@@ -274,6 +282,11 @@ func (t *transport) SendCommandResult(_ context.Context, result session.CommandR
 	return nil
 }
 
+// SendStatusChange sends a status change. Its detail is made valid UTF-8 first:
+// it can carry text from outside the Worker, such as a Docker error body cut at
+// a byte limit, and gRPC refuses to marshal a proto string that is not valid
+// UTF-8 and ends the stream. The session sends a change whose send failed again
+// first on the next session (issue #3746), so a send must not fail on content.
 func (t *transport) SendStatusChange(_ context.Context, event session.StatusEvent) error {
 	msg := &controlplanev1.WorkerMessage{
 		CorrelationId: uuid.New().String(),
@@ -284,7 +297,7 @@ func (t *transport) SendStatusChange(_ context.Context, event session.StatusEven
 				Event: &controlplanev1.Event_StatusChange{
 					StatusChange: &controlplanev1.StatusChange{
 						State:       mapServerState(event.State),
-						Detail:      event.Detail,
+						Detail:      strings.ToValidUTF8(event.Detail, "\uFFFD"),
 						CrashReason: mapCrashReason(event.CrashReason),
 					},
 				},
@@ -306,7 +319,8 @@ func (t *transport) SendLogLine(_ context.Context, event session.LogEvent) error
 				ServerId: event.ServerID,
 				Event: &controlplanev1.Event_LogLine{
 					LogLine: &controlplanev1.LogLine{
-						Line:   event.Line,
+						// The game server's text (escapeText, issue #4466).
+						Line:   escapeText(event.Line),
 						Stream: mapLogStream(event.Stream),
 					},
 				},
@@ -521,6 +535,15 @@ func mapFileAccessReason(reason session.FileAccessReason) controlplanev1.FileAcc
 	}
 }
 
+// mapTransferFailureReason translates the domain transfer-failure reason to the
+// wire enum (issue #3976). The zero value maps to UNSPECIFIED.
+func mapTransferFailureReason(reason session.TransferFailureReason) controlplanev1.TransferFailureReason {
+	if reason == session.TransferFailureReasonMemberNameRefused {
+		return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED
+	}
+	return controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_UNSPECIFIED
+}
+
 // mapServerState translates a domain status name to the wire ServerState enum
 // (CONTROL_PLANE.md Section 6).
 func mapServerState(state string) controlplanev1.ServerState {
@@ -597,6 +620,7 @@ func toCommand(cmd *controlplanev1.ApiCommand) session.Command {
 		out.MemoryLimitBytes = c.Start.GetMemoryLimitBytes()
 		out.CPUMillis = c.Start.GetCpuMillis()
 		out.LaunchEdits = toFileEdits(c.Start.GetEditsBeforeLaunch())
+		out.PropertiesSeed = c.Start.GetServerPropertiesSeed()
 	case *controlplanev1.ApiCommand_Stop:
 		out.Force = c.Stop.GetForce()
 	case *controlplanev1.ApiCommand_Restart:
@@ -642,17 +666,43 @@ func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
 	return out
 }
 
-// toFileListing maps the domain listing onto the wire FileListing message.
+// toFileListing maps the domain listing onto the wire FileListing message. Each
+// name is escaped first (escapeText): a name is bytes, and gRPC refuses to
+// marshal a proto string that is not valid UTF-8 and ends the stream (issue
+// #4586).
 func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 	entries := make([]*controlplanev1.FileEntry, 0, len(listing.Entries))
 	for _, e := range listing.Entries {
 		entries = append(entries, &controlplanev1.FileEntry{
-			Name: e.Name,
+			Name: escapeText(e.Name),
 			Kind: mapFileEntryKind(e.Kind),
 			Size: e.Size,
 		})
 	}
 	return &controlplanev1.FileListing{Entries: entries, Truncated: listing.Truncated}
+}
+
+// escapeText returns text as valid UTF-8 that keeps every byte of it, in the
+// notation the API escapes a name into an object key with (STORAGE.md Section
+// 7.3): valid UTF-8 passes through, except DEL (0x7F), which becomes DEL "7f",
+// and each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase
+// hex digits, so the byte 0xFF becomes DEL "ff". A listed name, a command's error
+// message and console output, and a log line go through it, since gRPC refuses
+// to marshal a proto string that is not valid UTF-8 and ends the stream. A status
+// change's detail is made valid with U+FFFD instead (SendStatusChange).
+func escapeText(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == utf8.RuneError && size == 1, r == 0x7f:
+			fmt.Fprintf(&out, "\x7f%02x", text[i])
+		default:
+			out.WriteString(text[i : i+size])
+		}
+		i += size
+	}
+	return out.String()
 }
 
 // mapFileEntryKind translates a domain entry kind to the wire enum; a value the

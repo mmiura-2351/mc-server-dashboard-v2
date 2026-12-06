@@ -21,7 +21,8 @@ A method a fault cannot reach is listed in ``_UNREACHABLE`` with the reason.
 
 On fs an ``eio`` fault fails the whole job, so it never reaches a call inside the job
 that could take it for an answer. ``path_exists`` ends in one, the ``lstat`` of its
-path, and has a test of its own (#4227).
+path, and has a test of its own (#4227). The resolve of a path's components is
+another, and has one too (#4361).
 
 On object the ``eio`` cases meet the fault at the call's first job, the spool's
 creation. The last test moves it through every later job of those calls (#4226).
@@ -35,8 +36,9 @@ import contextvars
 import errno
 import functools
 import os
+import resource
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +180,7 @@ _CALLS: dict[str, _Call] = {
     "abort_snapshot": lambda r: r.storage.abort_snapshot(r.begun),
     "current_generation": lambda r: r.storage.current_generation(*r.scope),
     "settled_generation": lambda r: r.storage.settled_generation(*r.scope),
+    "settled_stamp": lambda r: r.storage.settled_stamp(*r.scope),
     "current_publisher": lambda r: r.storage.current_publisher(*r.scope),
     "check_current_health": lambda r: r.storage.check_current_health(*r.scope),
     "prune_to_final_snapshot": lambda r: r.storage.prune_to_final_snapshot(*r.scope),
@@ -194,6 +197,8 @@ _CALLS: dict[str, _Call] = {
     ),
     "list_backups": lambda r: r.storage.list_backups(*r.scope),
     "list_backup_entries": lambda r: r.storage.list_backup_entries(*r.scope),
+    "record_kept_backup": lambda r: r.storage.record_kept_backup(*r.scope, r.backup),
+    "list_stored_servers": lambda r: r.storage.list_stored_servers(),
     "restore_backup": lambda r: r.storage.restore_backup(*r.scope, r.backup),
     "check_backup_health": lambda r: r.storage.check_backup_health(*r.scope, r.backup),
     "delete_backup": lambda r: r.storage.delete_backup(*r.scope, r.backup),
@@ -316,6 +321,44 @@ async def test_fs_path_exists_does_not_take_a_fault_of_its_lstat_for_absent(
         await rig.close()
 
 
+_THROUGH_OUT: dict[str, _Call] = {
+    "read_file": lambda r: r.storage.read_file(*r.scope, RelPath("out/secret")),
+    "list_dir": lambda r: r.storage.list_dir(*r.scope, RelPath("out")),
+    "write_file": lambda r: r.storage.write_file(*r.scope, RelPath("out/new"), b"x"),
+}
+
+
+# 19 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(19 * 10 + 30)
+@pytest.mark.parametrize("method", sorted(_THROUGH_OUT))
+async def test_fs_resolve_does_not_take_a_fault_of_a_component_for_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A fault on a link's ``lstat`` is raised, never read as "no link" (#4361)."""
+
+    rig = _Rig("fs", tmp_path / "store")
+    await rig.arrange()
+    assert isinstance(rig.storage, FsStorage)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_bytes(b"secret")
+    (rig.storage._current_dir(*rig.scope) / "out").symlink_to(outside)
+    lstat = os.lstat
+
+    def _link_eio(path: Any, **kwargs: Any) -> os.stat_result:
+        if os.path.basename(path) == "out":
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", _link_eio)
+    try:
+        with pytest.raises(StorageUnavailableError):
+            await _THROUGH_OUT[method](rig)
+    finally:
+        await rig.close()
+    assert {p.name: p.read_bytes() for p in outside.iterdir()} == {"secret": b"secret"}
+
+
 def _published(rig: _Rig) -> dict[str, bytes]:
     """Every stored object but the staging, which an abort or the sweep removes."""
 
@@ -358,3 +401,42 @@ async def test_a_spool_fault_at_any_job_is_storage_unavailable(
     assert len(jobs) > 1
     for nth in range(len(jobs)):
         await _call(nth)
+
+
+@contextlib.contextmanager
+def _descriptors_left(spare: int) -> Iterator[None]:
+    """Lower this process's soft descriptor limit until ``spare`` are left free."""
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    used = {int(fd) for fd in os.listdir("/proc/self/fd")}
+    limit = free = 0
+    while free < spare:
+        if limit not in used:
+            free += 1
+        limit += 1
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+async def test_fs_walks_out_of_descriptors_are_storage_unavailable(
+    tmp_path: Path,
+) -> None:
+    """``delete_dir`` and the rename measure hold a descriptor a level, so a deep
+    tree meets the descriptor limit: EMFILE is the retryable storage type, not a
+    raw ``OSError`` (issue #3989). Descriptors come free as other work ends."""
+
+    storage = FsStorage(tmp_path)
+    community, server = new_scope()
+    handle = await storage.begin_snapshot(community, server)
+    await storage.write_snapshot(handle, tar_stream({"src/" + "d/" * 64 + "f": b"x"}))
+    await storage.commit_snapshot(handle)
+    src = RelPath("src")
+
+    with _descriptors_left(16):
+        with pytest.raises(StorageUnavailableError):
+            await storage.subtree_extent(community, server, src, max_depth=128)
+        with pytest.raises(StorageUnavailableError):
+            await storage.delete_dir(community, server, src)

@@ -8,8 +8,9 @@ persisting the refresh row atomically.
 Around that it enforces the SECURITY.md Section 2 brute-force algorithm through
 the :class:`LoginAttemptStore`: every attempt is recorded, except one whose
 password the hasher could not check at all (its
-:class:`PasswordVerificationUnavailableError` propagates for a 503, with no
-lockout progress, issue #3749); an account already
+:class:`PasswordVerificationUnavailableError` propagates for a 503, issue #3749;
+it leaves no record and no lockout of its own, though it counted while it was
+being checked, see below); an account already
 locked, an IP over its sliding-window threshold, an unknown user, a wrong
 password, and a deactivated account are *all* rejected as a single
 :class:`InvalidCredentialsError` after
@@ -17,6 +18,18 @@ awaiting the artificial :class:`LoginFailureDelay`, so none can be told apart by
 status or timing (enumeration defence). Crossing the per-username threshold locks
 the account for an exponentially backed-off duration; a successful login clears
 the lockout, resets the back-off, and prunes stale attempt rows.
+
+**Recorded before the check (issue #4534).** The pre-verification checks, the
+attempt's record and the lock decision run as one serialized step per IP and per
+username, before the password is checked. The attempt counts as a failure from
+then on, so concurrent attempts cannot all pass a threshold, and the attempt
+that reaches the per-username threshold locks the account before its own
+password is checked. Its outcome then settles the record: a success turns it
+into a success and clears the lockout, as before. A password the hasher could
+not check withdraws the record, and the lockout it set, if that still stands;
+a lockout another attempt set on its count stays. Any other error or a cancel
+after the record keeps the record as a failure, and any lockout it set.
+SECURITY.md Section 2 lists what this costs concurrent logins.
 
 Two enumeration-defence details: brute-force state keys on the case-folded
 :attr:`Username.key`, so failures spread across spelling variants of one username
@@ -61,8 +74,12 @@ from mc_server_dashboard_api.identity.domain.brute_force import (
 )
 from mc_server_dashboard_api.identity.domain.clock import Clock
 from mc_server_dashboard_api.identity.domain.entities import User
-from mc_server_dashboard_api.identity.domain.errors import InvalidCredentialsError
+from mc_server_dashboard_api.identity.domain.errors import (
+    InvalidCredentialsError,
+    PasswordVerificationUnavailableError,
+)
 from mc_server_dashboard_api.identity.domain.login_attempt_store import (
+    Lockout,
     LoginAttemptStore,
 )
 from mc_server_dashboard_api.identity.domain.login_failure_delay import (
@@ -84,6 +101,9 @@ REASON_IP_THROTTLED = "ip_throttled"
 REASON_UNKNOWN_USER = "unknown_user"
 REASON_WRONG_PASSWORD = "wrong_password"
 REASON_DEACTIVATED = "deactivated"
+# An attempt recorded before its password is checked. Its outcome replaces it; a
+# login that never finishes leaves it, counted as a failure.
+REASON_PENDING = "pending"
 
 
 @dataclass(frozen=True)
@@ -127,6 +147,19 @@ class DummyPasswordHash:
 
 
 @dataclass(frozen=True)
+class _Attempt:
+    """A login attempt recorded before its password is checked.
+
+    ``lock`` is the lockout that recording it set, with the lockout that one
+    replaced, or ``None`` when it set none.
+    """
+
+    id: int
+    username: str
+    lock: tuple[Lockout, Lockout | None] | None
+
+
+@dataclass(frozen=True)
 class Login:
     """Authenticate a username/password and mint a session token pair."""
 
@@ -152,32 +185,39 @@ class Login:
         key = name.key
         now = self.clock.now()
 
-        if self.brute_force.enabled:
-            blocked = await self._blocked_reason(key, ip, now=now)
-            if blocked is not None:
-                reason, retry_after = blocked
-                await self._fail(key, ip, reason, now=now, retry_after=retry_after)
+        attempt = (
+            await self._record(key, ip, now=now) if self.brute_force.enabled else None
+        )
 
-        # Fetched before the user lookup, for a known user too: a failure to
-        # build it must answer the same whether or not the username exists.
-        dummy_hash = await self.dummy_password_hash.get()
-        async with self.uow:
-            user = await self.uow.users.get_by_username(name)
-        # Verified once the read has ended: the KDF is slow and memory-hard, and
-        # no pooled connection may wait on it (#3861).
+        try:
+            # Fetched before the user lookup, for a known user too: a failure to
+            # build it must answer the same whether or not the username exists.
+            dummy_hash = await self.dummy_password_hash.get()
+            async with self.uow:
+                user = await self.uow.users.get_by_username(name)
+            # Verified once the read has ended: the KDF is slow and memory-hard,
+            # and no pooled connection may wait on it (#3861).
+            if user is None:
+                # Verify against the dummy hash so the unknown-user path costs
+                # the same as a wrong password (timing-enumeration defence).
+                await self.hasher.verify(password, dummy_hash)
+                verified = False
+            else:
+                verified = await self.hasher.verify(password, user.password_hash)
+        except PasswordVerificationUnavailableError:
+            if attempt is not None:
+                await self._withdraw(attempt)
+            raise
         if user is None:
-            # Verify against the dummy hash so the unknown-user path costs the
-            # same as a wrong password (timing-enumeration defence).
-            await self.hasher.verify(password, dummy_hash)
-            await self._fail(key, ip, REASON_UNKNOWN_USER, now=now)
-        if not await self.hasher.verify(password, user.password_hash):
-            await self._fail(key, ip, REASON_WRONG_PASSWORD, now=now)
+            await self._fail(attempt, REASON_UNKNOWN_USER)
+        if not verified:
+            await self._fail(attempt, REASON_WRONG_PASSWORD)
         # A deactivated account fails *after* the password verify so it costs the
         # same as a wrong password and shares the uniform error: the response and
         # timing must not distinguish "deactivated" from "wrong password"
         # (enumeration posture, issue #278).
         if not user.active:
-            await self._fail(key, ip, REASON_DEACTIVATED, now=now)
+            await self._fail(attempt, REASON_DEACTIVATED)
 
         async with self.uow:
             await self.uow.refresh_tokens.lock_sessions(user.id)
@@ -195,18 +235,49 @@ class Login:
         if refusal is not None:
             # Failed outside the transaction, so the failure delay does not hold
             # the session lock.
-            await self._fail(key, ip, refusal, now=now)
+            await self._fail(attempt, refusal)
 
-        if self.brute_force.enabled:
-            await self.attempts.record_attempt(
-                username=key, ip=ip, success=True, failure_reason=None, at=now
+        if attempt is not None:
+            await self.attempts.settle_attempt(
+                attempt.id, success=True, failure_reason=None
             )
             await self.attempts.clear_lockout(key)
             await self._prune(now=now)
         return LoginResult(pair=pair, user_id=user.id.value)
 
-    async def _blocked_reason(
+    async def _record(
         self, username: str, ip: str | None, *, now: dt.datetime
+    ) -> _Attempt:
+        """Record the attempt before its password is checked, or refuse it.
+
+        One serialized step per IP and per username (issue #4534): the
+        pre-verification checks, the record, and the lock decision that counts
+        the record as a failure. A refused attempt is recorded with its reason
+        and answered here, after the failure delay, with its Retry-After.
+        """
+
+        async with self.attempts.serialized(username=username, ip=ip) as attempts:
+            blocked = await self._blocked_reason(attempts, username, ip, now=now)
+            attempt_id = await attempts.record_attempt(
+                username=username,
+                ip=ip,
+                success=False,
+                failure_reason=REASON_PENDING if blocked is None else blocked[0],
+                at=now,
+            )
+            lock = await self._maybe_lock(attempts, username, now=now)
+        if blocked is not None:
+            await self.failure_delay.apply()
+            raise InvalidCredentialsError(retry_after=blocked[1])
+        return _Attempt(id=attempt_id, username=username, lock=lock)
+
+    async def _blocked_reason(
+        self,
+        attempts: LoginAttemptStore,
+        username: str,
+        ip: str | None,
+        *,
+        now: dt.datetime,
     ) -> tuple[str, int] | None:
         """Reason + Retry-After seconds to reject before verifying, or ``None``.
 
@@ -215,13 +286,13 @@ class Login:
         """
 
         if ip is not None:
-            ip_failures = await self.attempts.count_ip_failures(
+            ip_failures = await attempts.count_ip_failures(
                 ip, since=now - self.brute_force.ip_window
             )
             if ip_failures >= self.brute_force.ip_threshold:
                 retry_after = int(self.brute_force.ip_window.total_seconds())
                 return REASON_IP_THROTTLED, retry_after
-        lockout = await self.attempts.get_lockout(username)
+        lockout = await attempts.get_lockout(username)
         if lockout is not None and is_locked(lockout.locked_until, now=now):
             assert lockout.locked_until is not None  # narrowed by is_locked
             remaining = (lockout.locked_until - now).total_seconds()
@@ -229,48 +300,70 @@ class Login:
             return REASON_LOCKED, retry_after
         return None
 
-    async def _fail(
-        self,
-        username: str,
-        ip: str | None,
-        reason: str,
-        *,
-        now: dt.datetime,
-        retry_after: int | None = None,
-    ) -> NoReturn:
-        """Record the failure, lock the account if over threshold, delay, raise.
+    async def _fail(self, attempt: _Attempt | None, reason: str) -> NoReturn:
+        """Settle the attempt as a failure, delay, raise.
 
-        The same exit for every failure path (locked, IP-throttled, unknown user,
-        wrong password) so none is distinguishable by status or timing; the
-        ``reason`` is persisted on the attempt row for forensics, never returned.
-        ``retry_after`` (seconds) is threaded to the exception for the HTTP layer
-        (issue #637).
+        The same exit for every failure after the password check (unknown user,
+        wrong password, deactivated, refused under the session lock) so none is
+        distinguishable by status or timing; the ``reason`` is persisted on the
+        attempt row for forensics, never returned. The lock decision was made
+        when the attempt was recorded, counting it as a failure already.
         """
 
-        if self.brute_force.enabled:
-            await self.attempts.record_attempt(
-                username=username, ip=ip, success=False, failure_reason=reason, at=now
+        if attempt is not None:
+            await self.attempts.settle_attempt(
+                attempt.id, success=False, failure_reason=reason
             )
-            await self._maybe_lock(username, now=now)
         await self.failure_delay.apply()
-        raise InvalidCredentialsError(retry_after=retry_after)
+        raise InvalidCredentialsError
 
-    async def _maybe_lock(self, username: str, *, now: dt.datetime) -> None:
-        """Lock the account once the per-username threshold is crossed.
+    async def _withdraw(self, attempt: _Attempt) -> None:
+        """Undo an attempt whose password could not be checked (issue #3749).
+
+        Deletes its record and, when the lockout that recording it set still
+        stands, puts back the lockout that one replaced: an attempt that was
+        never checked locks no account (issue #4534). A success may have cleared
+        that lockout since, and then it stays cleared.
+        """
+
+        async with self.attempts.serialized(
+            username=attempt.username, ip=None
+        ) as attempts:
+            await attempts.withdraw_attempt(attempt.id)
+            if attempt.lock is None:
+                return
+            written, replaced = attempt.lock
+            if await attempts.get_lockout(attempt.username) != written:
+                return
+            if replaced is None:
+                await attempts.clear_lockout(attempt.username)
+            else:
+                assert replaced.locked_until is not None  # only lock() writes rows
+                await attempts.lock(
+                    attempt.username,
+                    locked_until=replaced.locked_until,
+                    lockout_count=replaced.lockout_count,
+                )
+
+    async def _maybe_lock(
+        self, attempts: LoginAttemptStore, username: str, *, now: dt.datetime
+    ) -> tuple[Lockout, Lockout | None] | None:
+        """Lock the account once the per-username threshold is reached.
 
         Skips re-locking an account whose lockout is already active so the
         back-off escalates once per lockout *event*, not on every attempt that
         arrives while the account is locked (SECURITY.md Section 2 step 4).
+        Returns the lockout it wrote with the one it replaced, or ``None``.
         """
 
-        existing = await self.attempts.get_lockout(username)
+        existing = await attempts.get_lockout(username)
         if existing is not None and is_locked(existing.locked_until, now=now):
-            return
-        failures = await self.attempts.count_username_failures(
+            return None
+        failures = await attempts.count_username_failures(
             username, since=now - self.brute_force.username_window
         )
         if failures < self.brute_force.username_threshold:
-            return
+            return None
         prior = existing.lockout_count if existing is not None else 0
         duration = backoff_duration(
             prior,
@@ -285,9 +378,12 @@ class Login:
             base=self.brute_force.lockout_base,
             maximum=self.brute_force.lockout_max,
         )
-        await self.attempts.lock(
-            username, locked_until=now + duration, lockout_count=min(prior + 1, cap)
+        locked_until = now + duration
+        lockout_count = min(prior + 1, cap)
+        await attempts.lock(
+            username, locked_until=locked_until, lockout_count=lockout_count
         )
+        return Lockout(locked_until=locked_until, lockout_count=lockout_count), existing
 
     async def _prune(self, *, now: dt.datetime) -> None:
         """Drop attempt rows older than the longest sliding window (Section 3)."""

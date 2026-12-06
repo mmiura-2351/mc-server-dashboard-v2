@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     RetiredConfigKeyError,
     ServerAssignedError,
     ServerCreationIncompleteError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -1137,19 +1138,29 @@ def _pool_timeout() -> Exception:
     return sqlalchemy.exc.TimeoutError("QueuePool limit reached, timeout 10.00")
 
 
-async def test_a_creation_whose_end_failed_transiently_is_retried_and_ends() -> None:
+async def test_a_creation_whose_end_failed_transiently_is_retried_and_ends(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     # Issue #4088: every write of the working set is done, so an outage on
     # the write that ends the creation is retried in a new unit of work,
-    # rather than leaving a whole working set unstartable.
+    # rather than leaving a whole working set unstartable. The retry that ends
+    # it logs one INFO with the attempts it took (issue #4216).
     servers = ClearCreationFailsRepository(_pool_timeout())
     uow, sleep = FakeUnitOfWork(servers=servers), RecordingSleep(returns=3)
 
-    server = await _create(uow, FakeFileStore(), sleep)
+    with caplog.at_level(logging.INFO, logger=manage_server.__name__):
+        server = await _create(uow, FakeFileStore(), sleep)
 
     assert server.creation_incomplete is False
     assert uow.servers.by_id[server.id].creation_incomplete is False
     assert servers.clear_attempts == 2
     assert sleep.delays == [0.2]
+    [record] = [r for r in caplog.records if r.name == manage_server.__name__]
+    assert (record.levelno, record.getMessage(), getattr(record, "server_id")) == (
+        logging.INFO,
+        "ended the server's creation after 2 attempts",
+        str(server.id.value),
+    )
 
 
 async def test_a_creation_whose_end_kept_failing_transiently_is_seed_failed(
@@ -2891,10 +2902,11 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
     community = CommunityId(uuid.uuid4())
     server = _server(community_id=community)
     uow.servers.seed(server)
-    with pytest.raises(RuntimeError, match="simulated commit failure"):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store, deleted_server_reclaim=reclaim)(
             community_id=community, server_id=server.id
         )
+    assert str(exc_info.value.cause) == "simulated commit failure"
     assert reclaim.reported == []
 
 
@@ -3007,10 +3019,11 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
 
     store.on_prune = _start_during_pack
 
-    with pytest.raises(ServerNotStoppedError):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store)(
             community_id=community, server_id=server.id
         )
+    assert isinstance(exc_info.value.cause, ServerNotStoppedError)
     # The pack already ran (working set packed) but the row survives: the delete
     # is rejected and retryable once the server stops again.
     assert store.pruned == [server.id]
@@ -3295,10 +3308,11 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
 
     store.on_prune = _assign_during_pack
 
-    with pytest.raises(ServerAssignedError):
+    with pytest.raises(ServerDeleteIncompleteError) as exc_info:
         await DeleteServer(uow=uow, backup_store=store)(
             community_id=community, server_id=server.id
         )
+    assert isinstance(exc_info.value.cause, ServerAssignedError)
 
     # Pack ran but the row survives.
     assert store.pruned == [server.id]

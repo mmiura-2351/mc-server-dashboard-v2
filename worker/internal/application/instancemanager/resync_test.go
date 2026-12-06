@@ -342,8 +342,10 @@ func TestResyncStatusReportsNoLegForAQuietReservationAndKeepsTheOrphanUnknown(t 
 }
 
 // heldLaunchDriver holds driver.Start until the test ends it, and then fails it:
-// with err set, once release is closed; with err nil, once the command's context
-// ends, returning that context's error (a cancelled or timed-out launch).
+// with err set, once release is closed; with err nil, once the launch's context
+// ends, returning that context's error (a cancelled or timed-out launch). That
+// context is a start's command context, and for a restart's relaunch the
+// manager's lifetime, which only Close ends (issue #3304).
 type heldLaunchDriver struct {
 	entered chan struct{}
 	release chan struct{}
@@ -397,10 +399,15 @@ func (c *expiringContext) expire() { close(c.done) }
 // restart's `stopped` from its stop leg went out before the resync. The API row
 // would otherwise sit at (running, starting), which the reconciler never selects.
 // The report goes out before the reservation is released, so a replacement start's
-// events follow it.
+// events follow it. A restart's relaunch is not cancelled or timed out by its
+// command's context, which it no longer runs on (issue #3304), so for a restart
+// only the failure is run.
 func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.T) {
 	for _, verb := range []string{"StartServer", "RestartServer"} {
 		for _, end := range []string{"fails", "cancelled", "deadline"} {
+			if verb == "RestartServer" && end != "fails" {
+				continue
+			}
 			t.Run(verb+"/"+end, func(t *testing.T) {
 				m := newManager(t, &fakeDriver{}, nil)
 				var held *heldLaunchDriver
@@ -456,6 +463,79 @@ func TestResyncReportedLaunchThatEndsWithoutAnInstanceReportsStopped(t *testing.
 				}
 			})
 		}
+	}
+}
+
+// ctxBoundDriver starts an instance as fakeDriver does, but refuses a done
+// context, as the real driver's first daemon call does (issue #3304).
+type ctxBoundDriver struct {
+	fakeDriver
+}
+
+func (d *ctxBoundDriver) Start(ctx context.Context, spec execution.InstanceSpec) (execution.Instance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return d.fakeDriver.Start(ctx, spec)
+}
+
+// A restart whose session drops during its stop leg still relaunches the server
+// (issue #3304). The stop runs detached, so it confirms after the drop, and the
+// relaunch must not then fail on the dead session's context and leave the server
+// down until the reconciler's redispatch.
+func TestRestartRelaunchOutlivesItsSession(t *testing.T) {
+	d := &gatedStopDriver{}
+	m := newManager(t, d, nil)
+	startHeld(t, m)
+	stopping := d.inst
+	m.drivers["container"] = &ctxBoundDriver{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan session.CommandResult, 1)
+	go func() { done <- m.Handle(ctx, restartCmd(nil)) }()
+	awaitEnter(t, stopping.stopEntered)
+
+	cancel()
+	close(stopping.stopRelease)
+
+	if res := <-done; !res.Success {
+		t.Fatalf("restart = %+v, want the relaunch to succeed", res)
+	}
+	m.mu.Lock()
+	_, tracked := m.instances[s1]
+	_, reserved := m.reserved[s1]
+	m.mu.Unlock()
+	if !tracked || reserved {
+		t.Fatalf("after the relaunch: tracked=%v reserved=%v, want tracked and not reserved", tracked, reserved)
+	}
+}
+
+// Only the Worker's shutdown ends a restart's relaunch (issue #3304): Close
+// cancels one still in flight, which then fails and releases the server's id.
+func TestCloseCancelsARestartRelaunchInFlight(t *testing.T) {
+	m := newManager(t, &fakeDriver{}, nil)
+	startHeld(t, m)
+	held := newHeldLaunchDriver(nil)
+	m.drivers["container"] = held
+	done := make(chan session.CommandResult, 1)
+	go func() { done <- m.Handle(context.Background(), restartCmd(nil)) }()
+	awaitEnter(t, held.entered)
+
+	m.Close()
+
+	select {
+	case res := <-done:
+		if res.Success {
+			t.Fatalf("restart = %+v, want the cancelled relaunch's failure", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the relaunch did not end on Close")
+	}
+	m.mu.Lock()
+	_, reserved := m.reserved[s1]
+	m.mu.Unlock()
+	if reserved {
+		t.Fatalf("%s still reserved after the relaunch ended", s1)
 	}
 }
 

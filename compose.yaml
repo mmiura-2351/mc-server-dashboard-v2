@@ -260,6 +260,14 @@ services:
         # the surface enumerated above; nothing in this deployment uses it.
         # -s3.port.lance=0 drops the Lance Namespace listener (9101) the same way
         # (issue #4207); nothing in this deployment uses it either.
+        # -s3.allowBackslashInKey keeps a `\` in an object key as an ordinary
+        # character, as storage reads it in a name and fs keeps it in a file
+        # name (issues #4499, #4500). Without it SeaweedFS rewrites `\` to
+        # `/`: an imported `\server.properties` landed on the root
+        # server.properties, and a backup holding `world\..\x.dat` could
+        # never be restored. It rewrites no stored key, so a key stored before
+        # it keeps its `/` (docs/dev/DEPLOYMENT.md Section 5, "A backslash in
+        # an object key").
         # -volume.minFreeSpace=5 (a percent) makes every volume read-only while
         # less than 5% of /data's filesystem is free, instead of SeaweedFS's 1%
         # default. On a single host that filesystem is usually the root one, which
@@ -281,7 +289,7 @@ services:
         # gave 6 slots, the bucket took all 6, and the metadata log got none
         # and failed every write (docs/dev/DEPLOYMENT.md Section 5, "Disk
         # headroom").
-        exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -s3.port.iceberg=0 -s3.port.lance=0 -volume.minFreeSpace=5 -volume.max=70
+        exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70
     environment:
       # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
       # when its profile is inactive, so a `:?` here would break the fs opt-out
@@ -360,16 +368,20 @@ services:
     # shutdown drain, schedule.shutdown_drain_seconds, and then up to 5 s for a
     # scheduled backup it cancels to delete its archive. The drain defaults to 0,
     # which cancels at once, so the default adds the 5 s. They are not the whole
-    # teardown. It also waits for the Worker sessions' teardowns, up to 10 s plus
-    # 2 s (#3555), which normally take milliseconds; and a cancel that lands
-    # during a backup's archive write is not under the 5 s at all: the store
-    # finishes or abandons that write itself (#4186). test_compose_api_stop_grace.py
-    # (api/tests) pins only a necessary condition, that the default drain plus
-    # the 5 s stay below this service's grace. An operator who sets the drain
-    # must also give this service a stop_grace_period above the drain, the 5 s
-    # and the rest of the teardown, or Docker kills the API mid-drain and no
-    # cleanup runs. Whether to ship such a grace and a non-zero drain by default
-    # is Decide #4185.
+    # teardown. It also waits for the Worker sessions' teardowns, up to 1 s plus
+    # 2 s (#3555, cut from 10 s plus 2 s by #4185), which normally take
+    # milliseconds; and a cancel that lands during a backup's archive write is
+    # not under the 5 s at all: the store finishes or abandons that write itself
+    # (#4186). So the default teardown's bounded waits add up to 8 s, inside the
+    # 10 s default (CONFIGURATION.md Section 5.14, "The shutdown budget").
+    # test_compose_api_stop_grace.py (api/tests) pins that the default drain plus
+    # the 5 s stay below this service's grace, and
+    # test_drain_gives_up_on_a_teardown_that_ignores_its_cancel
+    # (api/tests/fleet/test_grpc_session.py) that the sessions' wait fits after
+    # them. An operator who sets the drain must also give this service a
+    # stop_grace_period above the drain, the 5 s and the rest of the teardown,
+    # or Docker kills the API mid-drain and no cleanup runs. Decide #4185 kept
+    # the default: no grace here, and a drain of 0.
     environment:
       # An entry below with a LITERAL value is a pin this deployment owns, not a
       # default: setting that same MCD_API_* name in .env changes nothing,
@@ -531,7 +543,8 @@ services:
     # Covers Manager.Close's own worst case, which is 550 s (issue #2934, owner
     # decision 2026-09-23; lengthened by the progress-aware stop, issue #3436).
     # SIGTERM ends the control-plane session and then runs Close, which JOINS the
-    # manager's background goroutines; Docker's 10 s default cut that join, and
+    # manager's background goroutines and every stop already executing (#3168);
+    # Docker's 10 s default cut that join, and
     # the code-level bound is far longer: 90 s flush + 370 s escalation (the
     # stop's 360 s cap + 10 s) + 30 s kill call + 30 s exit confirmation + 30 s
     # save-on restore, at the containerdriver defaults. The last three each run
@@ -565,8 +578,9 @@ services:
     #
     # The cost is bounded and rarely paid: the timer is a CEILING, not a wait, so
     # a Close that finds nothing in flight still exits in milliseconds. The full
-    # ~9 min is only reachable while a converger is inside a retry stop against a
-    # wedged daemon or a server that keeps writing until the stop's cap.
+    # ~9 min is only reachable while a stop is executing against a wedged daemon
+    # or a server that keeps writing until the stop's cap: a converger's retry
+    # stop, or a StopServer or a restart's stop leg, which Close joins too (#3168).
     stop_grace_period: 600s
     environment:
       MCD_WORKER_API_GRPC_ENDPOINT: api:50051

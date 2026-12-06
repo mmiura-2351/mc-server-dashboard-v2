@@ -14,7 +14,10 @@ from mc_server_dashboard_api.storage.adapters.object_client import (
     make_s3_client_factory,
 )
 from mc_server_dashboard_api.storage.adapters.object_store import S3Client, S3Object
-from mc_server_dashboard_api.storage.domain.errors import NotFoundError
+from mc_server_dashboard_api.storage.domain.errors import (
+    NotFoundError,
+    ObjectKeyUnencodableError,
+)
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store
 from tests.store_clock import StoreClock
 
@@ -216,3 +219,43 @@ async def test_put_if_absent_admits_one_of_many_concurrent_writers(
 
     assert created.count(True) == 1
     assert await _read(client, key) == bodies[created.index(True)]
+
+
+async def test_a_backslash_is_an_ordinary_key_character(
+    s3: tuple[S3Client, str, StoreClock, bool],
+) -> None:
+    # Storage reads `\` in a name as an ordinary character, so the store must
+    # keep it in the key (issues #4499, #4500). SeaweedFS rewrites it to `/`
+    # unless it runs with -s3.allowBackslashInKey: `dir\b` then landed on
+    # `dir/b`, and `\b` on `b`, overwriting each.
+    client, prefix, _, _ = s3
+    bodies = {"b": b"1", "\\b": b"2", "dir/b": b"3", "dir\\b": b"4"}
+    for name, body in bodies.items():
+        await client.put_object(prefix + name, body)
+
+    for name, body in bodies.items():
+        assert await _read(client, prefix + name) == body
+    listed = sorted(obj.key for obj in await client.list_objects(prefix))
+    assert listed == sorted(prefix + name for name in bodies)
+
+
+async def test_a_key_that_is_not_utf8_is_refused_and_stores_nothing(
+    s3: tuple[S3Client, str, StoreClock, bool],
+) -> None:
+    # botocore cannot encode a key holding a surrogate escape (a name byte that
+    # is not UTF-8), so the fake refuses one as the real client does: a fake
+    # that stored it hid issue #4503 from every adapter test.
+    client, prefix, _, _ = s3
+    key = prefix + "a\udcffb.dat"
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"x"
+
+    with pytest.raises(ObjectKeyUnencodableError):
+        await client.put_object(key, b"x")
+    with pytest.raises(ObjectKeyUnencodableError):
+        await client.upload_multipart(key, parts())
+    with pytest.raises(ObjectKeyUnencodableError):
+        await client.head_object(key)
+
+    assert await client.list_objects(prefix) == []

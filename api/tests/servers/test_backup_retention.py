@@ -268,6 +268,37 @@ def test_monthly_window_wraps_the_year_boundary() -> None:
     assert pruned == []
 
 
+@pytest.mark.timeout(5)
+def test_a_stored_huge_monthly_window_is_computed_quickly() -> None:
+    # Issue #4519: a policy stored before the API bounded the counts can hold a
+    # monthly count no date reaches. The window stops at year 1 instead of
+    # counting months down for ever, and keeps what that count means: one
+    # backup per month back to the oldest.
+    policy = RetentionPolicy.from_json({"daily": 0, "weekly": 0, "monthly": 2**64})
+    this_month_late = _backup(_NOW)
+    this_month_early = _backup(dt.datetime(2026, 7, 1, 0, 0, tzinfo=dt.timezone.utc))
+    year_one = _backup(dt.datetime(1, 1, 1, 0, 0, tzinfo=dt.timezone.utc))
+    pruned = backups_to_prune(
+        policy, [this_month_late, this_month_early, year_one], _NOW
+    )
+    assert pruned == [this_month_early]
+
+
+@pytest.mark.parametrize("tier", ["daily", "weekly"])
+def test_a_stored_huge_daily_or_weekly_window_stops_at_year_one(tier: str) -> None:
+    # Issue #4524: a stored daily or weekly count no date reaches made the window
+    # step past year 1 and raise OverflowError. The window stops at year 1 and
+    # keeps one backup per day or week back to the oldest.
+    policy = RetentionPolicy.from_json(
+        {"daily": 0, "weekly": 0, "monthly": 0, tier: 2**64}
+    )
+    today_late = _backup(_NOW)
+    today_early = _backup(dt.datetime(2026, 7, 10, 0, 0, tzinfo=dt.timezone.utc))
+    year_one = _backup(dt.datetime(1, 1, 1, 0, 0, tzinfo=dt.timezone.utc))
+    pruned = backups_to_prune(policy, [today_late, today_early, year_one], _NOW)
+    assert pruned == [today_early]
+
+
 def test_backup_kept_by_any_tier_survives() -> None:
     # daily=1 alone would prune yesterday's backup, but weekly=1 keeps it as the
     # newest of the current ISO week (2026-07-09 and 2026-07-10 share week 28).

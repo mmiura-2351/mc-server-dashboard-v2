@@ -33,9 +33,9 @@ while re-creating the plugin set (issue #1551), can leave a committed row
 behind; all reuse the #243/#252 seed-failure posture
 -- :class:`WorkingSetSeedFailedError` (503 ``seed_failed``) -- rather than an
 unmapped 500. It is now the ONLY post-commit failure class. A failed write pass
-leaves a row that cannot start, as its working set is only what was written
-(issue #4065): delete it and create or import it again. A failed plugin set
-leaves a startable row, as its working set is whole.
+leaves a row that cannot start or be exported, as its working set is only what
+was written (issues #4065, #4069): delete it and create or import it again. A
+failed plugin set leaves a startable row, as its working set is whole.
 
 Legacy incompatibility: legacy exports carry a different metadata shape. This
 slice does NOT implement compatibility; the format is documented (DEPLOYMENT.md)
@@ -89,6 +89,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
     PortAlreadyTakenError,
     PortRangeExhaustedError,
+    ServerCreationIncompleteError,
     ServerFilesUnsettledError,
     ServerNotFoundError,
     UnknownServerTypeError,
@@ -109,6 +110,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     content_dir_for_server_type,
     is_valid_plugin_filename,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.server_properties import (
@@ -176,6 +178,15 @@ _PLUGIN_STORED_FIELDS = (
     "mc_versions",
     "catalog_dependencies",
 )
+
+# The JSON fields of an exported plugin entry, each a list of the type the plugin
+# validation and resolution read its items as (issue #4504).
+_PLUGIN_LIST_FIELDS: dict[str, type] = {
+    "provides": str,
+    "dependencies": dict,
+    "mc_versions": str,
+    "catalog_dependencies": dict,
+}
 
 # The deepest a field of an exported plugin entry may nest, a scalar counted as
 # one level (issue #4332). What the platform writes nests three at most: a list
@@ -308,10 +319,11 @@ class ResolveServerExport:
     """Pre-flight the export a download grant is about to be minted for (#2352).
 
     Runs the checks :class:`ExportServer` runs before it streams anything, so the
-    mint returns the same 404 (unknown / cross-community server) and the same 409
-    ``server_unsettled`` the download would. A running server is the *common*
-    export failure, not a race: without this the browser would save the mint's
-    problem+json under the export's filename instead of showing the error.
+    mint returns the same 404 (unknown / cross-community server) and the same 409s
+    (``creation_incomplete``, ``server_unsettled``) the download would. A running
+    server is the *common* export failure, not a race: without this the browser
+    would save the mint's problem+json under the export's filename instead of
+    showing the error.
     """
 
     uow: UnitOfWork
@@ -319,6 +331,8 @@ class ResolveServerExport:
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
+        if server.creation_incomplete:
+            raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -348,6 +362,12 @@ class ExportServer:
     incrementally over the #262 streaming sink) plus a single
     ``export_metadata.json`` descriptor whose ``exported_at`` is read from the
     :class:`Clock` seam.
+
+    A server whose create seed or import did not finish is
+    :class:`ServerCreationIncompleteError` (issue #4069): its working set is only
+    what was written, and its archive would import as a whole server that can
+    start. The flag is only ever cleared, so a read without the lifecycle lock is
+    enough.
     """
 
     uow: UnitOfWork
@@ -360,6 +380,8 @@ class ExportServer:
         async with self.uow:
             server = await _load(self.uow, community_id, server_id)
             plugins = await self.uow.plugins.list_for_server(server_id)
+        if server.creation_incomplete:
+            raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
 
@@ -422,9 +444,12 @@ class ImportServer:
     pass the plugin rule, and its ``rel_path`` must be a safe relative path
     directly in the server type's content directory, one no other entry names
     (issue #4002), whose name leaves room for the ``.disabled`` suffix (issue
-    #4232). Its enum fields must hold their values, and no string in it
+    #4232) and ends in ``.jar`` or ``.jar.disabled`` (issue #4504). Its enum
+    fields must hold their values, and no string in it
     may carry a NUL or a lone surrogate (issue #4002). Its size, its digests and
-    the numbers in its JSON fields must be ones a row can hold (issue #4262). An
+    the numbers in its JSON fields must be ones a row can hold (issue #4262), and
+    each JSON field must be a list of what the plugin validation reads in it
+    (issue #4504). An
     entry that fails any of these is :class:`InvalidExportMetadataError`. Its
     display name is made to fit the display-name rule, as a catalog title is.
 
@@ -629,7 +654,9 @@ class ImportServer:
         so it is kept as it is, and only checked: it must be
         ``<content_dir>/<name>``, as every plugin row's is, since a remove or a
         toggle deletes or renames the path the row names, and it must be a safe
-        relative path (issue #4002). A disable renames it to ``<name>.disabled``,
+        relative path (issue #4002). Its name must end in ``.jar`` or
+        ``.jar.disabled``, in any case, the name the Files API leaves to the
+        Plugin API alone (issue #4504). A disable renames it to ``<name>.disabled``,
         so its name is held to the plugin rule's length too, less the suffix a
         disabled plugin's already carries (issue #4232), but not to the rule's
         characters: a restored jar's row keeps the name its file has on disk.
@@ -646,6 +673,8 @@ class ImportServer:
         integer its column holds; and ``sha256`` and ``checksum_sha512`` must fit
         the column and the index they are stored in (issue #4262). No field may
         nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
+        Each JSON field, when present, must be a list of what the plugin
+        validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504).
         Raises :class:`InvalidExportMetadataError` for an entry that fails any of
         these.
         """
@@ -669,9 +698,13 @@ class ImportServer:
         if not is_valid_plugin_filename(safe):
             raise InvalidExportMetadataError("plugin filename is not allowed")
         directory, _, name = rel_path.partition("/")
-        if directory != content_dir or name in ("", ".", "..") or "/" in name:
+        if (
+            directory != content_dir
+            or "/" in name
+            or not name.lower().endswith((".jar", ".jar.disabled"))
+        ):
             raise InvalidExportMetadataError("plugin rel_path is not allowed")
-        clean_name = name.removesuffix(".disabled")
+        clean_name = strip_disabled_suffix(name)
         if len(clean_name.encode("utf-8")) > MAX_PLUGIN_FILENAME_BYTES:
             raise InvalidExportMetadataError("plugin rel_path is not allowed")
         try:
@@ -684,6 +717,12 @@ class ImportServer:
         for key in ("display_name", *_PLUGIN_TEXT_FIELDS):
             if not isinstance(raw.get(key), str | None):
                 raise InvalidExportMetadataError(f"plugin {key} is not a string")
+        for key, item_type in _PLUGIN_LIST_FIELDS.items():
+            items = raw.get(key, [])
+            if not isinstance(items, list) or not all(
+                isinstance(item, item_type) for item in items
+            ):
+                raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
         if len(raw.get("sha256") or "") > _MAX_PLUGIN_SHA256_CHARS:
             raise InvalidExportMetadataError("plugin sha256 is too long")
         checksum = raw.get("checksum_sha512") or ""
@@ -809,7 +848,9 @@ class ImportServer:
         ``bedrock_port_taken`` (which imply nothing was created yet). A lifecycle
         lock lost before the plugin commit (issue #3927) is the same post-commit
         failure, rather than ``lifecycle_lock_lost``, whose retry would only meet
-        the name this import already took.
+        the name this import already took. So is a row the re-fetch no longer
+        finds (issue #3065): only a delete that took a lost lock removes it, and
+        the import's server is then gone.
         """
 
         if not plugin_dicts:
@@ -842,6 +883,7 @@ class ImportServer:
             PortAlreadyTakenError,
             PortRangeExhaustedError,
             LifecycleLockLostError,
+            ServerNotFoundError,
         ) as exc:
             _logger.warning(
                 "import plugin metadata failed (%s); server row committed but "

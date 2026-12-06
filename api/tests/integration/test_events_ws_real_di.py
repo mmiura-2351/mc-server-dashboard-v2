@@ -525,6 +525,7 @@ class _StopDuringSnapshotRead:
             if self._reads == self._snapshot_read:
                 with pytest.raises(WorkerUnavailableError):
                     await StopServer(
+                        store_generation=FakeStoreGenerationReader(),
                         uow=ServersUnitOfWork(factory, self._bus),
                         control_plane=FakeControlPlane(unavailable_kinds={"stop"}),
                         clock=FakeClock(_NOW),
@@ -582,6 +583,7 @@ async def test_server_stream_carries_the_desired_state_snapshot_and_change(
                 "final_snapshot_failed_worker_id": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
+                "has_enabled_backup_schedule": False,
             },
         ),
         ("status", {"desired_state": "stopped"}),
@@ -630,6 +632,7 @@ async def test_community_stream_carries_the_desired_state_snapshot_and_change(
                         "final_snapshot_failed_worker_id": None,
                         "backup_retention": None,
                         "creation_incomplete": False,
+                        "has_enabled_backup_schedule": False,
                     }
                 ]
             },
@@ -645,7 +648,7 @@ async def _seed_operator(
     db_url: str, community: CommunityId, user_id: uuid.UUID
 ) -> None:
     """Make ``user_id`` a second member of ``community``, one who creates and
-    deletes servers and sets their backup retention."""
+    deletes servers and sets their backup retention and backup schedules."""
 
     engine = create_async_engine(db_url)
     try:
@@ -668,6 +671,7 @@ async def _seed_operator(
                 Permission("server:create"),
                 Permission("server:delete"),
                 Permission("backup:schedule"),
+                Permission("schedule:manage"),
             },
             created_at=_NOW,
             updated_at=_NOW,
@@ -821,6 +825,78 @@ async def test_server_stream_carries_the_retention_policy_another_member_writes(
         "snapshot",
         {"keep_last": 3},
     )
+
+
+# --- whether a server has an enabled backup schedule (issue #4167) -----------
+
+
+async def test_server_stream_carries_whether_a_backup_schedule_is_enabled(
+    _database: str,
+) -> None:
+    """A detail page follows the backup schedules another member writes.
+
+    The writes go through the REST routes and the composition root's units of
+    work, and the socket reads the app's own bus. Each frame carries what the
+    server's schedules hold once the write commits, and the snapshot what they
+    held when the socket connected.
+    """
+
+    watcher = make_user()
+    community = await _seed_member(_database, watcher.id.value)
+    operator = make_user(username="bob", email="bob@example.com")
+    await _seed_operator(_database, community, operator.id.value)
+    app = create_app()
+    app.dependency_overrides[get_current_user_ws] = lambda: make_authentication(watcher)
+    app.dependency_overrides[get_current_user] = lambda: operator
+    app.dependency_overrides[get_audit_recorder] = RecordingAuditRecorder
+    app.dependency_overrides[get_version_catalog] = _OneVersionCatalog
+    app.dependency_overrides[get_servers_file_store] = FakeFileStore
+    app.dependency_overrides[get_servers_backup_store] = FakeBackupArchiveStore
+    client = _client(app)
+    created = client.post(
+        f"/api/communities/{community.value}/servers",
+        json={
+            "name": "survival",
+            "mc_edition": "java",
+            "mc_version": "1.21.1",
+            "server_type": "vanilla",
+            "config": {},
+        },
+    )
+    assert created.status_code == 201, created.text
+    server_id = created.json()["id"]
+    server = f"/api/communities/{community.value}/servers/{server_id}"
+    backup = {"action": "backup", "interval_seconds": 3600}
+    nightly = client.post(f"{server}/schedules", json={**backup, "name": "nightly"})
+    assert nightly.status_code == 201, nightly.text
+    nightly_url = f"{server}/schedules/{nightly.json()['id']}"
+    with client.websocket_connect(f"{server}/events") as ws:
+        snapshot = ws.receive_json()
+        disabled = client.patch(nightly_url, json={"enabled": False})
+        assert disabled.status_code == 200, disabled.text
+        hourly = client.post(f"{server}/schedules", json={**backup, "name": "hourly"})
+        assert hourly.status_code == 201, hourly.text
+        deleted = client.delete(f"{server}/schedules/{hourly.json()['id']}")
+        assert deleted.status_code == 204, deleted.text
+        enabled = client.patch(nightly_url, json={"enabled": True})
+        assert enabled.status_code == 200, enabled.text
+        _publish(
+            client,
+            app.state.real_time_events,
+            server_id=server_id,
+            event=notification_event(kind="race_over", action="race over"),
+        )
+        frames = _frames_until_race_over(ws)
+    assert [(frame["stream"], frame["payload"]) for frame in frames] == [
+        ("status", {"has_enabled_backup_schedule": False}),
+        ("status", {"has_enabled_backup_schedule": True}),
+        ("status", {"has_enabled_backup_schedule": False}),
+        ("status", {"has_enabled_backup_schedule": True}),
+    ]
+    assert (
+        snapshot["stream"],
+        snapshot["payload"].get("has_enabled_backup_schedule"),
+    ) == ("snapshot", True)
 
 
 # --- mid-stream re-authentication over the real graph (issue #3227) ----------

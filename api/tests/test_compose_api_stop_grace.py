@@ -9,9 +9,12 @@ owner decision on #2934). A grace below those two would kill the API mid-drain,
 and no cleanup would run.
 
 This pins a necessary condition only, not that the whole teardown fits: the
-teardown also waits for the Worker sessions' teardowns, bounded at 10 s plus
-2 s (#3555), and a cancel during a backup's archive write is outside the 5 s
-(#4186). The worker's own guard is ``TestComposeWorkerStopGraceCoversClose``.
+teardown also waits for the Worker sessions' teardowns, bounded at 1 s plus
+2 s (#3555, #4185), which
+``test_drain_gives_up_on_a_teardown_that_ignores_its_cancel``
+(``tests/fleet/test_grpc_session.py``) checks against the same grace, and a
+cancel during a backup's archive write is outside the 5 s (#4186). The worker's
+own guard is ``TestComposeWorkerStopGraceCoversClose``.
 """
 
 from __future__ import annotations

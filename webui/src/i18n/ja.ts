@@ -120,6 +120,10 @@ export const ja: Record<TranslationKey, string> = {
   "common.cancel": "キャンセル",
   "common.close": "閉じる",
   "common.toastRepeated": "{count} 回発生",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "他 {count} 件",
+  "common.toastDropped": "古いエラー {count} 件は表示されていません",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
@@ -128,8 +132,17 @@ export const ja: Record<TranslationKey, string> = {
   "common.resizeColumn": "ドラッグで幅を変更、ダブルクリックでリセット",
   "common.chooseFile": "ファイルを選択",
   "common.noFileChosen": "ファイルが選択されていません",
+  "common.fieldError.required": "値を入力してください。",
+  "common.fieldError.tooShort": "未入力か、短すぎます。",
+  "common.fieldError.tooLong": "長すぎます。",
+  "common.fieldError.tooSmall": "値が小さすぎます。",
+  "common.fieldError.tooLarge": "値が大きすぎます。",
+  "common.fieldError.badFormat": "形式が正しくありません。",
+  "common.fieldError.invalid": "値が正しくありません。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
+  "common.lifecycleLockLost":
+    "操作が完了する前に中断されました。もう一度お試しください。",
   "common.serverAssigned":
     "サーバーはまだWorkerに割り当てられています。切り離されるまで待ってから、もう一度お試しください。",
   "common.serverHeld.busy":
@@ -258,6 +271,7 @@ export const ja: Record<TranslationKey, string> = {
     "このサーバーで別の操作が進行中です。しばらく待ってから再試行してください。",
   // 409 command_expired (issue #3305); the host never ran the command, so retry.
   // A stop keeps its intent and is also replayed on its own after a short grace.
+  // A start stays pending and has startExpired (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "操作は適用されませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   // 409 command_failed (issue #2420); the server may or may not have moved, and
@@ -271,19 +285,34 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーを停止できませんでした: まだ稼働中です。システムが停止を試行し続けます。",
   "dashboard.lifecycle.restartPending":
     "サーバーを再起動できませんでした: 一時的に停止している可能性があります。システムが自動的に復帰させます。",
-  // 409 worker_busy on start (issue #2445); ambiguous at the edge, so this must
-  // not promise the start will happen — it says it may still come up and to
-  // retry only if the server stays stopped.
+  // 409 worker_busy on start (issue #2445); the start stays pending, so this
+  // promises a retry, not success, and names the stop that cancels it
+  // (issue #3923). See en.ts.
   "dashboard.lifecycle.startPending":
-    "サーバーをすぐに起動できませんでした: このサーバーで別の操作が進行中です。起動は自動的に適用される場合があります。サーバーの状態を確認し、停止したままの場合のみ再度起動してください。",
+    "サーバーをすぐに起動できませんでした: このサーバーで別の操作が進行中です。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
   // 409 invalid_transition on start (issue #2445): すでに起動指定済みなので、保留中の
   // 起動を伝えられた後の再試行にはこのメッセージを返す。
   "dashboard.lifecycle.startAlreadyRunning":
     "サーバーはすでに起動中または起動処理中のため、起動する必要はありません。",
+  // 409 command_expired / 503 worker_unavailable on start (issue #3923); the
+  // start stays pending on its host, so a retry would answer
+  // invalid_transition. See en.ts.
+  "dashboard.lifecycle.startExpired":
+    "まだ起動していません: サーバーホストが他の処理で混み合っていて、時間内に起動を実行できませんでした。起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。",
+  "dashboard.lifecycle.startUnconfirmed":
+    "サーバーホストから起動の確認が取れませんでした。通常、起動の指示は保留されたままで、システムがそのホストで自動的に起動をやり直します。取りやめる場合は、サーバーを停止してください。「起動」が再び使える場合は、何も起動されていないので、もう一度起動してください。",
+  "dashboard.lifecycle.startWorkerOffline":
+    "サーバーホストに接続できません。「起動」が再び使える場合は、何も起動されていないので、もう一度起動してください。そうでない場合、起動の指示はホストが再接続するまで保留されます。再接続を待つか、起動を取りやめる場合はサーバーを停止してください。",
   "dashboard.lifecycle.finalSnapshotRefused":
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。スナップショットなしで切り離すには、サーバーの画面で「保存せずに切り離す…」を使ってください。",
   "dashboard.lifecycle.creationIncomplete":
     "このサーバーは作成が完了していないため、起動できません。サーバーを削除してから、作成またはインポートをやり直してください。",
+  // 409 member_name_refused on start (#3976); see en.ts.
+  "dashboard.lifecycle.memberNameRefused":
+    "起動できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。サーバーを停止した状態で、「ファイル」タブからそのフォルダーを削除または移動し、もう一度起動してください。",
+  // 409 launch_file_is_a_directory on start or restart (#3299); see en.ts.
+  "dashboard.lifecycle.launchFileIsADirectory":
+    "起動できませんでした: サーバーの ops.json または whitelist.json がフォルダーになっているため、プレイヤーグループの変更を書き込めませんでした。「停止」が使える場合は、先にサーバーを停止してください。そのうえで「ファイル」タブからそのフォルダーを削除し、もう一度起動してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -298,6 +327,11 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストとの通信に失敗しました。しばらく待ってから再試行してください。",
   "dashboard.lifecycle.jarUnavailable":
     "サーバーファイルを準備できませんでした。しばらく待ってから再試行してください。",
+  // 503 storage_unavailable / seed_failed on start (issue #3317); see en.ts.
+  "dashboard.lifecycle.storageUnavailable":
+    "起動できませんでした: サーバーのファイルを保管しているストレージを現在利用できないため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
+  "dashboard.lifecycle.seedFailed":
+    "起動できませんでした: プレイヤーグループの変更をサーバーの ops.json または whitelist.json に書き込めなかったため、サーバーは起動していません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   // 503 worker_unavailable on stop / restart (issue #2440); the intent was
   // already committed and the outcome is unknown, not undone.
   "dashboard.lifecycle.stopUnconfirmed":
@@ -307,11 +341,14 @@ export const ja: Record<TranslationKey, string> = {
   // 503 worker_unavailable on stop / restart from a Worker that is not
   // connected (issue #3820); nothing recovers the server on its own.
   "dashboard.lifecycle.stopWorkerOffline":
-    "サーバーホストに接続できません。停止の指示は有効なままです。猶予時間内にホストが戻れば、そのホストで最終スナップショットを取って停止が完了します。ホストが戻ったあとでもう一度停止すれば、すぐに完了します。ホストがこのまま戻らない場合は、もう一度停止すると最終スナップショットを取らずにすぐ切り離せます。そのあと起動すると別のホストへ移せます。ただし、元のホストが確実に停止していると分かってから行ってください。そうでないと、同じワールドが2つのホストで同時に動く恐れがあります。",
+    "サーバーホストに接続できません。停止の指示は有効なままです。猶予時間内にホストが戻れば、そのホストで最終スナップショットを取って停止が完了します。ホストが戻ったあとでもう一度停止すれば、すぐに完了します。ホストがこのまま戻らない場合は、もう一度停止すると最終スナップショットを取らずに切り離せます（ホストから受け取ったデータの保存がまだ続いている場合は、終わってからもう一度停止してください）。そのあと起動すると別のホストへ移せます。ただし、元のホストが確実に停止していると分かってから行ってください。そうでないと、同じワールドが2つのホストで同時に動く恐れがあります。",
   "dashboard.lifecycle.stopHeldWorkerOffline":
     "サーバーホストに接続できず、サーバーは切り離されないままです。ホストが最終スナップショットを拒否しているため、もう一度停止しても切り離されません。ホストが戻って最終スナップショットを取ったとき、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎたとき（スナップショットなし）、または停止の権限を持つ人が保存せずに切り離したときに切り離されます。",
   "dashboard.lifecycle.restartWorkerOffline":
     "サーバーホストに接続できないため、システムはこのサーバーを再起動できません。ホストが戻ったら、もう一度再起動してください。別のホストへ移す場合は、停止を2回行ってから起動してください。ただし、元のホストが確実に停止していると分かってから行ってください。そうでないと、同じワールドが2つのホストで同時に動く恐れがあります。",
+  // 503 worker_not_yet_reconnected on stop (#3966); see en.ts.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "システムの再起動後、サーバーホストがまだ再接続していないため、停止しても切り離していません。ホストがサーバーを動かしたまま戻ってくる可能性があり、戻ればそのホストで最終スナップショットを取って停止が完了します。ホストが戻らない場合は、システムの起動から再調整の待ち時間（既定で約11分）が過ぎたあとにもう一度停止すると、最終スナップショットを取らずに切り離せます。別のホストへ移すのは、元のホストが確実に停止していると分かってからにしてください。",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "再接続中 — 表示の更新が遅れることがあります",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -445,24 +482,29 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーホストがこのサーバーの別の処理で使用中のため、最終スナップショットをまだ取れていません。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
   "serverDetail.held.unavailable":
     "サーバーホストが最終スナップショットを取れませんでした。最終スナップショットは自動で再試行されます。成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。",
-  "serverDetail.snapshotFailed.title": "最終スナップショットに失敗しました",
+  "serverDetail.snapshotFailed.title":
+    "最終スナップショットの保存を確認できませんでした",
   "serverDetail.snapshotFailed.body":
-    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
+    "このサーバーが最後に停止したとき、最新のワールドの保存を確認できませんでした。理由: {reason}。最新のファイルはホスト {worker} に残っています。サーバーが別のホストで起動したとき、または起動前にファイルが編集・復元されたとき、前回のスナップショット以降の変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、ホスト {worker} で起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。この表示は、サーバーが再び稼働するか、スナップショットが成功すると消えます。",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "ホストがスナップショットを取得できなかったか、ストレージに送信できませんでした (transfer_failed)",
+    "ホストは、スナップショットがストレージに届いたことを確認できませんでした (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "ホストが接続されていなかったため、スナップショットを取得していません (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":
     "ダッシュボードの設定が足りず、ホストにスナップショットを依頼できませんでした (not_sent)",
   "serverDetail.snapshotFailed.reason.other": "ホストが {status} を返しました",
+  "serverDetail.snapshotFailed.sessionEnded.title":
+    "最終スナップショットの失敗が続いています",
+  "serverDetail.snapshotFailed.sessionEnded.body":
+    "ホスト {worker} は、このサーバーの最終スナップショットを取るたびにダッシュボードとの接続が切れているため、最新のワールドはまだ保存されていません。最新のファイルはホストに残っており、サーバーはこのホストから切り離されないままです。スナップショットが成功するまで、このサーバーの起動・編集・バックアップ・削除はできません。最終スナップショットはホストが接続している間に自動で再試行され、もう一度停止するとすぐに再試行されます。ホスト {worker} を確認してください。スナップショットの取得中に接続が切れています。ホストをオフラインにした場合は、ホストが戻らないまま再調整の待ち時間（既定で約11分）が過ぎたとき、またはホストから受け取り済みのデータの保存が終わった後にもう一度停止したときに、スナップショットなしで切り離されます。この表示は、スナップショットが成功するか、サーバーが切り離されると消えます。",
   "serverDetail.creationIncomplete.title": "作成が完了していません",
   "serverDetail.creationIncomplete.body":
-    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、ファイルが揃っていない可能性があります。完了するまでサーバーは起動できず、スケジュールによる起動は毎回失敗として記録されます。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
+    "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、ファイルが揃っていない可能性があります。完了するまでサーバーは起動もエクスポートもできず、スケジュールによる起動は毎回失敗として記録されます。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
   "serverDetail.release.button": "保存せずに切り離す…",
   "serverDetail.release.dialogTitle":
     "最終スナップショットを取らずにこのサーバーを切り離しますか？",
   "serverDetail.release.dialogBody":
-    "サーバーホストはこのサーバーの最新のワールドをまだ保存していません。いま切り離すと、前回のスナップショット以降の変更が失われる可能性があります。次にサーバーが別のホストで起動したとき、またはファイルが編集・復元された時点で、その変更は失われます。元のホストでサーバーのコピーがまだ動いている可能性があり、別のホストで起動すると同じワールドが2つ同時に動く恐れがあります。この操作は取り消せません。",
+    "サーバーホストはこのサーバーの最新のワールドをまだ保存していません。いま切り離すと、前回のスナップショット以降の変更が失われる可能性があります。次にサーバーが別のホストで起動したとき、またはファイルが編集・復元された時点で、その変更は失われます。前回の起動以降に行ったプレイヤーグループの変更がまだファイルに反映されていない場合は、元のホストで起動しても同じです。起動時に、まずその変更がファイルに書き込まれるためです。元のホストでサーバーのコピーがまだ動いている可能性があり、別のホストで起動すると同じワールドが2つ同時に動く恐れがあります。この操作は取り消せません。",
   "serverDetail.release.confirm": "保存せずに切り離す",
   "serverDetail.release.error.notHeld":
     "このサーバーはもう最終スナップショット待ちで保留されていないため、何も切り離していません。その間に最終スナップショットが成功した可能性があります。",
@@ -474,6 +516,7 @@ export const ja: Record<TranslationKey, string> = {
   // Settings tab (WEBUI_SPEC.md 6.9).
   "serverDetail.settings.general": "全般",
   "serverDetail.settings.name": "サーバー名",
+  "serverDetail.settings.nameTooLong": "サーバー名は{max}文字までです。",
   "serverDetail.settings.gamePort": "ゲームポート",
   "serverDetail.settings.config": "設定の上書き",
   "serverDetail.settings.configKey": "キー",
@@ -526,6 +569,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.danger.deleteButton": "削除…",
   "serverDetail.danger.deleteAwaitsRelease":
     "削除する前にサーバーを停止し、サーバーが切り離されるまでお待ちください。",
+  "serverDetail.danger.deleteNotAtRest": "削除にはサーバーの停止が必要です。",
   "serverDetail.delete.dialogTitle": "サーバーを削除",
   "serverDetail.delete.dialogBody":
     "サーバー、そのデータおよびバックアップを完全に削除します。この操作は元に戻せません。確認のためサーバー名を入力してください。",
@@ -538,6 +582,8 @@ export const ja: Record<TranslationKey, string> = {
     "この変更を行う前にサーバーを停止してください。",
   // The at-rest precondition (409 server_unsettled); action-agnostic (#2360).
   "serverDetail.error.unsettled": "この操作にはサーバーの停止が必要です。",
+  "serverDetail.error.serverBusy":
+    "このサーバーでは別の操作が実行中のため、何も変更されていません。しばらくしてからもう一度お試しください。",
   "serverDetail.error.invalidServerName":
     "そのサーバー名は使用できません。空欄にせず、制御文字を含まない名前を入力してください。",
   "serverDetail.error.serverNameExists":
@@ -553,7 +599,8 @@ export const ja: Record<TranslationKey, string> = {
     "メモリ上限は 512〜1048576 MiB の整数である必要があります。",
   "serverDetail.error.invalidCpuAllocation":
     "CPU割り当ては 100〜128000 ミリコアの整数である必要があります。",
-  // The config-blob guard (issue #94); all four reasons are reachable here.
+  // The config-blob guard (issue #94) and a lone surrogate (issue #4520); all
+  // four are reachable here.
   "serverDetail.error.configTooLarge":
     "設定の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
   "serverDetail.error.configNullValue":
@@ -631,15 +678,16 @@ export const ja: Record<TranslationKey, string> = {
   "backups.retention.hint":
     "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。",
   "backups.retention.keepLastHint":
-    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になります。こうしたバックアップは、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。",
+    "定期バックアップにのみ適用されます。手動・アップロード・イベントのバックアップが自動削除されることはありません。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけでは保持件数に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.tieredHint":
-    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になります。こうしたものは、その期間に優先されるバックアップがない場合にのみ保持されます。",
+    "設定した日数・週数・月数の範囲で、日・週・月ごとに定期バックアップを1件ずつ保持し、それ以外の定期バックアップは削除されます。各期間で保持するのは最新のものですが、「破損」と表示されたものはほかより後回しになり、その期間に優先されるバックアップがない場合にのみ保持されます。サイズが「不明」のものは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。",
   "backups.retention.save": "保持設定を保存",
   "backups.retention.saved": "保持ポリシーを保存しました。",
   "backups.retention.cleared": "保持ポリシーを解除しました。",
-  "backups.retention.error.keepLast": "1以上の整数を入力してください。",
+  "backups.retention.error.keepLast":
+    "1以上{max}以下の整数を入力してください。",
   "backups.retention.error.tiered":
-    "0以上の整数を入力し、少なくとも1つは0より大きい値にしてください。",
+    "0以上{max}以下の整数を入力し、少なくとも1つは0より大きい値にしてください。",
   "backups.retention.error.invalid": "その保持ポリシーは無効です。",
   // An enabled backup schedule with no retention policy (keep all) grows
   // without bound (#4084): warned on both the Backups and Schedules tabs.
@@ -694,6 +742,8 @@ export const ja: Record<TranslationKey, string> = {
     "バックアップは復元されましたが、後続の処理が完了しませんでした。もう一度復元してください。",
   "backups.error.restoreOutcomeUnknown":
     "バックアップが復元された可能性がありますが、復元は完了しませんでした。もう一度復元してください。",
+  "backups.error.restoreCorrupt":
+    "復元されませんでした: このバックアップのデータは破損しています。このバックアップは「破損」として記録されました。それでも復元する場合は、復元ダイアログでリスクを了承してください。",
   "backups.error.unsettled":
     "サーバーが起動／停止の途中です。完全に停止または稼働してから再度お試しください。",
   "backups.error.invalidArchive":
@@ -713,11 +763,14 @@ export const ja: Record<TranslationKey, string> = {
     "別の操作が進行中です。完了するまでお待ちください。",
   "backups.error.serverPropertiesUnreadable":
     "バックアップを取得できませんでした: server.properties が通常のファイルではない（シンボリックリンクなど）か、4 MiB を超えているため、稼働中のワールドの保存を一時停止できません。停止中のサーバーはバックアップできます。再度起動する前に、通常の server.properties に戻してください。",
+  "backups.error.commandExpired":
+    "バックアップを取得できませんでした: サーバーホストが他の処理で混み合っていて、時間内に実行できませんでした。もう一度お試しください。",
   "backups.error.tooLarge":
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
+  "backups.error.gone": "このバックアップはもう存在しません。",
 
   // Schedules tab (WEBUI_SPEC.md 6.13, issue #1842).
   "schedules.noRead": "スケジュールを表示する権限がありません。",
@@ -803,7 +856,7 @@ export const ja: Record<TranslationKey, string> = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になります。こうしたバックアップは、優先されるバックアップだけではN件に届かない場合にのみ保持されます。手動・アップロード・イベントのバックアップが削除されることはありません。",
+    "このサーバーにはまだ保持ポリシーがありません。スケジュールを作成すると、定期バックアップを最新のN件だけ保持するポリシーが設定され、それ以外の定期バックアップは既存のものも含めて削除されます。「破損」と表示された定期バックアップはほかより後回しになり、優先されるバックアップだけではN件に届かない場合にのみ保持されます。サイズが「不明」の定期バックアップは「破損」かどうかにかかわらず、さらにその後になるため、ほかのバックアップを押しのけることはありません。また、サイズが「不明」のあいだは自動では削除されませんが、自分で削除することはできます。手動・アップロード・イベントのバックアップが削除されることはありません。",
   "schedules.dialog.retentionKeepAllHint":
     "このサーバーには保持ポリシーがないため、定期バックアップは削除するか「バックアップ」タブでポリシーを設定するまで、すべて保持されます。",
   // Keep-last N prunes at once: the count of existing scheduled backups it
@@ -840,6 +893,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.error.invalidWarnings":
     "警告は1〜120分（間隔より短い）の重複しないオフセットとメッセージが必要です。",
   "schedules.error.generic": "問題が発生しました。もう一度お試しください。",
+  "schedules.error.gone": "このスケジュールはもう存在しません。",
   "schedules.error.retentionNotSet":
     "スケジュールは作成されましたが、保持ポリシーを設定できませんでした。定期バックアップは引き続き無制限に保持されます。「バックアップ」タブで設定してください。",
   "schedules.deleteDialog.title": "スケジュールを削除",
@@ -961,7 +1015,8 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.nameTooLong": "名前が長すぎます。",
   "files.error.pathTooDeep":
     "パスの階層が深すぎます。サーバーファイルのフォルダーは 128 階層までです。",
-  "files.error.pathTooLong": "パスが長すぎます。パスは 4,095 バイトまでです。",
+  "files.error.pathTooLong":
+    "パスが長すぎます。パスは 847 バイトまで、新しいフォルダーのパスは 842 バイトまでです。",
   "files.error.invalidNameCharacter":
     "名前に使用できない文字（制御文字や \\ など）が含まれています。別の名前を指定してください。",
   "files.error.nameNoLongerAllowed":
@@ -985,6 +1040,8 @@ export const ja: Record<TranslationKey, string> = {
     "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
   "files.error.storageUnavailable":
     "現在、ファイルストレージを利用できません。しばらくしてから再度お試しください。",
+  "files.error.storageMayHaveApplied":
+    "変更の途中でファイルストレージが応答しなくなったため、変更の一部または全部が反映されている可能性があります。ファイルを確認し、必要であればもう一度お試しください。",
   "files.error.uploadBusy":
     "現在、確認中のアーカイブのアップロードが多すぎます。何も展開されていません。しばらくしてから再度お試しください。",
   "files.error.serverBusy":
@@ -1167,6 +1224,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.portCheckFailed": "そのポートを確認できませんでした。",
   "serverCreate.nameLabel": "サーバー名",
   "serverCreate.namePlaceholder": "survival",
+  "serverCreate.nameTooLong": "サーバー名は{max}文字までです。",
   // Per-server resource allocation in the create wizard (issue #715).
   "serverCreate.memoryLimitLabel": "メモリ上限（MiB）",
   "serverCreate.memoryLimitDefault": "既定値",
@@ -1215,14 +1273,20 @@ export const ja: Record<TranslationKey, string> = {
     "その参加アドレス名は無効です。小文字・数字・ハイフンのみ使用できます。",
   "serverCreate.error.slug_taken":
     "その参加アドレス名はすでに使用されています。別の名前を選択してください。",
-  // The config-blob guard (issue #94); only these two reasons are reachable
-  // from the wizard (see en.ts for why).
+  // The config-blob guard's size ceiling (issue #94) and a lone surrogate
+  // (issue #4520): the two the wizard can trip (see en.ts for why).
   "serverCreate.error.config_too_large":
     "server.properties の上書きが大きすぎます。全体で64KiB以内に収まるよう、値を短くするか削除してください。",
   "serverCreate.error.config_lone_surrogate":
     "上書きのキーまたは値に壊れた文字（途中で欠けた絵文字など）が含まれています。該当の文字を入力し直すか削除してください。",
   "serverCreate.error.seed_failed":
     "サーバーは作成されましたが、作成が完了しなかったため起動できません。サーバーを削除してから、もう一度作成してください。",
+  "serverCreate.error.port_range_exhausted":
+    "許可された範囲のゲームポートはすべて使用中です。不要なサーバーを削除するか、プラットフォーム管理者にポート範囲の拡大を依頼してください。",
+  "serverCreate.error.retired_config_key":
+    "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
+  "serverCreate.error.catalog_unavailable":
+    "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.
@@ -1246,7 +1310,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverCreate.import.error.name_too_long":
     "そのアーカイブには、名前が 255 バイトを超えるエントリが含まれています。名前を短くしてからインポートしてください。",
   "serverCreate.import.error.path_too_long":
-    "そのアーカイブには、パスが 4,095 バイトを超えるエントリが含まれています。パスを短くしてからインポートしてください。",
+    "そのアーカイブには、パスが 847 バイトを超えるエントリが含まれています。パスを短くしてからインポートしてください。",
   // The import assigns the join address itself (issue #3022); see en.ts.
   "serverCreate.import.error.slug_taken":
     "インポート中に、割り当てようとした参加アドレス名を他のサーバーが取得しました。サーバーは作成されていません。もう一度インポートすると別の名前が割り当てられます。",
@@ -1305,6 +1369,8 @@ export const ja: Record<TranslationKey, string> = {
     "メンバーを削除できませんでした。もう一度お試しください。",
   "communitySettings.members.roleError":
     "ロールを更新できませんでした。もう一度お試しください。",
+  "communitySettings.members.errLastOwner":
+    "コミュニティにはOwnerロールを持つメンバーが少なくとも1人必要です。先に別のメンバーにOwnerロールを付与してください。",
 
   // Audit tab (WEBUI_SPEC.md 6.10).
   "communitySettings.audit.heading": "監査ログ",
@@ -1556,6 +1622,8 @@ export const ja: Record<TranslationKey, string> = {
     "メンバー、サーバー、および少なくとも1つの権限を選択してください。",
   "communitySettings.grants.createError":
     "権限付与を作成できませんでした。もう一度お試しください。",
+  "communitySettings.grants.errGrantExists":
+    "このメンバーにはこのサーバーの権限付与がすでにあります。別の権限を付与するには、先にそれを取り消してください。",
 
   // General tab.
   "communitySettings.general.heading": "全般",
@@ -1604,6 +1672,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.kindLabel": "種類",
   "communitySettings.groups.createSubmit": "グループを作成",
   "communitySettings.groups.nameEmpty": "グループ名を入力してください。",
+  "communitySettings.groups.errNameTaken":
+    "この名前のグループはすでに存在します。",
   "communitySettings.groups.created": "グループを作成しました。",
   "communitySettings.groups.renameDialogTitle": "グループ名を変更",
   "communitySettings.groups.renameSubmit": "名前を保存",
@@ -1629,6 +1699,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.groups.usernamePlaceholder": "ユーザー名",
   "communitySettings.groups.playerFieldsEmpty":
     "UUIDとユーザー名を入力してください。",
+  "communitySettings.groups.errInvalidPlayer":
+    "有効なプレイヤーUUIDではありません。",
   "communitySettings.groups.playerAdded": "プレイヤーを追加しました。",
   "communitySettings.groups.serversHeading": "適用中のサーバー",
   "communitySettings.groups.serversLoading": "サーバーを読み込んでいます…",
@@ -1699,6 +1771,11 @@ export const ja: Record<TranslationKey, string> = {
   "admin.versions.gcDone":
     "未使用のJAR {count} 個を削除し、{bytes} を解放しました。",
   "admin.versions.gcError": "ディスク容量を解放できませんでした。",
+  // See en.ts for the cases these cover (issue #3887).
+  "admin.versions.gcDoneWithFailures":
+    "未使用のJAR {count} 個を削除し、{bytes} を解放しました。{failed} 個は削除できなかったため、次回の実行で再試行します。",
+  "admin.versions.gcStoreNotOwned":
+    "何も削除されていません。ストレージがこのダッシュボードのデータベースのものであることを、API が確認できませんでした。このダッシュボードのデータベースがこのストレージを所有すべきもので、他のダッシュボードが使っていない場合は、ストレージを使うすべての API を停止し、ストレージに mcsd-owner.json があれば削除してから、この API を起動し直してください。それでも拒否される場合は、python -m mc_server_dashboard_api.store_claim_cli を実行してから API を再起動してください。その後は、このデータベースに記録されていないストレージ内のファイルが、API のクリーンアップですべて削除されます。",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "プラットフォーム上のすべてのコミュニティ。プロビジョニングは管理者専用で、セルフサービスでの作成には対応していません。",
@@ -1978,7 +2055,9 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.workerUnavailable":
     "サーバーエージェントが切断されています。しばらくしてから再度お試しください。",
   "plugins.error.storageUnavailable":
-    "現在ストレージを利用できないため、変更は行われていません。しばらくしてから再度お試しください。",
+    "現在ストレージを利用できないため、操作を完了できませんでした。しばらくしてから再度お試しください。",
+  "plugins.error.uploadBusy":
+    "現在、確認中のアップロードが多すぎます。何もインストールされていません。しばらくしてから再度お試しください。",
   "plugins.error.downloadTooLarge":
     "クライアント用Modのサイズ ({size}) がブラウザでのダウンロード上限 (512 MiB) を超えています。",
   "plugins.error.generic": "エラーが発生しました。もう一度お試しください。",
@@ -2070,6 +2149,8 @@ export const ja: Record<TranslationKey, string> = {
     "リソースパックをダウンロードできませんでした。",
   "resourcePacks.error.storageUnavailable":
     "現在、リソースパックのストレージを利用できません。しばらくしてから再度お試しください。",
+  "resourcePacks.error.uploadBusy":
+    "現在、確認中のアップロードが多すぎます。リソースパックは保存されていません。しばらくしてから再度お試しください。",
 
   // Server resource pack assignment (issue #1179).
   "serverDetail.resourcePack.heading": "リソースパック",

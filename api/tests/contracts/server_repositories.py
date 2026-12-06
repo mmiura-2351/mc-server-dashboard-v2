@@ -557,6 +557,9 @@ class ServerRepositoryContract:
             assert parameter.default is inspect.Parameter.empty
 
     @pytest.mark.parametrize(
+        "as_unknown", [False, True], ids=["release", "release-as-unknown"]
+    )
+    @pytest.mark.parametrize(
         ("desired", "stored_worker", "stored_at", "read_at", "applies"),
         [
             (DesiredState.STOPPED, "w1", _NOW, _NOW, True),
@@ -584,14 +587,19 @@ class ServerRepositoryContract:
         stored_at: dt.datetime | None,
         read_at: dt.datetime | None,
         applies: bool,
+        as_unknown: bool,
     ) -> None:
         # Issue #3766: the release a stop convergence owes a wedged row matches only
         # while the row is still desired=stopped on the Worker it read, and no
-        # Worker report has landed since the read, a first report included.
+        # Worker report has landed since the read, a first report included. Issue
+        # #3850: so does the release of a row read stopping, which writes unknown.
         workers = {"w1": WorkerId(uuid.uuid4()), "w2": WorkerId(uuid.uuid4())}
+        unknown_at = _LATER + dt.timedelta(minutes=5) if as_unknown else None
         item = server(contract_community_id)
         item.desired_state = desired
-        item.observed_state = ObservedState.STOPPED
+        item.observed_state = (
+            ObservedState.STOPPING if as_unknown else ObservedState.STOPPED
+        )
         item.observed_at = stored_at
         item.assigned_worker_id = workers[stored_worker]
         async with server_repository_harness.open() as tx:
@@ -599,16 +607,26 @@ class ServerRepositoryContract:
             await tx.commit()
         async with server_repository_harness.open() as tx:
             cleared = await tx.repository.clear_stale_assignment(
-                item.id, workers["w1"], observed_at=read_at
+                item.id,
+                workers["w1"],
+                observed_at=read_at,
+                observe_unknown_at=unknown_at,
             )
             await tx.commit()
         assert cleared is applies
         async with server_repository_harness.open() as tx:
             row = await tx.repository.get_by_id(item.id)
         assert row is not None
-        assert (row.desired_state, row.observed_at, row.assigned_worker_id) == (
+        written = applies and as_unknown
+        assert (
+            row.desired_state,
+            row.observed_state,
+            row.observed_at,
+            row.assigned_worker_id,
+        ) == (
             desired,
-            stored_at,
+            ObservedState.UNKNOWN if written else item.observed_state,
+            unknown_at if written else stored_at,
             None if applies else item.assigned_worker_id,
         )
 
@@ -1568,6 +1586,49 @@ class ServerRepositoryContract:
         assert row.final_snapshot_failure == (failure if applies else None)
 
     @pytest.mark.parametrize(
+        ("row", "applies"),
+        [
+            ("held", True),
+            ("released", False),
+            ("another-worker", False),
+            ("running", False),
+        ],
+    )
+    async def test_a_held_final_snapshot_failure_lands_only_on_its_workers_hold(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        row: str,
+        applies: bool,
+    ) -> None:
+        # Issue #4007: written on a stop still held by the Worker it names.
+        item = server(contract_community_id)
+        item.desired_state = (
+            DesiredState.RUNNING if row == "running" else DesiredState.STOPPED
+        )
+        worker = item.assigned_worker_id
+        assert worker is not None
+        if row == "released":
+            item.assigned_worker_id = None
+        elif row == "another-worker":
+            item.assigned_worker_id = WorkerId(uuid.uuid4())
+        failure = FinalSnapshotFailure(reason="session_ended", worker_id=worker)
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            recorded = await tx.repository.record_held_final_snapshot_failure(
+                item.id, failure
+            )
+            await tx.commit()
+        assert recorded is applies
+        async with server_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.id)
+        assert stored is not None
+        assert stored.final_snapshot_failure == (failure if applies else None)
+        assert stored.assigned_worker_id == item.assigned_worker_id
+
+    @pytest.mark.parametrize(
         ("write", "kept"),
         [
             ("running-report", False),
@@ -1675,6 +1736,52 @@ class ServerRepositoryContract:
             stored = await tx.repository.get_by_id(item.id)
         assert stored is not None
         assert stored.backup_retention == {"nested": {"keep": 5}}
+
+    async def test_backup_retention_only_if_unset_writes_only_a_row_without_one(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        # Issue #4168: a policy never set and one cleared are both unset, and
+        # a set one is left as it is.
+        rows = [
+            server(contract_community_id, name=name)
+            for name in ("never", "cleared", "set")
+        ]
+        for offset, row in enumerate(rows):
+            row.game_port = 25565 + offset
+            row.bedrock_port = 19132 + offset
+            row.backup_retention = None
+        _, cleared, kept = rows
+        async with server_repository_harness.open() as tx:
+            for row in rows:
+                await tx.repository.add(row)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            await tx.repository.update_backup_retention(cleared.id, {"keep_last": 2})
+            await tx.repository.update_backup_retention(kept.id, {"keep_last": 2})
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            await tx.repository.update_backup_retention(cleared.id, None)
+            await tx.commit()
+
+        async with server_repository_harness.open() as tx:
+            written = [
+                await tx.repository.update_backup_retention(
+                    row.id, {"keep_last": 5}, only_if_unset=True
+                )
+                for row in rows
+            ]
+            await tx.commit()
+
+        assert written == [True, True, False]
+        async with server_repository_harness.open() as tx:
+            stored = [await tx.repository.get_by_id(row.id) for row in rows]
+        assert [row.backup_retention if row else None for row in stored] == [
+            {"keep_last": 5},
+            {"keep_last": 5},
+            {"keep_last": 2},
+        ]
 
 
 class BackupRepositoryContract:

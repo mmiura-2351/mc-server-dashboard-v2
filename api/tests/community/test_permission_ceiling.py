@@ -15,8 +15,8 @@ Against the in-memory fakes (TESTING.md Section 4). Verifies:
 - UpdateRole delta semantics: removing permissions succeeds even when the actor
   lacks the removed codes.
 - An actor with no membership: every conferral raises ``CommunityNotFoundError``
-  when the community is gone too (issue #2967), and still exceeds the ceiling
-  when it is not.
+  when the community is gone too (issue #2967), and is refused its gate when it
+  is not (issue #3245).
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from mc_server_dashboard_api.community.domain.entities import (
 )
 from mc_server_dashboard_api.community.domain.errors import (
     CommunityNotFoundError,
+    GatePermissionMissingError,
     PermissionCeilingExceededError,
 )
 from mc_server_dashboard_api.community.domain.permissions import (
@@ -76,7 +77,9 @@ async def test_create_role_outside_actor_ceiling_raises() -> None:
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
     # Actor holds only server:read.
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("role:manage"), Permission("server:read")}
+    )
     with pytest.raises(PermissionCeilingExceededError) as exc_info:
         await CreateRole(uow=uow, clock=_FakeClock())(
             community_id=community,
@@ -95,7 +98,11 @@ async def test_create_role_within_actor_ceiling_succeeds() -> None:
     uow.add_role(
         actor,
         community,
-        {Permission("server:read"), Permission("server:start")},
+        {
+            Permission("role:manage"),
+            Permission("server:read"),
+            Permission("server:start"),
+        },
     )
     role = await CreateRole(uow=uow, clock=_FakeClock())(
         community_id=community,
@@ -115,7 +122,9 @@ async def test_create_role_actor_resource_grant_does_not_count() -> None:
     actor = UserId(uuid.uuid4())
     resource_id = uuid.uuid4()
     # Actor holds server:read via a role, and server:start only via a resource grant.
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("role:manage"), Permission("server:read")}
+    )
     uow.add_grant(actor, community, "server", resource_id, {Permission("server:start")})
     with pytest.raises(PermissionCeilingExceededError) as exc_info:
         await CreateRole(uow=uow, clock=_FakeClock())(
@@ -134,7 +143,9 @@ async def test_update_role_adding_code_outside_ceiling_raises() -> None:
     uow = FakeAuthzUnitOfWork()
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("role:manage"), Permission("server:read")}
+    )
     # Seed a custom role with server:read.
     role = Role(
         id=RoleId.new(),
@@ -163,7 +174,9 @@ async def test_update_role_removing_codes_succeeds_even_if_actor_lacks_them() ->
     community = CommunityId.new()
     actor = UserId(uuid.uuid4())
     # Actor holds only server:read.
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("role:manage"), Permission("server:read")}
+    )
     # Role currently has server:read + community:delete.
     role = Role(
         id=RoleId.new(),
@@ -193,7 +206,11 @@ async def test_update_role_within_ceiling_succeeds() -> None:
     uow.add_role(
         actor,
         community,
-        {Permission("server:read"), Permission("server:stop")},
+        {
+            Permission("role:manage"),
+            Permission("server:read"),
+            Permission("server:stop"),
+        },
     )
     role = Role(
         id=RoleId.new(),
@@ -223,7 +240,9 @@ async def test_create_grant_outside_actor_ceiling_raises() -> None:
     actor = UserId(uuid.uuid4())
     target = UserId(uuid.uuid4())
     resource_id = uuid.uuid4()
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("grant:manage"), Permission("server:read")}
+    )
     uow._membership_for(target, community)
     uow.add_resource(community, "server", resource_id)
     with pytest.raises(PermissionCeilingExceededError) as exc_info:
@@ -248,7 +267,9 @@ async def test_create_grant_actor_grant_on_same_resource_counts() -> None:
     target = UserId(uuid.uuid4())
     resource_id = uuid.uuid4()
     # Actor has server:read via a role, and server:start via a grant on this resource.
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("grant:manage"), Permission("server:read")}
+    )
     uow.add_grant(actor, community, "server", resource_id, {Permission("server:start")})
     uow._membership_for(target, community)
     uow.add_resource(community, "server", resource_id)
@@ -272,7 +293,9 @@ async def test_create_grant_actor_grant_on_different_resource_does_not_count() -
     target = UserId(uuid.uuid4())
     resource_a = uuid.uuid4()
     resource_b = uuid.uuid4()
-    uow.add_role(actor, community, {Permission("server:read")})
+    uow.add_role(
+        actor, community, {Permission("grant:manage"), Permission("server:read")}
+    )
     uow.add_grant(actor, community, "server", resource_a, {Permission("server:start")})
     uow._membership_for(target, community)
     uow.add_resource(community, "server", resource_b)
@@ -500,7 +523,7 @@ async def test_conferral_by_a_non_member_of_a_deleted_community_is_not_found(
 
 
 @pytest.mark.parametrize("conferral", _CONFERRALS)
-async def test_conferral_by_a_non_member_of_a_live_community_exceeds_the_ceiling(
+async def test_conferral_by_a_non_member_of_a_live_community_is_refused_its_gate(
     conferral: _Conferral,
 ) -> None:
     uow = FakeAuthzUnitOfWork()
@@ -511,6 +534,6 @@ async def test_conferral_by_a_non_member_of_a_live_community_exceeds_the_ceiling
         )
     )
 
-    with pytest.raises(PermissionCeilingExceededError):
+    with pytest.raises(GatePermissionMissingError):
         await conferral(uow, community, UserId(uuid.uuid4()))
     assert uow.commits == 0

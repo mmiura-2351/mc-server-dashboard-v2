@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client.ts";
 import { FileTooLargeToEditError, UnencodableTextError } from "./fileText.ts";
 import {
+  fileChangeErrorPresentation,
   fileListErrorPresentation,
   fileOperationErrorPresentation,
   fileReadErrorPresentation,
@@ -57,6 +58,28 @@ describe("fileRollbackErrorPresentation", () => {
     ["a non-API error", new Error("boom")],
   ])("leaves %s to the operation's presentation", (_label, error) => {
     expect(fileRollbackErrorPresentation(error)).toBeUndefined();
+  });
+});
+
+describe("fileChangeErrorPresentation (#3317)", () => {
+  it("says a change the store stopped answering during may have been applied", () => {
+    expect(
+      fileChangeErrorPresentation(
+        new ApiError(503, { reason: "storage_unavailable" }),
+      ),
+    ).toEqual({ key: "files.error.storageMayHaveApplied" });
+  });
+
+  it.each([
+    ["another 503", new ApiError(503, { reason: "worker_unavailable" })],
+    [
+      "the reason on another status",
+      new ApiError(409, { reason: "storage_unavailable" }),
+    ],
+    ["a 404", new ApiError(404, { reason: "not_found" })],
+    ["a non-API error", new Error("boom")],
+  ])("leaves %s to the operation's presentation", (_label, error) => {
+    expect(fileChangeErrorPresentation(error)).toBeUndefined();
   });
 });
 
@@ -226,6 +249,11 @@ describe("fileOperationErrorPresentation", () => {
       "names the database for a 503 database_unavailable apart from the worker (#4010)",
       new ApiError(503, { reason: "database_unavailable" }),
       { key: "common.databaseUnavailable" },
+    ],
+    [
+      "names an interrupted operation for a 503 lifecycle_lock_lost apart from the worker (#4498)",
+      new ApiError(503, { reason: "lifecycle_lock_lost" }),
+      { key: "common.lifecycleLockLost" },
     ],
     [
       "falls back for an unknown API status",

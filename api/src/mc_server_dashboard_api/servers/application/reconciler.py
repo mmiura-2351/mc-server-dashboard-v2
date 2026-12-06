@@ -23,8 +23,10 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   memory, or unable to run on the selected Java), reported after the row's
   ``updated_at``. The next attempt fails the same way, so the server stays
   crashed until an operator stops it and starts it again. ``updated_at`` is
-  bumped by every row write, so besides that start (whose replay, if its answer
-  was lost, must not be held back) an edit, a rename, a Geyser install or
+  bumped by every intent commit and edit of the row (``update`` and
+  ``update_lifecycle``; an observed-state report, a release or a hold's record
+  leaves it), so besides that start (whose replay, if its answer was lost, must
+  not be held back) an edit, a rename, a Geyser install or
   removal that moves the Bedrock port, the Bedrock gate-flip sweep and a
   refused restart each re-arm one restart: one more failing attempt, never a
   loop.
@@ -119,8 +121,8 @@ last intent commit and the last Worker report). This gives the normal in-flight
 path time to converge (a start that is mid-launch reports ``starting``, not a
 divergence) before the reconciler intervenes. The grace is per-action (issue
 #999): a ``redispatch_start`` whose assigned Worker is connected AND already holds
-a fresh-enough working set will SKIP hydrate (the same ``held >= store`` predicate
-the lifecycle uses, #763), so it is command-only and gets the short
+a fresh-enough working set will SKIP hydrate (the same ``may_skip_hydrate``
+predicate the lifecycle uses, #763, #4005), so it is command-only and gets the short
 ``held_start_grace_seconds`` — the full hydrate-based grace is pure dead waiting
 there, and the cross-worker duplicate-live-instance race the long grace guards
 cannot occur on a re-dispatch to the SAME connected Worker. Every other path
@@ -180,8 +182,10 @@ frees, usually as the command ahead of it reports, so a Worker report lands with
 the refusal. ``EXPIRED`` proves the stop was never applied, so a later report that
 the server is still ``running`` does not supersede it; only a newer intent commit
 does, and the short grace still runs from that report. An ``EXPIRED`` answer that
-arrives after the dispatch timed out is dropped like any late result, so that stop
-records nothing and waits the full grace. The other two terms of the boot-time
+arrives after the dispatch timed out is recorded too, flagged late, when it answers
+the server's latest stop dispatch (issue #3736). It counts only on a row observed
+``running``, under the same rule. On a row in any other state it does not count at
+all, and that stop waits the full grace. The other two terms of the boot-time
 floor are untouched, because neither belongs to this path — #822 (duplicate start)
 to ``place_and_start`` / ``redispatch_start``, #847 (stale snapshot) to
 ``clear_stale_assignment``. A stop divergence with NO recorded refusal is the case
@@ -231,6 +235,17 @@ no operator asked for. The hold itself is the row shape and its recorded refusal
 which an API restart keeps, as does a retry left unanswered; only the short grace
 is lost with the record.
 
+The record also covers a final snapshot that a reconnect retired (issue #4007).
+The Worker's new session registered before the API read it disconnected, so the
+Worker reads connected with no drop instant, and it sends nothing more of the
+snapshot, though the data plane may still commit a body of it that it holds. The
+row is held as after any session end, and the record lets the stale-stop arm
+retry the snapshot on the short grace rather than the full one. Both floors hold
+as they do for a refusal: the Worker is sending nothing of the snapshot, and the
+retry only re-drives it, and one that fails waits for that upload (issue #4004).
+A session end the API saw as a drop is not recorded, so that row still waits a
+full grace from the drop.
+
 Widening WHERE the predicate is true does not widen WHAT the short grace assumes.
 The two gates it rides on are unchanged, and they are what the long grace's floors
 actually rest on: the re-dispatch goes to the SAME connected
@@ -249,9 +264,10 @@ short grace.
 
 A restart's stop leg is the one divergence neither start grace was sized for (issue
 #3209). ``RestartServer`` commits no desired-state change, so for as long as its
-stop leg runs — the pre-stop flush plus the docker-stop escalation, ~250s worst case
-— the row reads ``desired=running`` / ``observed=stopping``, which is a
-``redispatch_start`` candidate, and the short held-start grace (sized for a start
+stop leg runs — the pre-stop flush plus the docker-stop escalation, 520 s at worst,
+550 s with the save-on restore after a failed stop — the row reads
+``desired=running`` / ``observed=stopping``, which is a ``redispatch_start``
+candidate, and the short held-start grace (sized for a start
 command) lapses well inside it. Nothing is double-started by a start sent then,
 but it cannot succeed either. On the session the restart arrived on, the Worker
 runs one server's commands serially (its per-server lane), so the start queues
@@ -413,6 +429,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -470,19 +487,19 @@ class _Backoff:
 
 @dataclass(frozen=True)
 class _GraceDecision:
-    """The grace window for a candidate, plus the generation it was decided from.
+    """The grace window for a candidate, plus the store stamp it was decided from.
 
-    ``store_generation`` is set ONLY on the SHORT held-start grace (issue #999):
-    the generation that grace was granted on is carried into the
-    ``redispatch_start`` dispatch so that use case's own skip-hydrate decision is
-    made from the SAME generation, never a second read that a store bump could have
-    advanced between (issue #2482). ``None`` on every other path — the stop-side
-    actions, ``place_and_start``, and the non-held full-grace ``redispatch_start``
-    (which always hydrates, so a hydrate is affordable and re-reading is safe).
+    ``store`` is set ONLY on the SHORT held-start grace (issue #999): the stamp
+    that grace was granted on is carried into the ``redispatch_start`` dispatch so
+    that use case's own skip-hydrate decision is made from the SAME stamp, never a
+    second read that a store bump could have advanced between (issue #2482).
+    ``None`` on every other path — the stop-side actions, ``place_and_start``, and
+    the non-held full-grace ``redispatch_start`` (which always hydrates, so a
+    hydrate is affordable and re-reading is safe).
     """
 
     grace_seconds: int
-    store_generation: int | None = None
+    store: StoreStamp | None = None
 
 
 @dataclass(frozen=True)
@@ -709,7 +726,7 @@ class RunReconcilerTick:
         attempt = self._attempts.get(server.id)
         if attempt is not None and now < attempt.next_eligible_at:
             return
-        await self._run(server, action, now, decision.store_generation, worker)
+        await self._run(server, action, now, decision.store, worker)
 
     def _read_worker(self, server: Server) -> _WorkerReading:
         worker_id = server.assigned_worker_id
@@ -741,7 +758,8 @@ class RunReconcilerTick:
         # (#930), and no final snapshot can still be uploading (#847). Both
         # stop-side floors are met, so either stop-side action takes the same short
         # grace as a refused stop. A final snapshot the Worker refused is recorded
-        # the same way (issue #3697): its retry only re-drives the snapshot.
+        # the same way (issue #3697): its retry only re-drives the snapshot. So is
+        # one a reconnect retired with the Worker back (issue #4007).
         if action in (
             "redispatch_stop",
             "clear_stale_assignment",
@@ -773,25 +791,23 @@ class RunReconcilerTick:
             if server.observed_state is ObservedState.STOPPING
             else 0
         )
-        # Read the authoritative generation ONCE here and carry it in the decision:
+        # Read the authoritative stamp ONCE here and carry it in the decision:
         # ``_run`` hands it to ``redispatch_start`` so that use case's own
-        # skip-hydrate check is made from this exact generation, not a second read a
+        # skip-hydrate check is made from this exact stamp, not a second read a
         # store bump could have advanced between (issue #2482) — which would let a
         # redispatch HYDRATE under the short grace granted for a command-only start.
-        store_generation = await self.store_generation.current_generation(
+        store = await self.store_generation.current_stamp(
             community_id=server.community_id, server_id=server.id
         )
         if self.control_plane.holds_fresh_working_set(
             worker_id=server.assigned_worker_id,
             server_id=server.id,
-            store_generation=store_generation,
+            store=store,
         ):
-            return _GraceDecision(
-                max(self.held_start_grace_seconds, floor), store_generation
-            )
+            return _GraceDecision(max(self.held_start_grace_seconds, floor), store)
         # Non-held: the full grace runs and the redispatch WILL hydrate, which is
         # always affordable, so there is nothing to confine — do NOT carry the
-        # generation. Carrying a possibly-lower value here could only nudge
+        # stamp. Carrying a possibly-older one here could only nudge
         # ``redispatch_start`` toward skip_hydrate (the #696-unsafe direction) for no
         # benefit; ``None`` makes it re-read Storage itself exactly as it did before.
         return _GraceDecision(max(self.grace_seconds, floor))
@@ -820,6 +836,11 @@ class RunReconcilerTick:
         # final snapshot for the server since the stop that expired. A row observed
         # in any other state keeps the rule above. The grace itself is still
         # measured from the latest report (``_since``).
+        #
+        # An EXPIRED answer that arrived after the stop timed out (issue #3736)
+        # counts only on a row observed ``running``, under the rule above. On a row
+        # in any other state it never counts, whatever its instant: the owner's
+        # condition for crediting a late answer at all.
         refused_at = self.stop_refusals.refused_at(server.id)
         if refused_at is None:
             return False
@@ -828,6 +849,8 @@ class RunReconcilerTick:
             and server.observed_state is ObservedState.RUNNING
         ):
             return refused_at >= server.updated_at
+        if self.stop_refusals.late(server.id):
+            return False
         return refused_at >= self._since(server)
 
     def _stop_finished_unrecorded(
@@ -907,7 +930,7 @@ class RunReconcilerTick:
         server: Server,
         action: str,
         now: dt.datetime,
-        store_generation: int | None,
+        store: StoreStamp | None,
         worker: _WorkerReading,
     ) -> None:
         _LOG.info(
@@ -918,7 +941,7 @@ class RunReconcilerTick:
             action,
         )
         try:
-            dispatched = await self._dispatch(server, action, store_generation, worker)
+            dispatched = await self._dispatch(server, action, store, worker)
         except Exception as exc:  # noqa: BLE001 - never abort the tick
             if (
                 action in ("place_and_start", "redispatch_start")
@@ -951,9 +974,11 @@ class RunReconcilerTick:
                 # per-server exclusion (issue #3491). Its own snapshot outcome
                 # decides the release, so this tick neither queues behind it nor
                 # counts a failure; the next tick finds the row settled or owed.
+                # A release without the final snapshot also refuses so while an
+                # upload of the server from its Worker is in flight (issue #4483).
                 _LOG.info(
                     "reconcile action %s skipped for server %s: another stop "
-                    "convergence is in flight",
+                    "convergence, or an upload of the server, is in flight",
                     action,
                     server.id.value,
                 )
@@ -1057,7 +1082,7 @@ class RunReconcilerTick:
         self,
         server: Server,
         action: str,
-        store_generation: int | None,
+        store: StoreStamp | None,
         worker: _WorkerReading,
     ) -> Server:
         # Build a FRESH use case per action so each runs on its own unit of work
@@ -1074,14 +1099,14 @@ class RunReconcilerTick:
                 community_id=server.community_id, server_id=server.id
             )
         elif action == "redispatch_start":
-            # Carry the generation the grace decision was made from (issue #2482), so
+            # Carry the stamp the grace decision was made from (issue #2482), so
             # redispatch_start's skip-hydrate check cannot see a bumped generation and
             # hydrate under the short held-start grace. ``None`` on the non-held path
             # (the full grace ran); redispatch_start then reads it itself.
             return await self.make_start_server().redispatch_start(
                 community_id=server.community_id,
                 server_id=server.id,
-                store_generation=store_generation,
+                store=store,
             )
         elif action == "clear_stale_assignment":
             # Routed on the reading the grace was measured on (issue #3981).

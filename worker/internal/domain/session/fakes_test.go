@@ -152,6 +152,7 @@ type fakeTransport struct {
 	recvErr      error // returned by RecvCommand once commands drains
 	registerErr  error // returned by SendRegister, if set
 	ackErr       error // returned by RecvRegisterAck, if set
+	statusErr    error // returned by SendStatusChange, if set; the event is not recorded
 }
 
 func newFakeTransport(ack RegisterAck) *fakeTransport {
@@ -196,6 +197,9 @@ func (t *fakeTransport) SendCommandResult(_ context.Context, result CommandResul
 func (t *fakeTransport) SendStatusChange(_ context.Context, event StatusEvent) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.statusErr != nil {
+		return t.statusErr
+	}
 	t.statuses = append(t.statuses, event)
 	return nil
 }

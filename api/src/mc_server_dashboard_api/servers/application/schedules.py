@@ -162,6 +162,10 @@ async def _ensure_unique_name(
             raise ScheduleNameAlreadyExistsError(name)
 
 
+async def _has_enabled_backup_schedule(uow: UnitOfWork, server_id: ServerId) -> bool:
+    return server_id in await uow.schedules.enabled_backup_server_ids([server_id])
+
+
 def _warning_steps(steps: Sequence[WarningStepInput] | None) -> tuple[WarningStep, ...]:
     if steps is None:
         return ()
@@ -266,6 +270,17 @@ class CreateSchedule:
             if enabled:
                 schedule = replace(
                     schedule, next_run_at=_next_run_at(schedule, now, self.calculator)
+                )
+            if action is ScheduleAction.BACKUP:
+                # Live tabs follow whether the server has an enabled backup
+                # schedule (issue #4167). Read before the add: a read after it
+                # would flush the INSERT, out of reach of the commit's
+                # translation of a duplicate name into a 409.
+                await self.uow.servers.lock(server_id)
+                await self.uow.servers.announce_backup_schedule(
+                    server_id,
+                    schedule.enabled
+                    or await _has_enabled_backup_schedule(self.uow, server_id),
                 )
             await self.uow.schedules.add(schedule)
             await self.uow.commit()
@@ -379,7 +394,16 @@ class UpdateSchedule:
                 updated = replace(
                     updated, next_run_at=_next_run_at(updated, now, self.calculator)
                 )
+            backup = updated.action is ScheduleAction.BACKUP
+            if backup:
+                await self.uow.servers.lock(server_id)
             await self.uow.schedules.update(updated)
+            if backup:
+                # Live tabs follow whether the server has an enabled backup
+                # schedule (issue #4167).
+                await self.uow.servers.announce_backup_schedule(
+                    server_id, await _has_enabled_backup_schedule(self.uow, server_id)
+                )
             await self.uow.commit()
         return updated
 
@@ -410,7 +434,16 @@ class DeleteSchedule:
                 self.uow, community_id, server_id, schedule_id
             )
             await _authorize_write(authorize, ref.action)
+            backup = ref.action is ScheduleAction.BACKUP
+            if backup:
+                await self.uow.servers.lock(server_id)
             await self.uow.schedules.delete(schedule_id)
+            if backup:
+                # Live tabs follow whether the server has an enabled backup
+                # schedule (issue #4167).
+                await self.uow.servers.announce_backup_schedule(
+                    server_id, await _has_enabled_backup_schedule(self.uow, server_id)
+                )
             await self.uow.commit()
 
 

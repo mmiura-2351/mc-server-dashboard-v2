@@ -66,6 +66,7 @@ import {
   isProbablyText,
 } from "./fileText.ts";
 import {
+  fileChangeErrorPresentation,
   fileListErrorPresentation,
   fileOperationErrorPresentation,
   fileReadErrorPresentation,
@@ -351,22 +352,13 @@ export function ServerFilesTab({
   // URL synchronously — no effect-based nav→URL sync needed.
   //
   // For browser back/forward, React Router's location changes are detected via
-  // a useEffect on `urlParams`. A skip-counter prevents echoing our own pushes.
-  //
-  // Invariant: every increment of skipUrlSync must be matched by exactly one
-  // URL-change effect that decrements it. If nav state and the URL diverge
-  // such that setUrlParams no-ops, a stale increment remains and the next
-  // genuine browser Back gets swallowed. The navigate/goBack/goForward
-  // wrappers guard this by early-returning when next === current.
-  const skipUrlSync = useRef(0);
+  // a useEffect on `urlParams`, which compares the URL with the view (#4508).
+  const navRef = useRef(nav);
+  navRef.current = nav;
 
   const navigate = useCallback(
     (next: NavState) => {
-      // Only increment the skip counter if navigation will actually happen.
-      // navNavigate no-ops when the target equals the current state; an
-      // unconsumed increment would cause a later browser-Back to be skipped.
       if (next.dir === dir && next.openFile === openFile) return;
-      skipUrlSync.current += 1;
       navNavigate(next);
       setUrlParams(next.dir, next.openFile);
     },
@@ -374,7 +366,6 @@ export function ServerFilesTab({
   );
   const goBack = useCallback(() => {
     if (!canGoBack) return;
-    skipUrlSync.current += 1;
     const target = navGoBack();
     // In-app back: replace the URL (the browser history already has this
     // state from the original navigation push).
@@ -382,17 +373,18 @@ export function ServerFilesTab({
   }, [canGoBack, navGoBack, setUrlParams]);
   const goForward = useCallback(() => {
     if (!canGoForward) return;
-    skipUrlSync.current += 1;
     const target = navGoForward();
     // In-app forward: replace the URL (same reason as goBack above).
     setUrlParams(target.dir, target.openFile, { replace: true });
   }, [canGoForward, navGoForward, setUrlParams]);
 
-  // URL → nav state: browser back/forward changed the URL externally. The
-  // skip counter filters out URL changes triggered by our own navigate/
-  // goBack/goForward calls above. Uses `jumpTo` (not `navNavigate`) so the
-  // external change replaces the current entry instead of pushing, which
-  // would corrupt the internal back/forward stack.
+  // URL → nav state: browser back/forward changed the URL externally. It runs
+  // only when the URL changes: the router renders a pushed location after the
+  // view it was pushed for, so our own pushes (navigate/goBack/goForward
+  // above, the step-up below) arrive already showing the view, and pass.
+  // Uses `jumpTo` (not `navNavigate`) so the external change replaces the
+  // current entry instead of pushing, which would corrupt the internal
+  // back/forward stack.
   //
   // When the user has unsaved edits, browser back/forward is intercepted:
   // restore the URL (so the browser's address bar stays correct) and show
@@ -411,10 +403,8 @@ export function ServerFilesTab({
   const routerNavigate = useRouterNavigate();
 
   useEffect(() => {
-    if (skipUrlSync.current > 0) {
-      skipUrlSync.current -= 1;
-      return;
-    }
+    const { dir, openFile } = navRef.current;
+    if (urlParams.dir === dir && urlParams.file === openFile) return;
     const next: NavState = { dir: urlParams.dir, openFile: urlParams.file };
     if (hasDraftRef.current) {
       // Unsaved changes — block the external navigation. Restore the URL to
@@ -436,13 +426,12 @@ export function ServerFilesTab({
         `${loc.pathname}${search ? `?${search}` : ""}${loc.hash}`,
         { replace: true },
       );
-      skipUrlSync.current += 1;
       pendingActionRef.current = { type: "navigate", state: next };
       setDiscardConfirmOpen(true);
       return;
     }
     jumpTo(next);
-  }, [urlParams.dir, urlParams.file, jumpTo, dir, openFile, routerNavigate]);
+  }, [urlParams.dir, urlParams.file, jumpTo, routerNavigate]);
 
   // Gate in-app navigation: check hasDraft before navigating.
   const guardedNavigate = useCallback(
@@ -588,13 +577,46 @@ export function ServerFilesTab({
   useEffect(() => {
     if (!listingGone) return;
     const parent = parentDir(dir);
-    skipUrlSync.current += 1;
     jumpTo({ dir: parent, openFile });
     setUrlParams(parent, openFile, { replace: true });
   }, [listingGone, dir, openFile, jumpTo, setUrlParams]);
 
   const refetchList = () =>
     queryClient.invalidateQueries({ queryKey: listKey });
+
+  // A delete, rename or rollback the store stopped answering during may have
+  // landed in part or in full (#3317): say so, fetch the listing again, and
+  // run `refresh`, which updates the rest of the tab as the change's success
+  // would, so the tab shows what stands. Any other failure is the tab's usual
+  // toast.
+  const onChangeError = (error: unknown, refresh?: () => void) => {
+    const presentation = fileChangeErrorPresentation(error);
+    if (presentation === undefined) {
+      onError(error);
+      return;
+    }
+    showToast(t(presentation.key), "error");
+    refetchList();
+    refresh?.();
+  };
+
+  // Close the open file when a delete or rename took it away: when it is one
+  // of `paths`, or lies inside one of them. Through guardedNavigate, so an
+  // unsaved draft asks first; a change to another file leaves it open (#4490).
+  // A change finishes renders after it began, and the user may have opened
+  // another file, typed a draft or entered another folder meanwhile. Its
+  // caller holds the closure of the render it began in, so this reads the
+  // latest render's state through a ref (#4492).
+  const closeIfTakenRef = useRef((_paths: string[]) => {});
+  closeIfTakenRef.current = (paths: string[]) => {
+    if (
+      openFile !== null &&
+      paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
+    ) {
+      guardedNavigate({ dir, openFile: null });
+    }
+  };
+  const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
 
   const serverId = server.id;
 
@@ -642,6 +664,8 @@ export function ServerFilesTab({
   /** Move files via POST /files/rename. Handles multi-select. */
   const moveFiles = async (paths: string[], destDir: string) => {
     let movedAny = false;
+    // Moved, or may have been (#3317): the open file closes if among them.
+    const taken: string[] = [];
     for (const from of paths) {
       const name = from.split("/").at(-1) ?? from;
       const to = destDir === "" ? name : `${destDir}/${name}`;
@@ -658,6 +682,7 @@ export function ServerFilesTab({
           { body: JSON.stringify({ from, to }) },
         );
         movedAny = true;
+        taken.push(from);
       } catch (error) {
         if (
           error instanceof ApiError &&
@@ -666,7 +691,10 @@ export function ServerFilesTab({
         ) {
           showToast(t("files.error.moveConflict", { name }), "error");
         } else {
-          onError(error);
+          onChangeError(error);
+          if (fileChangeErrorPresentation(error) !== undefined) {
+            taken.push(from);
+          }
         }
       }
     }
@@ -675,6 +703,7 @@ export function ServerFilesTab({
       refetchList();
       setSelected(new Set());
     }
+    closeIfTaken(taken);
   };
 
   // Stable refs for callbacks used in onDrop to avoid re-creating the handler
@@ -1022,24 +1051,23 @@ export function ServerFilesTab({
   const [kbRenameEntry, setKbRenameEntry] = useState<DirEntry | null>(null);
 
   const kbDelete = useMutation({
-    mutationFn: async () => {
-      const paths = Array.from(selected);
+    mutationFn: async (paths: string[]) => {
       for (const path of paths) {
         await api.delete(
           `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         );
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, paths) => {
       showToast(t("files.deleted"), "success");
       setKbDeleteOpen(false);
       setSelected(new Set());
       refetchList();
-      navigate({ dir, openFile: null });
+      closeIfTaken(paths);
     },
-    onError: (error) => {
+    onError: (error, paths) => {
       setKbDeleteOpen(false);
-      onError(error);
+      onChangeError(error, () => closeIfTaken(paths));
       refetchList();
     },
   });
@@ -1303,7 +1331,9 @@ export function ServerFilesTab({
         held={held}
         heldReason={heldReason}
         onChanged={refetchList}
+        onTaken={closeIfTaken}
         onError={onError}
+        onChangeError={onChangeError}
         selected={selected}
         dir={dir}
         entries={listing.data?.entries ?? []}
@@ -1396,11 +1426,10 @@ export function ServerFilesTab({
               held={held}
               openFile={openFile}
               onEnter={enter}
-              onChanged={() => {
-                refetchList();
-                navigate({ dir, openFile: null });
-              }}
+              onChanged={refetchList}
+              onTaken={closeIfTaken}
               onError={onError}
+              onChangeError={onChangeError}
               selected={selected}
               onSelectionChange={setSelected}
               lastClickedIdx={lastClickedIdx}
@@ -1479,6 +1508,7 @@ export function ServerFilesTab({
               }
               onClose={() => guardedNavigate({ dir, openFile: null })}
               onError={onError}
+              onChangeError={onChangeError}
               onDraftChange={setHasDraft}
             />
           </div>
@@ -1494,7 +1524,7 @@ export function ServerFilesTab({
         }
         confirmLabel={t("files.delete.confirm")}
         busy={kbDelete.isPending}
-        onConfirm={() => kbDelete.mutate()}
+        onConfirm={() => kbDelete.mutate(Array.from(selected))}
         onClose={() => setKbDeleteOpen(false)}
       />
       {kbRenameEntry !== null && (
@@ -1507,8 +1537,13 @@ export function ServerFilesTab({
           onRenamed={() => {
             setKbRenameEntry(null);
             refetchList();
+            closeIfTaken([joinPath(dir, kbRenameEntry.name)]);
           }}
-          onError={onError}
+          onError={(error) =>
+            onChangeError(error, () =>
+              closeIfTaken([joinPath(dir, kbRenameEntry.name)]),
+            )
+          }
         />
       )}
       <SimpleConfirmDialog
@@ -1755,7 +1790,9 @@ function Listing({
   openFile,
   onEnter,
   onChanged,
+  onTaken,
   onError,
+  onChangeError,
   selected,
   onSelectionChange,
   lastClickedIdx,
@@ -1779,7 +1816,11 @@ function Listing({
   openFile: string | null;
   onEnter: (entry: DirEntry) => void;
   onChanged: () => void;
+  /** These paths were deleted or renamed: close the open file if among them. */
+  onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
+  /** A failed delete or rename: it may have landed (#3317). */
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   selected: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
   lastClickedIdx: React.MutableRefObject<number | null>;
@@ -1811,14 +1852,15 @@ function Listing({
       api.delete(
         `${filesBase(communityId, serverId)}?path=${encodeURIComponent(joinPath(dir, entry.name))}` as never,
       ),
-    onSuccess: () => {
+    onSuccess: (_data, entry) => {
       showToast(t("files.deleted"), "success");
       setDeleting(null);
       onChanged();
+      onTaken([joinPath(dir, entry.name)]);
     },
-    onError: (error) => {
+    onError: (error, entry) => {
       setDeleting(null);
-      onError(error);
+      onChangeError(error, () => onTaken([joinPath(dir, entry.name)]));
     },
   });
 
@@ -2041,8 +2083,11 @@ function Listing({
           onRenamed={() => {
             setRenaming(null);
             onChanged();
+            onTaken([joinPath(dir, renaming.name)]);
           }}
-          onError={onError}
+          onError={(error) =>
+            onChangeError(error, () => onTaken([joinPath(dir, renaming.name)]))
+          }
         />
       )}
       <SimpleConfirmDialog
@@ -2369,6 +2414,7 @@ function Viewer({
   fileSize,
   onClose,
   onError,
+  onChangeError,
   onDraftChange,
 }: {
   path: string;
@@ -2385,6 +2431,8 @@ function Viewer({
   fileSize?: number;
   onClose: () => void;
   onError: (error: unknown) => void;
+  /** A failed rollback: it may have landed (#3317). */
+  onChangeError: (error: unknown, refresh?: () => void) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
   const { showToast } = useToast();
@@ -2567,7 +2615,14 @@ function Viewer({
             queryClient.invalidateQueries({ queryKey: contentKey });
             setDraft(null);
           }}
-          onError={onError}
+          onChangeError={(error, refresh) =>
+            // It may have landed: read the file again, as a success does. A
+            // draft stays, since it may not have.
+            onChangeError(error, () => {
+              refresh?.();
+              queryClient.invalidateQueries({ queryKey: contentKey });
+            })
+          }
         />
       )}
       {isText ? (
@@ -2625,7 +2680,7 @@ function HistoryDrawer({
   heldReason,
   onClose,
   onRolledBack,
-  onError,
+  onChangeError,
 }: {
   path: string;
   communityId: string;
@@ -2640,7 +2695,7 @@ function HistoryDrawer({
   heldReason: TranslationKey;
   onClose: () => void;
   onRolledBack: (versionId: string) => void;
-  onError: (error: unknown) => void;
+  onChangeError: (error: unknown, refresh?: () => void) => void;
 }) {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -2696,7 +2751,10 @@ function HistoryDrawer({
       setConfirming(null);
       const presentation = fileRollbackErrorPresentation(error);
       if (presentation === undefined) {
-        onError(error);
+        // One that landed retained the file it replaced: fetch the history too.
+        onChangeError(error, () =>
+          queryClient.invalidateQueries({ queryKey: historyKey }),
+        );
         return;
       }
       showToast(t(presentation.key), "error");
@@ -2847,7 +2905,9 @@ function Toolbar({
   held,
   heldReason,
   onChanged,
+  onTaken,
   onError,
+  onChangeError,
   selected,
   dir,
   entries,
@@ -2866,7 +2926,11 @@ function Toolbar({
   /** Why it is held, the held bulk edits' tooltip. */
   heldReason: TranslationKey;
   onChanged: () => void;
+  /** These paths were deleted or moved: close the open file if among them. */
+  onTaken: (paths: string[]) => void;
   onError: (error: unknown) => void;
+  /** A failed bulk delete or move: it may have landed (#3317). */
+  onChangeError: (error: unknown) => void;
   selected: Set<string>;
   dir: string;
   entries: DirEntry[];
@@ -2889,6 +2953,9 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
+    // Deleted, or may have been: the open file closes if among them.
+    const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.delete.progress", { done, total }));
       try {
@@ -2896,9 +2963,14 @@ function Toolbar({
           `${filesBase(communityId, serverId)}?path=${encodeURIComponent(path)}` as never,
         );
         done += 1;
+        taken.push(path);
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+          taken.push(path);
+        }
       }
     }
     setBulkBusy(false);
@@ -2911,8 +2983,11 @@ function Toolbar({
         "error",
       );
     }
+    // Once, however many failed that way.
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
+    onTaken(taken);
   };
 
   const bulkDownload = async () => {
@@ -3093,6 +3168,9 @@ function Toolbar({
     setBulkBusy(true);
     let done = 0;
     let failed = 0;
+    let mayHaveLanded: unknown;
+    // Moved, or may have been: the open file closes if among them.
+    const taken: string[] = [];
     for (const path of paths) {
       setBulkProgress(t("files.bulk.move.progress", { done, total }));
       const name = path.split("/").at(-1) ?? path;
@@ -3106,9 +3184,14 @@ function Toolbar({
           { body: JSON.stringify({ from: path, to }) },
         );
         done += 1;
+        taken.push(path);
       } catch (error) {
         failed += 1;
         if (onForbiddenCheck(error)) break;
+        if (fileChangeErrorPresentation(error) !== undefined) {
+          mayHaveLanded ??= error;
+          taken.push(path);
+        }
       }
     }
     setBulkBusy(false);
@@ -3118,8 +3201,10 @@ function Toolbar({
     } else {
       showToast(t("files.bulk.move.partial", { done, total, failed }), "error");
     }
+    if (mayHaveLanded !== undefined) onChangeError(mayHaveLanded);
     onClearSelection();
     onChanged();
+    onTaken(taken);
   };
 
   /** Check if error is a 403 and route through onForbidden; returns true if so. */

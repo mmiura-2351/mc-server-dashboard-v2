@@ -53,12 +53,14 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     SessionEndedError,
     SnapshotCommand,
     StartServerCommand,
+    TransferFailureReason,
     TunnelDialCommand,
     WorkerNotConnectedError,
 )
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
     LateSnapshotResultSink,
 )
+from mc_server_dashboard_api.fleet.domain.late_stop_sink import LateStopResultSink
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import (
@@ -440,6 +442,20 @@ def test_to_result_reads_whether_a_failed_hydrates_swap_began(
     assert (result.code, result.swap_began) == (CommandResultCode.TRANSFER_FAILED, read)
 
 
+def test_to_result_reads_a_failed_transfers_named_reason() -> None:
+    """A hydrate's member-name refusal reaches the domain result (issue #3976)."""
+
+    error = pb.CommandError(
+        code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED,
+        message="x",
+        transfer_failure_reason=pb.TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED,
+    )
+
+    result = _to_result(pb.CommandResult(success=False, error=error))
+
+    assert result.transfer_failure_reason is TransferFailureReason.MEMBER_NAME_REFUSED
+
+
 async def test_start_carries_forge_launch_mode_on_the_wire(harness: _Harness) -> None:
     stub = await harness.start()
     call = await _registered_call(harness, stub)
@@ -780,6 +796,7 @@ class _RecordingLateSnapshotSink(LateSnapshotResultSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         self.calls.append((server_id, worker_id, code, message))
         self.received.append(received_at)
@@ -956,6 +973,48 @@ async def test_unmatched_non_snapshot_result_is_dropped() -> None:
     await state.resolve(
         "cmd-unknown", owner, pb.CommandResult(success=True), received_at=_T0
     )
+    assert sink.calls == []
+
+
+class _RecordingLateStopSink(LateStopResultSink):
+    """Records late EXPIRED stop answers for assertions (issue #3736)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dt.datetime]] = []
+
+    def record_late_expired_stop(
+        self, *, server_id: str, received_at: dt.datetime
+    ) -> None:
+        self.calls.append((server_id, received_at))
+
+
+@pytest.mark.parametrize("newer", ["stop", "final snapshot"])
+async def test_late_expired_for_an_older_stop_dispatch_is_dropped(newer: str) -> None:
+    # Issue #3736, the owner's first condition: only the server's latest stop
+    # dispatch is credited. Once a newer stop or final snapshot of the server is
+    # sent, the older stop's late EXPIRED says nothing about it. Crediting the
+    # answer would let the reconciler re-send a stop over one that may be running
+    # (#930).
+    sink = _RecordingLateStopSink()
+    state = ControlPlaneState(late_stop_sink=sink)
+    owner = WorkerId(_WORKER)
+
+    state.register_pending("stop-1", owner, stop_server_id=_SERVER)
+    state.discard_pending("stop-1")  # dispatch timeout
+    if newer == "stop":
+        state.register_pending("stop-2", owner, stop_server_id=_SERVER)
+    else:
+        state.register_pending("snapshot-2", owner, snapshot_server_id=_SERVER)
+    await state.resolve(
+        "stop-1",
+        owner,
+        pb.CommandResult(
+            success=False,
+            error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_EXPIRED),
+        ),
+        received_at=_T0,
+    )
+
     assert sink.calls == []
 
 
@@ -1253,6 +1312,7 @@ class _DownLateSnapshotSink(_RecordingLateSnapshotSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await super().clear_held_assignment_on_late_snapshot(
             server_id=server_id,
@@ -1304,6 +1364,7 @@ class _SupersededDuringWriteSink(_RecordingLateSnapshotSink):
         message: str | None,
         received_at: dt.datetime,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         await super().clear_held_assignment_on_late_snapshot(
             server_id=server_id,

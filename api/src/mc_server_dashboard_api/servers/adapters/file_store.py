@@ -16,8 +16,12 @@ and the storage errors (``NotFoundError`` -> :class:`ServerFileNotFoundError`,
 :class:`ServerFileStorageUnavailableError`) so no storage type crosses back into
 the servers layer. The two before the last are the mutation-side errno vocabulary
 (issue #2433): an over-long destination name is a 422 ``name_too_long`` and a
-non-directory blocking a needed path component is the same 409 the never-clobber
-rename returns.
+non-directory blocking a needed path component, a directory at a file rename's
+destination (issue #4351), or any entry at a directory rename's destination
+(issue #3030), is the same 409 the never-clobber rename returns. A write whose
+target is a directory (``PathIsADirectoryError``) is
+:class:`FileIsADirectoryError`, still a 422 ``invalid_path`` on the file routes,
+so that a start can name it (issue #4608).
 
 The last is the store outage (issue #3233), translated on every method, reads and
 writes alike. The seam only names it; whether a route answers 503
@@ -35,6 +39,7 @@ from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.domain.errors import (
     FileAlreadyExistsError,
+    FileIsADirectoryError,
     InvalidFilePathError,
     InvalidVersionIdError,
     ServerFileNotFoundError,
@@ -54,6 +59,7 @@ from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.domain.errors import (
     NameTooLongError,
     NotFoundError,
+    PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
     StorageUnavailableError,
@@ -80,10 +86,11 @@ _LOG = logging.getLogger(__name__)
 # per-method except.
 _PATH_REFUSED = (PathTraversalError, SymlinkRefusedError, NameTooLongError)
 
-# A non-directory occupying a path component a mutation needs (issue #2433). Mapped
-# to the 409 the never-clobber rename already returns, so a mutation blocked by a
-# file in the way answers the same conflict as one blocked by an existing
-# destination.
+# A non-directory occupying a path component a mutation needs (issue #2433), a
+# directory at a file rename's destination (issue #4351), or any entry at a
+# directory rename's destination (issue #3030). Mapped to the 409 the
+# never-clobber rename already returns, so a mutation blocked by an entry in the
+# way answers the same conflict as one blocked by an existing destination.
 _PATH_CONFLICT = (PathOccupiedError,)
 
 
@@ -124,6 +131,17 @@ async def _aclose(stream: AsyncIterator[object]) -> None:
     if aclose is not None:
         with shielded_cleanup(f"closing {stream!r}"):
             await aclose()
+
+
+def _is_utf8(name: str) -> bool:
+    """Whether ``name`` is UTF-8 text: a name that is not holds a surrogate
+    escape for each byte outside a valid UTF-8 sequence."""
+
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _scope(
@@ -263,6 +281,8 @@ class StorageFileStoreAdapter(FileStore):
             )
         except StorageUnavailableError as exc:
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
+        except PathIsADirectoryError as exc:
+            raise FileIsADirectoryError(rel_path) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
         except _PATH_CONFLICT as exc:
@@ -598,6 +618,17 @@ class StorageFileStoreAdapter(FileStore):
                 continue
             for entry in entries:
                 child = f"{current}/{entry.name}" if current else entry.name
+                # A zip member is named in UTF-8, so a name that is not UTF-8
+                # cannot be one. Skip it, a directory with all below it, and log
+                # it as a refused member is (issue #4586).
+                if not _is_utf8(entry.name):
+                    _LOG.warning(
+                        "dir zip: server %s: %r under %r is not UTF-8; skipping",
+                        server_id.value,
+                        child,
+                        rel_path,
+                    )
+                    continue
                 if entry.is_dir:
                     stack.append(child)
                     continue
@@ -682,6 +713,8 @@ class StorageFileStoreAdapter(FileStore):
             raise ServerFileStorageUnavailableError(str(server_id.value)) from exc
         except _PATH_REFUSED as exc:
             raise _refused(rel_path, exc) from exc
+        except _PATH_CONFLICT as exc:
+            raise FileAlreadyExistsError(rel_path) from exc
         except NotFoundError as exc:
             raise ServerFileNotFoundError(str(server_id.value)) from exc
 

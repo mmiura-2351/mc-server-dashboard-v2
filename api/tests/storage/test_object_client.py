@@ -37,6 +37,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
+    ObjectKeyUnencodableError,
     ObjectStoreUnavailableError,
     ObjectStoreUnreachableError,
     StorageError,
@@ -1183,3 +1184,46 @@ async def test_short_body_over_a_real_socket_is_translated() -> None:
     finally:
         server.close()
         await server.wait_closed()
+
+
+# --- a key that is not UTF-8 (issue #4503) ----------------------------------
+
+_NOT_UTF8 = "communities/c/servers/s/snapshots/x/a\udcffb.dat"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda c: c.get_object(_NOT_UTF8), id="get"),
+        pytest.param(lambda c: c.head_object(_NOT_UTF8), id="head"),
+        pytest.param(lambda c: c.put_object(_NOT_UTF8, b"x"), id="put"),
+        pytest.param(
+            lambda c: c.put_object_if_absent(_NOT_UTF8, b"x"), id="put-if-absent"
+        ),
+        pytest.param(lambda c: c.upload_multipart(_NOT_UTF8, _one_part()), id="upload"),
+        pytest.param(lambda c: c.copy_object("communities/k/a", _NOT_UTF8), id="copy"),
+        pytest.param(lambda c: c.delete_object(_NOT_UTF8), id="delete"),
+        pytest.param(lambda c: c.list_objects(_NOT_UTF8), id="list"),
+    ],
+)
+async def test_a_key_botocore_cannot_encode_is_named_not_an_outage(
+    call: Callable[[S3Client], Awaitable[object]],
+) -> None:
+    # Real botocore raises UnicodeEncodeError while it builds the request, so
+    # nothing reaches the endpoint, which has no listener: a request sent would
+    # fail as unreachable instead.
+    factory = make_s3_client_factory(
+        endpoint="http://127.0.0.1:9",
+        bucket="bucket",
+        access_key="ak",
+        secret_key="sk",
+        connect_timeout=1.0,
+        read_timeout=1.0,
+        retry_max_attempts=1,
+    )
+
+    async with factory() as client:
+        with pytest.raises(ObjectKeyUnencodableError) as excinfo:
+            await call(client)
+
+    assert isinstance(excinfo.value.__cause__, UnicodeEncodeError)

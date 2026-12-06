@@ -19,7 +19,9 @@
 > Minecraft server container is trusted to do, which of the two docker networks
 > each service is attached to, and what is reachable from where, and
 > [Section 7](#7-platform-admin-reach-into-communities), which records the two
-> exceptions to community isolation a platform admin has. This document
+> exceptions to community isolation a platform admin has, and
+> [Section 8](#8-when-community-authorization-is-evaluated), which records when a
+> community permission is checked and what a revocation stops. This document
 > specifies the values and their semantics; the tunable keys and their defaults
 > are carried by [`CONFIGURATION.md`](CONFIGURATION.md) Section 7 and are
 > referenced, not duplicated, here. Token issuance/verification (FR-AUTH-2) and
@@ -36,7 +38,8 @@
 5. [Unauthenticated endpoints](#5-unauthenticated-endpoints)
 6. [Minecraft server container trust model](#6-minecraft-server-container-trust-model)
 7. [Platform-admin reach into communities](#7-platform-admin-reach-into-communities)
-8. [Related documents](#8-related-documents)
+8. [When community authorization is evaluated](#8-when-community-authorization-is-evaluated)
+9. [Related documents](#9-related-documents)
 
 ---
 
@@ -158,18 +161,48 @@ A successful authentication clears the active lockout and resets the back-off fo
 that account.
 
 A login whose password could not be checked, because the hasher itself failed
-(Section 1), is not an authentication attempt: it records nothing, adds no
-lockout progress, and answers `503 password_verification_unavailable` without
-the step 5 delay.
+(Section 1), is not an authentication attempt: it leaves no record and no lockout
+of its own, and answers `503 password_verification_unavailable` without the
+step 5 delay. While it was being checked, though, it counted like any other
+login in flight (below).
 
 Two of these checks run *before* the password is verified: step 3's per-IP count,
-and a lookup of the lockout record that steps 2 and 4 produced. (Step 2's
-per-username counting itself runs after a failure, when deciding whether to lock.)
+and a lookup of the lockout record that steps 2 and 4 produced.
 A login rejected by either pre-verification check keeps the uniform `401` — the
 status and body never distinguish it from a wrong password — but adds a
 `Retry-After` header telling the client how long to wait: the full
 `ip_window_seconds` for the IP throttle, the remaining lockout for a locked
 account. See [`AUTH_API.md`](AUTH_API.md) Section 1 for the header contract.
+
+**Concurrent logins.** A login takes steps 1 to 4 before its password is
+verified, as one step that runs for one login at a time per source IP and per
+username (issue #4534): the two checks above, the record of the attempt, and
+step 2's count with the lock it may set. The record counts as a failure from
+then on, so concurrent logins cannot all pass a threshold. The login that
+reaches `username_threshold` locks the account before its own password is
+verified, and the logins after it are refused as locked out. The verify then
+gives the record its outcome. A success turns it into a success and clears the
+lockout, as above. A password that could not be checked deletes the record and,
+if that login set the lockout and it still stands, puts back the lockout state
+from before it. Consequences that a login arriving on its own never sees:
+
+- A correct password that arrives while the login that reached the threshold is
+  still being verified is refused as locked out, even when that login turns out
+  to be the user's own and succeeds.
+- Logins in flight count toward the per-IP threshold too. When the source IP's
+  failures in the window plus its logins in flight reach `ip_threshold`, its
+  next logins are refused with `Retry-After: ip_window_seconds`, correct
+  passwords included. With no earlier failures that takes at least
+  `ip_threshold` logins (20 by default) from one IP within the time of one
+  verify. Each refusal is a recorded failure, so once the refusals reach
+  `ip_threshold` the IP stays throttled for `ip_window_seconds` (300 s by
+  default) after the burst, and each retry in that time adds another.
+- A login answered `503` counted while it was being checked. Another login for
+  the same username that reached `username_threshold` on that count keeps the
+  lockout it set, after the `503` has deleted its record.
+- A login that ends after its record with any other error, is cancelled, or
+  whose process stops keeps its record as a failure, and keeps any lockout it
+  set.
 
 This algorithm needs **runtime state** that outlives a single request: the
 attempt records that the sliding windows count over, and the per-account lockout/back-off
@@ -194,8 +227,11 @@ implementation, bound at the edge.
 
 The two tables:
 
-- **`login_attempt`** — append-only record of each authentication attempt
-  (username, source IP, success flag, failure reason, timestamp). The sliding
+- **`login_attempt`** — one row per authentication attempt (username, source
+  IP, success flag, failure reason, timestamp). A login inserts its row as a
+  failure before the password is verified, then updates it with the outcome, or
+  deletes it when the password could not be checked (Section 2); the row of a
+  login that never finished stays a failure. The sliding
   windows of Section 2 are `COUNT` queries over this table within the window
   bound; an index on `(username, created_at)` and on `(ip, created_at)` serves
   them.
@@ -218,7 +254,7 @@ participate in the core cascade rules. Column-level detail lives in the schema
 (the API's Alembic migrations); this document fixes only their existence,
 purpose, and the Port seam.
 
-**Cleanup.** `login_attempt` is append-only and grows without bound otherwise, so
+**Cleanup.** `login_attempt` gains a row per attempt and grows without bound otherwise, so
 rows older than the longest configured sliding window are pruned through two
 triggers, both using that same bound. The bound is the longest of the enabled
 counters' windows — the per-username and per-IP login windows (Section 2) and,
@@ -303,6 +339,13 @@ They are **deliberately unauthenticated** so a probe needs no credential, and
 **safe-by-content**: both return only component booleans — never per-user or
 per-server identifying data.
 
+One more route takes no credential:
+`GET|HEAD /api/public/resource-packs/{id}/{filename}`, the URL a Minecraft
+client downloads a server's resource pack from, since the client cannot send one
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.5). It serves one stored
+pack to any caller that names the pack's id and stored file name, and nothing
+else.
+
 The Prometheus exposition is **not** one of them. It is served on a separate
 listener, described below. The OpenAPI schema and docs pages are not probes
 either; they are off by default (below).
@@ -330,6 +373,7 @@ Each unauthenticated endpoint has a deliberate posture under the tunnel topology
 | `/api/healthz` | **Yes, deliberately.** | The compose healthcheck probes it, and its content is two booleans. |
 | `/api/readyz` | **Yes, deliberately.** | Component-level readiness (`database`, `control_plane`) is operationally useful and pairs with `/api/healthz`. Accepted cost: during an incident an outside observer can tell *which* dependency is down. |
 | `/api/openapi.json`, `/api/docs`, `/api/redoc` (and their `/api/docs-assets/*`) | **Only when `docs.enabled`**, which defaults to `false` (CONFIGURATION.md Section 5.10). | The schema is the complete route inventory: every admin route, every data-plane route, every request and response shape. It leaks no credential, but it is a free map for choosing where to probe. That is useful in development and of little use in production. With the key unset these paths are not mounted and return the ordinary `/api` 404. |
+| `/api/public/resource-packs/{id}/{filename}` | **Yes, deliberately.** | A Minecraft client fetches the pack from it with no credential. The URL is no secret: any signed-in user can list every pack's (`GET /api/resource-packs`), and a server sends its pack's to every player who joins. |
 | `/metrics` | **No.** It is on a separate listener. | See the next subsection. |
 
 Turning `docs.enabled` on puts the schema and docs pages on the internet like
@@ -700,7 +744,7 @@ container, first attempt or retry — with these restrictions (issues #2600,
   the host's pids under the worker and the other servers. A modded server runs
   a few hundred threads. The limit is fixed, with no setting.
 - **A read-only root filesystem** (`ReadonlyRootfs`), with `/tmp` as the one
-  writable path outside the working set: a 256 MiB tmpfs mounted
+  writable path the worker adds outside the working set: a 256 MiB tmpfs mounted
   `rw,exec,nosuid,nodev`. `/tmp` is the JVM's `user.home` and
   `java.io.tmpdir`, so Java user preferences, temp files and the native
   libraries JNA, Netty and profilers extract go there; loading those libraries
@@ -709,8 +753,11 @@ container, first attempt or retry — with these restrictions (issues #2600,
   shipped images the run-as user could already write nothing else on the root
   filesystem apart from `/var/tmp`, `/run/lock` and an empty pebble state
   directory, which neither the JVM nor the Forge installer uses (measured in
-  all seven images, with a JVM probe of each under these settings). A plugin
-  or mod that writes anywhere else outside `/data` and `/tmp` gets `EROFS`.
+  all seven images, with a JVM probe of each under these settings). Docker's
+  own `/dev/shm` and `/dev/mqueue` stay writable too: they are not on the root
+  filesystem, and `/dev/shm` is the daemon's default 64 MiB tmpfs, `noexec`,
+  since the create request sets no size. A plugin or mod that writes anywhere
+  else outside `/data`, `/tmp`, `/dev/shm` and `/dev/mqueue` gets `EROFS`.
 - **A bounded log** (`LogConfig`: the `json-file` driver, rotated at
   `driver.container.log_max_size` and keeping at most
   `driver.container.log_max_file` files, `50m` and `5` by default;
@@ -808,7 +855,21 @@ seconds are the worker's own, counted from when the command starts waiting, not
 from when the API dispatched it, and the API's command budget is separate and
 configurable: an edit that was queued, or that runs under a shorter budget, can
 time out at the API first and still be published by the worker, if the walk
-ends within the worker's wait. The
+ends within the worker's wait. An edit that gives up answers as any failed
+command does, `409 command_failed`, and one whose API budget ran out first
+answers `503 worker_unavailable`; neither says that the server is starting and
+that a retry will work (issue #3383). Neither is reached on the normal path:
+the API sends an edit to the worker only while it reads the server `running`,
+a walk runs only before a container is created, as the server starts, and an
+edit sent as a restart begins, before its first report, waits behind the whole
+restart in the server's command order
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). Off that path, one known
+route reaches the walk. A start the worker refuses `INVALID_STATE`, at its
+hydrate or its launch, because an instance of the server is already live there,
+makes the API record the server `running` without a report from the worker.
+When that instance is a Forge server whose install is still running, an edit
+sent then can meet the walk the install's supervisor runs before a retry
+installer or the launch container. The gap is accepted. The
 walk a Forge install runs in the background before its retry and before its
 launch container is ended by a stop of that server. The lock is never taken
 from a writer or a walk that is still running. Its limits are these. It exists
@@ -854,22 +915,25 @@ name past that bound (issue #3973): the files API's write, make-dir, upload,
 extract and rename, a server import and a backup upload — every door that
 creates one except those tracked in issue #4008 — refuse a name more than 128
 directory levels deep, counted as the walk counts them (the root is level 0 and
-only directories count), a component past 255 bytes, or a path past 4,095 bytes,
-the walk's own member bound ([STORAGE.md](STORAGE.md) Section 6.2). On object an
-empty directory is held as a `.dir` marker five bytes longer than its name,
-which the hydrate hands the Worker as a file; whether that bound leaves room for
-it is issue #3979's. A rename is the one exception, in two ways. It judges a
+only directories count), a component past 255 bytes, or a path past 847 bytes,
+the walk's own member bound and what an object key holds
+([STORAGE.md](STORAGE.md) Section 6.2). On object an empty directory is held as
+a `.dir` marker five bytes longer than its name, which the hydrate hands the
+Worker as a file, so make-dir holds a directory to 842 bytes and a directory
+rename measures the marker (issue #3979). A rename is the one exception, in two ways. It judges a
 limit only where the move grows what it bounds, so a move that grows no name may
 keep a chain that is already too deep, under new names too, as moving the file
 `d/…/d/f` 129 levels deep to `e/…/e/f` does. And a directory rename measures its
 subtree no deeper than the level that decides its depth
 ([STORAGE.md](STORAGE.md) Section 6.2), so a move that grows only bytes may push
-a name below that level past 4,095 bytes; such a name already sits in a
+a name below that level past 847 bytes; such a name already sits in a
 directory past the depth bound, which the Worker cannot snapshot either way. The
 names directly in a moved directory are always measured. The numbers are one
 contract file both sides are tested against. So a tree that deep reaches a
-snapshot only from the running server itself, or from a backup stored before the
-rule, whose restore does not apply it yet (issue #3975). The region check
+snapshot only from the running server itself. A backup stored before the rule
+can still restore one, since a restore does not apply the rule yet
+(issue #3975), but the hydrate refuses that tree before the server starts
+([STORAGE.md](STORAGE.md) Section 6.2, issue #3976). The region check
 that precedes a snapshot walks the tree the same way, under the same depth
 bound, and reads a fixed number of fixed-size pieces of each region file
 whatever its size (issue #3335). An entry that disappears or changes kind under
@@ -881,15 +945,18 @@ out the same entries: a region file the check skipped can be back in place by
 the time the snapshot reads it, and is packed unchecked. The API's publish gate,
 which judges every region file in the upload, is what refuses it if it is torn.
 The worker's own reads of `server.properties`
-— for the RCON password and port, the ports it publishes, and the port a relay
-tunnel dials — go through one reader that opens the file relative to the
-working-set root without following links or blocking, accepts only a regular
-file, and reads at most 4 MiB (the cap on a file edit, so a file the dashboard
-accepted is never refused for its size): a `server.properties` replaced by a link to
-another server's file is refused rather than read, so that server's RCON
-password is never sent to the container that planted the link, and the refusal
-fails the operation (a start, a tunnel dial, an RCON open) instead of falling
-back to a default port or password. That failure is reported as its own error
+— for the RCON password and the ports it publishes — go through one reader that
+opens the file relative to the working-set root without following links or
+blocking, accepts only a regular file, and reads at most 4 MiB (the cap on a
+file edit, so a file the dashboard accepted is never refused for its size): a
+`server.properties` replaced by a link to another server's file is refused
+rather than read, so that server's RCON password is never sent to the container
+that planted the link, and the refusal fails the operation (a start, an RCON
+open) instead of falling back to a default port or password. The ports are read
+once, at launch: the relay tunnel and every RCON connection dial the ports the
+container was published with, never a port the server's own code has since
+written to the file, which with no `driver.container.network` would reach any
+port on the Worker host's loopback (issue #4513). That failure is reported as its own error
 code, `SERVER_PROPERTIES_UNREADABLE` ([`CONTROL_PLANE.md`](CONTROL_PLANE.md)
 Section 7), which the API answers `409 server_properties_unreadable` without
 the message: the reason reaches the user, while the host path the message names
@@ -944,7 +1011,10 @@ published, which is the direction that cannot keep a stale working set. The
 server can still replay a genuine marker of its own from an earlier
 generation. That names a generation the worker really stamped, which is never
 above the store's, and any store write since puts the store ahead of it, so
-the next start hydrates all the same.
+the next start hydrates all the same. The store's record of the base a
+worker's publish declared (issue #4005) does not change that: a start takes the
+base only for a held generation the API recorded itself in the worker's current
+registration, never for one a registration advertised.
 A file the worker writes into a running server's working set (a file edit
 through the API, and any parent directory it has to create) is given its
 directory's owner on the open descriptor, so the server keeps access to it.
@@ -1021,11 +1091,12 @@ security model, and the following remain true:
   and fetch a second stage.
 - **The host, not the network.** The worker holds the Docker socket, and
   container-level hardening is defence in depth underneath this boundary, not
-  part of it. Five items of it are in place (issues #2600, #3343 and #3369,
-  "Container hardening" above): MC containers run as an unprivileged user, with
-  no capabilities, under `no-new-privileges`, with a task limit, on a read-only
-  root filesystem. The rest is not implemented — there is no custom seccomp or
-  AppArmor profile (Docker's defaults apply) or user namespace.
+  part of it. Six items of it are in place (issues #2600, #3343, #3369 and
+  #4150, "Container hardening" above): MC containers run as an unprivileged
+  user, with no capabilities, under `no-new-privileges`, with a task limit, on a
+  read-only root filesystem, with a bounded log. The rest is not implemented —
+  there is no custom seccomp or AppArmor profile (Docker's defaults apply) or
+  user namespace.
   **TLS on the control and data planes is deferred** (owner decision on issue
   #2600): with MC containers off `mcsd`, the remaining observers of those
   plaintext planes are the first-party services and the host itself, and a
@@ -1128,6 +1199,9 @@ security model, and the following remain true:
   comparisons are scoped to the one server, and the generation a publish
   produces is always the store's own `current + 1`, never the declared number
   (the store's current is read before staging and re-checked at commit). The
+  store keeps the declared number only as that publish's base, which a start
+  of the same server compares only with a held generation the API recorded in
+  the worker's current registration (issue #4005). The
   remaining publish fence does not read the marker: at commit, a publish from
   a known worker is refused when a *different* worker is assigned to the
   server — and allowed when the server has no assignment at all, which is the
@@ -1147,11 +1221,12 @@ security model, and the following remain true:
   A JAR update is not one of those store moves, and the signature does not
   change how it lands (issue #4046). The start records the new JAR on the
   server row, and only a hydrate delivers it. A start that reuses a retained
-  set whose genuine marker is at `held >= store` keeps that set's JAR (issue
-  #1676) until a later start hydrates: after a clean stop cycle, on another
-  Worker, or after a store write ([`STORAGE.md`](STORAGE.md) Section 8, "JAR
-  posture"). That gives a hostile server nothing it lacks, because it can
-  already rewrite the `server.jar` in its bind-mounted working set.
+  set whose genuine marker is at `held >= store`, or at the base of its own
+  publish of `current`, keeps that set's JAR (issue #1676) until a later start
+  hydrates: after a clean stop cycle, on another Worker, or after a store write
+  ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture"). That gives a hostile
+  server nothing it lacks, because it can already rewrite the `server.jar` in
+  its bind-mounted working set.
 
 ---
 
@@ -1175,9 +1250,9 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
 
    | Route | Runs | Answers | Audit row |
    |---|---|---|---|
-   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned` | none (a read) |
-   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same five fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
-   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success` |
+   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal` | none (a read) |
+   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same six fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
+   | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
 
    They run the member routes' use cases and give the member routes' answers.
    A delete needs the server at rest with no Worker still holding it (`409
@@ -1188,9 +1263,12 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    so the community's own audit log shows the intervention under a code a
    member's stop or delete does not use.
 
-   The five fields are what the stop and delete controls read: `name`
-   identifies the server and is the delete's typed confirmation, and the two
-   states with `worker_assigned` decide whether a stop or a delete applies. The
+   The six fields are what the stop and delete controls read: `name`
+   identifies the server and is the delete's typed confirmation, the two
+   states with `worker_assigned` decide whether a stop or a delete applies, and
+   `final_snapshot_refusal` says a refused final snapshot holds the server, so
+   a stop that finds its Worker gone is worded as one that releases nothing
+   (#4344). The
    member list and read answer `ServerResponse`, which carries the
    configuration, the join address and the crash detail, so those routes keep
    `allow_platform_admin` off.
@@ -1215,7 +1293,11 @@ keeps the artifacts below.
    settles. A server whose Worker is gone answers the stop `503` and is released
    by a second stop, or by the reconciler once its grace lapses
    ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6, "A Worker that never
-   reconnects"). A server whose Worker refused its final snapshot stays held
+   reconnects"). Right after an API restart, a second stop of a server whose
+   Worker has not registered with the new process yet releases nothing and
+   answers `503 worker_not_yet_reconnected`, until `reconciler.grace_seconds`
+   has passed since the process's control-plane listener started (issue
+   #3966). A server whose Worker refused its final snapshot stays held
    while the reconciler retries the snapshot, with no bound while that Worker
    stays connected, and a second stop only retries it at once. It is released
    when a retry succeeds or, with the Worker gone, once the full grace lapses.
@@ -1225,8 +1307,9 @@ keeps the artifacts below.
 4. Delete the community.
 
 **What it leaves in storage.** Each server deletion keeps the server's latest
-backup archive, if any, its `final.tar.gz`, if it ever published a snapshot, and
-its generation marker under `communities/<community-id>/servers/<server-id>/`
+backup archive, if any, its `final.tar.gz`, if it ever published a snapshot, its
+generation marker and its `kept-backup.json` record under
+`communities/<community-id>/servers/<server-id>/`
 ([`STORAGE.md`](STORAGE.md) Section 2.1). Deleting the community removes no
 storage, and nothing reclaims the `communities/<community-id>/` prefix, so those
 archives stay as operator-level artifacts with no row. An operator recovers from
@@ -1234,7 +1317,54 @@ them, or deletes the tree, as STORAGE.md Section 2.1 describes.
 
 ---
 
-## 8. Related documents
+## 8. When community authorization is evaluated
+
+A community route checks its permission when it admits the request: the
+two-layer check (`require_permission` in `dependencies.py`) reads the caller's
+roles and grant in a transaction of its own, before the use case's. A revocation
+takes effect for requests admitted after it commits: a permission removed from a
+role, a role unassigned or deleted, a member removed, a grant revoked. A request
+admitted before it can still complete. The window is one request. The two event
+streams are the exception: they check at the handshake and then every 60
+seconds, so their window is that re-check interval
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6).
+
+**The conferring writes check their gate again** (issue #3245, the owner's
+decision of 2026-11-17). They are the writes that give someone permissions:
+
+| Route | Use case | Gate checked again |
+|---|---|---|
+| `POST /communities/{cid}/roles` | `CreateRole` | `role:manage` |
+| `PATCH /communities/{cid}/roles/{rid}` with `permissions` | `UpdateRole` | `role:manage` |
+| `PUT /communities/{cid}/members/{uid}/roles` that assigns a role | `SetMemberRoles` | `role:manage` |
+| `POST /communities/{cid}/grants` | `CreateGrant` | `grant:manage` |
+
+Each already locks the caller's roles until it commits, for the permission
+ceiling: a caller confers only permissions they hold (issues #1595, #3241; the
+lock order is in `community/application/permission_ceiling.py`). The gate is
+checked against those locked roles, so it adds no lock. A revocation of the
+gate then either commits first or waits:
+
+- Committed after the admission and before the conferral locked the roles, it
+  refuses the conferral with the gate's own answer, `403 forbidden` with the
+  `permission` member. Nothing is written and nothing is audited.
+- Arriving after the conferral locked them, it waits until the conferral has
+  committed.
+
+So a conferral never commits after its caller lost the authority it relied on:
+the gate, or the permissions it confers. Only the caller's roles count toward
+the gate: it is a community-level permission, and no resource grant can carry
+it.
+
+**Every other write keeps the check at admission.** A rename, a role deletion, a
+role change that only unassigns, a grant revocation and a member's addition or
+removal confer no permission. A stale admission of one of them cannot widen what
+anyone holds, and checking them again would add locks, and contention, across
+the community context.
+
+---
+
+## 9. Related documents
 
 | Doc | Covers |
 |---|---|

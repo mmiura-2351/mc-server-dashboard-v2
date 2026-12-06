@@ -38,7 +38,10 @@ from mc_server_dashboard_api.community.domain.errors import (
     MemberUserNotFoundError,
     RoleNotFoundError,
 )
-from mc_server_dashboard_api.community.domain.permissions import OWNER_ROLE_NAME
+from mc_server_dashboard_api.community.domain.permissions import (
+    COMMUNITY_PERMISSIONS,
+    OWNER_ROLE_NAME,
+)
 from mc_server_dashboard_api.community.domain.user_directory import UserDirectory
 from mc_server_dashboard_api.community.domain.value_objects import (
     CommunityId,
@@ -97,7 +100,7 @@ def _seed_owner_role(uow: FakeAuthzUnitOfWork, community_id: CommunityId) -> Rol
         id=RoleId.new(),
         community_id=community_id,
         name=RoleName(OWNER_ROLE_NAME),
-        permissions=set(),
+        permissions=set(COMMUNITY_PERMISSIONS),
         created_at=_NOW,
         updated_at=_NOW,
         is_preset=True,
@@ -384,7 +387,9 @@ async def test_set_member_roles_swaps_roles_in_one_commit() -> None:
     membership = uow._membership_for(user, community.id)
     kept = uow.add_role(user, community.id, {Permission("server:read")})
     lost = uow.add_role(user, community.id, {Permission("server:read")})
-    uow.add_role(actor, community.id, {Permission("server:read")})
+    uow.add_role(
+        actor, community.id, {Permission("role:manage"), Permission("server:read")}
+    )
     gained = uow.add_role(actor, community.id, {Permission("server:read")})
 
     change = await SetMemberRoles(uow=uow)(
@@ -459,7 +464,7 @@ async def test_set_member_roles_holds_only_the_recipient_account() -> None:
     actor = UserId(uuid.uuid4())
     uow._membership_for(user, community.id)
     role = _seed_owner_role(uow, community.id)
-    uow._membership_for(actor, community.id)
+    _hold(uow, uow._membership_for(actor, community.id), role)
 
     await SetMemberRoles(uow=uow)(
         community_id=community.id,

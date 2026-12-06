@@ -50,6 +50,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tarfile
 import threading
 import time
@@ -67,9 +68,16 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimits,
+    MemberPaths,
     is_canonical_name,
     without_tar_root_prefix,
+)
+from mc_server_dashboard_api.member_name import (
+    MAX_DIRECTORY_DEPTH,
+    key_bytes,
+    path_size,
 )
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
@@ -77,15 +85,25 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
     PublishPhase,
 )
 from mc_server_dashboard_api.storage.adapters.fs import (
+    KEPT_BACKUP_RECORD,
     _acquire_off_loop,
     _CappedTarGz,
     _close_abandoned,
     _close_off_loop,
     _create_spool,
     _discard_spool,
+    _format_generation_marker,
+    _format_kept_backup,
+    _parse_generation_marker,
+    _parse_kept_backup,
     _run_spool_writer,
+    _stored_server_scope,
     _translating_io_faults,
     _writing_off_loop,
+)
+from mc_server_dashboard_api.storage.adapters.object_key import (
+    escape_key_name,
+    unescape_key_name,
 )
 from mc_server_dashboard_api.storage.domain.errors import (
     ArchiveTooLargeError,
@@ -95,6 +113,8 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NotFoundError,
     ObjectStoreUnavailableError,
+    PathIsADirectoryError,
+    PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
     PublisherFencedError,
@@ -117,12 +137,14 @@ from mc_server_dashboard_api.storage.domain.port import (
     PublisherFence,
     SnapshotHandle,
     Storage,
+    StoredServer,
     SubtreeExtent,
     WorkingSetView,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -133,7 +155,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
     GzipReadProbe,
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
     refuse_unrestorable_member,
 )
@@ -172,7 +193,8 @@ _POINTER = "current.json"
 # refusing a different-Worker stale publish (A->B->A). Both live in ONE object so a
 # single atomic PUT keeps the (generation, publisher) pair consistent — a crash
 # between two separate writes could attribute the previous publisher to the new
-# generation and invert the guard.
+# generation and invert the guard. Line 3 (optional) is the base that publisher
+# declared (issue #4005), in the same object for the same reason.
 _GENERATION = "generation"
 # Zero-byte marker object placed inside a directory prefix by ``make_dir`` so the
 # otherwise-empty prefix is visible in listings (issue #1125).
@@ -192,6 +214,10 @@ _REPROBE_BACKOFF_S = 1.0
 # pointer write failed (issue #3564), and the first pause between them (doubled).
 _FLIP_CONFIRM_ATTEMPTS = 3
 _FLIP_CONFIRM_BACKOFF_S = 0.05
+# The tag of a snapshot prefix minted since issue #4503: the names below it, and
+# below every staging prefix, are escaped (:mod:`.object_key`). A snapshot prefix
+# without it holds its names as they are.
+_ESCAPED_SNAPSHOT_TAG = "e1-"
 
 if TYPE_CHECKING:
     from mc_server_dashboard_api.storage.adapters.ownership import (
@@ -544,7 +570,9 @@ class ObjectStorage(Storage):
     def _versions_prefix(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> str:
-        sub = "/".join(rel_path.parts)
+        # Escaped always (issue #4503): a ``RelPath`` holds no DEL, so a key
+        # written before the escaping reads the same either way.
+        sub = escape_key_name("/".join(rel_path.parts))
         return self._server_prefix(community_id, server_id) + f"versions/{sub}/"
 
     def _backup_key(
@@ -617,31 +645,24 @@ class ObjectStorage(Storage):
 
     async def _read_marker(
         self, client: S3Client, server_prefix: str
-    ) -> tuple[int, str | None]:
-        """Return the (generation, publisher) marker, or (0, None) when absent.
+    ) -> GenerationStamp:
+        """Return the marker, or generation 0 with no publisher when absent.
 
-        Line 1 is the generation; line 2 (optional) is the publishing Worker id.
-        An unreadable body (never published, an older single-line marker, or a
-        corrupt value) falls back to a generation of 0 / no publisher.
+        Line 1 is the generation; line 2 (optional) is the publishing Worker id;
+        line 3 (optional) the base it declared. An unreadable generation (never
+        published, or a corrupt value) falls back to a generation of 0 / no
+        publisher.
         """
 
         key = server_prefix + _GENERATION
         if await client.head_object(key) is None:
-            return 0, None
-        raw = (await _read_all(client, key)).decode()
-        lines = raw.splitlines()
-        try:
-            generation = int(lines[0]) if lines else 0
-        except ValueError:
-            return 0, None
-        publisher = lines[1].strip() if len(lines) > 1 else ""
-        return generation, (publisher or None)
+            return GenerationStamp(0)
+        return _parse_generation_marker((await _read_all(client, key)).decode())
 
     async def _read_generation(self, client: S3Client, server_prefix: str) -> int:
         """Return the working-set generation marker, or 0 when absent/unreadable."""
 
-        generation, _ = await self._read_marker(client, server_prefix)
-        return generation
+        return (await self._read_marker(client, server_prefix)).generation
 
     async def _read_publisher(self, client: S3Client, server_prefix: str) -> str | None:
         """Return the Worker id recorded for the latest publish (issue #847).
@@ -650,17 +671,21 @@ class ObjectStorage(Storage):
         so the guard cannot prove a foreign publisher and stays permissive.
         """
 
-        _, publisher = await self._read_marker(client, server_prefix)
-        return publisher
+        return (await self._read_marker(client, server_prefix)).publisher
 
     async def _bump_generation(
-        self, client: S3Client, server_prefix: str, publisher: str | None
+        self,
+        client: S3Client,
+        server_prefix: str,
+        publisher: str | None,
+        base: int | None = None,
     ) -> int:
         """Bump the generation and record the publisher in ONE marker object.
 
         A read-modify-write of the single combined marker (issues #763, #847): line 1
-        the bumped generation, line 2 the publishing Worker id (omitted when None).
-        Writing both as one atomic PUT keeps the pair consistent — a crash between two
+        the bumped generation, line 2 the publishing Worker id (omitted when None),
+        line 3 the base it declared (issue #4005; only a snapshot commit passes one).
+        Writing them as one atomic PUT keeps the three consistent — a crash between two
         separate writes could attribute the previous publisher to the new generation
         and invert the publish-time guard. Snapshots for one server are serialized by
         the scheduler (one in-flight transfer), so the marker is not contended,
@@ -669,11 +694,7 @@ class ObjectStorage(Storage):
         """
 
         new_generation = await self._read_generation(client, server_prefix) + 1
-        body = (
-            str(new_generation)
-            if publisher is None
-            else f"{new_generation}\n{publisher}"
-        )
+        body = _format_generation_marker(new_generation, publisher, base)
         await client.put_object(server_prefix + _GENERATION, body.encode())
         return new_generation
 
@@ -713,7 +734,7 @@ class ObjectStorage(Storage):
     # --- path-traversal containment (Section 6) ----------------------------
 
     def _safe_subkey(self, rel_path: RelPath) -> str:
-        """Derive the key suffix from ``rel_path``, confined to the server prefix.
+        """Derive the name below a snapshot prefix from ``rel_path``, confined to it.
 
         ``RelPath`` already rejected absolute paths and ``..`` at the string level
         (the only vector on object storage — there are no symlinks). Re-checking the
@@ -929,27 +950,29 @@ class ObjectStorage(Storage):
                     )
                     self._release_lease(snapshot_prefix)
                     snapshot_prefix = new_prefix
-                members = sorted(
-                    await client.list_objects(snapshot_prefix), key=lambda o: o.key
+                members = _named(
+                    sorted(
+                        await client.list_objects(snapshot_prefix), key=lambda o: o.key
+                    ),
+                    snapshot_prefix,
+                    "hydrate",
                 )
                 # Scrub the #1944 poisoned keys: the worker's ``safeJoin`` rejects
                 # their absolute member, which would block hydrate forever.
                 members = [
-                    m
-                    for m in members
-                    if not _is_poisoned_key_suffix(m.key[len(snapshot_prefix) :])
+                    (name, m)
+                    for name, m in members
+                    if not _is_poisoned_key_suffix(name)
                 ]
                 # Filter out excluded top-level members (issue #1942): the
-                # relative key's first path segment is checked against the set.
+                # relative name's first path segment is checked against the set.
                 if exclude:
                     members = [
-                        m
-                        for m in members
-                        if m.key[len(snapshot_prefix) :].split("/", 1)[0] not in exclude
+                        (name, m)
+                        for name, m in members
+                        if name.split("/", 1)[0] not in exclude
                     ]
-                async with aclosing(
-                    _tar_stream_from_objects(client, snapshot_prefix, members)
-                ) as tar:
+                async with aclosing(_tar_stream_from_objects(client, members)) as tar:
                     async for chunk in tar:
                         yield chunk
         finally:
@@ -991,7 +1014,7 @@ class ObjectStorage(Storage):
             try:
                 async with aclosing(_snapshot_file_members(spool)) as members:
                     async for name, parts in members:
-                        await client.upload_multipart(incoming + name, parts)
+                        await client.upload_multipart(_key(incoming, name), parts)
             finally:
                 await _discard_spool(spool, raise_fault=False)
 
@@ -1002,6 +1025,7 @@ class ObjectStorage(Storage):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         h = _as_object_handle(handle)
         if h.consumed:
@@ -1052,12 +1076,12 @@ class ObjectStorage(Storage):
             ):
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
             # Take the server lock (issue #899) for the stale re-check, the
-            # missing-region prior read, the pointer flip, and the generation bump —
-            # the same lock an in-place edit takes for its mutate+bump. Holding it
+            # missing-region prior read, the generation bump, and the pointer flip —
+            # the same lock an in-place edit takes for its bump+mutate. Holding it
             # across these steps closes the upload-window clobber: an at-rest edit or a
             # backup restore cannot land between the commit's re-check and its pointer
             # flip. The bulk copy ran before the lock and the old-prefix GC runs after
-            # it; only the atomic flip + bump (+ the gates that must be atomic with the
+            # it; only the bump + atomic flip (+ the gates that must be atomic with the
             # flip) are inside.
             async with self._server_lock(h.community_id, h.server_id):
                 if expected_base is not None:
@@ -1118,17 +1142,21 @@ class ObjectStorage(Storage):
                     raise PublisherFencedError(
                         "the publisher fence refused the publish"
                     )
+                # Bump the working-set generation (issue #763) and record the
+                # publishing Worker (issue #847) in ONE atomic marker, with the base
+                # it declared (issue #4005). Every authoritative publish that
+                # replaces ``current/`` bumps it — a snapshot commit here and a
+                # backup restore (issue #873) — so a same-worker scratch never
+                # wrongly skips the post-publish hydrate. Bumped BEFORE the flip, as
+                # a restore and an edit are (issue #4495): a flip that lands, its
+                # answer lost included, is then never live at the old generation. A
+                # flip that fails leaves the prior world one generation ahead, and
+                # the copied snapshot to the sweep, as it may be live.
+                generation = await self._bump_generation(
+                    client, server_prefix, publisher, declared_base
+                )
                 old_prefix = await self._flip_pointer(
                     client, h.community_id, h.server_id, new_prefix
-                )
-                # Bump the working-set generation now that the pointer references the
-                # new snapshot (issue #763) and record the publishing Worker (issue
-                # #847) in ONE atomic marker. Every authoritative publish that
-                # replaces ``current/`` bumps it — a snapshot commit here and a backup
-                # restore (issue #873) — so a same-worker scratch never wrongly skips
-                # the post-publish hydrate.
-                generation = await self._bump_generation(
-                    client, server_prefix, publisher
                 )
             # Reclaim the staging prefix and the superseded snapshot prefix AFTER the
             # lock (issue #920): no edit can observe the old prefix once the flip is
@@ -1219,6 +1247,14 @@ class ObjectStorage(Storage):
     ) -> int:
         async with self._server_lock(community_id, server_id):
             return await self.current_generation(community_id, server_id)
+
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        server_prefix = self._server_prefix(community_id, server_id)
+        async with self._server_lock(community_id, server_id):
+            async with self._client_factory() as client:
+                return await self._read_marker(client, server_prefix)
 
     async def current_publisher(
         self, community_id: CommunityId, server_id: ServerId
@@ -1350,10 +1386,10 @@ class ObjectStorage(Storage):
                 # different-publisher stale publish. The generation is rewritten
                 # unchanged, never lowered (#3434); nothing is written when no claim
                 # is recorded.
-                generation, publisher = await self._read_marker(client, server_prefix)
-                if publisher is not None:
+                stamp = await self._read_marker(client, server_prefix)
+                if stamp.publisher is not None:
                     await client.put_object(
-                        server_prefix + _GENERATION, str(generation).encode()
+                        server_prefix + _GENERATION, str(stamp.generation).encode()
                     )
 
     async def _check_staged_regions(
@@ -1375,8 +1411,7 @@ class ObjectStorage(Storage):
 
         scanned = 0
         corrupt: list[RegionFinding] = []
-        for obj in staged:
-            name = obj.key[len(staged_prefix) :]
+        for name, obj in _named(staged, staged_prefix, "region check"):
             if not name.endswith(".mca"):
                 continue
             scanned += 1
@@ -1399,7 +1434,7 @@ class ObjectStorage(Storage):
         """
 
         new_prefix = self._snapshot_prefix(
-            community_id, server_id, SnapshotId.new().value
+            community_id, server_id, _ESCAPED_SNAPSHOT_TAG + SnapshotId.new().value
         )
         self._register_publish(new_prefix)
         try:
@@ -1432,6 +1467,8 @@ class ObjectStorage(Storage):
         self._seam.reach(PublishPhase.AFTER_STAGE)
 
         try:
+            # Staging and the new prefix both escape (issue #4503), so the key
+            # below one is the key below the other.
             for obj in staged:
                 rest = obj.key[len(staged_prefix) :]
                 await client.copy_object(obj.key, new_prefix + rest)
@@ -1701,6 +1738,32 @@ class ObjectStorage(Storage):
             if obj.key.endswith(".tar.gz")
         ]
 
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        # One PUT replaces the record whole (issue #4165).
+        record = self._server_prefix(community_id, server_id) + KEPT_BACKUP_RECORD
+        async with self._client_factory() as client:
+            await client.put_object(record, _format_kept_backup(key))
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        # The listing the sweep takes, grouped by server prefix; a server's
+        # record is read only when the listing holds one (issue #4165).
+        found: list[StoredServer] = []
+        async with self._client_factory() as client:
+            objs = await client.list_objects(KeyNamespace.COMMUNITIES)
+            for server_prefix, keys in sorted(_group_by_server(objs).items()):
+                _namespace, community, servers, server, _ = server_prefix.split("/")
+                scope = _stored_server_scope(community, server)
+                if servers != "servers" or scope is None:
+                    continue
+                record = server_prefix + KEPT_BACKUP_RECORD
+                kept = None
+                if record in keys:
+                    kept = _parse_kept_backup(await _read_all(client, record))
+                found.append(StoredServer(*scope, kept=kept))
+        return found
+
     async def restore_backup(
         self,
         community_id: CommunityId,
@@ -1756,7 +1819,7 @@ class ObjectStorage(Storage):
                         _archive_file_member_streams(spool, budget, dropped=dropped)
                     ) as members:
                         async for name, parts in members:
-                            await client.upload_multipart(incoming + name, parts)
+                            await client.upload_multipart(_key(incoming, name), parts)
                     if dropped:
                         _LOG.warning(
                             "restore of backup %s dropped %d archive member(s) at "
@@ -2123,7 +2186,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 return await _read_all(client, key)
@@ -2158,7 +2221,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._lease_live_snapshot(
                     client, community_id, server_id
                 )
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 async with aclosing(await client.get_object(key)) as body:
@@ -2187,7 +2250,7 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                objs = await client.list_objects(snapshot_prefix + dir_suffix)
+                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
             finally:
                 self._release_lease(snapshot_prefix)
         if not objs and sub:
@@ -2207,9 +2270,11 @@ class ObjectStorage(Storage):
         # One prefix listing of every key below the directory (issue #3973), not
         # one listing per directory: a key is the whole path of a member, so its
         # own components give the deepest directory and its length the longest
-        # path. A ``.dir`` marker (issue #1125) is no name: it stands for the
-        # directory that holds it, as a listing reads it. Measured as the fs walk
-        # measures, no further than ``max_depth`` components.
+        # path. A ``.dir`` marker (issue #1125) is no directory level, but it is
+        # a name the move carries, 5 bytes past its directory, which every later
+        # hydrate, snapshot and restore holds as a file, so its length counts
+        # (issue #3979). Measured as the fs walk measures, no further than
+        # ``max_depth`` components, each path as its key holds it.
         sub = self._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with self._client_factory() as client:
@@ -2220,7 +2285,7 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._lease_live_snapshot(
                     client, community_id, server_id
                 )
-                prefix = snapshot_prefix + dir_suffix
+                prefix = _key(snapshot_prefix, dir_suffix)
                 try:
                     objs = await client.list_objects(prefix)
                 finally:
@@ -2228,15 +2293,9 @@ class ObjectStorage(Storage):
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         depth = longest = 0
-        for obj in objs:
-            below = obj.key[len(prefix) :]
-            if below == _DIR_MARKER:
-                continue
+        for below, _obj in _named(objs, prefix, "listing"):
             depth = max(depth, min(below.count("/"), max_depth))
-            names = below.removesuffix("/" + _DIR_MARKER).split("/")[:max_depth]
-            longest = max(
-                longest, len("/".join(names).encode("utf-8", "surrogateescape"))
-            )
+            longest = max(longest, key_bytes("/".join(below.split("/")[:max_depth])))
         return SubtreeExtent(depth=depth, longest=longest)
 
     async def path_exists(
@@ -2260,9 +2319,10 @@ class ObjectStorage(Storage):
                 client, community_id, server_id
             )
             try:
-                if await client.head_object(snapshot_prefix + sub) is not None:
+                key = _key(snapshot_prefix, sub)
+                if await client.head_object(key) is not None:
                     return True
-                return bool(await client.list_objects(snapshot_prefix + sub + "/"))
+                return bool(await client.list_objects(key + "/"))
             finally:
                 self._release_lease(snapshot_prefix)
 
@@ -2293,7 +2353,7 @@ class ObjectStorage(Storage):
             # would let the commit flip the pointer and delete the old prefix, after
             # which this edit would PUT under the GC'd prefix and flip the pointer
             # BACK to it -- total world loss. This is the same lock the commit's
-            # re-check + flip + bump takes, so an edit cannot interleave with it.
+            # re-check + bump + flip takes, so an edit cannot interleave with it.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._read_pointer(client, server_prefix)
                 if snapshot_prefix is None:
@@ -2306,21 +2366,35 @@ class ObjectStorage(Storage):
                         client, community_id, server_id, sub, data
                     )
                     return
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 # Refuse to overwrite a directory with file bytes (issue #542): a
                 # ``config`` write where ``config/...`` objects exist would create a
                 # file/prefix collision. The fs backend raises IsADirectoryError here;
                 # match it with the invalid-path refusal.
                 if await client.list_objects(key + "/"):
-                    raise PathTraversalError(
+                    raise PathIsADirectoryError(
                         f"rel_path names a directory, not a file: {rel_path.value!r}"
                     )
+                # A file at a parent's name is in the way (issue #4318).
+                await _refuse_file_in_the_way(
+                    client, snapshot_prefix, sub.rpartition("/")[0], rel_path
+                )
                 # Capture the prior version BEFORE overwriting (Section 4.4/5).
-                if await client.head_object(key) is not None:
+                captured = await client.head_object(key) is not None
+                if captured:
                     await self._capture_version(
                         client, community_id, server_id, rel_path, key
                     )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
+                # Bump the generation on this authoritative edit (issue #889): an
+                # in-place write replaces the published world just like a
+                # snapshot/restore, so it advances the store generation and stamps the
+                # API_EDIT_PUBLISHER sentinel — otherwise a same-worker scratch with
+                # held == store skips the post-edit hydrate (#767) and its stale
+                # snapshot clobbers the edit. Bumped BEFORE the PUT (issue #3279): a
+                # failure after the PUT may leave the new bytes live, and they must
+                # never be live at the old generation.
+                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
                 # PUT the new object, then re-write the pointer so the published state
                 # stays named explicitly; the pointer PUT is the atomic point
                 # (Section 4.4).
@@ -2330,13 +2404,10 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
-                # Bump the generation on this authoritative edit (issue #889): an
-                # in-place write replaces the published world just like a
-                # snapshot/restore, so it advances the store generation and stamps the
-                # API_EDIT_PUBLISHER sentinel — otherwise a same-worker scratch with
-                # held == store skips the post-edit hydrate (#767) and its stale
-                # snapshot clobbers the edit.
-                await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
+                if captured:
+                    await self._prune_after_edit(
+                        client, community_id, server_id, rel_path
+                    )
 
     async def _publish_initial(
         self,
@@ -2363,19 +2434,20 @@ class ObjectStorage(Storage):
         self._register_staging(incoming)
         try:
             async with self._publishing_snapshot(community_id, server_id) as new_prefix:
-                await _put_file(client, incoming + sub, data)
+                await _put_file(client, _key(incoming, sub), data)
                 staged = await client.list_objects(incoming)
                 await self._copy_into_snapshot(client, new_prefix, incoming, staged)
-                old_prefix = await self._flip_pointer(
-                    client, community_id, server_id, new_prefix
-                )
                 # The first published version of a never-snapshotted server is still an
                 # authoritative edit (issue #889): bump past generation 0 and stamp the
                 # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
+                # Bumped BEFORE the flip, as every edit is (issue #3279).
                 await self._bump_generation(
                     client,
                     self._server_prefix(community_id, server_id),
                     API_EDIT_PUBLISHER,
+                )
+                old_prefix = await self._flip_pointer(
+                    client, community_id, server_id, new_prefix
                 )
                 await self._gc_after_flip(client, incoming, old_prefix, new_prefix)
         except BaseException:
@@ -2393,12 +2465,12 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 # Capture the content BEFORE removing it (Section 5), so a delete is
@@ -2407,6 +2479,13 @@ class ObjectStorage(Storage):
                     client, community_id, server_id, rel_path, key
                 )
                 self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 await client.delete_object(key)
                 # Re-write the pointer so the published state stays named explicitly,
                 # mirroring write_file's post-mutation pointer rewrite (Section 4.4).
@@ -2414,12 +2493,7 @@ class ObjectStorage(Storage):
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
                 )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
-                )
+                await self._prune_after_edit(client, community_id, server_id, rel_path)
 
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -2434,26 +2508,27 @@ class ObjectStorage(Storage):
             # (issue #899/#920): the pointed-at prefix is a concurrent commit's flip +
             # GC target, so reading it outside the lock would delete from -- and bump
             # over -- a prefix the commit then flips away and GCs. Same lock the
-            # commit's re-check + flip + bump takes.
+            # commit's re-check + bump + flip takes.
             async with self._server_lock(community_id, server_id):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                objs = await client.list_objects(snapshot_prefix + dir_suffix)
+                objs = await client.list_objects(_key(snapshot_prefix, dir_suffix))
                 if not objs:
                     raise NotFoundError(f"directory not found: {rel_path.value!r}")
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 # Per-object delete loop — not crash-atomic (#1608).
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def rename_file(
@@ -2473,21 +2548,33 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                src_key = snapshot_prefix + from_sub
-                dst_key = snapshot_prefix + to_sub
+                src_key = _key(snapshot_prefix, from_sub)
+                dst_key = _key(snapshot_prefix, to_sub)
                 if await client.head_object(src_key) is None:
                     raise NotFoundError(f"file not found: {from_path.value!r}")
+                # A directory already at the destination is in the way (issue
+                # #4351): the copy would put a file key beside its prefix, where
+                # fs refuses the rename with EISDIR. The same 409 as fs.
+                if await client.list_objects(dst_key + "/"):
+                    raise PathOccupiedError(
+                        f"rel_path {to_path.value!r} is blocked by an existing entry"
+                    )
+                # So is a file at a parent's name (issue #4318).
+                await _refuse_file_in_the_way(
+                    client, snapshot_prefix, to_sub.rpartition("/")[0], to_path
+                )
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 await client.copy_object(src_key, dst_key)
                 await client.delete_object(src_key)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def rename_dir(
@@ -2510,26 +2597,35 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                objs = await client.list_objects(snapshot_prefix + from_suffix)
+                src_dir = _key(snapshot_prefix, from_suffix)
+                dst_dir = _key(snapshot_prefix, to_suffix)
+                objs = await client.list_objects(src_dir)
                 if not objs:
                     raise NotFoundError(f"directory not found: {from_path.value!r}")
+                # A file at the destination's name or a parent's is in the way
+                # (issue #4318).
+                await _refuse_file_in_the_way(client, snapshot_prefix, to_sub, to_path)
+                # So is a directory at the destination, empty or not (issue #3030):
+                # the copy loop would merge the source into it.
+                if await client.list_objects(dst_dir):
+                    raise PathOccupiedError(
+                        f"rel_path {to_path.value!r} is blocked by an existing entry"
+                    )
+                # Authoritative edit -> bump the generation (issue #889), before the
+                # mutation (issue #3279).
+                await self._bump_generation(
+                    client,
+                    self._server_prefix(community_id, server_id),
+                    API_EDIT_PUBLISHER,
+                )
                 # Per-object copy+delete loop — not crash-atomic (#1608).
                 for obj in objs:
-                    rest = obj.key[len(snapshot_prefix + from_suffix) :]
-                    await client.copy_object(
-                        obj.key, snapshot_prefix + to_suffix + rest
-                    )
+                    await client.copy_object(obj.key, dst_dir + obj.key[len(src_dir) :])
                 for obj in objs:
                     await client.delete_object(obj.key)
                 await client.put_object(
                     self._pointer_key(community_id, server_id),
                     json.dumps({"snapshot": snapshot_prefix}).encode(),
-                )
-                # Authoritative edit -> bump the generation (issue #889).
-                await self._bump_generation(
-                    client,
-                    self._server_prefix(community_id, server_id),
-                    API_EDIT_PUBLISHER,
                 )
 
     async def make_dir(
@@ -2550,9 +2646,12 @@ class ObjectStorage(Storage):
                 snapshot_prefix = await self._live_snapshot_prefix(
                     client, community_id, server_id
                 )
-                marker_key = snapshot_prefix + sub + "/" + _DIR_MARKER
-                await client.put_object(marker_key, b"")
+                # A file at the name or a parent's is in the way (issue #4324).
+                await _refuse_file_in_the_way(client, snapshot_prefix, sub, rel_path)
+                # Bumped before the marker lands (issue #3279).
                 await self._bump_generation(client, server_prefix, API_EDIT_PUBLISHER)
+                marker_key = _key(snapshot_prefix, sub) + "/" + _DIR_MARKER
+                await client.put_object(marker_key, b"")
 
     # --- file version retention / rollback (Section 3.5, Section 5) ---------
 
@@ -2566,7 +2665,6 @@ class ObjectStorage(Storage):
     ) -> None:
         versions = self._versions_prefix(community_id, server_id, rel_path)
         await client.copy_object(source_key, versions + _new_version_id())
-        await self._prune_versions(client, versions)
 
     @staticmethod
     def _ring_members(objs: list[S3Object], versions_prefix: str) -> list[S3Object]:
@@ -2587,6 +2685,34 @@ class ObjectStorage(Storage):
         excess = len(objs) - self._version_retention
         for obj in objs[:excess] if excess > 0 else []:
             await client.delete_object(obj.key)
+
+    async def _prune_after_edit(
+        self,
+        client: S3Client,
+        community_id: CommunityId,
+        server_id: ServerId,
+        rel_path: RelPath,
+    ) -> None:
+        """Prune the file's version ring once its edit has landed (issue #4475).
+
+        Not inside the capture: an edit that fails before it lands must evict no
+        version, since the oldest may be the one a rollback restores, and the
+        repeat must still find it. Best-effort, as the post-publish cleanup is
+        (issue #3269): the edit is already published, so an outage here is
+        logged rather than raised over it, and the ring stays over its size until a
+        later edit of the file prunes it.
+        """
+
+        versions = self._versions_prefix(community_id, server_id, rel_path)
+        try:
+            await self._prune_versions(client, versions)
+        except StorageUnavailableError:
+            _LOG.warning(
+                "pruning the versions under %s failed; a later edit of the file "
+                "prunes them",
+                versions,
+                exc_info=True,
+            )
 
     async def retain_file_version(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -2609,7 +2735,7 @@ class ObjectStorage(Storage):
                 )
                 if snapshot_prefix is None:
                     return  # never-published server: nothing authoritative to retain
-                key = snapshot_prefix + sub
+                key = _key(snapshot_prefix, sub)
                 if await client.head_object(key) is None:
                     return  # no authoritative copy yet: nothing to retain
                 versions = self._versions_prefix(community_id, server_id, rel_path)
@@ -2618,6 +2744,7 @@ class ObjectStorage(Storage):
                 await self._capture_version(
                     client, community_id, server_id, rel_path, key
                 )
+                await self._prune_versions(client, versions)
 
     async def _matches_newest_version(
         self, client: S3Client, versions: str, source_key: str
@@ -2720,10 +2847,10 @@ def _region_names_by_dir(prefix: str, objs: list[S3Object]) -> dict[Path, set[st
     :func:`compare_region_name_sets` diffs. Non-``.mca`` keys are ignored.
     """
     by_dir: dict[Path, set[str]] = {}
-    for obj in objs:
-        if not obj.key.endswith(".mca"):
+    for name, _obj in _named(objs, prefix, "region check"):
+        if not name.endswith(".mca"):
             continue
-        rel = PurePosixPath(obj.key[len(prefix) :])
+        rel = PurePosixPath(name)
         by_dir.setdefault(Path(rel.parent), set()).add(rel.name)
     return by_dir
 
@@ -2746,6 +2873,26 @@ async def _delete_prefix(client: S3Client, prefix: str) -> None:
 
     for obj in await client.list_objects(prefix):
         await client.delete_object(obj.key)
+
+
+async def _refuse_file_in_the_way(
+    client: S3Client, snapshot_prefix: str, dir_sub: str, rel_path: RelPath
+) -> None:
+    """Refuse a mutation that needs ``dir_sub`` as a directory where a file is.
+
+    A name is a file or a directory, never both. Object storage has no
+    directories, so a key written below a file's key would leave the name as both
+    (issues #4318, #4324), where fs refuses with ENOTDIR or EEXIST. Each prefix of
+    ``dir_sub`` that is an object raises :class:`PathOccupiedError`, as fs does.
+    """
+
+    parts = dir_sub.split("/") if dir_sub else []
+    for depth in range(1, len(parts) + 1):
+        key = _key(snapshot_prefix, "/".join(parts[:depth]))
+        if await client.head_object(key) is not None:
+            raise PathOccupiedError(
+                f"rel_path {rel_path.value!r} is blocked by an existing entry"
+            )
 
 
 def _is_poisoned_key_suffix(suffix: str) -> bool:
@@ -2776,25 +2923,76 @@ def _warn_non_canonical_key(key: str, where: str) -> None:
     )
 
 
+# A key at or below a staging prefix, or a snapshot prefix minted with the tag.
+_ESCAPED_KEY = re.compile(
+    re.escape(KeyNamespace.COMMUNITIES)
+    + r"[^/]+/servers/[^/]+/(?:incoming/|snapshots/"
+    + re.escape(_ESCAPED_SNAPSHOT_TAG)
+    + ")"
+)
+
+
+def _escapes(key: str) -> bool:
+    """Whether the names in ``key`` are escaped (issue #4503, :mod:`.object_key`).
+
+    ``key`` is a key or a prefix at or below a snapshot or staging prefix. Every
+    staging prefix escapes, and a snapshot prefix does when it carries the tag. A
+    snapshot prefix from before the tag holds its names as they are, DEL included,
+    and no name that is not UTF-8.
+    """
+
+    return _ESCAPED_KEY.match(key) is not None
+
+
+def _key(prefix: str, name: str) -> str:
+    """The key of ``name`` below ``prefix``, a snapshot or staging prefix or a key
+    below one (issue #4503)."""
+
+    return prefix + (escape_key_name(name) if _escapes(prefix) else name)
+
+
+def _named(objs: list[S3Object], prefix: str, where: str) -> list[tuple[str, S3Object]]:
+    """Each object below ``prefix`` with the name its key holds (issue #4503).
+
+    A key whose escapes are not canonical names nothing the adapter wrote, so it
+    is left out of the ``where`` with a warning, as a non-canonical name is
+    (issue #3574).
+    """
+
+    named: list[tuple[str, S3Object]] = []
+    for obj in objs:
+        rest = obj.key[len(prefix) :]
+        name = unescape_key_name(rest) if _escapes(obj.key) else rest
+        if name is None:
+            _LOG.warning(
+                "snapshot key %r is not a canonical escaped name (issue #4503); "
+                "leaving it out of the %s",
+                obj.key,
+                where,
+            )
+            continue
+        named.append((name, obj))
+    return named
+
+
 def _entries_at_level(
     objs: list[S3Object], snapshot_prefix: str, dir_suffix: str
 ) -> list[DirEntry]:
     """Collapse a prefix scan into one directory level's entries (Section 3.4).
 
-    Keys directly under ``snapshot_prefix + dir_suffix`` are files; keys with a
+    ``dir_suffix`` is a name. Keys directly under its key are files; keys with a
     further ``/`` are a subdirectory, reported once with size 0 (object stores have
     no directory size). A key whose entry at this level would have an empty or
     ``.`` name is left out with a warning (issue #3574): a walk into that entry
     would list this level again, forever.
     """
 
-    dir_prefix = snapshot_prefix + dir_suffix
+    dir_prefix = _key(snapshot_prefix, dir_suffix)
     files: dict[str, int] = {}
     dirs: set[str] = set()
-    for obj in objs:
+    for rest, obj in _named(objs, dir_prefix, "listing"):
         if _is_poisoned_key_suffix(obj.key[len(snapshot_prefix) :]):
             continue
-        rest = obj.key[len(dir_prefix) :]
         if rest == _DIR_MARKER:
             # Marker placed by make_dir (issue #1125) — hide it from listings.
             continue
@@ -2846,9 +3044,10 @@ async def _spool_object(client: S3Client, key: str, prefix: str, suffix: str) ->
 
 
 async def _tar_stream_from_objects(
-    client: S3Client, snapshot_prefix: str, members: list[S3Object]
+    client: S3Client, members: list[tuple[str, S3Object]]
 ) -> AsyncGenerator[bytes, None]:
-    """Yield a tar of the snapshot objects, streaming each body chunk-by-chunk.
+    """Yield a tar of the snapshot objects, each at its name, streaming each body
+    chunk-by-chunk.
 
     A custom streaming writer (header + padded body per member, then the two-block
     end marker) is used instead of holding any whole object: peak memory is one
@@ -2856,8 +3055,7 @@ async def _tar_stream_from_objects(
     """
 
     blocksize = tarfile.BLOCKSIZE
-    for obj in members:
-        name = obj.key[len(snapshot_prefix) :]
+    for name, obj in members:
         info = tarfile.TarInfo(name=name)
         info.size = obj.size
         yield info.tobuf(format=tarfile.GNU_FORMAT)
@@ -2947,8 +3145,10 @@ async def _snapshot_file_members(
     member at an absolute or ``..`` name is refused (the tar-side traversal
     defence, matching the fs adapter's ``filter="data"`` posture) so a hostile
     archive cannot place objects outside the server's key prefix, and so is any
-    member at a non-canonical name (issue #3574): :class:`PathTraversalError`. A
-    link or other special member is left out, its target never looked up.
+    member at a non-canonical name (issue #3574) or past the member-name rule's
+    :data:`MAX_DIRECTORY_DEPTH` directory levels, as the fs ingest refuses one
+    (issue #4607): :class:`PathTraversalError`. A link or other special member is
+    left out, its target never looked up.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
     it raises ``ReadError`` (issue #3798): ``tarfile`` takes a header it cannot
@@ -2990,8 +3190,17 @@ async def _snapshot_file_members(
                 raise PathTraversalError(
                     f"tar member name is not canonical: {member.name!r}"
                 )
+            components, _ = path_size(member.name)
+            if components - (0 if member.isdir() else 1) > MAX_DIRECTORY_DEPTH:
+                raise PathTraversalError(
+                    f"tar member is deeper than {MAX_DIRECTORY_DEPTH} directory "
+                    f"levels: {member.name!r}"
+                )
             if member.isfile():
-                yield member.name, _member_parts(archive.tar.extractfile(read), jobs)
+                yield (
+                    member.name,
+                    _member_parts(archive.tar.extractfile(read), read.size, jobs),
+                )
         async for _zeros in archive.past_end_marker(jobs):
             pass
     finally:
@@ -3082,13 +3291,21 @@ class _HandleJobs:
                 await _close_off_loop(handle)
 
 
-async def _member_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[bytes]:
-    """Stream a snapshot's tar member in part-sized chunks (bounded memory).
+async def _member_parts(
+    member_file: Any, size: int, jobs: _HandleJobs
+) -> AsyncIterator[bytes]:
+    """Stream a snapshot's tar member of ``size`` bytes in part-sized chunks
+    (bounded memory).
 
-    ``jobs`` are its archive's, so the archive's close follows a cancelled read.
+    Each read asks for at most what is left of the member (issue #3989): the
+    member reader allocates the size it is asked for before it reads, so a part
+    asked of a 1-byte member cost 8 MiB. ``jobs`` are its archive's, so the
+    archive's close follows a cancelled read.
     """
 
-    while chunk := await jobs.run(member_file.read, _PART):
+    left = size
+    while chunk := await jobs.run(member_file.read, min(_PART, left)):
+        left -= len(chunk)
         yield chunk
 
 
@@ -3108,7 +3325,11 @@ async def _archive_file_member_streams(
     member walk or from a member's chunk stream. So does one holding a member
     :func:`refuse_unrestorable_member` refuses — a link, special, absolute or
     ``..`` member, by the rule the fs extraction shares (issue #3550): it reads,
-    but nothing can be restored from it, override or not.
+    but nothing can be restored from it, override or not. So does one that names
+    one path both as a file and as a directory (issue #3989), which the store
+    would hold as two keys or as the later one alone: the walk keeps every
+    member's path it yields or passes as a directory (``MemberPaths``) and looks
+    once it has passed the last, so its memory grows with the member count.
 
     The archive is read to its end, as the upload gate reads it (issue #3798):
     the walk goes through :class:`EndCheckedReader` and must stop at the
@@ -3143,6 +3364,7 @@ async def _archive_file_member_streams(
             ),
         )
     jobs = _HandleJobs()
+    paths = MemberPaths()
     try:
         while True:
             with archive_read_errors_as_verdicts():
@@ -3159,15 +3381,25 @@ async def _archive_file_member_streams(
             parts = None
             if member.isfile():
                 member_file = archive.tar.extractfile(read)
-                parts = budget.count(_fileobj_parts(member_file, jobs))
+                parts = budget.count(_fileobj_parts(member_file, read.size, jobs))
             if dropped is not None and is_reserved_root_member(member.name):
                 dropped.append(member.name)
                 if parts is not None:
                     async for _chunk in parts:
                         pass
                 continue
+            paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
+        # On the loop, which a thread would not spare: the sort holds the GIL.
+        # Every off-loop job of this walk is spool I/O (issue #4226).
+        if (collision := paths.collision()) is not None:
+            path, below = collision
+            raise ArchiveUnreadableError(
+                f"archive holds a member that cannot be restored: {path!r} is "
+                "named both as a file and as a directory"
+                + ("" if below is None else f" (above {below!r})")
+            )
         with archive_read_errors_as_verdicts():
             async for _zeros in archive.past_end_marker(jobs):
                 pass
@@ -3193,17 +3425,24 @@ async def _drain_restorable_members(spool: Path, max_bytes: int) -> None:
                 pass
 
 
-async def _fileobj_parts(member_file: Any, jobs: _HandleJobs) -> AsyncIterator[bytes]:
-    """Stream a tar member file object in part-sized chunks (bounded memory).
+async def _fileobj_parts(
+    member_file: Any, size: int, jobs: _HandleJobs
+) -> AsyncIterator[bytes]:
+    """Stream a tar member file object of ``size`` bytes in part-sized chunks
+    (bounded memory).
 
-    ``jobs`` are its archive's, so the archive's close follows a cancelled read.
+    Each read asks for at most what is left of the member, as
+    :func:`_member_parts` does (issue #3989). ``jobs`` are its archive's, so the
+    archive's close follows a cancelled read.
     """
 
+    left = size
     while True:
         with archive_read_errors_as_verdicts():
-            chunk = await jobs.run(member_file.read, _PART)
+            chunk = await jobs.run(member_file.read, min(_PART, left))
         if not chunk:
             return
+        left -= len(chunk)
         yield chunk
 
 
@@ -3279,8 +3518,7 @@ async def _write_backup_targz(
     )
     jobs = _HandleJobs()
     try:
-        for obj in objs:
-            name = obj.key[len(snapshot_prefix) :]
+        for name, obj in _named(objs, snapshot_prefix, "archive"):
             if _is_poisoned_key_suffix(name):
                 continue
             if not is_canonical_name(name):
@@ -3360,7 +3598,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         sub = self._storage._safe_subkey(rel_path)
         dir_suffix = sub + "/" if sub else ""
         async with shielded_exit(self._storage._client_factory()) as client:
-            objs = await client.list_objects(self._snapshot_prefix + dir_suffix)
+            objs = await client.list_objects(_key(self._snapshot_prefix, dir_suffix))
         if not objs and sub:
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
         return _entries_at_level(objs, self._snapshot_prefix, dir_suffix)
@@ -3388,7 +3626,7 @@ class _ObjectWorkingSetView(WorkingSetView):
         self._storage._acquire_lease(prefix)
         try:
             async with shielded_exit(self._storage._client_factory()) as client:
-                key = prefix + sub
+                key = _key(prefix, sub)
                 if await client.head_object(key) is None:
                     raise NotFoundError(f"file not found: {rel_path.value!r}")
                 async with aclosing(await client.get_object(key)) as body:

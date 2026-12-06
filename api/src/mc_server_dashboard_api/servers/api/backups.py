@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -123,6 +123,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PluginReconcileIncompleteError,
+    RetentionAlreadySetError,
     ServerAssignedError,
     ServerBusyError,
     ServerNotFoundError,
@@ -149,6 +150,11 @@ _BACKUP_MEDIA_TYPE = "application/gzip"
 _DOWNLOAD_PATH = (
     "/communities/{community_id}/servers/{server_id}/backups/{backup_id}/download"
 )
+
+# The largest retention count a policy write takes (issue #4519). It is a sanity
+# bound, not a product limit: no real policy comes near it (10,000 days is about
+# 27 years), and at it the day and week windows stay inside the ``date`` range.
+_MAX_RETENTION_COUNT = 10_000
 
 
 def _grant_resource(request: Request) -> str:
@@ -460,20 +466,32 @@ class RetentionPolicyBody(BaseModel):
     Exactly one form: keep-N (``keep_last`` >= 1, tiers omitted) or tiered
     (``daily`` / ``weekly`` / ``monthly`` each >= 0, at least one > 0,
     ``keep_last`` omitted). The use case validates; a violation is 422
-    ``invalid_retention_policy``. The same shape is the response of a
-    successful PUT.
+    ``invalid_retention_policy``. Each count is at most 10,000 (issue #4519), a
+    sanity bound the schema checks: a larger one is 422 ``validation_error``.
+    The same shape is the response of a successful PUT.
     """
 
-    keep_last: int | None = None
-    daily: int | None = None
-    weekly: int | None = None
-    monthly: int | None = None
+    keep_last: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    daily: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    weekly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
+    monthly: int | None = Field(default=None, le=_MAX_RETENTION_COUNT)
 
     @classmethod
     def from_policy(cls, policy: RetentionPolicy) -> "RetentionPolicyBody":
         if policy.keep_last is not None:
             return cls(keep_last=policy.keep_last)
         return cls(daily=policy.daily, weekly=policy.weekly, monthly=policy.monthly)
+
+
+class SetRetentionPolicyRequest(RetentionPolicyBody):
+    """The retention policy to set, and whether to set it only while unset.
+
+    ``only_if_unset`` (issue #4168) sets the policy only while the server has
+    none: when one is set by then, such as from another session, the write is
+    refused with 409 ``retention_already_set`` and changes nothing.
+    """
+
+    only_if_unset: bool = False
 
 
 # NOTE: the retention routes are registered BEFORE the ``/{backup_id}`` routes
@@ -485,7 +503,7 @@ class RetentionPolicyBody(BaseModel):
 async def set_backup_retention(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
-    body: RetentionPolicyBody,
+    body: SetRetentionPolicyRequest,
     authorized: Annotated[
         AuthUser,
         Depends(
@@ -509,14 +527,23 @@ async def set_backup_retention(
     one whose `size_bytes` is null, whatever its `health`. A backup keeps a
     keep-N slot only when too few backups of the ranks above it are left to
     fill the N, and a tier bucket only when the bucket holds none of them.
-    Every scheduled backup no slot or bucket keeps is deleted.
-    Setting it prunes immediately (best-effort), and every successful scheduled
-    backup run prunes thereafter; each pruned backup is audited as
+    Every scheduled backup no slot or bucket keeps is deleted, except one whose
+    `size_bytes` stays null because the store reports its archive missing: that
+    report can be false, so the prune leaves it (issue #4162).
+    Setting it starts a prune at once (best-effort), and every successful
+    scheduled backup run prunes thereafter. The prune runs in the background:
+    the answer comes once the policy is committed, before the prune ends, so a
+    backup listing read right after it can still hold backups the prune has yet
+    to delete. Each pruned backup is audited as
     `backup:delete` with no actor. The write itself is audited as
     `backup:set_retention` with the acting user, so the causal actor behind
     those actor-less prune rows stays recoverable. The policy is readable as
     `backup_retention` on the server read. An invalid shape is 422
-    `invalid_retention_policy`.
+    `invalid_retention_policy`. A count above 10,000 is 422 `validation_error`
+    (issue #4519), and nothing is written or pruned. With `only_if_unset`
+    (issue #4168) the policy is set only while the server has none: a server
+    that has one by then answers 409 `retention_already_set`, and nothing is
+    written or pruned.
     """
 
     try:
@@ -527,11 +554,14 @@ async def set_backup_retention(
             daily=body.daily,
             weekly=body.weekly,
             monthly=body.monthly,
+            only_if_unset=body.only_if_unset,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except InvalidRetentionPolicyError as exc:
         raise _unprocessable("invalid_retention_policy") from exc
+    except RetentionAlreadySetError as exc:
+        raise _conflict("retention_already_set") from exc
     await _record(
         recorder,
         ops.BACKUP_SET_RETENTION,
@@ -615,7 +645,9 @@ async def restore_backup(
     audit entry naming who forced it and the corrupt count, and quarantines it. The
     create-direction gate (#749) has no such override. An ``unreadable`` backup
     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
-    archive could not be read back, so there is nothing to restore.
+    archive could not be read back, so there is nothing to restore. So is one
+    holding a member whose path is past the member-name rule's 847 bytes (#4278),
+    which no object key holds, before anything is published.
 
     Two steps follow the publish, and a failure in either is a 503 over a working
     set that IS restored — retrying the restore heals both: ``seed_failed`` when
@@ -851,7 +883,16 @@ async def delete_backup(
     await _record(recorder, ops.BACKUP_DELETE, authorized, community_id, backup_id)
 
 
-@router.get(_DOWNLOAD_PATH)
+@router.get(
+    _DOWNLOAD_PATH,
+    # Not a problem+json body, so the 206 is declared here (issue #2883).
+    responses={
+        status.HTTP_206_PARTIAL_CONTENT: {
+            "description": "The requested byte range of the archive",
+            "content": {_BACKUP_MEDIA_TYPE: {}},
+        }
+    },
+)
 @router.head(_DOWNLOAD_PATH)
 async def download_backup(
     request: Request,
@@ -1138,17 +1179,22 @@ async def upload_backup(
 
     **The member-name rule (issue #3973).** A member more than 128 directory
     levels deep (the root is level 0 and only directories count), with a
-    component past 255 bytes in UTF-8 or with a path past 4,095 bytes is 422
+    component past 255 bytes in UTF-8 or with a path past 847 bytes is 422
     ``invalid_archive``, refused before the archive is stored; its ``detail``
     names the member and the reason (``path_too_deep``, ``name_too_long`` or
     ``path_too_long``). The characters the files-API writes refuse are not
     refused here: a backup the platform wrote of names a running server created
     uploads again.
 
+    **A path is a file or a directory, never both (issue #3989).** An archive
+    with a file member and another member at its path or below it, in either
+    order, is 422 ``invalid_archive``, refused before it is stored: no restore
+    can hold both. Its ``detail`` names the path.
+
     **Only a few archive uploads at a time (issue #3843).** This route, the files
-    upload's extract and the server import validate on one small pool, and admit
-    at most four archive uploads at a time between them: two validating and two
-    waiting. One past that is 503 ``upload_busy``, refused before its archive is
+    upload's extract and the server import validate on one small pool of two
+    threads, and admit at most four archive uploads at a time between them. One
+    past that is 503 ``upload_busy``, refused before its archive is
     read, with nothing stored; sending it again shortly is the remedy. Once its
     body is read, an upload whose client disconnects still runs to its end and is
     stored.

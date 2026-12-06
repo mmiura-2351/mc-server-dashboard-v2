@@ -243,6 +243,7 @@ from mc_server_dashboard_api.servers.adapters.version_validator import (
     CatalogVersionValidator,
 )
 from mc_server_dashboard_api.servers.application.archive_validation import (
+    ADMITTED_PLUGIN_AND_PACK_UPLOADS,
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.backups import (
@@ -318,6 +319,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ListServers,
     LookupServerCommunity,
     ReadServer,
@@ -389,6 +391,7 @@ from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.versions.adapters.clock import (
     SystemClock as VersionsSystemClock,
@@ -521,6 +524,25 @@ def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
     if admission is None:
         admission = ArchiveUploadAdmission()
         state.archive_upload_admission = admission
+    return admission
+
+
+def get_plugin_and_pack_upload_admission(request: Request) -> ArchiveUploadAdmission:
+    """Return the per-process plugin and resource-pack upload admission (#3917).
+
+    One instance for the plugin upload and the resource-pack upload, so the limit
+    counts their uploads together, as the archive-validation pool reads them all.
+    It is not the archive uploads' admission, so neither kind takes the other's
+    slots.
+    """
+
+    state = request.app.state
+    admission: ArchiveUploadAdmission | None = getattr(
+        state, "plugin_and_pack_upload_admission", None
+    )
+    if admission is None:
+        admission = ArchiveUploadAdmission(ADMITTED_PLUGIN_AND_PACK_UPLOADS)
+        state.plugin_and_pack_upload_admission = admission
     return admission
 
 
@@ -767,6 +789,7 @@ def get_list_workers(
 def get_set_worker_drain(
     request: Request,
     registry: Annotated[WorkerRegistry, Depends(get_worker_registry)],
+    control_plane: Annotated[ServersControlPlane, Depends(get_servers_control_plane)],
 ) -> SetWorkerDrain:
     """Assemble the :class:`SetWorkerDrain` use case (platform-admin only)."""
 
@@ -779,7 +802,9 @@ def get_set_worker_drain(
                     session_factory, request.app.state.real_time_events
                 ),
                 clock=ServersSystemClock(),
+                control_plane=control_plane,
                 stop_intents=request.app.state.stop_intents,
+                start_intent_lock=request.app.state.start_intent_lock,
             )
         ),
         drain_store=SqlAlchemyWorkerDrainStore(
@@ -1833,6 +1858,18 @@ def get_bedrock_joinability(request: Request) -> BedrockJoinability:
     return BedrockJoinability(uow=ServersUnitOfWork(session_factory))
 
 
+def get_enabled_backup_schedules(connection: HTTPConnection) -> EnabledBackupSchedules:
+    """Assemble the :class:`EnabledBackupSchedules` read (issue #4167).
+
+    Typed as :class:`HTTPConnection` so it injects on both HTTP and WebSocket
+    routes: the server responses carry ``has_enabled_backup_schedule``, and so
+    does the events endpoints' status snapshot.
+    """
+
+    session_factory = create_session_factory(get_engine(connection))
+    return EnabledBackupSchedules(uow=ServersUnitOfWork(session_factory))
+
+
 def get_update_server(
     request: Request,
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
@@ -1984,12 +2021,14 @@ def get_create_schedule(request: Request) -> CreateSchedule:
     """Assemble the :class:`CreateSchedule` use case (schedule:manage, #1837).
 
     Binds the clock (``next_run_at`` anchor) and the cronsim next-run calculator
-    (cron syntax validation + next-occurrence math).
+    (cron syntax validation + next-occurrence math). The unit of work publishes
+    whether the server has an enabled backup schedule in its status frame
+    (issue #4167).
     """
 
     session_factory = create_session_factory(get_engine(request))
     return CreateSchedule(
-        uow=ServersUnitOfWork(session_factory),
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         clock=ServersSystemClock(),
         calculator=CronsimNextRunCalculator(),
     )
@@ -2010,21 +2049,31 @@ def get_read_schedule(request: Request) -> ReadSchedule:
 
 
 def get_update_schedule(request: Request) -> UpdateSchedule:
-    """Assemble the :class:`UpdateSchedule` use case (schedule:manage)."""
+    """Assemble the :class:`UpdateSchedule` use case (schedule:manage).
+
+    The unit of work publishes whether the server has an enabled backup
+    schedule in its status frame (issue #4167).
+    """
 
     session_factory = create_session_factory(get_engine(request))
     return UpdateSchedule(
-        uow=ServersUnitOfWork(session_factory),
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         clock=ServersSystemClock(),
         calculator=CronsimNextRunCalculator(),
     )
 
 
 def get_delete_schedule(request: Request) -> DeleteSchedule:
-    """Assemble the :class:`DeleteSchedule` use case (schedule:manage)."""
+    """Assemble the :class:`DeleteSchedule` use case (schedule:manage).
+
+    The unit of work publishes whether the server has an enabled backup
+    schedule in its status frame (issue #4167).
+    """
 
     session_factory = create_session_factory(get_engine(request))
-    return DeleteSchedule(uow=ServersUnitOfWork(session_factory))
+    return DeleteSchedule(
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events)
+    )
 
 
 def get_list_schedule_runs(request: Request) -> ListScheduleRuns:
@@ -2050,7 +2099,9 @@ def _port_range(request: Request) -> PortRange:
     # the assignable range so a server is never assigned a port the relay already
     # holds on the host (issue #1002). ``PortRange`` ignores out-of-range entries,
     # so the tunnel port is inert unless it falls inside [range_start, range_end].
-    reserved = (
+    # The in-container RCON port every server's server.properties carries is
+    # always excluded, so no server's game port equals its RCON port (#4543).
+    reserved = frozenset({RCON_PORT}) | (
         frozenset({relay.game_port, relay.tunnel_port})
         if relay.enabled
         else frozenset()
@@ -2161,6 +2212,7 @@ def get_start_server(
         bedrock_tunnel_sync=get_bedrock_tunnel_sync(request),
         stop_intents=request.app.state.stop_intents,
         start_intent_lock=request.app.state.start_intent_lock,
+        nothing_held=request.app.state.nothing_held,
     )
 
 
@@ -2180,12 +2232,20 @@ def get_stop_server(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         control_plane=control_plane,
         clock=ServersSystemClock(),
+        store_generation=StorageGenerationReader(
+            storage=get_storage(request),
+            uploads=get_snapshot_uploads(request),
+        ),
         bedrock_tunnel_sync=get_bedrock_tunnel_sync(request),
         stop_refusals=request.app.state.stop_dispatch_refusals,
         unrecorded_stops=request.app.state.unrecorded_stops,
         unannounced_refusals=request.app.state.unannounced_refusals,
+        final_snapshot_session_ends=request.app.state.final_snapshot_session_ends,
         stop_convergence=request.app.state.stop_convergence,
         stop_intents=request.app.state.stop_intents,
+        nothing_held=request.app.state.nothing_held,
+        listener_started_at=request.app.state.listener_started_at,
+        grace_seconds=get_settings(request).reconciler.grace_seconds,
     )
 
 
@@ -2195,7 +2255,9 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
     It shares the process-wide stop-convergence exclusion with every stop, so it
     refuses while one of them or a final snapshot is in flight, and publishes
     its release on the app's event bus. It forgets the release's server in the
-    stops' record of a refusal written unannounced (issue #4152).
+    stops' record of a refusal written unannounced (issue #4152). It reads the
+    app's one count of snapshot uploads, so it refuses while the data plane
+    still commits an upload of the server from its Worker (issue #4478).
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2203,6 +2265,10 @@ def get_release_held_server(request: Request) -> ReleaseHeldServer:
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         stop_convergence=request.app.state.stop_convergence,
         unannounced_refusals=request.app.state.unannounced_refusals,
+        store_generation=StorageGenerationReader(
+            storage=get_storage(request),
+            uploads=get_snapshot_uploads(request),
+        ),
     )
 
 
@@ -2655,13 +2721,15 @@ def get_set_backup_retention(
     """Assemble the :class:`SetBackupRetention` use case (backup:schedule, #1841).
 
     The unit of work publishes the policy in the server's status frame (issue
-    #4169).
+    #4169). The prune runs in the app's background set, which the lifespan
+    cancels at shutdown (issue #4168).
     """
 
     session_factory = create_session_factory(get_engine(request))
     return SetBackupRetention(
         uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         prune=_prune_scheduled_backups(request, backup_store),
+        prunes=request.app.state.retention_prunes,
     )
 
 

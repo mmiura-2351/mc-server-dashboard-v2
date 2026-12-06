@@ -51,6 +51,10 @@ export function backupErrorPresentation(
       // credentials are in a server.properties the Worker refuses (issue
       // #3347). A stopped server's backup needs no RCON, so the message says so.
       return "backups.error.serverPropertiesUnreadable";
+    case "command_expired":
+      // A running server's backup waited on the busy Worker past its budget and
+      // was not taken (issues #3305, #4547): a retry is safe.
+      return "backups.error.commandExpired";
     case "working_set_too_large":
       // The server's files would make an archive past the 8 GiB backup cap
       // (issue #3859) or of more than 1,000,000 members, files and folders
@@ -83,6 +87,11 @@ export function backupErrorPresentation(
       // The API's database is down (issue #4010): the 503 below would blame a
       // server host that is fine.
       return "common.databaseUnavailable";
+    case "lifecycle_lock_lost":
+      // A create, restore, upload or delete that lost the server's lifecycle
+      // lock (issue #4498): retrying is the remedy, so the 503 below would
+      // blame a server host that is fine.
+      return "common.lifecycleLockLost";
     case CREDENTIAL_REQUIRED_FOR_BODY:
       // A 413 for a lapsed session the client's one refresh could not mend;
       // without this case the 413 below would call the archive too large.
@@ -122,7 +131,9 @@ export function backupErrorDetail(
  * (#3564), or `restore_incomplete` (#3927), means the backup WAS published and
  * only a follow-up step failed or was skipped, so retrying the restore heals
  * it. A 503 `publish_unknown` (#3564) means the store could not confirm whether
- * it was published, so it only may have been.
+ * it was published, so it only may have been. A 500 `working_set_corrupt`
+ * (#4547) means the backup's world is damaged: it was not restored, the API
+ * marked it quarantined, and only the forced restore takes it.
  */
 export function backupRestoreErrorPresentation(
   status: number | undefined,
@@ -144,6 +155,9 @@ export function backupRestoreErrorPresentation(
   }
   if (reason === "publish_unknown") {
     return "backups.error.restoreOutcomeUnknown";
+  }
+  if (reason === "working_set_corrupt") {
+    return "backups.error.restoreCorrupt";
   }
   return backupErrorPresentation(status, reason);
 }

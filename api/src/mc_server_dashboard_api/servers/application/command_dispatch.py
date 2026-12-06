@@ -16,6 +16,8 @@ import logging
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    FileAccessReason,
+    TransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.errors import CommandDispatchError
 from mc_server_dashboard_api.servers.domain.value_objects import ServerId
@@ -79,6 +81,35 @@ _SANITIZED_REASONS: dict[CommandStatus, str] = {
     CommandStatus.UNAVAILABLE: WORKER_UNAVAILABLE_REASON,
 }
 
+# The transfer failures the Worker names, each with its reason (issue #3976).
+#
+# ``member_name_refused``: a start's hydrate refused the stored working set
+# because it holds a member the Worker's snapshot walk would refuse to pack: a
+# directory deeper than the member-name rule's depth, or a path longer than its
+# path bound (``member_name.py``). Such a tree would start and then never
+# snapshot. The Worker refused it before its swap, so its working dir is as it
+# was, and no retry clears it: the user moves or deletes the member while the
+# server is stopped.
+_TRANSFER_FAILURE_REASONS: dict[TransferFailureReason, str] = {
+    TransferFailureReason.MEMBER_NAME_REFUSED: "member_name_refused",
+}
+
+# The file refusals the Worker names on a launch, each with its reason (issue
+# #3299).
+#
+# ``launch_file_is_a_directory``: a start's or a restart's relaunch could not
+# write a file it carries (``edits_before_launch``, the player-group files)
+# because the server's own code put a directory at that name. Nothing was
+# launched, and a restart has already stopped the server. No retry clears it:
+# the user deletes that directory while the server is stopped. Only the
+# launch's edit write answers ``IS_A_DIRECTORY`` among the commands that reach
+# :func:`dispatch_failure`; the file routes map their own file refusals
+# (``files.py``). A link at the name is not named here: a snapshot leaves links
+# out, so the Files tab does not show it.
+_FILE_ACCESS_REASONS: dict[FileAccessReason, str] = {
+    FileAccessReason.IS_A_DIRECTORY: "launch_file_is_a_directory",
+}
+
 # The Worker refused the command because it holds a failed-stop orphan for the
 # server: an instance whose driver Stop could not confirm termination, so the
 # process may still be alive (issue #2466, Worker issue #251). It is NOT in
@@ -109,7 +140,9 @@ def dispatch_failure(
     ``reason`` names the 409 body reason for a refusal the caller classified from
     the *kind* as well as the status (e.g. ``FAILED_STOP_ORPHAN_REASON``), which
     the status-keyed ``_SANITIZED_REASONS`` cannot express. It wins over that map;
-    omitted, the map decides as before.
+    omitted, a transfer failure or a file refusal the Worker named takes its
+    reason (``_TRANSFER_FAILURE_REASONS``, ``_FILE_ACCESS_REASONS``), and
+    otherwise the map decides as before.
     """
 
     detail = outcome.message or outcome.status.value
@@ -121,6 +154,9 @@ def dispatch_failure(
     )
     return CommandDispatchError(
         detail,
-        reason=reason or _SANITIZED_REASONS.get(outcome.status),
+        reason=reason
+        or _TRANSFER_FAILURE_REASONS.get(outcome.transfer_failure_reason)
+        or _FILE_ACCESS_REASONS.get(outcome.file_access_reason)
+        or _SANITIZED_REASONS.get(outcome.status),
         status=outcome.status,
     )

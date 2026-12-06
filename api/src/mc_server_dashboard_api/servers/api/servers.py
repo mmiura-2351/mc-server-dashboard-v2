@@ -62,6 +62,7 @@ from mc_server_dashboard_api.dependencies import (
     get_bedrock_joinability,
     get_create_server,
     get_delete_server,
+    get_enabled_backup_schedules,
     get_export_server,
     get_import_server,
     get_list_game_sessions,
@@ -91,7 +92,11 @@ from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
 from mc_server_dashboard_api.http_problem import ProblemException, problem
-from mc_server_dashboard_api.http_streaming import ClosingStreamingResponse
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    aclose_stream,
+    started,
+)
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.token_service import TokenService
 from mc_server_dashboard_api.identity.domain.value_objects import (
@@ -123,6 +128,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ListServers,
     ReadServer,
     UpdateServer,
@@ -132,7 +138,6 @@ from mc_server_dashboard_api.servers.application.release_held_server import (
 )
 from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigInvalidShapeError,
-    ConfigLoneSurrogateError,
     ConfigNullValueError,
     ConfigTooLargeError,
     validate_config,
@@ -160,6 +165,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidServerNameError,
     InvalidSlugError,
     InvalidSnapshotIntervalError,
+    LaunchFileIsADirectoryError,
     LifecycleLockLostError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
@@ -171,6 +177,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
     ServerBusyError,
     ServerCreationIncompleteError,
+    ServerDeleteIncompleteError,
+    ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
     ServerNameAlreadyExistsError,
@@ -186,6 +194,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UnsupportedEditionError,
     UploadBusyError,
+    WorkerNotYetReconnectedError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.game_session import GameSession
@@ -400,7 +409,9 @@ class ServerResponse(BaseModel):
     # How the final snapshot of the last stop failed (issue #3977), and the Worker
     # that still holds the working set: both ``None`` unless that stop was
     # released without it. The reason is the status the Worker answered, or
-    # ``not_sent`` / ``not_connected`` where no Worker answered.
+    # ``not_sent`` / ``not_connected`` where no Worker answered. A stop still
+    # held whose final snapshot keeps meeting a session end reads
+    # ``session_ended`` (issue #4007).
     final_snapshot_failure: str | None
     final_snapshot_failed_worker_id: str | None
     # Whether the server's create seed or import has yet to finish (issue
@@ -412,6 +423,11 @@ class ServerResponse(BaseModel):
     # ``None`` while unconfigured. Written via the backups retention endpoints
     # (backup:schedule), surfaced here so the read path carries the policy.
     backup_retention: dict[str, Any] | None = None
+    # Whether the server has an enabled ``backup`` schedule (issue #4167),
+    # derived from its schedules at read time. With ``backup_retention`` null
+    # it keeps every scheduled backup: the WebUI warns any ``backup:read``
+    # holder from this, as the schedules themselves need ``schedule:read``.
+    has_enabled_backup_schedule: bool
 
     @classmethod
     def from_entity(
@@ -420,6 +436,7 @@ class ServerResponse(BaseModel):
         join_hostname_config: JoinHostnameConfig,
         *,
         has_enabled_geyser: bool,
+        has_enabled_backup_schedule: bool,
     ) -> "ServerResponse":
         bedrock_address = (
             join_hostname_config.bedrock_address()
@@ -471,6 +488,7 @@ class ServerResponse(BaseModel):
             ),
             creation_incomplete=server.creation_incomplete,
             backup_retention=server.backup_retention,
+            has_enabled_backup_schedule=has_enabled_backup_schedule,
         )
 
 
@@ -508,6 +526,18 @@ async def create_server(
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
 ) -> ServerResponse:
+    """Create a server in the community.
+
+    **A name is at most 100 characters (issue #3915).** They are counted as code
+    points, once the name is trimmed. A longer name is 422
+    ``invalid_server_name``, the reason the rest of the server-name rule gives.
+
+    **A null config (issue #3063).** ``config`` is ``{}`` when left out, and
+    whatever is sent is checked as the blob, so ``"config": null`` is refused
+    with 422 ``config_invalid_shape``. The update PATCH reads the same ``null``
+    as ``config`` left out (DATABASE.md Section 7).
+    """
+
     config = _validated_config(body.config)
     # Merge the top-level convenience field into config (issue #1849). When
     # both locations carry different values, reject the ambiguity (#2148).
@@ -556,7 +586,9 @@ async def create_server(
         # An explicit game_port outside the configured range (issue #243).
         raise _unprocessable("port_out_of_range") from exc
     except PortAlreadyTakenError as exc:
-        # An explicit game_port already held by another server (issue #243).
+        # An explicit game_port already held by another server (issue #243), or
+        # an auto-assigned one lost to a racer's commit on both tries (issue
+        # #4544).
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         # Auto-assign found no free port; a transient capacity condition that a
@@ -604,6 +636,8 @@ async def create_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        # A server just created or imported has no schedule (issue #4167).
+        has_enabled_backup_schedule=False,
     )
 
 
@@ -661,7 +695,7 @@ async def import_server(
     **The member-name rule (issue #3973).** A member more than 128 directory
     levels deep (the root is level 0 and only directories count) is 422
     ``path_too_deep``, one with a component past 255 bytes in UTF-8
-    ``name_too_long`` and one with a path past 4,095 bytes ``path_too_long``,
+    ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
     refused before the row is created. The characters the files-API writes refuse
     are not refused here: an export carries the names its working set held. A
     member whose name carries a C0 control character or DEL, which no path in a
@@ -670,10 +704,12 @@ async def import_server(
     root, ``.`` say (issue #4002), or one below a path another member is the file
     at, ``a/b`` beside ``a`` (issue #4255).
 
-    A racer taking the auto-assigned game port or slug between the assignment and
-    the commit that inserts the row is 409 ``port_taken`` / ``slug_taken``, and an
-    exhausted slug retry budget is 503 ``slug_exhausted`` (issue #3022) — the same
-    answers create gives for the same conditions.
+    A racer taking the auto-assigned game port between the assignment and the
+    commit that inserts the row makes the import pick a port again, once (issue
+    #4544); a second loss is 409 ``port_taken``. A racer taking the slug there is
+    409 ``slug_taken``, and an exhausted slug retry budget is 503
+    ``slug_exhausted`` (issue #3022) — the same answers create gives for the same
+    conditions.
 
     **Only a few archive uploads at a time (issue #3912).** This route reads the
     archive on the small pool the backup upload and the files upload's extract
@@ -683,8 +719,8 @@ async def import_server(
     created; sending it again shortly is the remedy.
 
     **The name is checked first (issue #3988).** A ``name`` the server-name rule
-    refuses is 422 ``invalid_server_name``, before a slot is taken or the archive
-    is read.
+    refuses, one over 100 characters included (issue #3915), is 422
+    ``invalid_server_name``, before a slot is taken or the archive is read.
 
     **Plugin entries are checked (issue #3988).** A plugin entry of the metadata
     whose ``filename`` the plugin upload's rule refuses once sanitized, such as
@@ -755,8 +791,9 @@ async def import_server(
         # taken-set read inside the create transaction while the INSERT lands at
         # the commit, so a racer taking that port in between violates
         # uq_server_game_port (issue #3022). It is the same race create's own
-        # auto-assign path runs, hence the same 409: a retry picks another free
-        # port, where 503 would claim the deployment has none left.
+        # auto-assign path runs, which picks again once (issue #4544), hence the
+        # same 409 when that loses too: a retry picks another free port, where 503
+        # would claim the deployment has none left.
         raise _conflict("port_taken") from exc
     except PortRangeExhaustedError as exc:
         raise _service_unavailable("port_range_exhausted") from exc
@@ -791,8 +828,9 @@ async def import_server(
         # server cannot start, and the remedy is to delete it and import again
         # (same posture as create's seeding failure, #243/#252, #4065). Surface a
         # mapped 503. Every raise of this error on import follows the create
-        # commit, so the row stands and is audited as the success path does
-        # (issue #3483).
+        # commit, so the row was created and is audited as the success path does
+        # (issue #3483). It stands, unless a delete that took a lost lifecycle
+        # lock removed it before the plugin rows (issue #3065).
         await _record(
             recorder,
             ops.SERVER_IMPORT,
@@ -808,6 +846,8 @@ async def import_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        # A server just created or imported has no schedule (issue #4167).
+        has_enabled_backup_schedule=False,
     )
 
 
@@ -820,6 +860,9 @@ async def list_servers(
     use_case: Annotated[ListServers, Depends(get_list_servers)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> list[ServerResponse]:
     servers = await use_case(community_id=CommunityId(community_id))
     # Batched Geyser-enabled check (issue #1555): one query for the whole list,
@@ -832,9 +875,14 @@ async def list_servers(
         if join_config.bedrock_address() is not None
         else frozenset[ServerId]()
     )
+    # One query for the whole list too (issue #4167).
+    backup_ids = await backup_schedules.for_servers([server.id for server in servers])
     return [
         ServerResponse.from_entity(
-            server, join_config, has_enabled_geyser=server.id in bedrock_ids
+            server,
+            join_config,
+            has_enabled_geyser=server.id in bedrock_ids,
+            has_enabled_backup_schedule=server.id in backup_ids,
         )
         for server in servers
     ]
@@ -857,6 +905,9 @@ async def read_server(
     use_case: Annotated[ReadServer, Depends(get_read_server)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     try:
         server = await use_case(
@@ -869,6 +920,7 @@ async def read_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -970,8 +1022,10 @@ async def export_server(
     it reuses the file-read permission (and the per-resource grant) rather than a
     dedicated code -- the same permission the directory download uses. At rest only
     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-    copy is only well-defined at rest). The zip carries the working set plus an
-    ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+    copy is only well-defined at rest). A server whose create seed or import did
+    not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+    import as a whole server that can start. The zip carries the working set plus
+    an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
 
     The zip is built incrementally, so it carries no ``Content-Length`` and a
     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -992,6 +1046,12 @@ async def export_server(
     headers and no body -- notably *no* ``Content-Length``, since the ``GET``
     declares none either. It is the same endpoint behind the same gate; only the
     zip stream and the audit record are skipped.
+
+    **Status before bytes** (issue #3317): the ``GET`` begins its zip stream
+    before the response headers are written, so a storage outage is a 503
+    ``storage_unavailable``, not a 200 whose body never arrives. A failure once
+    the body is flowing closes the connection with the body unfinished (issue
+    #3321).
     """
 
     probing = request.method == "HEAD"
@@ -1002,6 +1062,13 @@ async def export_server(
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
+    except ServerCreationIncompleteError as exc:
+        # Its working set is only what was written (issue #4069).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("creation_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         if not probing:
             await _record_denied(
@@ -1029,16 +1096,34 @@ async def export_server(
         # sink and the snapshot lease all live inside its body -- so leaving it
         # unconsumed is the probe doing none of the export's work.
         return head_response(media_type=_EXPORT_MEDIA_TYPE, headers=headers)
+    try:
+        # Begun here, as the directory download's zip is (issue #3317): the zip
+        # pins its snapshot and lists the working set on its first iteration,
+        # which used to run after the 200 was sent. A store that fails there now
+        # still chooses a status. A failure deeper in the walk has none left to
+        # choose and aborts the body (issue #3321).
+        stream = await started(export.stream)
+    except ServerFileNotFoundError as exc:
+        raise _not_found() from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
     # Only the GET reaches here, and deliberately so: a HEAD returned above
     # unrecorded (issue #2383). A metadata probe is not an export -- neither a
     # successful one nor, in the branch above, a refused one -- and recording it
     # identically would inflate the server:export counts.
-    await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    try:
+        await _record(recorder, ops.SERVER_EXPORT, authorized, community_id, server_id)
+    except BaseException:
+        # No response will consume the stream now, and a begun stream holds the
+        # snapshot's reader lease. Close it here rather than leave it to be
+        # collected (issue #4263).
+        await aclose_stream(stream)
+        raise
     # The closing response closes the zip stream on every way out, so a client
     # that goes away mid-export does not leave the snapshot's reader lease and
     # the open member's client to the garbage collector (issue #3318).
     return ClosingStreamingResponse(
-        export.stream,
+        stream,
         media_type=_EXPORT_MEDIA_TYPE,
         headers=headers,
     )
@@ -1103,6 +1188,12 @@ async def issue_export_download_grant(
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
+    except ServerCreationIncompleteError as exc:
+        # The pre-flight answers what the export would (issue #4069).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("creation_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
@@ -1148,6 +1239,9 @@ async def update_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     """Edit a server's name/config/game port.
 
@@ -1159,10 +1253,21 @@ async def update_server(
     scheduler (its own ``schedule:*`` surface), so that config key is retired
     (#1840).
 
+    **A name is at most 100 characters (issue #3915)**, counted as create counts
+    them; a longer one is 422 ``invalid_server_name``. The check is on the name
+    sent, even when it equals the stored one: a server stored with a longer name
+    keeps it, and a PATCH that leaves ``name`` out still edits the rest.
+
+    **A null field is not sent (issue #3063).** Every field of this PATCH reads
+    ``null`` as left out, so ``"config": null`` leaves the stored config
+    unchanged; beside it, ``memory_limit_mb`` is 422
+    ``memory_limit_requires_config``. A sent ``config`` replaces the stored one,
+    so ``"config": {}`` clears every key except the system-written
+    ``resolved_jar_*`` ones, which keep the row's values (DATABASE.md Section 7).
+
     **Error precedence (issue #115).** Validation runs first: config-bounds
-    (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value`` /
-    ``config_lone_surrogate``), a retired config key
-    (``retired_config_key``), the cadence-override floor/shape
+    (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
+    a retired config key (``retired_config_key``), the cadence-override floor/shape
     (``invalid_snapshot_interval``), and the game-port range
     (``port_out_of_range``) are 422 and are evaluated before any state gating.
     Only then does the state gate apply: an edit that requires the server to be at
@@ -1188,18 +1293,22 @@ async def update_server(
     after that check, the deferred write answers the same 409 over a committed
     port change, which is audited as a success (issue #3448). A storage failure
     during the rewrite itself is 503 ``seed_failed``; that write is deferred to
-    after the commit (#1705), so the row carries the new port while the file does
+    after the commit (#1705), so the row carries the new port while the file may
     not.
 
     **Repair (issue #2825).** On a server at rest that no Worker holds, an edit
     rewrites ``server.properties`` to what the row says for what the edit
     carries, wherever the file says otherwise, changed or not: a ``game_port``
     or a ``config`` the tracked port, and a ``config`` the overrides when it
-    changes them or equals the stored config. So re-sending the request that
-    answered 503 ``seed_failed`` writes what it did not. A ``config`` that
-    changes only other keys, such as the memory limit, leaves the file's
-    overrides alone. An override the failed request removed stays in the file,
-    where the files API can remove it.
+    changes them or equals the stored config. A ``config`` that changes only
+    other keys, such as the memory limit, leaves the file's overrides alone.
+    So re-sending the request that answered 503 ``seed_failed`` writes what it
+    did not, unless a ``config`` edit in between changed only such other keys:
+    the re-sent ``config`` then neither changes the overrides nor equals the
+    stored config, so it writes no overrides into ``server.properties``, though
+    it still commits and undoes that edit. Send the stored config then. An
+    override the failed request removed stays in the file, where the files API
+    can remove it.
     """
 
     authorized = authz.auth_user
@@ -1285,9 +1394,13 @@ async def update_server(
         # failure, or the lifecycle lock was lost before that rewrite (issue
         # #3927), surfaced as a mapped 503 (issue #311). That write is deferred to
         # after the commit (#1705), so the row already carries the change while
-        # the file does not; re-issuing the update rewrites the file, as the file
-        # still disagrees with the row (issue #2825). The committed change stands,
-        # so it is audited as the success path does (issue #3483).
+        # the file may not; re-issuing the update rewrites the file wherever it
+        # still disagrees with the row (issue #2825). The overrides are the
+        # exception once a config edit in between changed only other keys, such
+        # as the memory limit: the re-issued config then neither changes them nor
+        # equals the row's, so it does not write them; sending the stored config
+        # does. The committed change stands, so it is audited as the success path
+        # does (issue #3483).
         await _record(recorder, ops.SERVER_UPDATE, authorized, community_id, server_id)
         raise _service_unavailable("seed_failed") from exc
     await _record(
@@ -1297,6 +1410,7 @@ async def update_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1320,20 +1434,48 @@ async def delete_server(
     use_case: Annotated[DeleteServer, Depends(get_delete_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> None:
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case, recorder, ops.SERVER_DELETE, authorized, community_id, server_id
+    )
     await _record(recorder, ops.SERVER_DELETE, authorized, community_id, server_id)
 
 
 async def _delete(
-    use_case: DeleteServer, community_id: uuid.UUID, server_id: uuid.UUID
+    use_case: DeleteServer,
+    recorder: AuditRecorder,
+    operation: str,
+    authorized: AuthUser,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
 ) -> None:
-    """Run ``DeleteServer``, translating its refusals (member and admin routes)."""
+    """Run ``DeleteServer``, translating its refusals (member and admin routes).
+
+    A delete that failed after it began to remove Storage is audited as an
+    ``error`` of ``operation`` (issue #3961).
+    """
 
     try:
-        await use_case(
-            community_id=CommunityId(community_id),
-            server_id=ServerId(server_id),
-        )
+        try:
+            await use_case(
+                community_id=CommunityId(community_id),
+                server_id=ServerId(server_id),
+            )
+        except ServerDeleteIncompleteError as exc:
+            # The row stays, but the server's Storage changed, so the attempt is
+            # recorded. The recorder writes in its own transaction, outside the
+            # failed one and without the lifecycle lock. The failed step's error
+            # then answers, as it does when nothing was removed.
+            await recorder.record(
+                AuditEvent(
+                    operation=operation,
+                    outcome=Outcome.ERROR,
+                    actor_id=authorized.user_id.value,
+                    community_id=community_id,
+                    target_type=ops.TARGET_SERVER,
+                    target_id=server_id,
+                )
+            )
+            raise exc.cause
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except ServerNotStoppedError as exc:
@@ -1374,6 +1516,9 @@ async def start_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     accept_eula: Annotated[bool, Query()] = False,
 ) -> ServerResponse:
     try:
@@ -1394,6 +1539,7 @@ async def start_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1415,6 +1561,9 @@ async def stop_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
     # Default false = today's graceful stop; ?force=true skips the Worker's
     # graceful path and kills the process immediately (issue #270).
     force: Annotated[bool, Query()] = False,
@@ -1432,6 +1581,7 @@ async def stop_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1482,8 +1632,14 @@ async def release_server_without_snapshot(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     """Release a server its Worker holds after refusing the final snapshot (#4055).
+
+    Or one whose final snapshot keeps meeting the end of the Worker's session
+    (``final_snapshot_failure`` = ``session_ended``, #4007).
 
     Not a ``/stop`` parameter: ``force`` means "kill now" only, and this gives up
     the progression since the last snapshot, so it has its own route, audit
@@ -1518,6 +1674,7 @@ async def release_server_without_snapshot(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1539,6 +1696,9 @@ async def restart_server(
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
+    backup_schedules: Annotated[
+        EnabledBackupSchedules, Depends(get_enabled_backup_schedules)
+    ],
 ) -> ServerResponse:
     try:
         server = await use_case(
@@ -1559,6 +1719,7 @@ async def restart_server(
         server,
         join_config,
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
+        has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
 
 
@@ -1608,8 +1769,10 @@ class AdminServerResponse(BaseModel):
     a delete applies: a delete needs the server at rest (``desired_state``
     ``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker
     still holding it, and under a stopped intent a stop applies only while one
-    does. Nothing of the server's content (configuration, join address, crash
-    detail, backups) is here.
+    does. ``final_snapshot_refusal`` is the member read's: it says a refused
+    final snapshot holds the server, so a stop that finds its Worker gone is
+    worded as one that releases nothing (#4344). Nothing of the server's content
+    (configuration, join address, crash detail, backups) is here.
     """
 
     id: str
@@ -1617,6 +1780,7 @@ class AdminServerResponse(BaseModel):
     desired_state: str
     observed_state: str
     worker_assigned: bool
+    final_snapshot_refusal: str | None
 
     @classmethod
     def from_entity(cls, server: Server) -> "AdminServerResponse":
@@ -1626,6 +1790,11 @@ class AdminServerResponse(BaseModel):
             desired_state=server.desired_state.value,
             observed_state=server.observed_state.value,
             worker_assigned=server.assigned_worker_id is not None,
+            final_snapshot_refusal=(
+                None
+                if server.final_snapshot_refusal is None
+                else server.final_snapshot_refusal.value
+            ),
         )
 
 
@@ -1688,7 +1857,14 @@ async def admin_delete_server(
     ``server:admin_delete``.
     """
 
-    await _delete(use_case, community_id, server_id)
+    await _delete(
+        use_case,
+        recorder,
+        ops.SERVER_ADMIN_DELETE,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+    )
     await _record(
         recorder,
         ops.SERVER_ADMIN_DELETE,
@@ -1789,11 +1965,19 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     # A stop of a server held by a refused final snapshot whose Worker is not
     # connected (issue #4111): it releases nothing, and the 503 says what does.
     HeldServerWorkerNotConnectedError: (Outcome.ERROR, "worker_unavailable"),
+    # A stop that would release a server from a Worker that has not registered
+    # with this process, within a grace of the listener's start (issue #3966):
+    # it releases nothing, and the 503's Retry-After says when that grace ends.
+    WorkerNotYetReconnectedError: (Outcome.ERROR, "worker_not_yet_reconnected"),
     JarProvisioningError: (Outcome.ERROR, "jar_unavailable"),
     # StartServer could not regenerate a player file a group change left stale
     # (issue #3223). Raised before the desired-state flip, so nothing started; a
     # storage failure is transient, and the retry makes the write again.
     WorkingSetSeedFailedError: (Outcome.ERROR, "seed_failed"),
+    # ...unless a directory is at the file's name (issue #4608): no retry clears
+    # that, so the start answers the reason the Worker's refusal of the same write
+    # answers (issue #3299), and the user deletes the directory.
+    LaunchFileIsADirectoryError: (Outcome.DENIED, "launch_file_is_a_directory"),
     # StartServer's EULA read or ``accept_eula`` write hit a store outage (issue
     # #3233). Both run before the desired-state flip, in a transaction that is
     # then rolled back, so nothing started and the retry repeats the same read or
@@ -1806,6 +1990,7 @@ _SERVICE_UNAVAILABLE_REASONS = {
     "lifecycle_lock_lost",
     "no_eligible_worker",
     WORKER_UNAVAILABLE_REASON,
+    "worker_not_yet_reconnected",
     "jar_unavailable",
     "seed_failed",
     "storage_unavailable",
@@ -1840,6 +2025,12 @@ def _lifecycle_http_error(
     exc: Exception, *, name_worker_state: bool = False
 ) -> ProblemException:
     _, reason = _lifecycle_classification(exc)
+    if isinstance(exc, WorkerNotYetReconnectedError):
+        return problem(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            reason,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
     if reason in _SERVICE_UNAVAILABLE_REASONS:
         # Start, stop and restart name what the API knows about the Worker
         # (issue #3820): the reconciler skips the servers of one that is not
@@ -1897,8 +2088,6 @@ def _validated_config(config: Any) -> dict[str, Any]:
         raise _unprocessable("config_null_value") from exc
     except ConfigInvalidShapeError as exc:
         raise _unprocessable("config_invalid_shape") from exc
-    except ConfigLoneSurrogateError as exc:
-        raise _unprocessable("config_lone_surrogate") from exc
 
 
 def _merge_memory_limit_alias(

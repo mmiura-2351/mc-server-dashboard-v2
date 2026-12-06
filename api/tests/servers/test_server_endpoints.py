@@ -17,12 +17,16 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import logging
+import pathlib
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy.exc
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import Outcome
@@ -41,17 +45,22 @@ from mc_server_dashboard_api.community.domain.value_objects import (
     ResourceRef,
     UserId,
 )
+from mc_server_dashboard_api.config import DatabaseSettings, Settings
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_bedrock_joinability,
     get_create_server,
     get_current_user,
     get_delete_server,
+    get_enabled_backup_schedules,
     get_list_servers,
     get_membership_visibility,
     get_permission_checker,
     get_read_server,
     get_update_server,
+)
+from mc_server_dashboard_api.fleet.adapters.real_time_events import (
+    InProcessRealTimeEvents,
 )
 from mc_server_dashboard_api.servers.api.servers import (
     JoinHostnameConfig,
@@ -61,6 +70,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
     CreateServer,
     DeleteServer,
+    EnabledBackupSchedules,
     ReadServer,
     UpdateServer,
 )
@@ -104,11 +114,19 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
-from mc_server_dashboard_api.servers.domain.ports import PortRange
-from mc_server_dashboard_api.servers.domain.value_objects import (
-    CommunityId as ServersCommunityId,
+from mc_server_dashboard_api.servers.domain.ports import (
+    PortRange,
+    pick_lowest_free_port,
 )
+from mc_server_dashboard_api.servers.domain.schedule import (
+    Cadence,
+    Schedule,
+    ScheduleAction,
+    ScheduleId,
+)
+from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    MAX_SERVER_NAME_LENGTH,
     CrashReason,
     DesiredState,
     FinalSnapshotFailure,
@@ -118,6 +136,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError,
@@ -138,6 +159,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeLifecycleLock,
     FakePluginRepository,
+    FakeScheduleRepository,
     FakeUnitOfWork,
     FakeVersionValidator,
 )
@@ -271,6 +293,7 @@ def _app(
     delete: _FakeUseCase | DeleteServer | None = None,
     join_config: JoinHostnameConfig | None = None,
     bedrock: BedrockJoinability | None = None,
+    backup_schedules: EnabledBackupSchedules | None = None,
     recorder: RecordingAuditRecorder | None = None,
 ) -> object:
     app = _shared_app
@@ -294,6 +317,10 @@ def _app(
         app.dependency_overrides[get_join_hostname_config] = lambda: join_config
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
+    if backup_schedules is not None:
+        app.dependency_overrides[get_enabled_backup_schedules] = lambda: (
+            backup_schedules
+        )
     # Always overridden (never a live DB in this fake-only suite): no plugins by
     # default, i.e. no server is Geyser-enabled unless a test seeds one.
     app.dependency_overrides[get_bedrock_joinability] = lambda: (
@@ -664,6 +691,82 @@ def test_create_port_range_exhausted_is_503() -> None:
     assert resp.json()["reason"] == "port_range_exhausted"
 
 
+def _wired_game_port_range() -> PortRange:
+    # The game-port range the composition root gives create and update, from the
+    # shipped defaults (25565..25664, relay off).
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                engine=create_async_engine("postgresql+asyncpg://u:p@localhost/db"),
+                settings=Settings(database=DatabaseSettings(url="postgresql://x/y")),
+                real_time_events=InProcessRealTimeEvents(),
+            )
+        )
+    )
+    create = get_create_server(
+        request,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        FakeFileStore(),
+    )
+    return create.port_range
+
+
+def test_auto_assign_skips_the_rcon_port() -> None:
+    # Every server's in-container RCON port is 25575 (issue #4543): with the
+    # ports below it held, the next server gets the one above it.
+    taken = set(range(25565, RCON_PORT))
+    assert pick_lowest_free_port(_wired_game_port_range(), taken=taken) == 25576
+
+
+def test_create_with_the_rcon_port_is_409() -> None:
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=FakeUnitOfWork(),
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=_wired_game_port_range(),
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), "game_port": RCON_PORT},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "port_taken"
+
+
+def test_update_to_the_rcon_port_is_409_and_changes_nothing() -> None:
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.game_port = 25566
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    file_store = FakeFileStore()
+    file_store.files["server.properties"] = b"server-port=25566\n"
+    app = _app(
+        member=True,
+        allow=True,
+        update=UpdateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            file_store=file_store,
+            port_range=_wired_game_port_range(),
+        ),
+    )
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server.id.value}",
+        json={"game_port": RCON_PORT},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "port_taken"
+    assert uow.servers.by_id[server.id].game_port == 25566
+    assert uow.commits == 0
+    assert file_store.writes == []
+
+
 def test_create_in_a_concurrently_deleted_community_is_404() -> None:
     # issue #2940: the community is deleted between the authorization gate's
     # membership read and the commit that emits the server INSERT, so the row's FK
@@ -807,10 +910,12 @@ def test_create_that_lost_the_lock_before_its_row_is_503_lifecycle_lock_lost() -
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
-        pytest.param("a\x00b", "invalid_server_name", id="nul"),
+        # The request rule refuses a NUL or a lone surrogate in any request
+        # string first (issue #4520).
+        pytest.param("a\x00b", "validation_error", id="nul"),
         pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
-        # The body's ``min_length`` check refuses a lone surrogate as
-        # ``string_unicode``, so FastAPI's validation answers first.
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
         pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
 )
@@ -835,6 +940,41 @@ def test_create_refuses_a_server_name(name: str, reason: str) -> None:
     assert resp.status_code == 422
     assert resp.json()["reason"] == reason
     assert uow.servers.by_id == {}
+
+
+def test_create_takes_a_name_of_100_characters() -> None:
+    # The longest name (issue #3915). It is counted in characters, not in UTF-8
+    # bytes, and once trimmed, as it is stored.
+    name = "\u3042" * 100
+    app = _app(
+        member=True,
+        allow=True,
+        create=CreateServer(
+            uow=FakeUnitOfWork(),
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=PortRange(start=25565, end=25664),
+        ),
+    )
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers",
+        json={**_create_body(), "name": f" {name} "},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["name"] == name
+
+
+def test_the_web_ui_holds_the_server_name_limit() -> None:
+    # The Web UI stops a longer name before it sends it (issue #3915). The limit
+    # is not in the OpenAPI document, so the client mirrors it.
+    limits = pathlib.Path(__file__).resolve().parents[3] / "webui/src/api/limits.ts"
+
+    assert MAX_SERVER_NAME_LENGTH == 100
+    assert (
+        f"export const MAX_SERVER_NAME_LENGTH = {MAX_SERVER_NAME_LENGTH};"
+        in limits.read_text()
+    )
 
 
 def test_create_game_port_out_of_schema_bound_is_422() -> None:
@@ -1329,15 +1469,18 @@ def test_update_empty_body_requires_server_update_403() -> None:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "reason"),
     [
-        pytest.param("a\x00b", id="nul"),
-        pytest.param("a\x1b[2Jb", id="esc"),
-        # The rename body sets no bound, so a lone surrogate reaches the name.
-        pytest.param("a\ud800b", id="lone-surrogate"),
+        # The request rule refuses a NUL or a lone surrogate in any request
+        # string first (issue #4520).
+        pytest.param("a\x00b", "validation_error", id="nul"),
+        pytest.param("a\x1b[2Jb", "invalid_server_name", id="esc"),
+        # A name is at most 100 characters (issue #3915).
+        pytest.param("a" * 101, "invalid_server_name", id="101-characters"),
+        pytest.param("a\ud800b", "validation_error", id="lone-surrogate"),
     ],
 )
-def test_rename_refuses_a_server_name(name: str) -> None:
+def test_rename_refuses_a_server_name(name: str, reason: str) -> None:
     community = uuid.uuid4()
     server_id = uuid.uuid4()
     uow = FakeUnitOfWork()
@@ -1349,7 +1492,7 @@ def test_rename_refuses_a_server_name(name: str) -> None:
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "invalid_server_name"
+    assert resp.json()["reason"] == reason
     assert uow.commits == 0
     assert uow.servers.by_id[ServerId(server_id)].name.value == "survival"
 
@@ -1522,17 +1665,113 @@ def test_delete_that_lost_the_server_lock_is_503_lifecycle_lock_lost() -> None:
     uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
     lock = FakeLifecycleLock()
     lock.checks_before_loss = 0
+    recorder = RecordingAuditRecorder()
     app = _app(
         member=True,
         allow=True,
         delete=DeleteServer(
             uow=uow, backup_store=FakeBackupArchiveStore(), lifecycle_lock=lock
         ),
+        recorder=recorder,
     )
     client = _client(app)
     resp = client.delete(f"/api/communities/{community}/servers/{server_id}")
     assert resp.status_code == 503
     assert resp.json()["reason"] == "lifecycle_lock_lost"
+    # Lost in the prune's fence, before anything was removed: the attempt changed
+    # nothing, so it is not audited (issue #3961).
+    assert recorder.events == []
+
+
+class _ArchiveDeleteUnavailableStore(FakeBackupArchiveStore):
+    """A store that goes down at the archive deletes, after the prune."""
+
+    async def delete(
+        self, *, community_id: ServersCommunityId, server_id: ServerId, storage_ref: str
+    ) -> None:
+        raise BackupStorageUnavailableError(str(server_id.value))
+
+
+def _delete_failure_warning(caplog: pytest.LogCaptureFixture) -> str:
+    [record] = [
+        r
+        for r in caplog.records
+        if r.name == "mc_server_dashboard_api.servers.application.manage_server"
+    ]
+    assert record.levelno == logging.WARNING
+    return record.getMessage()
+
+
+def test_delete_that_fails_after_its_prune_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The store failed after the working set was pruned and before the row
+    # delete (issue #3961): Storage changed and the row stays, so the attempt is
+    # audited as an error, and the response is the one the failure always had.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = _ArchiveDeleteUnavailableStore()
+    store.archives.add("old")
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert store.pruned == [ServerId(server_id)]
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    # The row has no detail column, so the steps the delete completed are logged.
+    assert "after: working-set prune started, working-set prune finished;" in (
+        _delete_failure_warning(caplog)
+    )
+
+
+def test_delete_that_loses_the_lock_after_its_archive_deletes_audits_an_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The lock was lost after the archive deletes and before the row delete
+    # (issue #3961): recorded as the same error, and answered 503 as before.
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    store = FakeBackupArchiveStore()
+    store.archives.update({"a", "b"})
+    lock = FakeLifecycleLock()
+    # The prune's fence and one check per archive pass; the row delete's fails.
+    lock.checks_before_loss = 3
+    recorder = RecordingAuditRecorder()
+    app = _app(
+        member=True,
+        allow=True,
+        delete=DeleteServer(uow=uow, backup_store=store, lifecycle_lock=lock),
+        recorder=recorder,
+    )
+    with caplog.at_level(logging.WARNING):
+        resp = _client(app).delete(f"/api/communities/{community}/servers/{server_id}")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "lifecycle_lock_lost"
+    assert store.archives == set()
+    assert ServerId(server_id) in uow.servers.by_id
+    assert [
+        (e.operation, e.outcome, e.community_id, e.target_type, e.target_id)
+        for e in recorder.events
+    ] == [(ops.SERVER_DELETE, Outcome.ERROR, community, ops.TARGET_SERVER, server_id)]
+    assert (
+        "after: working-set prune started, working-set prune finished, "
+        "archive a deleted, archive b deleted;"
+    ) in _delete_failure_warning(caplog)
 
 
 def test_read_server_carries_backup_retention_policy() -> None:
@@ -1743,6 +1982,20 @@ def test_create_non_object_config_is_422_invalid_shape() -> None:
     assert resp.json()["reason"] == "config_invalid_shape"
 
 
+def test_create_null_config_is_422_invalid_shape() -> None:
+    # Create reads ``"config": null`` as a value, not as an omitted field, and
+    # refuses it as not an object (issue #3063, DATABASE.md Section 7).
+    use_case = _FakeUseCase()
+    app = _app(member=True, allow=True, create=use_case)
+    client = _client(app)
+    body = _create_body()
+    body["config"] = None
+    resp = client.post(f"/api/communities/{uuid.uuid4()}/servers", json=body)
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "config_invalid_shape"
+    assert use_case.calls == []
+
+
 def test_create_null_config_value_is_422_null_value() -> None:
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
@@ -1792,6 +2045,24 @@ def test_update_non_object_config_is_422_invalid_shape() -> None:
     assert resp.json()["reason"] == "config_invalid_shape"
 
 
+def test_update_null_config_leaves_the_stored_config() -> None:
+    # On the PATCH a ``null`` field is an omitted one, so ``"config": null``
+    # changes nothing; ``{}`` is how a caller clears the config (issue #3063,
+    # DATABASE.md Section 7).
+    community = uuid.uuid4()
+    server_id = uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server_entity(community_id=community, server_id=server_id))
+    app = _app(member=True, allow=True, update=_real_update(uow))
+    resp = _client(app).patch(
+        f"/api/communities/{community}/servers/{server_id}",
+        json={"config": None},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["config"] == {"motd": "hi"}
+    assert uow.servers.by_id[ServerId(server_id)].config == {"motd": "hi"}
+
+
 def test_update_null_config_value_is_422_null_value() -> None:
     app = _app(member=True, allow=True, update=_FakeUseCase())
     client = _client(app)
@@ -1803,12 +2074,13 @@ def test_update_null_config_value_is_422_null_value() -> None:
     assert resp.json()["reason"] == "config_null_value"
 
 
-def test_create_lone_surrogate_config_is_422_lone_surrogate() -> None:
+def test_create_lone_surrogate_config_is_422_validation_error() -> None:
     # The wire form of the offending body: ``json.dumps`` escapes the unpaired
     # surrogate as ``\ud800``, which is valid JSON and decodes back to the lone
     # surrogate server-side (issue #2838). ``content=`` rather than ``json=``
     # because the test client encodes its own payload as UTF-8, which is
-    # precisely what this value cannot survive.
+    # precisely what this value cannot survive. The request rule refuses it
+    # before the config bounds see it (issue #4520).
     app = _app(member=True, allow=True, create=_FakeUseCase())
     client = _client(app)
     body = _create_body()
@@ -1819,10 +2091,14 @@ def test_create_lone_surrogate_config_is_422_lone_surrogate() -> None:
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "config_lone_surrogate"
+    assert resp.json()["reason"] == "validation_error"
+    # The Web UI names a config lone surrogate by this entry.
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
-def test_update_lone_surrogate_config_is_422_lone_surrogate() -> None:
+def test_update_lone_surrogate_config_is_422_validation_error() -> None:
     app = _app(member=True, allow=True, update=_FakeUseCase())
     client = _client(app)
     resp = client.patch(
@@ -1831,7 +2107,10 @@ def test_update_lone_surrogate_config_is_422_lone_surrogate() -> None:
         headers={"content-type": "application/json"},
     )
     assert resp.status_code == 422
-    assert resp.json()["reason"] == "config_lone_surrogate"
+    assert resp.json()["reason"] == "validation_error"
+    assert [(e["type"], e["loc"]) for e in resp.json()["errors"]] == [
+        ("string_unicode", ["body", "config", "motd"])
+    ]
 
 
 def test_update_at_size_bound_is_accepted(body_credential: dict[str, str]) -> None:
@@ -2155,3 +2434,73 @@ def test_list_servers_bedrock_fields_reflect_per_server_geyser_state() -> None:
     assert by_id[str(enabled_server.id.value)]["bedrock_port"] == 19132
     assert by_id[str(disabled_server.id.value)]["bedrock_address"] is None
     assert by_id[str(disabled_server.id.value)]["bedrock_port"] is None
+
+
+# --- has_enabled_backup_schedule (issue #4167) --------------------------------
+
+
+def _schedule(
+    server_id: ServerId,
+    *,
+    name: str,
+    enabled: bool,
+    action: ScheduleAction = ScheduleAction.BACKUP,
+) -> Schedule:
+    return Schedule(
+        id=ScheduleId.new(),
+        server_id=server_id,
+        name=name,
+        action=action,
+        cadence=Cadence.from_interval(3600),
+        enabled=enabled,
+        created_at=_NOW,
+        updated_at=_NOW,
+        only_when_running=True if action is ScheduleAction.BACKUP else None,
+        next_run_at=_NOW if enabled else None,
+    )
+
+
+def test_server_read_says_whether_a_backup_schedule_is_enabled() -> None:
+    # The keep-all warning's signal for a member without schedule:read: an
+    # enabled backup schedule sets it; a disabled one, or an enabled schedule
+    # of another action, does not.
+    community = uuid.uuid4()
+    backing_up = _server_entity(community_id=community, name="a", slug="a")
+    paused = _server_entity(community_id=community, name="b", slug="b")
+    bare = _server_entity(community_id=community, name="c", slug="c")
+    schedules = FakeScheduleRepository()
+    schedules.seed(_schedule(backing_up.id, name="nightly", enabled=True))
+    schedules.seed(_schedule(backing_up.id, name="hourly", enabled=False))
+    schedules.seed(_schedule(paused.id, name="nightly", enabled=False))
+    schedules.seed(
+        _schedule(
+            paused.id, name="restart", enabled=True, action=ScheduleAction.RESTART
+        )
+    )
+    expected = {backing_up.id: True, paused.id: False, bare.id: False}
+    gate = EnabledBackupSchedules(uow=FakeUnitOfWork(schedules=schedules))
+
+    app = _app(
+        member=True,
+        allow=True,
+        list_=_FakeUseCase(result=[backing_up, paused, bare]),
+        backup_schedules=gate,
+    )
+    listed = _client(app).get(f"/api/communities/{community}/servers")
+    assert listed.status_code == 200
+    assert {row["id"]: row["has_enabled_backup_schedule"] for row in listed.json()} == {
+        str(server_id.value): flag for server_id, flag in expected.items()
+    }
+
+    for server in (backing_up, paused, bare):
+        app = _app(
+            member=True,
+            allow=True,
+            read=_FakeUseCase(result=server),
+            backup_schedules=gate,
+        )
+        read = _client(app).get(
+            f"/api/communities/{community}/servers/{server.id.value}"
+        )
+        assert read.status_code == 200
+        assert read.json()["has_enabled_backup_schedule"] is expected[server.id]

@@ -78,6 +78,12 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.bedrockPortRangeExhausted",
     ],
     [
+      // A 503 that blames no server agent (#3917).
+      "maps upload_busy",
+      new ApiError(503, { reason: "upload_busy" }),
+      "plugins.error.uploadBusy",
+    ],
+    [
       "maps bedrock_port_taken",
       new ApiError(409, { reason: "bedrock_port_taken" }),
       "plugins.error.bedrockPortTaken",
@@ -111,6 +117,11 @@ describe("pluginErrorPresentation", () => {
       "maps database_unavailable apart from the unavailable worker (#4010)",
       new ApiError(503, { reason: "database_unavailable" }),
       "common.databaseUnavailable",
+    ],
+    [
+      "maps lifecycle_lock_lost apart from the unavailable worker (#4498)",
+      new ApiError(503, { reason: "lifecycle_lock_lost" }),
+      "common.lifecycleLockLost",
     ],
     [
       "maps a reason-less 503 by status",

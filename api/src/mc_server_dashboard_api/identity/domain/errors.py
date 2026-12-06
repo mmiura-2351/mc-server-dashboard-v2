@@ -83,8 +83,10 @@ class PasswordVerificationUnavailableError(IdentityError):
     Raised when checking a password (#3749) or hashing a new one (#3762) fails on
     the server's side, such as the KDF running out of memory or threads; it is
     not a verdict on the password. It is never a credential failure: a login that
-    hits it records no failed attempt and makes no lockout progress, and the
-    edge maps it to a transient 503 instead of the uniform 401.
+    hits it leaves no record and no lockout of its own, and the edge maps it to a
+    transient 503 instead of the uniform 401. While it was being checked, though,
+    it counted like any other login in flight, so a lockout another login set on
+    that count stays (SECURITY.md Section 2, issue #4534).
     """
 
 
@@ -93,11 +95,14 @@ class UserNotFoundError(IdentityError):
 
 
 class CommunityOwnedError(IdentityError):
-    """Self-deletion refused: the user still owns at least one community.
+    """Account deletion refused: the user still owns at least one community.
 
-    A community owner cannot delete their account because doing so would orphan
-    the community (its sole administrator would vanish). The user must transfer
-    ownership or have the community deleted first (FR-COMM-4).
+    Raised for the user's own deletion and for a platform administrator's
+    deletion of the account alike, whenever the user holds the Owner role in a
+    community, even beside another Owner there. The deletion would take the
+    user's memberships and role assignments with it. The user must give up the
+    Owner role in every community (handing it to another member where they are
+    its only Owner), or have those communities deleted, first.
     """
 
 

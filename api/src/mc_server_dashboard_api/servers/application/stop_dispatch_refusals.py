@@ -30,8 +30,12 @@ An ``EXPIRED`` refusal is recorded as such (issue #3682). The Worker answers it 
 time only once the server's lane frees, usually as the command ahead of it reports,
 so a Worker report lands with the refusal. ``EXPIRED`` proves the stop was never
 applied, so the reconciler does not let a later ``running`` report supersede it.
-An ``EXPIRED`` answer that arrives after the dispatch timed out never reaches here:
-the late result is dropped, and the stop keeps the full grace.
+An ``EXPIRED`` answer that arrives after the dispatch timed out is recorded too,
+flagged ``late`` (issue #3736), when it answers the server's latest stop dispatch:
+the control-plane state drops a timed-out stop's record when another stop or a
+final snapshot of the server is dispatched, at the same points that call
+:meth:`forget`. The reconciler credits a late entry only on a row still observed
+``running``.
 
 Size: one entry per server at most — every stop dispatch and every final-snapshot
 dispatch clears the entry (:meth:`forget`, before the attempt), and a refused stop
@@ -63,6 +67,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 class _Refusal:
     at: dt.datetime
     expired: bool
+    late: bool = False
 
 
 @dataclass
@@ -84,6 +89,14 @@ class StopDispatchRefusals:
 
         Also called before every final-snapshot dispatch: the process is gone by
         then, so the refused stop no longer describes the row (issue #3682).
+
+        On both stop dispatch paths, nothing awaits between this call and the
+        dispatch registering its command, which drops the record of any older
+        timed-out stop of the server (issue #3736). So an older stop's late
+        ``EXPIRED`` answer cannot land in between and be recorded for the new
+        attempt. The final-snapshot path reads the row in between, so one can land
+        there; the row is at rest by then, and only a newer intent commit, which
+        supersedes the entry, takes it back to ``running``.
         """
 
         self._refusals.pop(server_id, None)
@@ -125,6 +138,17 @@ class StopDispatchRefusals:
             at=at, expired=outcome.status is CommandStatus.EXPIRED
         )
 
+    def record_late_expired(self, server_id: ServerId, *, at: dt.datetime) -> None:
+        """Record an ``EXPIRED`` answer that arrived after the stop timed out.
+
+        Only the answer to the server's latest stop dispatch is passed here
+        (issue #3736). The round trip has ended and the stop was never applied,
+        as for an ``EXPIRED`` answer in time, so it is recorded as one, flagged
+        ``late``. ``at`` is the instant the API read the answer (issue #4117).
+        """
+
+        self._refusals[server_id] = _Refusal(at=at, expired=True, late=True)
+
     def refused_at(self, server_id: ServerId) -> dt.datetime | None:
         """Return when this server's last stop dispatch was refused, else ``None``."""
 
@@ -136,3 +160,9 @@ class StopDispatchRefusals:
 
         refusal = self._refusals.get(server_id)
         return refusal is not None and refusal.expired
+
+    def late(self, server_id: ServerId) -> bool:
+        """Return whether this server's last stop refusal is a late ``EXPIRED``."""
+
+        refusal = self._refusals.get(server_id)
+        return refusal is not None and refusal.late

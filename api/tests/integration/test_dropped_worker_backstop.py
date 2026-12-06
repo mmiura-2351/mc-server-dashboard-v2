@@ -135,7 +135,9 @@ class _FailingTeardownSink(FakeServerStateSink):
         self.applied.append(applied)
         return applied
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         self.mark_calls += 1
         try:
             if self._refuse_second:
@@ -179,6 +181,7 @@ def _reconciler(
             file_store=FakeFileStore(seed_eula=True),
         ),
         make_stop_server=lambda: StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=world.uow(),
             control_plane=control_plane,
             clock=clock,

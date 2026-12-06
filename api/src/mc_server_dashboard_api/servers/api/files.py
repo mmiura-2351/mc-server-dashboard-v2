@@ -17,10 +17,10 @@ via DI, runs them, and maps the servers file errors to HTTP codes (404 keeps the
 no-existence-signal posture; a traversal-unsafe path is 422; an oversized edit /
 upload is 413; a transitional server is 409; a disconnected worker is 503).
 
-A store outage is 503 ``storage_unavailable`` on every read and on the writes a
-repeat converges for (write, upload, make-dir); the rename, the delete and the
-rollback, which a repeat cannot always finish once their mutation has landed,
-keep the generic 500 (issue #3233, see ``_storage_unavailable``).
+A store outage is 503 ``storage_unavailable`` on every route (issues #3233,
+#3317, see ``_storage_unavailable``). A write may have been applied, in part or
+in whole, before the store stopped answering; a repeat finishes it, or answers a
+404 or a 409 that shows what the failed attempt left.
 
 Running-server file failures carry a refined reason (issue #548): the Worker
 emits one umbrella ``FILE_ACCESS_DENIED`` for several distinct conditions, so the
@@ -45,11 +45,14 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   directories count, so a file may have 129 components (issue #3973). A
   directory rename also judges every name it would create below the destination.
 - ``path_too_long`` (422) — a mutation's destination, or a name a directory
-  rename would create below it, is past 4,095 bytes (issue #3973).
+  rename would create below it, is past 847 bytes, a new directory past 842
+  (issues #3973, #3979).
 - ``invalid_name_character`` (422) — a mutation's destination carries, in any
   component, a character an uploaded file's name may not carry: a ``\\``, a C1
   control character, a line or paragraph separator, a lone surrogate or a
   Unicode noncharacter (issues #3969, #3973). C0 and DEL stay ``invalid_path``.
+  A NUL in a request string never reaches that check: the request rule refuses
+  it as ``validation_error`` (issue #4520).
 - ``platform_managed_path`` (422) — a mutation whose destination would leave a
   DIRECTORY at the root ``server.properties`` path. Every write door creates its
   destination's missing parents, so the make-dir and the directory rename that
@@ -63,9 +66,9 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   answers it, a running write included; reads, deletes and a rename away stay
   open, so an entry planted before the guard can still be cleared.
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
-  component the mutation needs as a directory (make_dir / write / rename, issue
-  #2433); the same never-clobber conflict a rename onto an existing destination
-  returns.
+  component the mutation needs as a directory (make_dir / write / upload / rename /
+  rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
+  never-clobber conflict a rename onto an existing destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
   ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
@@ -193,6 +196,7 @@ from mc_server_dashboard_api.servers.domain.upload_filename import (
     is_valid_upload_filename,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from mc_server_dashboard_api.storage.adapters.object_key import escape_key_name
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -277,7 +281,11 @@ class DirEntryResponse(BaseModel):
 
     @classmethod
     def from_entry(cls, entry: FileEntry) -> "DirEntryResponse":
-        return cls(name=entry.name, kind=entry.kind, size=entry.size)
+        # A name is bytes and JSON text must be UTF-8, so it is shown escaped as
+        # an object key holds it (issue #4586): a byte that is not UTF-8 as DEL
+        # and two hex digits, a DEL as DEL ``7f``. No request names it back: a
+        # path holding DEL is refused.
+        return cls(name=escape_key_name(entry.name), kind=entry.kind, size=entry.size)
 
 
 class DirListingResponse(BaseModel):
@@ -465,11 +473,12 @@ async def write_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     Running or at rest alike, before the Worker is asked.
     """
 
@@ -674,6 +683,15 @@ async def rollback_file(
     member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
     ``name_too_long`` or ``path_too_long``, as a write of that path answers. A
     file still there rolls back in place whatever its name.
+
+    The content directory's own name, a managed jar in it -- a ``.jar`` or
+    ``.jar.disabled`` at its top level -- or a path below such a name (issue
+    #4557) is 409 ``content_dir_protected`` (issue #4542), as a write of it is:
+    the Plugin API alone manages it.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The file
+    may already hold the restored bytes. A failed edit evicts no version (issue
+    #4475), so the same rollback again restores it.
     """
 
     try:
@@ -701,6 +719,12 @@ async def rollback_file(
         # root server.properties is a 413, matching the sibling routes, rather
         # than an escaped 500.
         raise _too_large() from exc
+    except ContentDirProtectedError as exc:
+        raise _conflict("content_dir_protected") from exc
+    except FileAlreadyExistsError as exc:
+        # A file now occupies a component the version's path needs as a
+        # directory (issue #4318): the same never-clobber 409 a write returns.
+        raise _conflict("destination_exists") from exc
     except ServerNotStoppedError as exc:
         await _record_file_failure(
             recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id
@@ -728,6 +752,8 @@ async def rollback_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_ROLLBACK, authorized, community_id, server_id)
 
 
@@ -809,18 +835,35 @@ async def upload_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     Judged on the resulting path, of the upload and of each member once
     joined to ``path``, in the same pre-write scan, so one refused member
     refuses the whole extract with nothing written.
 
+    **A member the store cannot hold (issue #4317).** With ``extract=true``, a
+    member landing on the working-set root or a directory is 422
+    ``invalid_path``, and one landing below a file is 409 ``destination_exists``,
+    whether the store holds that directory or file already or an earlier member
+    creates it. Every member is judged before the first write, so one such member
+    refuses the whole extract with nothing written. Duplicate members are
+    admitted, and the last one wins.
+
+    **The archive is read before the server is locked (issue #3917).** With
+    ``extract=true`` the archive is read, and each member judged by its own path,
+    before the server's lifecycle lock is taken, so no lifecycle operation on the
+    server waits while it is read. A refusal from that read comes ahead of a 409
+    ``server_unsettled``, ``server_assigned`` or ``server_busy``. The checks
+    against the stored files (``platform_managed_key``, and a member landing on a
+    directory or below a file) still come after them.
+
     **Only a few extracts at a time (issue #3843).** With ``extract=true`` this
-    route and the backup upload validate on one small pool, and admit at most four
-    archive uploads at a time between them: two validating and two waiting. One
+    route and the backup upload validate on one small pool of two threads, and
+    admit at most four archive uploads at a time between them. One
     past that is 503 ``upload_busy``, refused before its body is read, with
     nothing written; sending it again shortly is the remedy. An upload without
     ``extract`` is never refused this way.
@@ -872,6 +915,10 @@ async def upload_file(
         raise _too_large() from exc
     except ContentDirProtectedError as exc:
         raise _conflict("content_dir_protected") from exc
+    except FileAlreadyExistsError as exc:
+        # A non-directory occupies a component the upload needs as a directory
+        # (issues #2433, #4317): the same never-clobber 409 a write returns.
+        raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
             recorder, ops.FILE_UPLOAD, authorized, community_id, server_id
@@ -1226,11 +1273,12 @@ async def rename_file(
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 847 bytes
     ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
     control character, a line or paragraph separator, a lone surrogate or a
     Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
+    and DEL stay ``invalid_path``. A NUL in a request string never reaches that
+    check: the request rule refuses it as ``validation_error`` (issue #4520).
     A rename's destination is judged for depth and length only where the move
     grows them: the depth when it has more components than the source, a
     directory's destination counting as a level, the length when it has more
@@ -1240,6 +1288,14 @@ async def rename_file(
     be renamed at its own level, to a longer name too, and the names below are
     not judged by their characters. The source is not judged, so a name created
     before the rule can be renamed to one it admits.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The rename
+    may have been applied, in part or in whole. On the object backend it copies
+    the source, then deletes it, so both names can stand. For a directory, the
+    destination can be complete while the source is partial, or the reverse, so
+    check both before deleting either. A repeat finishes it, or answers 409
+    ``destination_exists`` while both names stand and 404 once the source is
+    gone.
     """
 
     try:
@@ -1295,6 +1351,8 @@ async def rename_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_RENAME, authorized, community_id, server_id)
 
 
@@ -1331,6 +1389,10 @@ async def delete_file(
     lives nowhere else — included, so a delete that would drop a platform-owned
     key is 422 ``platform_managed_key`` with that key in the ``key`` member. A
     root ``server.properties`` carrying none of those keys still deletes.
+
+    **A store outage is 503 ``storage_unavailable``** (issue #3317). The delete
+    may have been applied, in part or in whole: a directory goes entry by entry.
+    A repeat deletes what is left, or answers 404 once nothing is.
     """
 
     try:
@@ -1376,6 +1438,8 @@ async def delete_file(
             outcome=Outcome.ERROR,
         )
         raise _service_unavailable("lifecycle_lock_lost") from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_DELETE, authorized, community_id, server_id)
 
 
@@ -1413,15 +1477,23 @@ async def make_directory(
     generation marker — or a path under one is 422 ``reserved_name`` (issue
     #3433); a same-named directory deeper in the tree is ordinary user data.
 
+    The content directory's own name, a managed jar in it -- a ``.jar`` or
+    ``.jar.disabled`` at its top level -- or a path below such a name is 409
+    ``content_dir_protected`` (issue #4557), as a write of it is: the Plugin API
+    alone manages it.
+
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
     directories count, so a file path may have 129 components), one with a
-    component past 255 bytes in UTF-8 ``name_too_long`` and one past 4,095 bytes
-    ``path_too_long``, on either storage backend. A path carrying a ``\\``, a C1
-    control character, a line or paragraph separator, a lone surrogate or a
-    Unicode noncharacter in any component is 422 ``invalid_name_character``; C0
-    and DEL stay ``invalid_path``.
-    The new directory counts as a level, so it may have 128 components.
+    component past 255 bytes in UTF-8 ``name_too_long`` and one past 842 bytes,
+    the path cap of 847 less the 5 bytes of the object store's ``.dir`` marker,
+    ``path_too_long``, on either storage backend (issue #3979). A path carrying
+    a ``\\``, a C1 control character, a line or paragraph separator, a lone
+    surrogate or a Unicode noncharacter in any component is 422
+    ``invalid_name_character``; C0 and DEL stay ``invalid_path``. A NUL in a
+    request string never reaches that check: the request rule refuses it as
+    ``validation_error`` (issue #4520). The new directory counts as a level, so
+    it may have 128 components.
     """
 
     try:
@@ -1443,6 +1515,8 @@ async def make_directory(
         # A file already occupies the target (or an ancestor of it) where a
         # directory is needed (issue #2433): the never-clobber 409.
         raise _conflict("destination_exists") from exc
+    except ContentDirProtectedError as exc:
+        raise _conflict("content_dir_protected") from exc
     except ServerFilesUnsettledError as exc:
         await _record_file_failure(
             recorder, ops.FILE_MKDIR, authorized, community_id, server_id
@@ -1524,7 +1598,12 @@ async def search_files(
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_SEARCH, authorized, community_id, server_id)
-    return SearchResponse(paths=result.paths, truncated=result.truncated)
+    # Each path is shown as the listing shows a name (issue #4603): escaped as an
+    # object key holds it, since JSON text must be UTF-8. ``/`` is never escaped.
+    return SearchResponse(
+        paths=[escape_key_name(path) for path in result.paths],
+        truncated=result.truncated,
+    )
 
 
 async def _record_file(
@@ -1615,14 +1694,15 @@ def _service_unavailable(reason: str) -> ProblemException:
 
 
 def _storage_unavailable() -> ProblemException:
-    """503 for a store outage on a route whose failure is safe to retry (#3233).
+    """503 for a store outage, on every file route (issues #3233, #3317).
 
-    Mapped on the reads, which leave nothing behind, and on the writes a repeat
-    converges for — a file write, an upload, a make-dir. The rename, the delete
-    and the rollback are deliberately NOT mapped: interrupted after their
-    mutation they answer a retry with a 409 or a 404, so the outage stays the 500
-    it was. For the rollback that is the full version ring: capturing the file it
-    replaces can evict the very version being rolled back to.
+    A read leaves nothing behind. A write may have been applied, in part or in
+    whole, before the store stopped answering (issue #3279), and its repeat
+    converges. A repeated file write, upload, make-dir or rollback finishes the
+    change; the version a rollback restores is still there, as a failed edit
+    evicts no version (issue #4475). A repeated delete or rename finishes it
+    too, or answers what the failed attempt left: a 404 once the source is gone,
+    a 409 ``destination_exists`` while the source and the destination both stand.
     """
 
     return _service_unavailable("storage_unavailable")

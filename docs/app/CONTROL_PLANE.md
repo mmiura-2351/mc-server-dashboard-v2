@@ -152,13 +152,13 @@ a WARN that names the command kind and server id (never the payload):
 |---|---|---|
 | `CommandResult.file_content` (`ReadFile`) | file cap + ~70 B | The command fails `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). |
 | `EditFile` command | file cap + path (≤ 4,096 B on Linux) + ~150 B | Not sent; the dispatch returns `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). `ReadFile` / `ListFiles` with an oversized path are refused the same way. |
-| `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~275 B ≈ 1.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
-| `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap) | The command fails `INTERNAL`. |
+| `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~785 B (a 255-byte name escapes to at most 765) ≈ 3.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
+| `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap), at most 3 MiB once escaped (Section 5) | The command fails `INTERNAL`. |
 | `ServerCommand` command (the console line) | 1,446 bytes (`max_console_line_bytes`, below) | Not sent; the dispatch returns `INTERNAL`. Every other command kind is refused the same way. |
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
-| `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source) | The line is dropped. |
+| `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source), about 24 KiB once escaped (Section 5) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
-| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | ~45 B per scratch directory on the Worker | Not guarded — operator-scale (tens of thousands of scratch directories on one Worker), not tenant-sized. |
+| `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
 
 A command that arrives over the limit despite this — only a peer that does not
@@ -344,7 +344,7 @@ Sweeping first makes an interruption **anywhere** in the
 per-id body recoverable — at any shutdown budget, and for a crash or a power loss
 too. That is why this leg needs no budget of its own: the Worker's
 `stop_grace_period` (`compose.yaml`, 600 s) is sized for `Manager.Close`'s
-retry-stop leg, not for this one. The list is
+stop leg, not for this one. The list is
 fail-safe: a DB error on the API side yields an empty list rather than misclassifying
 a live server as deleted.
 A refusal never rides in the ack: `RegisterAck` carries no accept/reject flag —
@@ -358,18 +358,27 @@ staying transient so the backoff-reconnect path (Section 4.4) retries it. So the
 operator-visible signal for a Worker that will not register is the terminal
 status code.
 
-Before it acks, the API rebuilds the Worker's assignments from the database, and
-a registration whose database cannot serve that ends with `UNAVAILABLE` instead
-(issue #4050). The Worker treats that code as transient and reconnects under its
-backoff, which grows with each refusal. The rebuild ends the registration when
-it fails, or when it has not answered within 10 s. That deadline is a third of
+Before it acks, the API rebuilds the Worker's assignments from the database.
+When the Worker's previous session with this process has ended, the API then
+repeats that session's teardown write, which marks the Worker's servers
+`unknown` (Section 4.4), stamped with the session's end (issue #3745). That
+write may have failed, and the re-report after the ack covers only the servers
+the Worker still holds, so a server it forgot meanwhile would otherwise keep
+its last report. Its stamp is earlier than every report of the new session, and
+a server the teardown's write already marked is not selected again. A
+registration whose database cannot serve this work ends with `UNAVAILABLE`
+instead (issue #4050). The Worker treats that code as transient and reconnects
+under its backoff, which grows with each refusal. The rebuild or the repeated
+write ends the registration when it fails, or when the two have not answered
+within 10 s. That deadline is a third of
 the 30 s the Worker waits for the ack
 ([`proto/contract/control_plane_limits.json`](../../proto/contract/control_plane_limits.json)).
 The database's own statement bound (`database.statement_timeout_seconds`,
 CONFIGURATION.md Section 5.2) is longer than that wait, so without the deadline
 a stalled database would see each registration abandoned and the same stalled
-rebuild started again. Cancelling a read on a stalled connection takes up to
-2 s more, so the refusal leaves within 12 s. By then the Worker is marked
+work started again. Cancelling a statement on a stalled connection takes up to
+2 s more, so the refusal leaves within 12 s. A cancelled write may still
+commit, and its stamp keeps it behind every later report. By then the Worker is marked
 offline, and no session for commands is open. The held-server lookup shares
 the deadline: a lookup still running at it sends the ack with an empty
 `unknown_held_server_ids`, as a failed one does.
@@ -397,8 +406,20 @@ Worker releases the reservation, so a replacement command's events follow it. A
 launch no resync reported gets no such report, as before: on an unbroken session the
 API settles it from the `CommandResult`. A reservation that changes no lifecycle
 state — a hydrate, a snapshot of a stopped server, the deleted-server scratch
-reclaim — is not reported. Each server is reported once: a live instance and a reservation never
-share an id, and a failed-stop orphan whose retry stop holds the reservation is
+reclaim — is not reported. So a hydrate still in flight from the previous
+session leaves an assigned, `desired=running` server `unknown`. A row that read
+`crashed` when the reconciler re-sent its start keeps `crashed` instead: the
+disconnect leaves a crashed row as it is (Section 4.4), and a re-sent start
+writes no observed state when its hydrate goes unanswered. The hydrate runs under its
+session's context, which the Worker cancels when that session ends, before it
+reconnects, so the hydrate holds the reservation only until its transfer
+notices. If it still holds it once the grace and any backoff have passed, the
+reconciler's re-sent start is refused `BUSY` on every tick until the hydrate
+releases the reservation, since `BUSY` adds no backoff (CONFIGURATION.md
+Section 5.6). This is an accepted residual (issue #3588): the reservation keeps
+the start out, so it costs refused re-sends and a row that reads `unknown` or
+`crashed` meanwhile, not a wrong state. Each
+server is reported once: a live instance and a reservation never share an id, and a failed-stop orphan whose retry stop holds the reservation is
 reported `SERVER_STATE_UNKNOWN`, since whether that process is gone is exactly what
 the Worker cannot say. The first such resync
 after a Worker **boot** also reports `STOPPED` for each server whose container the
@@ -586,6 +607,14 @@ server at rest clears its metrics. At most 1024 messages wait. Once that many
 do, the API stops reading the stream, heartbeats included, until one leaves the
 queue. During a hold only reports and command results can fill it, and none
 leaves until the hold ends.
+The bound counts messages, not bytes (issue #3363). A message can be as large
+as the limit in Section 3.1, so 1024 of the largest command results, such as
+`ReadFile` contents, hold about 4 GiB for one session. An honest Worker sends a
+result that large only in answer to a command the API sent, so only a Worker
+that holds the credential and floods the stream while the API's handling of
+its messages is stalled can come near it. The API's queue of commands to each
+Worker and the Worker's queue of commands for each server have no bound of
+either kind; each holds only what the API itself sent.
 
 The delivery guarantee: a report is applied at least once across transient
 database errors within a session; a report held when the session ends is lost;
@@ -655,12 +684,15 @@ drop, a graceful restart or a crash, still gets the final snapshot or the stop,
 and so does one that drops before the reconciler's release has taken the final
 snapshot or sent the owed stop: the release is abandoned and waits that grace
 from the drop. A stop's own final snapshot, from an operator or the reconciler,
-is held the same way when it fails on a session end, including a reconnect that
-retires it while the Worker is back (issue #3981). So is a stop whose final
-snapshot the Worker refused `BUSY` or `UNAVAILABLE` (Section 5): once its Worker
-drops, it waits the same full grace from the drop, a Worker back within it gets
-the snapshot retried, and past it the server is released without the snapshot
-(issue #3697). The reconciler does not restart a
+is held the same way when it fails on a session end (issue #3981). So is a stop
+whose final snapshot the Worker refused `BUSY` or `UNAVAILABLE` (Section 5):
+once its Worker drops, it waits the same full grace from the drop, a Worker back
+within it gets the snapshot retried, and past it the server is released without
+the snapshot (issue #3697). A stop's final snapshot that a reconnect retires
+while the Worker is back is held too, but there is no drop to wait from and
+the Worker sends nothing more of it, so the reconciler retries it once
+`reconciler.refused_stop_grace_seconds` has passed (CONFIGURATION.md Section
+5.6, issue #4007). The reconciler does not restart a
 `desired=running` server until the Worker reconnects. If it does not come back, an
 operator stop and then a start moves each server to another eligible Worker
 after a hydrate from authoritative storage (CONFIGURATION.md Section 5.6; an
@@ -675,11 +707,31 @@ For the same reason, when a stream ends the Worker discards every command of
 that session still waiting in a server's order, of every kind, including
 `ServerCommand` and the tunnel commands that skip the cap. A command already
 executing is not interrupted by the lane, but its handler sees the session's
-context cancelled. An `OpenBedrockTunnel` or `CloseBedrockTunnel` that has not
+context cancelled. A `RestartServer` whose stop has begun is the exception: its
+stop already runs detached, and its relaunch runs to its end on the Worker's
+lifetime, so only a Worker shutdown cancels it (issue #3304). Its
+`CommandResult` is lost with the session, and the API learns the outcome from
+the re-report in Section 4.1 and the reports that follow it. An
+`OpenBedrockTunnel` or `CloseBedrockTunnel` that has not
 yet reached the tunneler then does nothing, and a step bound to that context,
 such as a `TunnelDial`'s dial, is cut short. A discarded command never runs after the
 reconnect, so a stale `OpenBedrockTunnel` or `CloseBedrockTunnel` cannot undo
 one the new session sent (issue #3658).
+A Worker shutdown ends the session the same way, with one difference: the
+Worker does not exit before a stop already executing, a `StopServer` or a
+`RestartServer`'s stop leg, has ended (issue #3168). A stop still waiting in a
+server's order is discarded like any other command.
+
+The Worker cancels the old session's context before it dials the new one, but
+it does not wait for that session's executing commands. The Bedrock tunnel
+commands stay ordered across the reconnect all the same (issue #3729). An
+`OpenBedrockTunnel` or `CloseBedrockTunnel` checks its context and calls the
+tunneler in one section under the instance manager's lock, and the re-report
+after the new registration (Section 4.1) takes that lock before the Worker
+reads the new session's first command. So an old session's Open or Close that
+passed its context check reaches the tunneler before any command of the new
+session runs, and one that takes the lock after the re-report finds its
+context cancelled and does nothing.
 
 **Teardown.** When a `Session` ends, the API fails the Worker's in-flight
 commands, marks the Worker offline, and marks its servers' observed state
@@ -702,13 +754,14 @@ the teardown stamps the write earlier than that report, and the write then
 leaves that server as the report left it. After a refused registration
 (Section 4.1), whose Worker is alive and retries, the write is held to the
 registration's 10 s deadline and abandoned past it with a warning, so a stalled
-database does not hold a connection for each retry; the Worker's next accepted
-registration re-establishes its state (issue #4091). If the write fails or is
-abandoned and the Worker does not come back, the reconciler's tick makes the same
-write once the session has been over for `control.heartbeat_timeout_seconds`
-with no newer one (issue #4130). It reads the session's end from this process's
-registry, so it assumes a single API process, as the teardown does, and stamps
-the write with that instant: the servers end as the teardown's write would have
+database does not hold a connection for each retry (issue #4091). If the write
+fails or is abandoned, the Worker's next registration repeats it before its ack
+(Section 4.1, issue #3745). If the Worker does not come back, the reconciler's
+tick makes the same write once the session has been over for
+`control.heartbeat_timeout_seconds` with no newer one (issue #4130). Both read
+the session's end from this process's registry, so they assume a single API
+process, as the teardown does, and stamp the write with that instant: the
+servers end as the teardown's write would have
 left them, a newer session's reports survive it, and each server it changes is
 published as a status frame. A server whose stamp a step back of the clock left
 later than the session's end is left by this write too, and each tick then
@@ -720,11 +773,13 @@ transport dies, gRPC reports the end of the inbound stream and cancels the RPC
 separately, and the cancel can arrive while the teardown is already writing. The
 teardown finishes regardless. API shutdown waits, after the gRPC server stops,
 for every `Session` to reach its teardown and for each teardown to finish,
-within one 10-second budget. A teardown still running past the budget is logged
+within one 1-second budget. A teardown still running past the budget is logged
 with its Worker id and cancelled. So is any teardown a `Session` hands off after
 the budget. Shutdown waits up to 2 more seconds for them to settle before it
 closes the database connections, and logs any Worker whose teardown is still
-pending.
+pending. The budget is this short so that the API's shutdown fits Docker's 10 s
+stop default (issue #4185, [`CONFIGURATION.md`](CONFIGURATION.md) Section 5.14,
+"The shutdown budget"); the write normally takes milliseconds.
 
 ---
 
@@ -742,18 +797,18 @@ directories named this way.
 
 | Command | Meaning | Result payload | Req. ref |
 |---|---|---|---|
-| `StartServer` | Launch the server (after a preceding hydrate). Carries the driver, JAR relpath, MC version (Worker picks the Java runtime), launch mode (`jar` is the default JAR launch; `forge-argsfile` launches Forge via its generated args file, running a supervised installer first when the working set holds no completed install, [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6), optional `memory_limit_bytes` (per-server memory ceiling; 0/unset = driver default), and optional `cpu_millis` (soft CPU allocation in millicores; 0/unset = driver default). The "after a preceding hydrate" is enforced, not assumed: a launch whose working set is not held at the scratch root is refused `SERVER_NOT_FOUND` rather than launched into an empty directory (Section 7). The check is the presence of the generation marker `.mcsd_generation`, so a scratch emptied in place is refused as well as an absent one, and it guards `RestartServer`'s relaunch too — both launches go through the same code path. Optional `edits_before_launch` are files the Worker writes into the working set past that guard and before the process starts, each as an `EditFile` is written: the player-group files a launch on the Worker's own working set applies ([`DATABASE.md`](DATABASE.md), `server_group_sync_pending`). A write that fails fails the start with the `EditFile` refusal (`FILE_ACCESS_DENIED` with its file-access reason, or `INTERNAL`), and nothing is launched; a path outside the working set or content over the file cap is refused before anything is reserved. | none | FR-SRV-2, FR-EXE-5, ARCHITECTURE.md Section 7.3 |
+| `StartServer` | Launch the server (after a preceding hydrate). Carries the driver, JAR relpath, MC version (Worker picks the Java runtime), launch mode (`jar` is the default JAR launch; `forge-argsfile` launches Forge via its generated args file, running a supervised installer first when the working set holds no completed install of the installer at the JAR relpath, [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6), optional `memory_limit_bytes` (per-server memory ceiling; 0/unset = driver default), and optional `cpu_millis` (soft CPU allocation in millicores; 0/unset = driver default). The "after a preceding hydrate" is enforced, not assumed: a launch whose working set is not held at the scratch root is refused `SERVER_NOT_FOUND` rather than launched into an empty directory (Section 7). The check is the presence of the generation marker `.mcsd_generation`, so a scratch emptied in place is refused as well as an absent one, and it guards `RestartServer`'s relaunch too — both launches go through the same code path. Optional `edits_before_launch` are files the Worker writes into the working set past that guard and before the process starts, each as an `EditFile` is written: the player-group files a launch on the Worker's own working set applies ([`DATABASE.md`](DATABASE.md), `server_group_sync_pending`). A write that fails fails the start with the `EditFile` refusal (`FILE_ACCESS_DENIED` with its file-access reason, or `INTERNAL`), and nothing is launched; a path outside the working set or content over the file cap is refused before anything is reserved. Optional `server_properties_seed` is the `server.properties` a newly created server is given: its assigned game port and the RCON settings, with a fresh RCON password, rendered by the API. The Worker writes it past the same guard, as an `EditFile` is written, only when nothing at all is at `server.properties`. Without the file the driver would publish Minecraft's default ports, 25565 and 25575, and the file the server then generates has RCON off. Anything at the name, a link or special file included, is left as it is for the driver to judge (`SERVER_PROPERTIES_UNREADABLE`, Section 7). A seed write that fails fails the start as an edit's does. It is empty, and nothing is written, only for a server with no assigned port. It holds the RCON password and neither side logs it. | none | FR-SRV-2, FR-EXE-5, ARCHITECTURE.md Section 7.3 |
 | `StopServer` | Stop the server; graceful stop triggers an event-driven snapshot. `force` skips graceful. The API also re-sends it, unchanged, to converge a server whose stop intent already stands but which is still assigned to this Worker: the reconciler does so once its grace window lapses, and an operator stop of such a server does so at once, through the same per-server action (CONFIGURATION.md Section 5.6). It is not sent for a server no Worker holds yet (Notes below). | none | FR-SRV-2, FR-DATA-7 |
-| `RestartServer` | Stop then start in place. The relaunch takes the same working-set guard as `StartServer`, so a restart over a scratch destroyed or emptied out of band is refused `SERVER_NOT_FOUND` once the stop has confirmed; the server is left down and the reconciler re-launches it with a hydrate (Section 7). Optional `edits_before_launch` are written as `StartServer`'s are, after the stop has confirmed and before the relaunch; one that fails leaves the server down in the same way, and one that could never be written is refused before the server is stopped. | none | FR-SRV-2 |
+| `RestartServer` | Stop then start in place. The relaunch takes the same working-set guard as `StartServer`, so a restart over a scratch destroyed or emptied out of band is refused `SERVER_NOT_FOUND` once the stop has confirmed; the server is left down and the reconciler re-launches it with a hydrate (Section 7). Optional `edits_before_launch` are written as `StartServer`'s are, after the stop has confirmed and before the relaunch; one that fails leaves the server down in the same way, and one that could never be written is refused before the server is stopped. The relaunch writes the `server_properties_seed` of the start it relaunches, on that start's terms; `RestartServer` carries none of its own. A session that ends once the stop has begun does not cut the restart short: the relaunch still runs (Section 4.4). | none | FR-SRV-2 |
 | `ServerCommand` | Forward an RCON/console line. | `command_output` | FR-SRV-5 |
-| `HydrateTrigger` | Pull the working set from the data plane before launch; carries the transfer URL + one-time token. | none | FR-DATA-4 |
+| `HydrateTrigger` | Pull the working set from the data plane before launch; carries the transfer URL + one-time token. The Worker names itself in the GET (`X-Worker-Id`), and the data plane serves the working set only to the Worker the server is assigned to (`409 worker_not_assigned` otherwise, issue #4005; [`STORAGE.md`](STORAGE.md) Section 8). | none | FR-DATA-4 |
 | `SnapshotTrigger` | Push the working set back to the data plane (a running server's copy is bracketed save-off → async save-all → settle-wait → copy → save-on so the world is fully on disk and a region file is not captured torn; after the upload the spool is removed and the tree synced before the generation marker is stamped, so the marker never names a tree a power loss could roll back (STORAGE.md Section 8) — NOT `save-all flush`, whose synchronous main-thread flush can trip the server watchdog and crash a live server; a running snapshot that cannot quiesce — RCON down, save-off/save-all failing, a settle scan that fails, which ends the wait at once rather than polling out the 180 s (other than one that met an entry changed under it, which is retried), or the save not settling within 180 s — is refused `quiesce_unavailable` rather than packing a live world, and the refusal's message names the cause, such as a working set nested deeper than 128 directories (#3977); a stopped-id snapshot whose scratch holds no working set — already GC'd after a published final snapshot, emptied out of band, never hydrated, or holding only the generation marker — is refused `SERVER_NOT_FOUND` rather than packing an empty tar with the base-generation guard disabled). `final` is set only on a stop's final snapshot: a stopped-id snapshot that carries it first ends the containers the Worker's failed starts left running for the server, as a hydrate does, before the working-set check, the fsck and the pack, so what it packs includes their shutdown save; one without it, periodic or on-demand, ends nothing and is refused `UNAVAILABLE` while such a container may run (Section 7). A running-id snapshot ignores it (issue #4053). | none | FR-DATA-4, FR-DATA-7, REQUIREMENTS.md Section 6.9 |
 | `ReadFile` | Read a path from a running server's live working set. | `file_content` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `EditFile` | Write a path in a running server's live working set. | none | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
 | `ListFiles` | List a directory in a running server's live working set (read-only). | `file_listing` | REQUIREMENTS.md Section 6.9, ARCHITECTURE.md Section 7.2 |
-| `TunnelDial` | Dial back the relay's tunnel listener for one player session and splice it to the running server's loopback game port. Carries `endpoint`, single-use `token`, and optional `tls_ca_pem` (everything in-band — no Worker-side config). | none | RELAY.md Section 5 |
+| `TunnelDial` | Dial back the relay's tunnel listener for one player session and splice it to the running server's game port: by container name over `driver.container.network`, else on loopback (RELAY.md Section 4, step 5). Carries `endpoint`, single-use `token`, and optional `tls_ca_pem` (everything in-band — no Worker-side config). | none | RELAY.md Section 5 |
 | `OpenBedrockTunnel` | Open a Bedrock relay tunnel for a server that reached running state. Carries `relay_endpoint`, `bedrock_port`, a `token` valid for the tunnel's whole lifetime (relay-validated against the API, not matched locally), and optional `tls_ca_pem`. Dispatched once per running transition, not per player. The Worker dials the relay's Bedrock QUIC tunnel listener, handshakes, and forwards RakNet datagrams to the container's Geyser port, reconnecting with backoff while the tunnel drops; a repeated Open with the same credential is idempotent. | none | BEDROCK_TUNNEL.md |
-| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer or a restart's stop leg) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
+| `CloseBedrockTunnel` | Close a server's Bedrock relay tunnel; dispatched when its observed state leaves running. The Worker also closes the tunnel locally, without waiting for this command, when a stop (a StopServer, a restart's stop leg, or the failed-stop orphan converger's retry stop) confirms termination or fails, and when the instance crashes. | none | BEDROCK_TUNNEL.md |
 | `ReclaimDeletedServer` | Report that the server has been deleted. Sent once the delete has committed, to every connected Worker, fire-and-forget: the server is unassigned by then, and any Worker may still hold its scratch. A Worker that has no scratch dir for the id, and whose driver records no container a failed start of it left behind, does nothing for it. Otherwise it runs the reclaim it runs for an id in `unknown_held_server_ids` (Section 4.1): it ends a container a failed start left behind, then removes the `.hydrate-<id>-*` leftovers and the scratch dir. The reclaim runs in the background, one at a time per Worker: a report that arrives while it runs is taken by its next pass. It is best-effort, so the result says only that the id was queued for it, and a Worker that is shutting down answers `INTERNAL` instead. An id the reclaim skips (running, reserved, a failed-stop orphan, a leftover it cannot end) keeps its scratch dir, so the next registration lists it again; a recorded container with no dir is left to the Worker's next boot sweep. Server ids are never reused, so the report cannot reach a later server. | none | Section 4.1 |
 
 Notes:
@@ -788,9 +843,22 @@ Notes:
   shows the other two kinds without offering to open them (issue #3359). The
   API reads an `UNSPECIFIED` or unknown value as `OTHER`. A symlink's `size` is
   its own (the length of its target string). The at-rest listing reports only
-  `FILE` and `DIRECTORY`. History and rollback stay
+  `FILE` and `DIRECTORY`. A `name` is bytes, and a proto string must be UTF-8,
+  so the Worker escapes it in the notation of an object key (STORAGE.md
+  Section 7.3): each byte outside a valid UTF-8 sequence is DEL and its two hex
+  digits, and a DEL is DEL `7f`. The API turns it back into the name, and its
+  listing shows every name, at rest or running, in that notation (issue
+  #4586). History and rollback stay
   authoritative-only (versions exist only on the authoritative copy), so there is
   no live-version control-plane command.
+- **Error messages, console output and log lines are escaped the same way.** A
+  `CommandError.message` can quote a file name or a daemon's text, and a
+  `command_output` and a `LogLine.line` are the game server's text, so any of
+  them can hold bytes that are not UTF-8. The Worker escapes each in the
+  notation above, so that such a message never ends the stream (issue #4604).
+  The API only shows and logs these texts, so it does not turn them back. A
+  `StatusChange.detail` has each run of invalid bytes replaced with U+FFFD
+  instead.
 - **Delete and config edit are not control-plane commands.** Server delete and
   config editing (FR-SRV-2) are API/Storage-side operations: deleting a running
   server is stop-then-delete, and config edits on a running server go through the
@@ -837,9 +905,12 @@ Notes:
   reads the count a failed start of the old one read. The record of starts
   lives in the API process, so it is empty after an API restart: a start the
   previous process queued is not in it, and the convergence releases the
-  server, with only the `observed_at` check to cover that start. A restart's
-  relaunch is not noted either; in one process, the entry the server's own
-  start left still covers it (issue #3854). The count also tells a
+  server, with only the `observed_at` check to cover that start, and only if
+  that start's first report lands before the release. A restart's relaunch is
+  not noted either: in one process, the entry the server's own start left
+  still covers it, but after an API restart the record does not, while the
+  Worker reports `stopped` between a restart's two legs. Both are accepted
+  residuals (issue #3854). The count also tells a
   failed start's revert whether the intent is still its own (issue #3741).
   The revert undoes the intent only if the count is still the one the start
   read and the server is still `desired=running` on the start's Worker.
@@ -852,7 +923,11 @@ Notes:
   and a revert waiting behind them would give up. A revert adds to the count,
   also when its commit raises, so a re-sent start of the same intent that is
   not yet queued is not sent. It sends no stop, so a re-sent start already
-  queued when the revert lands still runs.
+  queued when the revert lands still runs, under the server the revert left
+  `desired=stopped` with no Worker. This too is an accepted residual (issue
+  #3854): the record of starts cannot tell that re-send from the failed
+  start's own send, and keeping the Worker assigned after every failed start
+  instead would answer the user's next start `409`.
   Every write of the intent (a start, a stop, a drain, a restart, a revert)
   checks, as it writes, that the server's `desired_state` and assigned Worker
   are still the ones it read (issue #3792). If either moved, it changes
@@ -913,8 +988,10 @@ Notes:
   stays assigned and so held, and the next refused retry records the refusal
   (issue #4103). Until then the server keeps the refusal it held before, unless
   the write landed. If the failed write was the server's first refusal, it
-  held none, so the release without the snapshot refuses it, and a stop while
-  its Worker is not connected releases it at once. A write whose COMMIT lands
+  held none, so the release without the snapshot refuses it unless the server
+  records `session_ended` (issue #4007), and a stop while its Worker is not
+  connected releases it at once, once no upload of it from that Worker is in
+  flight (Section 5.1). A write whose COMMIT lands
   with its answer lost has recorded the refusal but published no
   `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
   failed, and the next refused retry, answered in time or late, writes the
@@ -924,7 +1001,8 @@ Notes:
   out or meets a session end keeps the server and the refusal (issue #4111):
   the snapshot the server is held for is still owed, so only a release clears
   the refusal, and a later refusal rewrites it. Every other answer to a final
-  snapshot releases the server as before. While the server is held, a start is
+  snapshot releases the server as before, a failure once the data plane commits
+  no upload of it (Section 5.1). While the server is held, a start is
   `409 transition_conflict`, and a delete and every at-rest write are
   `409 server_assigned` (WEBUI_SPEC.md Section 2.3), so the store generation
   does not move. The hold is the server's row, so it outlasts an API restart;
@@ -942,26 +1020,31 @@ Notes:
   refuses that snapshot `BUSY` or `UNAVAILABLE`, the server records the refusal
   (`final_snapshot_refusal`, DATABASE.md Section 7) and stays held. A holder of
   `server:stop` can release it without the snapshot
-  (`POST …/release-without-snapshot`, WEBUI_SPEC.md Section 2.3; issue #4055).
+  (`POST …/release-without-snapshot`, WEBUI_SPEC.md Section 2.3; issue #4055),
+  and so a server whose final snapshot keeps meeting the end of its Worker's
+  session (`final_snapshot_failure` set to `session_ended`, issue #4007).
   The release runs under the per-server exclusion every stop convergence holds.
   While a stop of the server, the reconciler's convergence of it, a late
-  result's release, or a final snapshot whose result has not arrived is in
-  flight, it answers `409 transition_conflict` and writes nothing: an upload
-  that may still publish is never released under (issue #847). It releases
+  result's release, a final snapshot whose result has not arrived, or an
+  upload of the server from its Worker that the data plane still receives or
+  commits (Section 5.1, issue #4478) is in flight, it answers
+  `409 transition_conflict` and writes nothing: an upload that may still
+  publish is never released under (issue #847). It releases
   only a server still `desired=stopped`, at rest, assigned and holding a
-  refusal, and answers any other `409 invalid_transition`. A server held for
-  another reason, with no refusal recorded (a snapshot not answered yet, a
-  session that ended, a disconnected Worker's grace), may still get its
-  snapshot. A refusal held through its Worker's disconnect reads `unknown` and
-  stays releasable, as does one whose retry was left unanswered, which keeps
-  the refusal (issue #4111). The
+  refusal or `session_ended`, and answers any other `409 invalid_transition`.
+  A server held for another reason, with neither recorded (a snapshot not
+  answered yet, a failed one whose upload the data plane still commits, a
+  session end not yet recorded, a disconnected Worker's grace), may still get
+  its snapshot. A refusal held through its Worker's
+  disconnect reads `unknown` and stays releasable, as does one whose retry was
+  left unanswered, which keeps the refusal (issue #4111). The
   write is the stale-assignment release, guarded on the Worker and on the
   `observed_at` it read, so a report that lands meanwhile keeps the server
-  held (`409 transition_conflict`). It clears the assignment, the refusal and
-  `awaiting_hydrate`, publishes the release frame, and leaves `observed` as it
-  was. The Worker is sent nothing: it keeps the scratch, and a container a
-  failed start left running may run there until the Worker next starts the
-  server, reclaims it or boots.
+  held (`409 transition_conflict`). It clears the assignment, the refusal,
+  `session_ended` and `awaiting_hydrate`, publishes the release frame, and
+  leaves `observed` as it was. The Worker is sent nothing: it keeps the
+  scratch, and a container a failed start left running may run there until
+  the Worker next starts the server, reclaims it or boots.
 - **A hydrate refused `INVALID_STATE` keeps the server on that Worker.** A
   Worker answers a `HydrateTrigger` `INVALID_STATE` only when it already runs an
   instance of the server (Section 7). Placement cannot know that: it ranks
@@ -1033,10 +1116,16 @@ Notes:
   (a server id that is not a canonical UUID), and the session's `INTERNAL`
   (an unsupported kind, an oversized result) and `SERVER_NOT_FOUND` (an empty
   server id), cannot answer a hydrate the API sends. A hydrate that gets no
-  answer (a timeout or an ended session) also gives the Worker back. A user
-  start that replays a launch refused for a missing working set (Section 7)
-  sends its hydrate after a start, and handles a refusal of it as it would a
-  refused start: `UNAVAILABLE` and `EXPIRED` give the Worker back there.
+  answer, because it timed out or the Worker's session ended while it waited,
+  keeps the Worker as a refused one does (issue #3923): the lost answer may
+  have been any of these, or `INVALID_STATE`. A hydrate that was never sent
+  (the Worker was not connected, or the API lacks its data-plane settings)
+  gives the Worker back. A user start whose `StartServer` is answered `BUSY`,
+  `UNAVAILABLE` or `EXPIRED` keeps the Worker too, as the reconciler's
+  placement does: the start may have left a container the driver could not
+  end, or waited behind another command for the server (issue #3923). That
+  covers a start that replays a launch refused for a missing working set
+  (Section 7), which sends its hydrate after a start.
 - **Nothing publishes a snapshot from a Worker that is not known to hold the
   store's working set.** A Worker kept by the previous note has not hydrated the
   server, and
@@ -1087,8 +1176,9 @@ Notes:
     on the Worker, and the store wins again.
 
   The mark clears once the Worker holds the store's working set: its hydrate
-  succeeded, or the generation it holds is at least the store's, so the start
-  skips the hydrate. If the Worker then refuses a start that skipped its
+  succeeded, or the generation it holds lets the start skip the hydrate
+  (Section 5.1: at least the store's, or the base of its own publish of the
+  store's). If the Worker then refuses a start that skipped its
   hydrate because the working set is not on its disk (Section 7), the mark is
   set again for the hydrate that start replays. Only the start whose placement
   it is clears the mark: if a stop released the server during a start's
@@ -1179,7 +1269,8 @@ Notes:
   would lose everything since the last periodic snapshot. It therefore runs
   however long it waits for a slot of the cap. The held assignment keeps the
   server from being placed elsewhere in the meantime, and its late result
-  releases the hold, unless it is such a refusal (Section 5.1). Periodic and
+  releases the hold, unless it is such a refusal or a failure whose upload the
+  data plane still commits (Section 5.1). Periodic and
   on-demand
   snapshots carry an expiry like any other command.
   Without the expiry, a command the API had already given up on ran once its
@@ -1197,9 +1288,10 @@ Notes:
     held assignment (Section 5.1), and a scheduled command, stop or restart, or
     a scheduled start whose intent still stands, records its run as `unknown`
     rather than `failure` (DATABASE.md Section 8).
-  - A **result that arrives late** is credited to nothing. Every dispatch has its
-    own `command_id`, and a result whose dispatch the API no longer waits for is
-    dropped (Section 3). Only a final snapshot's late result is acted on.
+  - A **result that arrives late** never resolves a later dispatch. Every
+    dispatch has its own `command_id`, and a result whose dispatch the API no
+    longer waits for is dropped (Section 3). Two late results are acted on: a
+    final snapshot's, and an `EXPIRED` answer to a server's latest stop (below).
 
   The expiry also assumes the command reaches the Worker promptly. It runs
   from the Worker's receipt, not from when the API sent the command, and the
@@ -1214,16 +1306,20 @@ Notes:
   only by trusting clock agreement, which the protocol avoids.
 
   Since `EXPIRED` means the command was not applied, it is a refusal. A user
-  start whose `StartServer` is answered `EXPIRED` is compensated, as any
-  refused start is. One whose `HydrateTrigger` is answered `EXPIRED` keeps its
+  start whose `StartServer` or `HydrateTrigger` is answered `EXPIRED` keeps its
   Worker, since the answer does not rule out an instance there (above). An
   expired stop leaves the stop intent standing, and the reconciler replays it
-  after the short refused-stop grace when the `EXPIRED` answer arrived in time.
-  That answer comes once the server's lane frees, usually as the command ahead
-  of the stop reports, so a report that the server is still `running` does not
-  cost the stop its short grace (CONFIGURATION.md Section 5.6). An `EXPIRED`
-  answer that arrives after the stop's dispatch timed out is dropped like any
-  late result, so that stop waits the reconciler's full grace. The commonest
+  after the short refused-stop grace. An `EXPIRED` answer in time comes once the
+  server's lane frees, usually as the command ahead of the stop reports, so a
+  report that the server is still `running` does not cost the stop its short
+  grace (CONFIGURATION.md Section 5.6). An `EXPIRED` answer that arrives after the
+  stop's dispatch timed out counts too, but only for the server's latest stop
+  dispatch, and only while the server is observed `running` (issue #3736).
+  Once another stop or a final snapshot of the server is dispatched, the older
+  stop's late answer is dropped: it no longer says that nothing is in flight.
+  After a late answer, a server observed in any other state keeps the
+  reconciler's full grace. Any
+  other late `EXPIRED` answer is dropped like any late result. The commonest
   case is a start sent during a long restart. Its dispatch times out first, and
   the Worker answers `EXPIRED` only once the restart has finished. The late
   answer is dropped, so the start is not run against the restarted server. The
@@ -1270,6 +1366,40 @@ a same-worker start can reuse the retained scratch (#767). A late `BUSY` or
 `UNAVAILABLE` is not such a failure: the Worker packed nothing, and the server
 stays held for the retry (Section 5, issue #3697).
 
+A failure releases the held assignment only once the data plane has no upload
+of the server from that Worker in flight, being received or committed (issue
+#4004). A failed result does not say the upload has ended: the Worker's transfer
+deadline (Section 5.2) or a cut connection can end the command while the API
+holds the whole body and goes on committing it. Released then, the server would
+be open to an at-rest edit, a restore or a start on another Worker, and the
+commit would lose to it, with everything since the last periodic snapshot. So a
+failure answered in time first waits for those uploads, out of what the
+dispatch left of `snapshot_timeout_seconds` (CONFIGURATION.md Section 5.1), and
+the stop takes no longer than that budget. An upload still in flight after the
+wait keeps the server held as a snapshot timeout does. So does one a late
+failure finds: the late result arrives on the Worker's stream, which it must
+not hold up, so it does not wait. Such a hold records nothing on the server
+and counts as no session end. While it lasts, a start answers
+`409 transition_conflict`, an at-rest write `409 server_assigned`, the
+release without the snapshot of a server that also records a refusal or
+`session_ended` `409 transition_conflict` (issue #4478), and the
+reconciler's stale-stop arm takes the snapshot again once its grace lapses,
+about 11 minutes at stock values. The data plane counts only an upload that
+names its Worker, as for a start's wait (Section 5).
+
+A release while the Worker is not connected takes no final snapshot: the
+reconciler's once a full grace has passed since the drop (Section 4.4), or an
+operator's stop at once (after an API start, only once the Worker has
+registered with the new process or a grace has passed since its listener
+started, issue #3966; CONFIGURATION.md Section 5.6). It follows the same rule
+(issue #4483). The data plane
+goes on committing an upload whose body it holds after the Worker's session has
+ended, so while one of the server from that Worker is in flight, the release
+writes nothing and the server stays assigned. The stop answers
+`409 transition_conflict`, as when another stop of the server is in flight, and
+the reconciler skips the server for that tick without counting a failure. The
+next stop, or the next tick, releases the server once the upload has settled.
+
 Before attempting recovery, an operator can inspect authoritative Storage's current
 snapshot to establish what progression it contains. The combined generation/publisher
 marker can corroborate a publish when its prior value is known, but it is not a receipt
@@ -1294,11 +1424,42 @@ unchanged) starts on the Worker's **existing** working set when it is current: t
 persistent scratch is the live, newer copy (snapshots are pushed *from* it), so a
 hydrate there would clobber it with the last snapshot and roll the world back. The
 API skips the hydrate when, and only when, the assigned Worker is known to hold that
-server's working set at a **generation at least the authoritative store generation**
-— so a fresh/wiped/GC'd scratch (reported as not
-held, or a Worker that does not report it) AND a *stale* held set (a generation older
-than the store) both still hydrate, rather than booting an empty world or starting
-on stale leftover scratch.
+server's working set at a **generation at least the authoritative store generation**,
+or, recorded by the API in the Worker's current registration, at the generation the
+store's stamp records as the base of **that Worker's own publish** of the store's
+generation (issue #4005) — so a fresh/wiped/GC'd scratch (reported as not held, or a
+Worker that does not report it) AND a *stale* held set (a generation older than the
+store, other than that base) both still hydrate, rather than booting an empty world or
+starting on stale leftover scratch.
+
+The second case is a lost publish response. The Worker's marker advances only when
+the data plane's answer reaches it, so after a lost answer it still reads the base the
+publish declared, while its scratch is the tree it packed, or newer. A commit whose
+bump landed and whose flip failed (issue #4495) takes this case too: no success
+answer reached the Worker, so it still reads that base, while the store's marker
+names it at the new generation and `current` still holds the world from before the
+commit, which its scratch descends from. The store
+records that base with the generation and the publisher in its marker (STORAGE.md
+Section 2), and only a snapshot commit writes one: a restore, an at-rest edit or a
+prune stamps no base, so a start after one hydrates. Without this case such a start
+hydrated, and the hydrate parked the scratch aside, where its progress since the
+publish survived only while the recovery slot was free (STORAGE.md Section 4.6).
+
+The second case trusts that the Worker's scratch is the tree it packed, and only the
+Worker's current registration shows that. The held generation must be one the API
+recorded itself in that registration, from a hydrate or a declaration (below), so
+neither the Worker nor its host has restarted since it packed the tree. The packed
+tree is not durable yet: the Worker syncs it, and stamps its marker, only after a
+publish whose answer reached it (#3999). So a host power loss between the store's
+commit and that sync can leave the scratch older than what the store holds, and the
+Worker then registers again advertising the marker it carries. A generation a
+registration advertised therefore never takes the second case. Any re-registration (a
+Worker restart, a stream reconnect, an API restart) forfeits the skip, and the start
+hydrates as it did before this case existed. The stamp cannot tell a scratch that a
+hydrate of the same generation replaced between the pack and the commit (an upload
+still in transit past the start's wait, Section 5); the publish-time guard accepts that
+residual already (STORAGE.md Section 8). A server whose store was last published
+before this case existed records no base, so it takes the case from its next publish.
 
 That knowledge comes from `Register.held_servers` (Section 4.1) plus the two
 within-session events the API can *prove* advance the Worker's scratch:
@@ -1330,14 +1491,18 @@ generation marker — the on-disk value `Register.held_servers` re-advertises �
 deleting branch never reaches that write. A running-id snapshot whose marker stamp is
 refused because the working dir was replaced mid-flight likewise
 declares nothing, so the wire signal cannot claim a generation the marker does not
-carry. An absent declaration leaves the record untouched, the publish advances the
-store past it, and the next start hydrates. On the stopped-id branch that record
-outlives the scratch it described, until the next registration replaces the map,
-and it stays harmless: it was at most the store generation when recorded, the
-publish before the deletion minted a greater one, and the counter never goes back,
-so `held >= store` — the only test the skip-hydrate gate and the reconciler's
-held-start grace apply — cannot pass for it. A forged registration value is the
-exception ([`SECURITY.md`](SECURITY.md) Section 6); there the launch guard
+carry. A successful snapshot whose declaration is absent makes the API forget
+the record (issue #4005), on time or late: that publish declared the record as
+its base, so the second case above would take it for the lineage of a scratch that
+is gone. A start in that session hydrates; a scratch that survives (its marker
+stamp failed, #2284, #3999) is advertised again at the Worker's next registration,
+at the marker it carries, which the second case never takes. A failed snapshot leaves
+the record as it is: the Worker still holds what it packed. Before
+#4005 the record outlived the scratch until the next registration replaced the map
+(#3350). A late success that finds the server already released forgets nothing,
+since the server may have been placed on that Worker again in between (#4081).
+A record that outlives its scratch anyway, or a forged registration value
+([`SECURITY.md`](SECURITY.md) Section 6), costs a refusal: the launch guard
 (Section 7) refuses the hydrate-less start over the missing scratch and the API
 replays it with a hydrate. The store generation is a per-server counter the
 authoritative Storage bumps on each `commit_snapshot` and stamps onto each hydrate
@@ -1459,6 +1624,24 @@ The residual is what the blocked call itself holds. Until it returns, the
 abandoned work keeps its file descriptors, its spool's disk space, and the
 claim above. Worker shutdown (`Close`) does not wait for abandoned work.
 
+It does settle a running snapshot's save-off (issue #3176). The save-on that
+closes the bracket runs on the snapshot's session lane, which shutdown does not
+wait for, so the process would exit with auto-save still off. `Close` first
+cancels each running snapshot whose save-off may have gone out, and only then
+sends save-on itself. It reconnects with the address and password the quiesce
+resolved, and the whole step gets 5 s. The cancel comes first because it makes
+the save-on harmless: the pack checks the cancelled context before each write,
+so its spool cannot be finished, and the upload does not start. A read stuck in
+a system call is not interrupted, but nothing it reads can reach the store. The
+save-on also waits for the quiesce's save-off to return, so the save-off cannot
+overtake it. A save-off that has not returned within the 5 s gets no save-on,
+and a save-on that does not land is logged at ERROR. The snapshot in flight is
+lost, as it was before. The cancelled pack removes its spool, or the next boot
+does if the process exits while the pack is still blocked. A quiesce that
+reaches its save-off after `Close` has started sends none, and the snapshot is
+refused as not quiesced. The backstop stays the next Worker boot, which sends
+save-on to every server container it finds still running before it stops it.
+
 The API derives the deadline as `max(hydrate_timeout_seconds, snapshot_timeout_seconds)
 + margin`, with a margin of 60 s, so it is always **>=** the API budget, and a
 running snapshot's phases, which end 30 s early, still get at least
@@ -1556,7 +1739,13 @@ producers, and the wire value exists for the second:
 The inferred `unknown` lasts until the Worker reports again: after a reconnect it
 re-reports every server it holds, and after a restart it reports `STOPPED` for each
 server whose container its boot sweep removed (Section 4.1). A server the Worker
-neither holds nor swept gets no report and stays `unknown` for the reconciler.
+neither holds nor swept gets no report and stays `unknown` for the reconciler,
+even when the write at the drop failed: the registration repeats it before its
+ack (Section 4.1).
+After a reconnect, a `StatusChange` whose send failed as the previous session
+ended goes out first, before the re-report and anything newer for its server, so
+even a crash of an instance the Worker has since forgotten reaches the API, with
+its `detail` and reason (issue #3746).
 
 The ingest maps every value in this enum onto the persisted state; only
 `SERVER_STATE_UNSPECIFIED` (the proto zero value) is dropped.
@@ -1577,7 +1766,7 @@ and equally the writes the API makes without one, whose frames carry an empty
   `running` when a start or its hydrate is refused `INVALID_STATE` (the
   instance is already live, so no `StatusChange` will follow), `unknown` when
   a start or a placement keeps the Worker that refused its hydrate `BUSY`,
-  `UNAVAILABLE` or `EXPIRED` (Section 5), `stopped` when a stop is confirmed
+  `UNAVAILABLE` or `EXPIRED`, or did not answer it (Section 5), `stopped` when a stop is confirmed
   or answered `SERVER_NOT_FOUND`, and `unknown` when a stop left at `stopping`
   under a disconnected Worker is released. The `running` and `stopped` writes
   are stamped with the instant the API read the Worker's answer (Section 4.2);
@@ -1594,6 +1783,13 @@ nothing, and logs a mark only when it changed a server's state (issue #4144).
 A report the API drops — it comes from a Worker that no longer owns the server,
 or it is no fresher than the state already recorded, counted from the instant
 it arrived (Section 4.2) — is not relayed.
+
+A report dropped because its Worker does not own the server can still say that
+the Worker runs an instance of it: `STARTING`, `RUNNING` or `STOPPING`. When the
+server's desired state is `stopped`, the API then sends that Worker a
+`StopServer` for it, with the stop's own budget (issue #3740). The server is left
+as it is: the API assigns it no Worker and takes no final snapshot. While that
+stop is in flight, a further report from the Worker sends no other.
 
 Real-time delivery is best-effort end to end: if the control plane is down the
 API's REST endpoints still function and clients simply miss live updates
@@ -1615,13 +1811,13 @@ classes a Worker can hit:
 | `BUSY` | The command was refused without being applied because the server's id is not free yet, and the refusal is **not** a statement about a settled state: either another mutating lifecycle command is already in flight (the reservation race) or the Worker holds a failed-stop orphan it is still converging. In both cases the outcome is not yet known and **this same command will be accepted once the Worker settles**, so the API keeps the assignment/intent and retries on a later tick rather than converging an observed state. For the same reason the reconciler does not count a `BUSY`-refused start or final snapshot toward that server's backoff, and it does not re-dispatch a start at all while the row still reports a restart's stop leg (`desired=running`, `observed=stopping`) inside the restart budget (CONFIGURATION.md Section 5.6). Note where `BUSY` is actually met: a command arriving on the **same session** as an in-flight command for that server is not refused but queued behind it (the Worker runs one server's commands serially per session; only a `ServerCommand` or `TunnelDial`, neither of which is refused `BUSY`, runs beside a snapshot, Section 4.2), so the reservation refusal is seen on a new session after a reconnect, and the orphan refusal on any session. The exception is a snapshot abandoned at its deadline (Section 5.2): it answers but keeps its claim until its blocked work exits, so that claim's refusal is met on the same session too. For a stopped id the claim is the reservation; for a running id it is the running-snapshot mark, which only a second `SnapshotTrigger` consults. Answering `INVALID_STATE` for the orphan would wedge the reconciler: the API reads `INVALID_STATE` on a start as "already running", so a refusal over an orphan whose process is already **dead** would manufacture a permanent false `observed=running` — a converged row is settled, so the reconciler would never re-select it and no `StatusChange` would ever come. The Worker converges the orphan itself — it probes the instance's real liveness on a backoff, retries the stop while it is alive, retires the record and reports the instance's terminal state (`stopped` when it has none) once it is confirmed gone, and reports `SERVER_STATE_UNKNOWN` while the backend cannot answer — which is what makes the `BUSY` promise true. The record also clears on its own if the process exits, via the instance's status pump. |
 | `DRIVER_UNAVAILABLE` | The requested execution driver is not offered by this Worker. |
 | `FILE_ACCESS_DENIED` | A file path was rejected: a file command's, or that of one of a `StartServer`'s or `RestartServer`'s `edits_before_launch` (Section 5). A refining `file_access_reason` (Section 7.2) splits the distinct conditions so the API maps each to an honest HTTP reason instead of one blanket `invalid_path`. |
-| `TRANSFER_FAILED` | A hydrate/snapshot data-plane transfer failed. On a `HydrateTrigger` the Worker sets `CommandError.swap_began` (issue #4041): `true` once the Worker's swap began, with the first rename that moves the working dir aside or the new tree in, after which the working dir may be changed or absent; `false` when the pull or the unpack failed before that rename, and the working dir is as it was. The field is optional and can arrive absent: an older Worker never sets it, and a failure too large for the message size limit (Section 3.1) is replaced by a stand-in that carries neither its payload nor this field. The API reads an absent field as `true`. No other code or kind carries it. |
+| `TRANSFER_FAILED` | A hydrate/snapshot data-plane transfer failed. On a `HydrateTrigger` the Worker sets `CommandError.swap_began` (issue #4041): `true` once the Worker's swap began, with the first rename that moves the working dir aside or the new tree in, after which the working dir may be changed or absent; `false` when the pull or the unpack failed before that rename, and the working dir is as it was. The field is optional and can arrive absent: an older Worker never sets it, and a failure too large for the message size limit (Section 3.1) is replaced by a stand-in that carries neither its payload nor this field. The API reads an absent field as `true`. No other code or kind carries it. A transfer failure the Worker can name also carries `CommandError.transfer_failure_reason` (issue #3976). The one it names is `MEMBER_NAME_REFUSED`: a `HydrateTrigger` whose stored working set holds a directory deeper than 128 levels or a path longer than 847 bytes, which the Worker's snapshot walk would refuse to pack ([`member_name_limits.json`](../../proto/contract/member_name_limits.json)). Such a tree would start and then never snapshot, so the Worker refuses it before its swap (`swap_began` is `false`), and the API answers the start `409 member_name_refused`. Every other failure leaves it `UNSPECIFIED`. |
 | `PORT_CONFLICT` | A `StartServer` could not publish a host port already in use (the container driver classifies it from the Docker daemon's error message). |
 | `IMAGE_MISSING` | A `StartServer` could not find or pull the server's container image (the container driver classifies it from the Docker daemon's error message). |
 | `COMMAND_DROPPED` | A `ServerCommand` was written to RCON and the game server closed the connection (EOF or reset) before a single response byte arrived. Vanilla does that, without running the command, to a packet that did not arrive in one read, which is what a command near the length limit meets on a path that splits it (Section 3.1). A server that ran the command and then crashed before answering looks the same on the wire, so **whether the command ran is uncertain**: the user checks the console output and the server's state before retrying. A reply cut short — some response bytes arrived, then the connection ended — is not this code but `INTERNAL`, since the server was answering. It is kept apart from `INTERNAL` — RCON could not be opened or authenticated, the round trip timed out, or the reply was cut short — so the user can tell a dropped command from a server that cannot be reached. The API answers it `409 command_dropped`. |
-| `SERVER_PROPERTIES_UNREADABLE` | The server's `server.properties` cannot be read as it is: it is not a regular file (a symbolic link, a FIFO, socket, device or directory — something the server's own code can put at the name) or it is larger than the Worker's 4 MiB read cap ([`SECURITY.md`](SECURITY.md) Section 6). Every command that needs the file answers it: a `StartServer` and a `RestartServer`'s relaunch (the driver publishes its ports; no container is created), a `ServerCommand` (RCON's password is in it, so nothing is dialled), a running `SnapshotTrigger` (it cannot quiesce the world over RCON, so it is refused rather than packed live) and a `TunnelDial` (the dial resolves its game port). The message names the refusal and the file's path on the Worker but never its content; the API keeps it log-only and answers `409 server_properties_unreadable`. A graceful `StopServer` is **not** refused: its pre-stop save-off/save-all flush cannot open RCON, so the Worker logs one `WARN` saying the final save-all was skipped and the driver falls back to its stop signal: SIGTERM, then SIGKILL once the world has gone the 30 s idle window unwritten or the stop's 360 s cap has passed ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3). **No save is guaranteed then**: the server's own shutdown save normally completes inside that wait, but a server killed after the idle window or at the cap is left with a partial save (issue #3436). The stop answers success and the skipped flush is not reported to the API. |
-| `EXPIRED` | The command's `expires_after` ran out before it started (Section 5, "Expiry"), so the Worker **did not apply it**. It was still waiting behind an earlier command for the same server or for a slot of the concurrency cap, and the API had already stopped waiting for it. The session layer answers it before the command reaches the instancemanager, so it is the same for every kind the API stamps an expiry on. Unlike `BUSY`, nothing is wrong with the server's state; the command only waited too long. Most `EXPIRED` answers arrive after the dispatch timed out and are dropped. One that arrives in time is a refusal: a user start compensates, unless it was the hydrate that expired, which keeps the Worker (Section 5), and an expired stop keeps its intent. An expired start or hydrate sent by the reconciler does not count toward its backoff. The API answers it `409 command_expired`, so a client can say the command was not run and can be retried; the file routes keep their catch-all `409 command_failed`. |
-| `UNAVAILABLE` | The Worker could not apply the command because its execution backend did not cooperate, and **no other command holds the id**. A `StartServer`, or a `RestartServer`'s relaunch, answers it when the Docker daemon did not answer a container create or start within its bound, did not list the server's containers within the quiescence window, or when the driver could not remove a container a failed start of the server left behind, or found one of the server's containers still running. A `HydrateTrigger` and a stopped-id `SnapshotTrigger` answer it when the driver cannot rule out such a container running against the working set. The hydrate and a stop's final snapshot (`final`, Section 5) first try to end the ones it recorded; a periodic or on-demand snapshot ends nothing. The command did not complete successfully: a start the bound cut short may still have run its container, which the driver then removes or records as a leftover for the server's next start, but no instance is tracked. It is distinct from `DRIVER_UNAVAILABLE`, which says the driver is not offered at all, and from `BUSY`: `BUSY` clears once the command holding the id settles, while this needs the daemon or the leftover to recover, which nothing promises. So the reconciler counts an `UNAVAILABLE` start, hydrate or final snapshot toward its backoff, and does not re-send it every tick. A user start compensates, unless it was the hydrate that was refused: that container may still be running, so the server keeps that Worker (Section 5). A stop's final snapshot refused this way keeps the Worker too, and the stop answers as that note in Section 5 says, not `503`. The API answers it `503 worker_unavailable`, the reason a Worker that did not answer at all gets: a transient condition the client retries. Unlike that case, a lifecycle route adds no `worker_state` member to it ([`AUTH_API.md`](AUTH_API.md) Section 2), since the Worker is connected and answered. |
+| `SERVER_PROPERTIES_UNREADABLE` | The server's `server.properties` cannot be read as it is: it is not a regular file (a symbolic link, a FIFO, socket, device or directory — something the server's own code can put at the name) or it is larger than the Worker's 4 MiB read cap ([`SECURITY.md`](SECURITY.md) Section 6). Every command that needs the file answers it: a `StartServer` and a `RestartServer`'s relaunch (the driver publishes its ports; no container is created), a `ServerCommand` (RCON's password is in it, so nothing is dialled) and a running `SnapshotTrigger` (it cannot quiesce the world over RCON, so it is refused rather than packed live). A `TunnelDial` never reads the file: it dials the game port the server's container was published with (issue #4513). The message names the refusal and the file's path on the Worker but never its content; the API keeps it log-only and answers `409 server_properties_unreadable`. A graceful `StopServer` is **not** refused: its pre-stop save-off/save-all flush cannot open RCON, so the Worker logs one `WARN` saying the final save-all was skipped and the driver falls back to its stop signal: SIGTERM, then SIGKILL once the world has gone the 30 s idle window unwritten or the stop's 360 s cap has passed ([`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3). **No save is guaranteed then**: the server's own shutdown save normally completes inside that wait, but a server killed after the idle window or at the cap is left with a partial save (issue #3436). The stop answers success and the skipped flush is not reported to the API. |
+| `EXPIRED` | The command's `expires_after` ran out before it started (Section 5, "Expiry"), so the Worker **did not apply it**. It was still waiting behind an earlier command for the same server or for a slot of the concurrency cap, and the API had already stopped waiting for it. The session layer answers it before the command reaches the instancemanager, so it is the same for every kind the API stamps an expiry on. Unlike `BUSY`, nothing is wrong with the server's state; the command only waited too long. Most `EXPIRED` answers arrive after the dispatch timed out and are dropped, except one to a server's latest stop, which counts as that stop's refusal (Section 5). One that arrives in time is a refusal: a user start keeps the Worker, whether the start or its hydrate expired (Section 5), and an expired stop keeps its intent. An expired start or hydrate sent by the reconciler does not count toward its backoff. The API answers it `409 command_expired`, so a client can say the command was not run and can be retried; the file routes keep their catch-all `409 command_failed`. |
+| `UNAVAILABLE` | The Worker could not apply the command because its execution backend did not cooperate, and **no other command holds the id**. A `StartServer`, or a `RestartServer`'s relaunch, answers it when the Docker daemon did not answer a container create or start within its bound, did not list the server's containers within the quiescence window, or when the driver could not remove a container a failed start of the server left behind, or found one of the server's containers still running. A `HydrateTrigger`, a stopped-id `SnapshotTrigger` and a `StopServer` that finds no tracked instance answer it when the driver cannot rule out such a container running against the working set. The hydrate, a stop's final snapshot (`final`, Section 5) and that stop first try to end the ones it recorded; a periodic or on-demand snapshot ends nothing. So a stop answered `SERVER_NOT_FOUND` says no container of the server may run there, and the API releases the server only on that answer (issue #3923); a stop answered `UNAVAILABLE` keeps the server assigned, and the reconciler sends the stop again. The server records the refusal its final snapshot would draw (`final_snapshot_refusal` `unavailable`, Section 5), so a holder of `server:stop` may release it without the snapshot: a server that reads `unknown` is sent the stop again, never the snapshot (issue #4596). The command did not complete successfully: a start the bound cut short may still have run its container, which the driver then removes or records as a leftover for the server's next start, but no instance is tracked. It is distinct from `DRIVER_UNAVAILABLE`, which says the driver is not offered at all, and from `BUSY`: `BUSY` clears once the command holding the id settles, while this needs the daemon or the leftover to recover, which nothing promises. So the reconciler counts an `UNAVAILABLE` start, hydrate or final snapshot toward its backoff, and does not re-send it every tick. A user start keeps that Worker, whether the start or its hydrate was refused: a container may still be running (Section 5). A stop's final snapshot refused this way keeps the Worker too, and the stop answers as that note in Section 5 says, not `503`. The API answers it `503 worker_unavailable`, the reason a Worker that did not answer at all gets: a transient condition the client retries. Unlike that case, a lifecycle route adds no `worker_state` member to it ([`AUTH_API.md`](AUTH_API.md) Section 2), since the Worker is connected and answered. |
 | `INTERNAL` | An unclassified failure applying the command. |
 
 A registration refusal is reported differently, since it predates any command:
@@ -1714,7 +1910,14 @@ it — and a genuine path denial — both map to `invalid_path`.
 
 The reason refines only `FILE_ACCESS_DENIED`; it is `UNSPECIFIED` for every other
 code. The HTTP mapping lives at the file routes
-(`api/src/mc_server_dashboard_api/servers/api/files.py`).
+(`api/src/mc_server_dashboard_api/servers/api/files.py`). A `StartServer` or a
+`RestartServer`'s relaunch whose `edits_before_launch` write is refused
+`IS_A_DIRECTORY` (Section 5) answers `409 launch_file_is_a_directory` instead
+(issue #3299): a directory is at the name of a player-group file, and the user
+deletes it while the server is stopped. Every other refusal of a launch's edit
+answers `409 command_failed`. A start that meets that directory in the stored
+files, as it regenerates the file before the launch, answers the same 409
+(issue #4608; [`DATABASE.md`](DATABASE.md) Section 7, "Player groups").
 
 ---
 

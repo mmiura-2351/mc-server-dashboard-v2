@@ -28,14 +28,13 @@ failure after the archive write and before the row's COMMIT is sent, a
 cancellation included, deletes the archive again (best effort). After a
 cancellation the delete is shielded from a later one and bounded, so an API
 shutdown that cancels the backup waits for it at most 5 s (issue #4109); after
-any other failure it is awaited with no bound. A cancellation during the
-archive write has nothing to delete yet. Once the COMMIT is sent, its outcome is
-unknown, since a COMMIT can apply and still raise: the archive is kept and a
-WARNING logged. A crash, a delete that fails, an fs archive write cancelled
-midway (its thread runs on and still writes the archive), or an unconfirmed
-COMMIT that did not apply leaves an archive with no row: no listing shows it,
-and the row-less archive reclaim deletes it after its grace (issue #4106,
-``rowless_archive_gc``).
+any other failure it is awaited unshielded and with no bound. A cancellation
+during the archive write has nothing to delete yet. Once the COMMIT is sent, its
+outcome is unknown, since a COMMIT can apply and still raise: the archive is
+kept and a WARNING logged. A crash, a delete that fails or that a cancellation
+stopped, or an unconfirmed COMMIT that did not apply leaves an archive with no
+row: no listing shows it, and the row-less archive reclaim deletes it after its
+grace (issue #4106, ``rowless_archive_gc``).
 
 Restore requires the server **at rest** (FR-BAK-4): a hot replacement of a live
 working set is unsafe, so a running server is 409. Restore republishes the
@@ -52,6 +51,12 @@ cannot be downloaded or restored, and retention ranks it by its health like a ro
 with an archive while its size is recorded (only a NULL size ranks behind, issue
 #4105), so a scheduled one can keep a slot a real backup needed. ``delete_backup``
 on Storage is idempotent, so the archive delete is safe to retry.
+
+The dangling-row repair (:class:`DeleteDanglingBackups`, issue #4158) does not
+follow this order. It deletes the row of a backup whose archive the store
+reports missing and sends the store no archive delete, so a NotFound that was
+false does delete a row while its archive lingers. The row-less archive reclaim
+deletes that archive once it is older than the grace (issue #4106).
 """
 
 from __future__ import annotations
@@ -62,10 +67,11 @@ import hashlib
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import IO, BinaryIO
+from typing import IO, BinaryIO, cast
 
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
@@ -74,7 +80,9 @@ from mc_server_dashboard_api.archive_member import (
     EndCheckedReader,
     GzipMemberLimitError,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimitError,
+    MemberPaths,
     unrestorable_reason,
     without_tar_root_prefix,
 )
@@ -135,6 +143,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupRestoreIncompleteError,
     BackupRestorePartiallyPublishedError,
+    BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
     FileTooLargeError,
@@ -142,7 +151,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidFilePathError,
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
+    PluginCacheBlobNotFoundError,
+    PluginCacheStorageUnavailableError,
     PluginReconcileIncompleteError,
+    RetentionAlreadySetError,
     ServerBusyError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -167,6 +179,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
 from mc_server_dashboard_api.servers.domain.server_properties import (
@@ -225,6 +238,10 @@ _DISCARD_TIMEOUT_SECONDS = 5.0
 # later cancellation has stopped the wait.
 _DISCARDS: set[asyncio.Task[None]] = set()
 
+# The health of a backup a check found it cannot stand in for its generation: its
+# archive could not be read back, or its world is corrupt (issue #4083).
+_UNSOUND_HEALTH = frozenset({BackupHealth.UNREADABLE, BackupHealth.QUARANTINED})
+
 
 async def _load(
     uow: UnitOfWork, community_id: CommunityId, server_id: ServerId
@@ -249,6 +266,12 @@ class CreateBackup:
 
     ``backup:create`` (manual) and the scheduled path both run through here; the
     ``source`` and ``created_by`` differ per caller.
+
+    A scheduled create records the store generation it read before its archive,
+    and of a server at rest it writes nothing when the newest scheduled backup
+    not found unreadable or quarantined since already holds that generation: it
+    raises :class:`BackupUnchangedError` instead (issue #4083). Every other
+    source writes its archive as before.
     """
 
     uow: UnitOfWork
@@ -279,7 +302,8 @@ class CreateBackup:
             async with self.uow:
                 server = await _load(self.uow, community_id, server_id)
 
-            if _is_running(server):
+            running = _is_running(server)
+            if running:
                 await self.snapshot_server(
                     community_id=server.community_id, server_id=server.id
                 )
@@ -288,6 +312,18 @@ class CreateBackup:
                 # At rest but still held for the final snapshot: ``current`` lacks
                 # that snapshot, so archiving it now would miss it (issue #3998).
                 raise server.not_quiescent_error(BackupUnsettledError)
+
+            generation: int | None = None
+            if source is BackupSource.SCHEDULED:
+                # Read before the archive, so the archive holds at least this
+                # generation and a later skip never misses a change (issue #4083).
+                generation = await self.backup_store.current_generation(
+                    community_id=community_id, server_id=server_id
+                )
+                # Only at rest: a running world changes without the generation
+                # moving until a snapshot publishes it.
+                if not running and await self._unchanged(server_id, generation):
+                    raise BackupUnchangedError(str(server_id.value))
 
             # Write the archive BEFORE recording its row (issue #4086), so no row
             # is recorded ahead of its archive. A failure after the write and
@@ -323,6 +359,7 @@ class CreateBackup:
                     health=BackupHealth.HEALTHY,
                     created_by=created_by,
                     created_at=created_at,
+                    generation=generation,
                 )
                 # The archive write can take minutes; check again before the row.
                 await lock.ensure_held()
@@ -346,6 +383,26 @@ class CreateBackup:
                     )
                 raise
             return backup
+
+    async def _unchanged(self, server_id: ServerId, generation: int) -> bool:
+        """Whether the newest sound scheduled backup was taken at ``generation``.
+
+        A row found unreadable or quarantined since it was written holds no
+        restorable copy of that generation, so it does not count.
+        """
+
+        async with self.uow:
+            rows = await self.uow.backups.list_for_server(server_id)
+        previous = next(
+            (
+                b
+                for b in rows
+                if b.source is BackupSource.SCHEDULED
+                and b.health not in _UNSOUND_HEALTH
+            ),
+            None,
+        )
+        return previous is not None and previous.generation == generation
 
 
 async def _discard_archive(
@@ -833,7 +890,22 @@ async def _reconcile_plugins(
     2. **Ghosts** -- ``.jar`` files on disk with no matching DB row. Ingested
        with manifest parsing.
     3. **Shifted** -- DB rows where the file exists but its checksum changed.
-       Updated with new checksums and re-parsed manifest metadata.
+       Updated with new checksums and re-parsed manifest metadata. A jar the
+       plugin cache cannot store leaves its row as it was, less the ``sha256``
+       that named the old jar (issue #4576). A later restore stores the jar
+       it finds: as a shift, or, for the jar the row's checksum names, as a
+       row with no blob.
+    4. **Client-only** -- a row the steps above leave ``side == "client"`` holds
+       no working-set file, as :class:`SetPluginSide` leaves it (issue #4570):
+       its jar is removed after the commit, so the server does not load it. It
+       is removed only when the plugin cache holds the row's blob, from which a
+       later side change to server puts the file back. With no cache store (the
+       ``fs`` backends), or a blob the cache does not hold or cannot serve, the
+       jar is the only copy and stays. Such a row matches its jar with or
+       without the ``.disabled`` suffix (issue #4577), so a backup that holds
+       the jar under its other name does not add a second row. A row whose
+       jar step 3 finds is no longer client-only takes the jar's name, and its
+       enabled state from that name, whichever name matched it (issue #4583).
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -865,9 +937,6 @@ async def _reconcile_plugins(
     async with uow:
         db_plugins = await uow.plugins.list_for_server(server_id)
 
-        # Build a map of rel_path -> plugin for quick lookup.
-        db_by_path: dict[str, ServerPlugin] = {p.rel_path: p for p in db_plugins}
-
         # Scan the content directory for .jar (and .jar.disabled) files on
         # disk after restore. Disabled plugins use a ``.jar.disabled`` suffix
         # (issue #1308), so both must be included to avoid deleting disabled
@@ -895,7 +964,24 @@ async def _reconcile_plugins(
             if lower.endswith(".jar") or lower.endswith(".jar.disabled"):
                 disk_jars.add(f"{content_dir}/{entry.name}")
 
+        # The jar on disk each row tracks, by the row's rel_path. A client-only
+        # row matches its jar with or without the ``.disabled`` suffix (issue
+        # #4577): SetPluginSide leaves the row its clean path, while the backup
+        # may hold the jar under its disabled name, or the other way round.
+        jar_of = {p.rel_path: p.rel_path for p in db_plugins if p.rel_path in disk_jars}
+        unmatched = {
+            strip_disabled_suffix(path): path
+            for path in sorted(disk_jars.difference(jar_of))
+        }
+        for plugin in db_plugins:
+            if plugin.side == "client" and plugin.rel_path not in jar_of:
+                path = unmatched.pop(strip_disabled_suffix(plugin.rel_path), None)
+                if path is not None:
+                    jar_of[plugin.rel_path] = path
+        matched = set(jar_of.values())
+
         changed = False
+        ghosts: list[ServerPlugin] = []
 
         # 1. Drop orphans: DB rows whose file is gone.  Client-only plugins
         #    (side == "client") are excluded: they have no working-set file, so
@@ -909,7 +995,7 @@ async def _reconcile_plugins(
 
         # 2. Ingest ghosts: files on disk with no DB row.
         for jar_path in sorted(disk_jars):
-            if jar_path in db_by_path:
+            if jar_path in matched:
                 continue
             jar_bytes = await _read_listed_jar(
                 file_store,
@@ -927,7 +1013,7 @@ async def _reconcile_plugins(
                 # naming an innocent jar, several statements from the cause
                 # (issue #2612).
                 async with uow.savepoint():
-                    await _ingest_ghost(
+                    ghost = await _ingest_ghost(
                         uow=uow,
                         cache=cache,
                         clock=clock,
@@ -942,33 +1028,61 @@ async def _reconcile_plugins(
                     "plugin reconcile: failed to ingest %s; skipping", jar_path
                 )
                 continue
+            ghosts.append(ghost)
+            jar_of[jar_path] = jar_path
             changed = True
 
         # 3. Update shifted records: file exists but checksum changed.
         for plugin in db_plugins:
-            if plugin.rel_path not in disk_jars:
-                continue  # Already deleted as orphan.
+            disk_path = jar_of.get(plugin.rel_path)
+            if disk_path is None:
+                continue  # Already deleted as orphan, or client-only with no jar.
             jar_bytes = await _read_listed_jar(
                 file_store,
                 community_id=community_id,
                 server_id=server_id,
-                rel_path=plugin.rel_path,
+                rel_path=disk_path,
             )
             if jar_bytes is None:
                 continue
             new_checksum = (
                 await asyncio.to_thread(hashlib.sha512, jar_bytes)
             ).hexdigest()
-            if new_checksum == plugin.checksum_sha512:
+            unchanged = new_checksum == plugin.checksum_sha512
+            # An unchanged jar is stored only for a row that names no blob, as a
+            # failed put below leaves it (issue #4576).
+            if unchanged and (cache is None or plugin.sha256 is not None):
                 continue
-            # Content changed: update checksums and re-parse manifest.
-            plugin.checksum_sha512 = new_checksum
-            plugin.size_bytes = len(jar_bytes)
             if cache is not None:
                 try:
                     plugin.sha256 = await ingest_into_cache(cache, jar_bytes)
                 except Exception:  # noqa: BLE001
-                    pass
+                    # The row's blob is the old jar's, which a later write from
+                    # the cache would put over the restored one (issue #4576).
+                    # The row names no blob instead, and keeps its old checksum,
+                    # so a later restore stores whichever jar it finds.
+                    _LOG.warning(
+                        "plugin reconcile: could not store %s in the plugin "
+                        "cache; its row is left for the next restore",
+                        plugin.rel_path,
+                        extra={"server_id": str(server_id.value)},
+                    )
+                    plugin.sha256 = None
+                    if clock is not None:
+                        plugin.updated_at = clock.now()
+                    await uow.plugins.update(plugin)
+                    changed = True
+                    continue
+            if unchanged:
+                if clock is not None:
+                    plugin.updated_at = clock.now()
+                await uow.plugins.update(plugin)
+                changed = True
+                continue
+            # Content changed: update checksums and re-parse manifest.
+            plugin.checksum_sha512 = new_checksum
+            plugin.size_bytes = len(jar_bytes)
+            was_client = plugin.side == "client"
             try:
                 loader = modrinth_loader_for_server_type(server.server_type)
                 manifest = await run_archive_validation(
@@ -981,14 +1095,67 @@ async def _reconcile_plugins(
                 plugin.side = manifest.side
             except Exception:  # noqa: BLE001
                 pass
+            if was_client and plugin.side != "client":
+                # No longer client-only, the row now holds a working-set file.
+                # It names the jar as restored, and is enabled as that name
+                # says, whichever name matched it (issues #4577, #4583).
+                plugin.rel_path = disk_path
+                plugin.enabled = strip_disabled_suffix(disk_path) == disk_path
             if clock is not None:
                 plugin.updated_at = clock.now()
             await uow.plugins.update(plugin)
             changed = True
 
+        # 4. Client-only rows whose jar the restore put in the working set.
+        client_rows = [
+            (plugin, jar_of[plugin.rel_path])
+            for plugin in (*db_plugins, *ghosts)
+            if plugin.side == "client" and plugin.rel_path in jar_of
+        ]
+
         if changed:
             await lock.ensure_held()
             await uow.commit()
+
+    client_jars: list[str] = []
+    for plugin, jar_path in client_rows:
+        if (
+            cache is not None
+            and plugin.sha256 is not None
+            and await _holds_blob(cache, plugin.sha256)
+        ):
+            client_jars.append(jar_path)
+        else:
+            _LOG.info(
+                "plugin reconcile: the plugin cache holds no copy of client-only "
+                "%s; its jar stays in the working set",
+                jar_path,
+                extra={"server_id": str(server_id.value)},
+            )
+    if client_jars:
+        await lock.ensure_held()
+    for jar_path in client_jars:
+        try:
+            await file_store.delete_file(
+                community_id=community_id, server_id=server_id, rel_path=jar_path
+            )
+        except ServerFileNotFoundError:
+            pass
+
+
+async def _holds_blob(cache: PluginCacheStore, sha256: str) -> bool:
+    """Whether ``cache`` holds the blob ``sha256``, read to its first chunk only.
+
+    A blob the cache does not hold, or cannot serve, is not held.
+    """
+
+    blob = cast("AsyncGenerator[bytes, None]", cache.open(sha256))
+    try:
+        async with aclosing(blob):
+            await anext(blob, b"")
+    except (PluginCacheBlobNotFoundError, PluginCacheStorageUnavailableError):
+        return False
+    return True
 
 
 async def _read_listed_jar(
@@ -1031,7 +1198,7 @@ async def _ingest_ghost(
     content_dir: str,
     jar_path: str,
     jar_bytes: bytes,
-) -> None:
+) -> ServerPlugin:
     """Create a new plugin row for a ghost file on disk (#1336).
 
     The user did not type the file's name, so it gets the catalog's treatment
@@ -1048,7 +1215,7 @@ async def _ingest_ghost(
     # A .jar.disabled file is a disabled plugin; strip the suffix for the
     # clean filename and derive enabled from it.
     disabled = raw_name.lower().endswith(".jar.disabled")
-    clean_name = raw_name.removesuffix(".disabled") if disabled else raw_name
+    clean_name = strip_disabled_suffix(raw_name) if disabled else raw_name
     filename = sanitize_plugin_filename(clean_name)
     if not is_valid_plugin_filename(filename):
         raise InvalidFilePathError(f"ghost jar name cannot name a plugin: {filename!r}")
@@ -1112,6 +1279,7 @@ async def _ingest_ghost(
         side=manifest.side,
     )
     await uow.plugins.add(plugin)
+    return plugin
 
 
 @dataclass(frozen=True)
@@ -1208,9 +1376,16 @@ class PruneScheduledBackups:
     (:func:`_backfill_null_sizes`, issue #4107), with no unit of work open, and
     their sizes recorded: a legacy row whose archive exists then ranks as the
     sized row it is. A row whose archive the store reports missing stays NULL,
-    so it ranks last. Any other store failure stops the prune before it selects
-    or deletes anything, with a WARNING that names the backup, rather than rank
-    on partial information; the next run retries.
+    so it ranks last, and the pass does not delete it even when the policy
+    selects it (issue #4162): a NotFound that was false, from a store that
+    flapped, would take the real archive with the row. The next pass HEADs it
+    again. A row whose archive is truly gone therefore stays until the
+    dangling-row repair (:class:`DeleteDanglingBackups`) removes it or a user
+    deletes it by hand (:class:`DeleteBackup`: the archive delete is
+    idempotent, so the row delete follows). Any other
+    store failure stops the prune before it selects or deletes anything, with a
+    WARNING that names the backup, rather than rank on partial information; the
+    next run retries.
 
     Runs under the same per-server :class:`LifecycleLock` that
     :class:`RestoreBackup` / :class:`DeleteBackup` hold, so a backup can never
@@ -1278,7 +1453,15 @@ class PruneScheduledBackups:
                     )
                     raise
             await _record_sizes(self.uow, sizes)
-            pruned = backups_to_prune(policy, scheduled, self.clock.now())
+            # A row still NULL here is one whose HEAD answered NotFound in this
+            # pass. That answer can be false, from a store that flapped, so the
+            # row is left out of this pass's deletions; the next pass HEADs it
+            # again (issue #4162).
+            pruned = [
+                b
+                for b in backups_to_prune(policy, scheduled, self.clock.now())
+                if b.size_bytes is not None
+            ]
             deleted: list[Backup] = []
             for backup in pruned:
                 try:
@@ -1356,13 +1539,16 @@ class DanglingBackups:
     an applied pass deleted. ``skipped_store_error`` holds the rows whose size
     HEAD failed any other way, which got no verdict, and ``skipped_busy`` the
     rows whose server's lifecycle lock stayed held past its wait budget. A
-    re-run checks both kinds of skipped row again.
+    re-run checks both kinds of skipped row again. ``communities`` maps each
+    server scanned to its community, the other half, with a row's
+    ``storage_ref``, of where its archive is (issue #4162).
     """
 
     servers_scanned: int
     dangling: tuple[Backup, ...]
     skipped_store_error: tuple[Backup, ...]
     skipped_busy: tuple[Backup, ...]
+    communities: Mapping[ServerId, CommunityId]
 
 
 @dataclass(frozen=True)
@@ -1472,6 +1658,7 @@ class DeleteDanglingBackups:
             dangling=tuple(dangling),
             skipped_store_error=tuple(skipped_store_error),
             skipped_busy=tuple(skipped_busy),
+            communities={server.id: server.community_id for server in servers},
         )
 
     async def _delete(
@@ -1493,10 +1680,11 @@ class DeleteDanglingBackups:
             await self.uow.backups.delete(backup.id)
             await self.uow.commit()
         _LOG.info(
-            "dangling backups: deleted backup %s of server %s, whose archive the "
-            "store reports missing",
+            "dangling backups: deleted backup %s of server %s (storage_ref %s), "
+            "whose archive the store reports missing",
             backup.id.value,
             server.id.value,
+            backup.storage_ref,
         )
         await self.audit.record(
             AuditEvent(
@@ -1510,20 +1698,86 @@ class DeleteDanglingBackups:
         )
 
 
+class RetentionPrunes:
+    """The retention prunes policy writes start, run in the background (#4168).
+
+    One per process, on app state. A policy write starts its prune here once
+    its commit is done and answers without waiting for it, since a prune of a
+    long backlog can outlive a proxy's timeout. Each prune takes the per-server
+    lifecycle lock as it would inline. The prunes of one server are coalesced
+    (issue #4506): the writes made while its prune runs mark it to run once
+    more when that one ends, and that prune reads the newest policy. They never
+    wait on the lock behind it, where a slow prune would make them give up.
+    A prune that fails is logged with its server, and the next successful
+    scheduled backup run prunes again. ``aclose`` cancels the prunes still
+    running, at shutdown: each one's later deletions are left for the next run.
+    """
+
+    def __init__(self) -> None:
+        # One task per server that has a prune to run; holding it keeps it
+        # from the GC until it ends.
+        self._tasks: dict[ServerId, asyncio.Task[None]] = {}
+        # The prune each server's task runs next: the newest write's.
+        self._pending: dict[ServerId, tuple[PruneScheduledBackups, CommunityId]] = {}
+
+    def start(
+        self,
+        prune: PruneScheduledBackups,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+    ) -> None:
+        self._pending[server_id] = (prune, community_id)
+        if server_id not in self._tasks:
+            self._tasks[server_id] = asyncio.create_task(self._run(server_id))
+
+    async def _run(self, server_id: ServerId) -> None:
+        try:
+            while (pending := self._pending.pop(server_id, None)) is not None:
+                prune, community_id = pending
+                try:
+                    await prune(community_id=community_id, server_id=server_id)
+                except Exception:  # noqa: BLE001 - best-effort: the policy write landed
+                    _LOG.exception(
+                        "retention prune after policy write failed for server %s",
+                        server_id.value,
+                    )
+        finally:
+            # No await since the last pop, so a write that comes after it
+            # finds no task and starts one.
+            del self._tasks[server_id]
+
+    async def aclose(self) -> None:
+        """Cancel the prunes still running and wait for them to end."""
+
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 @dataclass(frozen=True)
 class SetBackupRetention:
     """Set a server's backup retention policy (backup:schedule, issue #1841).
 
     Validates the policy fields into a :class:`RetentionPolicy`
     (:class:`InvalidRetentionPolicyError` -> 422 at the edge), persists the
-    canonical JSON shape on the server row, then prunes immediately (owner
-    spec: prune on policy write). The prune is best-effort — the policy write
-    is the operation, so a prune failure is logged, not raised; the next
-    successful scheduled backup run re-prunes.
+    canonical JSON shape on the server row, then starts a prune at once (owner
+    spec: prune on policy write). The prune runs in the background
+    (:class:`RetentionPrunes`, issue #4168), so the write answers once its
+    commit is done, before the prune ends. The prune is best-effort — the
+    policy write is the operation, so a prune failure is logged, not raised;
+    the next successful scheduled backup run re-prunes.
+
+    With ``only_if_unset`` the policy is set only while the server has none,
+    checked by the write itself (issue #4168). A server that has one raises
+    :class:`RetentionAlreadySetError` (409 at the edge): nothing is written and
+    no prune starts.
     """
 
     uow: UnitOfWork
     prune: PruneScheduledBackups
+    prunes: RetentionPrunes
 
     async def __call__(
         self,
@@ -1534,21 +1788,20 @@ class SetBackupRetention:
         daily: int | None = None,
         weekly: int | None = None,
         monthly: int | None = None,
+        only_if_unset: bool = False,
     ) -> RetentionPolicy:
         policy = RetentionPolicy.from_fields(
             keep_last=keep_last, daily=daily, weekly=weekly, monthly=monthly
         )
         async with self.uow:
             await _load(self.uow, community_id, server_id)
-            await self.uow.servers.update_backup_retention(server_id, policy.to_json())
-            await self.uow.commit()
-        try:
-            await self.prune(community_id=community_id, server_id=server_id)
-        except Exception:  # noqa: BLE001 - best-effort: the policy write landed
-            _LOG.exception(
-                "retention prune after policy write failed for server %s",
-                server_id.value,
+            written = await self.uow.servers.update_backup_retention(
+                server_id, policy.to_json(), only_if_unset=only_if_unset
             )
+            if only_if_unset and not written:
+                raise RetentionAlreadySetError(str(server_id.value))
+            await self.uow.commit()
+        self.prunes.start(self.prune, community_id=community_id, server_id=server_id)
         return policy
 
 
@@ -1556,7 +1809,8 @@ class SetBackupRetention:
 class ClearBackupRetention:
     """Clear a server's backup retention policy (backup:schedule, issue #1841).
 
-    Sets ``backup_retention`` back to ``NULL`` — scheduled backups then
+    Writes ``None`` to ``backup_retention``, which the column binds as a JSON
+    null; like a SQL NULL it means no policy, so scheduled backups then
     accumulate unbounded again. Nothing to prune on clear.
     """
 
@@ -1751,8 +2005,9 @@ class UploadBackup:
     at a time, so what an upload holds in memory does not grow with its size.
 
     Once the body is read, a client that disconnects does not cancel the request:
-    the validation runs to its end and the backup is stored. Only a shutdown
-    cancels the call. A cancelled call stops waiting at once and stores nothing.
+    the validation runs to its end and the backup is stored. Nor does a shutdown:
+    uvicorn keeps its defaults (``serve.py``), so its graceful shutdown waits for
+    the call to end. A cancelled call stops waiting at once and stores nothing.
     The thread cannot be stopped: it runs on to its own end, holding its pool
     thread and the spool, which stays open until it is garbage-collected.
 
@@ -2026,8 +2281,13 @@ def _validate_backup_archive(
     member. Each member is read the way restore reads it, without the tar root
     prefix, so a ``./``-prefixed archive and its ``./`` root entry are accepted.
     The rule runs here so an archive restore would refuse is refused BEFORE it
-    lands in the store, rather than failing later as unreadable. A ``..`` between
-    backslashes is refused here as well, on top of that rule.
+    lands in the store, rather than failing later as unreadable. A ``\\`` is an
+    ordinary name character, as restore reads it (issue #4274). So is an archive
+    that names one path both as a file and as a directory, a file member and
+    another member at it or below it, in either order (issue #3989): no restore
+    can hold both. The gate keeps every member's path to find one
+    (:class:`~mc_server_dashboard_api.archive_member.MemberPaths`), so its memory
+    grows with the member count, up to 847 MiB at ``max_entries``' 1,000,000.
 
     ``content`` is read from its start and left open: the store reads it again
     (issue #3365).
@@ -2047,8 +2307,11 @@ def _validate_backup_archive(
     member. A backup the platform writes holds a member for every file, so the
     gate's own 8 Mi would refuse one of many files. ``tarfile`` is opened not to
     keep the members it hands out (``stream=True``, issue #3931), so the
-    allowance costs no memory. So is a chain of
-    extended headers too long for ``tarfile`` to read. Each
+    allowance costs no memory. So is a member header restore refuses, read
+    through ``HeaderCheckedTarInfo`` as restore reads it (issue #3828): a chain
+    of extended headers too long for ``tarfile`` to read, a header cut short or
+    with a sparse field that does not read as a number, and one whose size,
+    sparse map or name cannot describe a file. Each
     file member's body is drained too, and what it holds counts toward the same
     cap on its own: for a sparse member that includes holes restore writes but
     nothing decompresses.
@@ -2089,11 +2352,13 @@ def _validate_backup_archive(
                     )
                 ),
                 mode="r",
+                tarinfo=HeaderCheckedTarInfo,
                 stream=True,
             ) as tar,
         ):
             count = 0
             total = 0
+            paths = MemberPaths()
             for read in stream.members(tar):
                 count += 1
                 if count > max_entries:
@@ -2106,14 +2371,6 @@ def _validate_backup_archive(
                 if reason is not None:
                     raise InvalidBackupArchiveError(
                         f"unsafe member: {_echoed_name(read.name)} {reason}"
-                    )
-                # Upload-only, on top of the shared rule: ``\`` is read as a
-                # separator too, so a ``..`` between backslashes (an archive made
-                # on Windows) is refused here. Restore reads ``\`` as an ordinary
-                # name character, which is why this is not part of the shared rule.
-                if ".." in member.name.replace("\\", "/").split("/"):
-                    raise InvalidBackupArchiveError(
-                        f"unsafe member: {_echoed_name(read.name)} has a '..' component"
                     )
                 # A directory member materializes AT its own name; a file member
                 # materializes its PARENT on the way (issue #2869).
@@ -2135,10 +2392,18 @@ def _validate_backup_archive(
                         f"unsafe member: {_echoed_name(read.name)} is refused by "
                         f"the member-name rule ({name_refusal})"
                     )
+                paths.add(member.name, is_dir=member.isdir())
                 if member.isfile():
                     handle = tar.extractfile(member)
                     if handle is not None:
                         total = _drain_capped(handle, total, max_decompressed_bytes)
+            if (collision := paths.collision()) is not None:
+                path, below = collision
+                raise InvalidBackupArchiveError(
+                    f"unsafe member: {_echoed_name(path)} is named both as a file "
+                    "and as a directory"
+                    + ("" if below is None else f" (above {_echoed_name(below)})")
+                )
             for _chunk in stream.read_past_end_marker():
                 pass
     except CapExceededError as exc:
@@ -2147,21 +2412,20 @@ def _validate_backup_archive(
         raise InvalidBackupArchiveError(str(exc)) from exc
     except _TAR_GZ_READ_ERRORS as exc:
         # Not ``tarfile.TarError`` alone: a cut or damage inside a member's data
-        # surfaces from the gzip layer as ``EOFError`` / ``zlib.error``, and a bad
-        # GNU sparse field as a bare ``ValueError`` (#3769). The tuple guards our
-        # own code in the loop too, and none of it raises one of these: the
+        # surfaces from the gzip layer as ``EOFError`` / ``zlib.error`` (#3769).
+        # A header ``tarfile`` fails on, or one that cannot describe a file, is a
+        # ``ReadError`` from ``HeaderCheckedTarInfo`` (#3828). The tuple guards
+        # our own code in the loop too, and none of it raises one of these: the
         # helpers it calls (``without_tar_root_prefix``, ``unrestorable_reason``,
         # ``_echoed_name``, the two ``_refuse_*`` guards, ``member_name_refusal``,
-        # ``_drain_capped``) only slice, split and build ``PurePosixPath`` s, and
-        # refuse with ``ServerError`` s, none of which subclasses a member of the
-        # tuple. ``member_name_refusal`` encodes the name too, with
-        # ``surrogateescape``, which takes back every byte ``tarfile`` decoded with
-        # it, so it raises no ``UnicodeEncodeError`` (a ``ValueError``). The
-        # read past the end-of-archive marker raises them by design (#3778): a
-        # ``ReadError`` for anything but zeros there, and the gzip layer's own
-        # errors for its trailer. So does ``CappedReader`` for a seek back
-        # (#3810); the cap is ``CapExceededError``, not one of them, and a walk
-        # over the header limits, or a gzip stream over its member cap, is
+        # ``MemberPaths``, ``_drain_capped``) only slice, split, sort and build
+        # ``PurePosixPath`` s, and refuse with ``ServerError`` s, none of which
+        # subclasses a member of the tuple. The read past the end-of-archive
+        # marker raises them by design (#3778): a ``ReadError`` for anything but
+        # zeros there, and the gzip layer's own errors for its trailer. So does
+        # ``CappedReader`` for a seek back (#3810); the cap is
+        # ``CapExceededError``, not one of them, and a walk over the header
+        # limits, or a gzip stream over its member cap, is
         # named above.
         raise InvalidBackupArchiveError("not a gzip tar archive") from exc
 

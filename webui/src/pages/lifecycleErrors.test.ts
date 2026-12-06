@@ -41,10 +41,11 @@ describe("lifecycleErrorMessage", () => {
 
   // The command waited on the host past its budget and was not run (issue
   // #3305). Nothing was half-done, so the dispatch-failure message does not
-  // apply. A start or restart leaves nothing pending, so restartPending would be
-  // wrong. A stop keeps its intent and is replayed after a short grace, but a
-  // retry replays it at once, so it keeps "try again" over stopPending.
-  it.each([undefined, "start", "stop", "restart"] as const)(
+  // apply. A restart leaves nothing pending, so restartPending would be wrong.
+  // A stop keeps its intent and is replayed after a short grace, but a retry
+  // replays it at once, so it keeps "try again" over stopPending. A start stays
+  // pending (issue #3923), pinned below.
+  it.each([undefined, "stop", "restart"] as const)(
     "maps a 409 command_expired to the not-applied message (action %s)",
     (action) => {
       const error = new ApiError(409, { reason: "command_expired" });
@@ -69,6 +70,28 @@ describe("lifecycleErrorMessage", () => {
       expect(key).toBe("dashboard.lifecycle.creationIncomplete");
       expect(en[key]).toMatch(/Delete it and create or import it again\.$/);
       expect(ja[key]).toMatch(/作成またはインポートをやり直してください。$/);
+    },
+  );
+
+  // A start whose hydrate refused the stored files (issue #3976): not a race,
+  // so not the state-changed toast, and no retry clears it.
+  it("maps a 409 member_name_refused on start to its remedy message", () => {
+    const error = new ApiError(409, { reason: "member_name_refused" });
+    expect(lifecycleErrorMessage(error, "start")).toBe(
+      "dashboard.lifecycle.memberNameRefused",
+    );
+  });
+
+  // A start or a restart's relaunch could not write a player-group file
+  // because a folder is at its name (issue #3299). No retry clears it, so the
+  // message names the remedy, and not restartPending's automatic comeback.
+  it.each(["start", "restart"] as const)(
+    "maps a 409 launch_file_is_a_directory to its remedy message (action %s)",
+    (action) => {
+      const error = new ApiError(409, { reason: "launch_file_is_a_directory" });
+      expect(lifecycleErrorMessage(error, action)).toBe(
+        "dashboard.lifecycle.launchFileIsADirectory",
+      );
     },
   );
 
@@ -344,7 +367,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "en",
       "dashboard.lifecycle.stopWorkerOffline",
-      /stop the server again to release it now, without that snapshot, then start it to move it to another host/,
+      /stop the server again to release it without that snapshot \(if a save from the host is still being stored, stop again once it finishes\), then start it to move it to another host/,
     ],
     [
       "ja",
@@ -359,7 +382,7 @@ describe("lifecycleErrorMessage", () => {
     [
       "ja",
       "dashboard.lifecycle.stopWorkerOffline",
-      /もう一度停止すると最終スナップショットを取らずにすぐ切り離せます。そのあと起動すると別のホストへ移せます/,
+      /もう一度停止すると最終スナップショットを取らずに切り離せます（ホストから受け取ったデータの保存がまだ続いている場合は、終わってからもう一度停止してください）。そのあと起動すると別のホストへ移せます/,
     ],
     [
       "en",
@@ -426,9 +449,9 @@ describe("lifecycleErrorMessage", () => {
     expect(dictionaries[locale][key]).not.toMatch(/CONFIGURATION\.md/);
   });
 
-  // Start and the verb-agnostic call keep their message for an offline Worker:
-  // the offline copy is about a stop or restart intent that stands.
-  it.each([undefined, "start"] as const)(
+  // The verb-agnostic call keeps its message for an offline Worker: the
+  // offline copy is about a stop or restart intent that stands.
+  it.each([undefined] as const)(
     "keeps the worker-unavailable message for an offline Worker on %s",
     (action) => {
       const error = new ApiError(503, {
@@ -441,15 +464,45 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
-  // Start is ambiguous: a pre-dispatch unavailable compensates back to stopped
-  // (nothing pending), a post-dispatch one does not, and both arrive as a bare
-  // worker_unavailable — so it keeps the verb-agnostic message (issue #2440).
-  it("keeps the worker-unavailable message for a failed start", () => {
-    const error = new ApiError(503, { reason: "worker_unavailable" });
-    expect(lifecycleErrorMessage(error, "start")).toBe(
-      "dashboard.lifecycle.workerUnavailable",
-    );
-  });
+  // A start answered these is kept pending on its Worker (issues #2445, #3890,
+  // #3923), so a retry would answer invalid_transition: the copy names what to
+  // do instead of asking for one, the stop the controls offer there, in both
+  // locales.
+  it.each([
+    [409, "worker_busy", undefined, "dashboard.lifecycle.startPending"],
+    [409, "command_expired", undefined, "dashboard.lifecycle.startExpired"],
+    [
+      503,
+      "worker_unavailable",
+      undefined,
+      "dashboard.lifecycle.startUnconfirmed",
+    ],
+    [
+      503,
+      "worker_unavailable",
+      "no_answer",
+      "dashboard.lifecycle.startUnconfirmed",
+    ],
+    [
+      503,
+      "worker_unavailable",
+      "not_connected",
+      "dashboard.lifecycle.startWorkerOffline",
+    ],
+  ] as const)(
+    "maps a %i %s start (worker_state %s) to copy that asks for no retry",
+    (status, reason, workerState, expected) => {
+      const error = new ApiError(status, { reason, worker_state: workerState });
+      const key = lifecycleErrorMessage(error, "start");
+      expect(key).toBe(expected);
+      expect(en[key]).not.toMatch(/try again/i);
+      expect(en[key]).toMatch(/stays pending/);
+      expect(en[key]).toMatch(/stop the server/);
+      expect(ja[key]).not.toMatch(/お試し|再試行/);
+      expect(ja[key]).toMatch(/保留/);
+      expect(ja[key]).toMatch(/サーバーを停止/);
+    },
+  );
 
   // no_eligible_worker is raised before any intent is committed, on every verb
   // that can see it, so it never becomes verb-specific (issue #2440).
@@ -465,6 +518,30 @@ describe("lifecycleErrorMessage", () => {
     expect(lifecycleErrorMessage(error)).toBe(
       "dashboard.lifecycle.jarUnavailable",
     );
+  });
+
+  // A start whose EULA read or accept_eula write found the store down (issue
+  // #3317): nothing was started, and the host is not to blame.
+  it("maps a 503 storage_unavailable on start to the storage message", () => {
+    const error = new ApiError(503, { reason: "storage_unavailable" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.storageUnavailable");
+    expect(en[key]).toMatch(/^Could not start: the storage .* is unavailable/);
+    expect(ja[key]).toMatch(
+      /^起動できませんでした: .*ストレージを現在利用できない/,
+    );
+  });
+
+  // A start that could not write a player-group change it owed into the
+  // server's files (issue #3317): nothing was started.
+  it("maps a 503 seed_failed on start to the player-group message", () => {
+    const error = new ApiError(503, { reason: "seed_failed" });
+    const key = lifecycleErrorMessage(error, "start");
+    expect(key).toBe("dashboard.lifecycle.seedFailed");
+    expect(en[key]).toMatch(
+      /^Could not start: a change to the server's player groups/,
+    );
+    expect(ja[key]).toMatch(/^起動できませんでした: プレイヤーグループの変更/);
   });
 
   it.each(["start", "stop", "restart"] as const)(

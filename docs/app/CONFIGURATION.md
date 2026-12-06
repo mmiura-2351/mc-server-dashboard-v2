@@ -96,6 +96,19 @@ config file, with one deliberate asymmetry: an unrecognised `MCD_API_*`
 environment variable is silently ignored, because the environment is shared and
 may legitimately carry unrelated prefixed names.
 
+The API's outbound catalog fetches — the Minecraft version manifests and server
+JARs (Mojang, PaperMC, Fabric, Forge) and the plugin catalogs (Modrinth,
+GeyserMC) — **ignore the standard HTTP client environment variables**:
+`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (either case) and
+`SSL_CERT_FILE` / `SSL_CERT_DIR`. They always connect directly and verify TLS
+against the system CA store. An outbound proxy is not supported: ignoring the
+variables keeps every fetch on the direct path that the SSRF guard pins to the
+checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
+The path through a proxy is untested, and httpcore2 2.13.1 changed how
+`sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
+the internet only through an egress proxy cannot install versions or catalog
+plugins. The object store client (`storage.*`) is not covered by this rule.
+
 The tables below give the **logical key name**. The environment-variable form
 is the key prefixed per service (`MCD_API_` for `api/`, `MCD_WORKER_` for
 `worker/`, `MCD_RELAY_` for `relay/`) to avoid collisions; the file form nests
@@ -197,7 +210,7 @@ marks keys with no default.
 | `control.heartbeat_timeout_seconds` | `30` | | Liveness window: a Worker missing heartbeats past this is marked disconnected (REQUIREMENTS.md FR-WRK-2). It is also how long after a Worker's session ended the reconciler waits before it marks that Worker's servers `unknown` itself, when the session's teardown did not (Section 5.6, "A Worker that never reconnects"). Must be positive. |
 | `control.command_timeout_seconds` | `30` | | Deadline for a dispatched `ApiCommand` to be answered by a `CommandResult`; an unanswered command is treated as a failure (CONTROL_PLANE.md Section 4.2). It governs every dispatched command except those with their own budget: a start's hydrate (`hydrate_timeout_seconds`), every snapshot (`snapshot_timeout_seconds`), a stop (`stop_timeout_seconds`), and a restart (`stop_timeout_seconds + command_timeout_seconds`). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. See the reconciler grace floor below.³ |
 | `control.hydrate_timeout_seconds` | `600` | | Separate, longer deadline for the **hydrate** phase of a start: pulling a large world's working set routinely outlasts `command_timeout_seconds`, so the hydrate trigger gets its own budget instead of forcing the global command timeout up (which would loosen every command it governs and widen the duplicate-start window). Only the start's hydrate dispatch uses it. A start first waits for that Worker's snapshot uploads of the server still in flight, and the wait spends this same budget: the hydrate is dispatched with what the wait left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. See the reconciler grace floor below.³ |
-| `control.snapshot_timeout_seconds` | `600` | | Separate, longer deadline for the **final snapshot** a graceful stop captures. The stop holds the server's assignment until this snapshot settles (closing the stop→re-place generation race), so the dispatch must span a full working-set upload (minutes for a large world); under `command_timeout_seconds` it would time out and release the assignment mid-upload, reopening the race. Every snapshot dispatch uses it — the periodic cadence snapshot and an on-demand backup as well as the stop's final snapshot. A running server's snapshot spends part of it on the quiesce: the RCON calls and a wait for the save to settle, capped at 180 s (a save still writing then refuses the snapshot `quiesce_unavailable`). Those come out of the same budget as the fsck, pack and upload, so a slow phase only shortens the ones after it, and a save that uses the whole cap leaves at most 420 s of the default for the rest. The 180 s is the owner's decision on #3503; no running server's save has been measured against it on the slow-disk host of #3436. A stop's final snapshot spends part of it the same way before the fsck, pack and upload: it first ends the containers the server's failed starts left running, up to about 90 s for each one the Worker recorded, and a server can have more than one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.2). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. A snapshot **timeout** holds the assignment (not just a cancel), recovered by the stale-stop arm, so it co-bounds the reconciler grace floor below via `grace_seconds > snapshot_timeout_seconds` — at stock values dominated by the duplicate-start term, but binding when raised above `hydrate_timeout_seconds + command_timeout_seconds`.³ |
+| `control.snapshot_timeout_seconds` | `600` | | Separate, longer deadline for the **final snapshot** a graceful stop captures. The stop holds the server's assignment until this snapshot settles (closing the stop→re-place generation race), so the dispatch must span a full working-set upload (minutes for a large world); under `command_timeout_seconds` it would time out and release the assignment mid-upload, reopening the race. Every snapshot dispatch uses it — the periodic cadence snapshot and an on-demand backup as well as the stop's final snapshot. A running server's snapshot spends part of it on the quiesce: the RCON calls and a wait for the save to settle, capped at 180 s (a save still writing then refuses the snapshot `quiesce_unavailable`). Those come out of the same budget as the fsck, pack and upload, so a slow phase only shortens the ones after it, and a save that uses the whole cap leaves at most 420 s of the default for the rest. The 180 s is the owner's decision on #3503; no running server's save has been measured against it on the slow-disk host of #3436. A stop's final snapshot spends part of it the same way before the fsck, pack and upload: it first ends the containers the server's failed starts left running, up to about 90 s for each one the Worker recorded, and a server can have more than one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.2). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. A stop's final snapshot that **fails** first waits, out of what its dispatch left of this budget, for the data plane to commit the server's uploads from that Worker, so the stop takes no longer than the budget; one still in flight after that holds the assignment like a timeout (issue #4004, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). A snapshot **timeout** holds the assignment (not just a cancel), recovered by the stale-stop arm, so it co-bounds the reconciler grace floor below via `grace_seconds > snapshot_timeout_seconds` — at stock values dominated by the duplicate-start term, but binding when raised above `hydrate_timeout_seconds + command_timeout_seconds`.³ |
 | `control.stop_timeout_seconds` | `600` | | Separate, longer deadline for the **stop** command's worker round-trip. A graceful stop does an in-container save (RCON `save-all`, up to 90 s) and the worker's stop escalation (RCON `stop` → SIGTERM → SIGKILL, each wait lasting while the server's shutdown save keeps writing, up to a 360 s cap — Section 6.3), worst case 550 s including the save-on restore that follows a failed stop, which on a slow/CPU-starved host or a large world routinely outlasts `command_timeout_seconds`; keep this key above that 550 s worst case, or a stop the worker completes can still answer **503**; under it the dispatch times out and the API returns **503** for a stop the worker actually completes, wedging the row at `(stopped, stopped, assigned)` until the reconciler's stale-stop arm clears it and silently losing the stop-leg final snapshot. A **restart** runs this same graceful stop leg and then relaunches the server inside one dispatch, so it is governed by `stop_timeout_seconds + command_timeout_seconds` (the stop leg plus the start command's budget; derived, not a separate setting). Under `command_timeout_seconds` alone a restart of a responsive server, whose pre-stop flush settles for up to 85 s, timed out mid-stop and answered **503** for a restart the worker went on to complete. The restart budget is not a term of the grace floor below: the reconciler never replays a restart, and a start it re-dispatches while one is in flight cannot run during it. On the restart's own session it queues behind the restart in the server's command lane and expires there ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). On a new session after a reconnect, it is refused `BUSY` by the reservation held across the restart. Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. Kept below `reconciler.grace_seconds` so the reconciler never replays a stop still legitimately in flight — it is the THIRD term of the grace floor below.³ |
 
 **The bind is one mechanism, and it is these two keys.** The container image's
@@ -461,8 +474,23 @@ connected drops before that final snapshot is taken or that stop is sent, or
 before the final snapshot after the stop it was sent is taken, the server stays
 assigned and the call answers `503 worker_unavailable` (`not_connected`). The
 reconciler's own action keeps it the same way, counts a failed attempt and waits
-the full grace from the drop (issues #3963, #3981). A Worker already gone when the
-stop reads the server is released at once. A server
+the full grace from the drop (issues #3963, #3981). A Worker that a reconnect
+brought back before the API read it disconnected has no drop to wait from, so
+its final snapshot is retried once `reconciler.refused_stop_grace_seconds` has
+passed (issue #4007). A Worker already gone when the
+stop reads the server is released at once, unless the data plane is still
+committing an upload of the server from that Worker: the stop then answers
+`409 transition_conflict` and releases nothing until it has settled
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1, issue #4483). Nor is it
+released right after an API start while the Worker has not registered with the
+new process: it may only not have re-registered yet, and may come back with the
+instance alive. Until `grace_seconds` has passed since the process's
+control-plane listener started, the stop answers `503 worker_not_yet_reconnected`
+with `Retry-After` set to the seconds left, and releases nothing (issue #3966).
+A Worker that registers within that window gets the stop and the final
+snapshot. The window is measured on the wall clock, so a forward step of the
+API host's clock by one grace or more after the listener starts ends it at
+once. A server
 with no Worker assigned, or one still running on a Worker that is disconnected
 (the reconnect owns it), has nothing to converge, and its `stop` answers
 `409 invalid_transition`. Skipping the wait means two stop flows for one server
@@ -492,15 +520,37 @@ hold the world's latest changes, and a release would leave them in its scratch
 while a start placed the server from the older stored snapshot. The stop itself
 is done, so it answers as it does when the snapshot times out: with the server
 `stopped` and still assigned. Until the server is released, a `start` answers
-`409`. The reconciler takes the snapshot on the Worker's new session once
-`grace_seconds` has passed since the stop, or releases the server a grace after
-the drop if the Worker stays away. A second `stop` does either at once. A snapshot
+`409`. After a drop, the grace runs from the disconnect: the reconciler takes
+the snapshot on the Worker's new session once `grace_seconds` has passed since
+the drop, or releases the server then, without it, if the Worker stays away. A
+reconnect that retires the snapshot before the API reads the Worker
+disconnected leaves the Worker back at once, and the reconciler retries the
+snapshot once `refused_stop_grace_seconds` has passed since the server's last
+report or intent commit (issue #4007). A second `stop` takes the snapshot at
+once from a connected Worker, and releases a still-away Worker's server at once
+without it, once no upload of the server from that Worker is still being
+committed; until then it answers `409 transition_conflict` (issue #4483). The hold has no bound (issue #3701), so once three final snapshots
+in a row of one hold meet a session end, the API records that on the server
+it still holds (`final_snapshot_failure` set to `session_ended`, with the
+Worker; issue #4007), and the server's page shows a notice that names the
+Worker to check. A holder of `server:stop` can then release the server
+without the snapshot, as for a refused one below. Any other outcome of a
+final snapshot in between starts the count again. So does an edit of the
+server that the hold allows, a `PATCH` of its slug or of safe config keys
+only, since the count belongs to the server's `updated_at`, which the edit
+writes. And so does an API restart, since the count is kept in memory.
+Every release of the server ends that record: a release that records a
+failure replaces it, and any other release clears it. A snapshot
 the API could not send, or one the Worker failed, still releases the server,
-unless the Worker refused it as below. That release records the failure and the
+once the data plane has no upload of it from that Worker in flight (until then
+it stays held as after a timeout; [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section
+5.1, issue #4004), unless the Worker refused it as below. That release records the failure and the
 Worker on the server, and so does the release of a server whose Worker stayed
 away (`final_snapshot_failure`, [`DATABASE.md`](DATABASE.md) Section 7; issue
-#3977). The server's page then shows a notice until a snapshot of the server
-publishes or the server next runs.
+#3977), unless the API knows that Worker holds nothing the store lacks, as after
+a crashed server's periodic snapshot published (issue #4312). The server's page
+then shows a notice until a snapshot of the server publishes or the server next
+runs.
 
 A stop also keeps the server assigned when the Worker refuses its final snapshot
 `BUSY` or `UNAVAILABLE`, answered in time or late (issue #3697,
@@ -537,9 +587,11 @@ servers `observed=unknown`, except a crashed one, which stays `crashed`, and kee
 their assignment
 (`WorkerSessionServicer._teardown` in `fleet/adapters/grpc_server.py`, through
 `mark_worker_servers_unknown`). If that write fails, or is skipped after a
-refused registration, the reconciler makes it once the Worker's session has
-been over for `control.heartbeat_timeout_seconds`, stamped with the session's
-end (`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). The
+refused registration, the Worker's next registration makes it before its ack
+(issue #3745), and while the Worker stays away the reconciler makes it once
+the Worker's session has been over for `control.heartbeat_timeout_seconds`
+(`RunReconcilerTick._mark_gone_workers_unknown`, issue #4130). Both stamp it
+with the session's end. The
 reconciler skips a `desired=running` server
 whose assigned Worker is not connected (`RunReconcilerTick._action_for`), so the
 server waits for that Worker to reconnect. After an API restart the server waits
@@ -553,7 +605,10 @@ stopped, or the Worker process and its containers are gone. The release in step
 1 stops nothing on that Worker. If it is merely unreachable and its instance is
 still alive, step 2 starts a second live instance of the same world elsewhere.
 Nothing fences the old one; the API only drops the old Worker's status reports
-for the server once that Worker no longer owns it (issue #3809).
+for the server once that Worker no longer owns it (issue #3809). If that Worker
+reports the instance while the server is still stopped, the API stops it there
+(issue #3740, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 6), but not once
+step 2 has started it again.
 
 1. **Stop it.** The stop answers `503 worker_unavailable` with
    `worker_state: "not_connected"` ([`AUTH_API.md`](AUTH_API.md) Section 2),
@@ -564,7 +619,12 @@ for the server once that Worker no longer owns it (issue #3809).
    an API restart, from no earlier than the new process's start; see the
    `reconciler.grace_seconds` row below), or at
    once by a second `stop` (for a stopped intent whose Worker is disconnected,
-   `stopped_intent_action` selects `clear_stale_assignment`). A server held by
+   `stopped_intent_action` selects `clear_stale_assignment`), which answers
+   `409 transition_conflict` instead while an upload of the server from that
+   Worker is still committing (issue #4483). After an API restart, that
+   second `stop` answers `503 worker_not_yet_reconnected` instead and releases
+   nothing until `grace_seconds` has passed since the new process's
+   control-plane listener started (issue #3966, above). A server held by
    a refused final snapshot (`final_snapshot_refusal` set, above) is the
    exception: a second `stop` answers `503` and keeps it, and the release
    without the snapshot frees it at once instead (issue #4111).
@@ -585,9 +645,9 @@ placement until the drain is cleared.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `reconciler.interval_seconds` | `60` | | Loop resolution: how often the reconciler scans for diverged servers. Must be positive. |
-| `reconciler.grace_seconds` | `660` | | How long a divergence must persist (measured from the later of the last intent commit and the last Worker report, `_since` in `servers/application/reconciler.py`; for a server whose assigned Worker is not connected, from no earlier than the start of the API process's control-plane listener, so after an API start each Worker has a full grace to re-register before its servers are released, issue #3916, and from no earlier than the instant the Worker first read disconnected, its session's end or its heartbeats' lapse, which the server's own stamps lag until the disconnect's write lands, issue #3963) before it is acted on, so the normal in-flight lifecycle path has time to converge first. Must be positive and `> max(control.hydrate_timeout_seconds + control.command_timeout_seconds, control.snapshot_timeout_seconds, control.stop_timeout_seconds)` (the start round-trip budget, the held stop-snapshot budget, and the stop dispatch budget); below the floor the reconciler can re-dispatch a first start before it settles (risking a duplicate live instance), clear a still-healthy final-snapshot hold mid-upload (reopening the stop→re-place race), or replay a stale stop before its first round-trip settles — a `WARN` fires on boot. The stock default (660) satisfies the stock floor (`max(600 + 30, 600, 600) = 630`). It also bounds how long a scheduled backup waits on a server a stop still holds (Section 5.14). |
+| `reconciler.grace_seconds` | `660` | | How long a divergence must persist (measured from the later of the last intent commit and the last Worker report, `_since` in `servers/application/reconciler.py`; for a server whose assigned Worker is not connected, from no earlier than the start of the API process's control-plane listener, so after an API start each Worker has a full grace to re-register before its servers are released, issue #3916, and from no earlier than the instant the Worker first read disconnected, its session's end or its heartbeats' lapse, which the server's own stamps lag until the disconnect's write lands, issue #3963) before it is acted on, so the normal in-flight lifecycle path has time to converge first. Must be positive and `> max(control.hydrate_timeout_seconds + control.command_timeout_seconds, control.snapshot_timeout_seconds, control.stop_timeout_seconds)` (the start round-trip budget, the held stop-snapshot budget, and the stop dispatch budget); below the floor the reconciler can re-dispatch a first start before it settles (risking a duplicate live instance), clear a still-healthy final-snapshot hold mid-upload (reopening the stop→re-place race), or replay a stale stop before its first round-trip settles — a `WARN` fires on boot. The stock default (660) satisfies the stock floor (`max(600 + 30, 600, 600) = 630`). It also bounds how long a scheduled backup waits on a server a stop still holds (Section 5.14), and how long after the listener starts an operator `stop` refuses to release a server whose Worker has not registered with the process yet (`503 worker_not_yet_reconnected`, issue #3966). |
 | `reconciler.held_start_grace_seconds` | `90` | | The SHORTER grace applied only to a `redispatch_start` whose assigned Worker is connected AND already holds a fresh-enough working set, so the start skips hydrate and is command-only. The long hydrate-based `grace_seconds` is pure dead waiting there, and the cross-worker duplicate-live-instance race cannot occur on a re-dispatch to the same already-connected Worker (its double-start guard rejects a second live start). All other paths keep the full `grace_seconds`. Must be positive and `> control.command_timeout_seconds` (the start command round-trip budget — the hydrate budget in the `grace_seconds` floor does not apply to a command-only start); below the floor the reconciler can re-dispatch a held start before its command round-trip settles and race the in-flight start — a `WARN` fires on boot. The stock default (90) satisfies the stock floor (30). One divergence waits longer than either start grace: a `redispatch_start` at a row observed `stopping` waits at least the restart budget (`control.stop_timeout_seconds + control.command_timeout_seconds`, 630 at stock values) from that report. `desired=running` with `observed=stopping` is a restart's stop leg (or the Worker's own retry of one that failed), which runs up to ~550 s (Section 6.3) and during which a start cannot succeed: on the restart's own session it queues behind the restart in the Worker's per-server command lane until the dispatch times out after `control.command_timeout_seconds` (a failure that counts toward the backoff). The Worker then answers it `EXPIRED` instead of running it once the restart finishes ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). On a new session after a reconnect, or against a failed-stop orphan, it is refused `BUSY`. Past the budget the start is re-dispatched as usual. The lapse is permission to retry, not proof that the Worker finished — its stop is detached from the API's dispatch and runs on its own deadlines — and the retry stays safe because of that same lane serialisation plus the Worker's reservation and failed-stop-orphan guards. Derived, not a separate key. |
-| `reconciler.refused_stop_grace_seconds` | `30` | | The SHORTER grace applied to a `redispatch_stop` whose last stop dispatch the Worker **refused**. The only term of the `grace_seconds` floor that governs this path is `> control.stop_timeout_seconds` (never replay a stop whose first dispatch may still be running), and a returned refusal *is* that round trip ending — so the protection is satisfied by the answer rather than by waiting, and it has **no floor of its own**. Without it a server the operator asked to stop keeps running, and accepting players, for ~11-12 min after a refusal the API already knows about. `BUSY` does not count as a refusal (it is the Worker reporting that something else *is* in flight for the id), and the refusal must still be the most recent thing known about the row (a newer intent commit or Worker report supersedes it). The refusal counts from the instant the API read the Worker's answer, as a report counts from the instant the API read it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2), so a report read after the answer supersedes it even when the API wrote that report before the stop's caller resumed (issue #4117). One report does not supersede it: a later `running` report after an `EXPIRED` refusal. The Worker answers `EXPIRED` in time only once the server's command lane frees, usually as the command ahead of the stop reports, so that report arrives with the refusal, and `EXPIRED` proves the stop was never applied. The grace is still measured from that report. An `EXPIRED` answer that arrives after the stop dispatch timed out is dropped ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so that stop records no refusal and waits the full `grace_seconds`. The refusal record is dropped before the next stop or final snapshot is dispatched, and it is not persisted — a stop divergence with no recorded refusal, including every one that survives an API restart, keeps the full `grace_seconds`. The same grace applies to a stop that **finished but could not be recorded**: the Worker confirmed the stop, reported late that an abandoned final snapshot settled, or reported the server stopped or crashed and the release of its stale assignment ran, but the API's write after it failed (for example during a database outage). Without it the server stays assigned, and every `start` answers `409`, until the full `grace_seconds` lapses. The reconciler then runs the action the row owes (re-send the stop, or take the final snapshot and release the Worker) after this grace. This is safe because the failure is recorded only while nothing is in flight for the server: the stop has been answered or the process reported gone, and no final snapshot can still be uploading, which also meets the `> control.snapshot_timeout_seconds` term. The record is dropped before the next stop or final snapshot is dispatched, a newer intent commit or Worker report supersedes it, as does a later disconnect of the server's Worker (whose release then waits the full `grace_seconds` from the drop, issue #3963; the record carries the instant the API read the Worker's answer the failed write follows, issue #4117, or the instant that write began when it follows none, so a disconnect after that instant is later, issue #3981), and it is not persisted. A Worker report the API loses because its session ended while the report was held through a database outage, or was queued behind a held one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2), is a separate case and still waits the full `grace_seconds`. The same grace also applies to a stop's final snapshot the Worker refused `BUSY` or `UNAVAILABLE`, which keeps the server assigned (Section 5.6, issue #3697). The refusal is recorded once the Worker has answered, so nothing of that snapshot is in flight, and again on every refused retry, so each retry waits this grace rather than the full one; the retry only takes the snapshot again, and the server is released only once one settles. It is superseded and lost on an API restart like the record above. Must be positive. |
+| `reconciler.refused_stop_grace_seconds` | `30` | | The SHORTER grace applied to a `redispatch_stop` whose last stop dispatch the Worker **refused**. The only term of the `grace_seconds` floor that governs this path is `> control.stop_timeout_seconds` (never replay a stop whose first dispatch may still be running), and a returned refusal *is* that round trip ending — so the protection is satisfied by the answer rather than by waiting, and it has **no floor of its own**. Without it a server the operator asked to stop keeps running, and accepting players, for ~11-12 min after a refusal the API already knows about. `BUSY` does not count as a refusal (it is the Worker reporting that something else *is* in flight for the id), and the refusal must still be the most recent thing known about the row (a newer intent commit or Worker report supersedes it). The refusal counts from the instant the API read the Worker's answer, as a report counts from the instant the API read it ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2), so a report read after the answer supersedes it even when the API wrote that report before the stop's caller resumed (issue #4117). One report does not supersede it: a later `running` report after an `EXPIRED` refusal. The Worker answers `EXPIRED` in time only once the server's command lane frees, usually as the command ahead of the stop reports, so that report arrives with the refusal, and `EXPIRED` proves the stop was never applied. The grace is still measured from that report. An `EXPIRED` answer that arrives after the stop dispatch timed out is recorded too, when it answers the server's latest stop dispatch, but it counts only while the server is observed `running`; in any other state that stop waits the full `grace_seconds` (issue #3736). A late answer to an older stop, after another stop or a final snapshot of the server was dispatched, is dropped ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). The refusal record is dropped before the next stop or final snapshot is dispatched, and it is not persisted — a stop divergence with no recorded refusal, including every one that survives an API restart, keeps the full `grace_seconds`. The same grace applies to a stop that **finished but could not be recorded**: the Worker confirmed the stop, reported late that an abandoned final snapshot settled, or reported the server stopped or crashed and the release of its stale assignment ran, but the API's write after it failed (for example during a database outage). Without it the server stays assigned, and every `start` answers `409`, until the full `grace_seconds` lapses. The reconciler then runs the action the row owes (re-send the stop, or take the final snapshot and release the Worker) after this grace. This is safe because the failure is recorded only while nothing is in flight for the server: the stop has been answered or the process reported gone, and no final snapshot can still be uploading, which also meets the `> control.snapshot_timeout_seconds` term. The record is dropped before the next stop or final snapshot is dispatched, a newer intent commit or Worker report supersedes it, as does a later disconnect of the server's Worker (whose release then waits the full `grace_seconds` from the drop, issue #3963; the record carries the instant the API read the Worker's answer the failed write follows, issue #4117, or the instant that write began when it follows none, so a disconnect after that instant is later, issue #3981), and it is not persisted. A Worker report the API loses because its session ended while the report was held through a database outage, or was queued behind a held one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2), is a separate case and still waits the full `grace_seconds`. The same grace also applies to a stop's final snapshot the Worker refused `BUSY` or `UNAVAILABLE`, which keeps the server assigned (Section 5.6, issue #3697). The refusal is recorded once the Worker has answered, so nothing of that snapshot is in flight, and again on every refused retry, so each retry waits this grace rather than the full one; the retry only takes the snapshot again, and the server is released only once one settles. It is superseded and lost on an API restart like the record above. The same grace also applies to a stop's final snapshot that a reconnect retired, with the Worker back on a new session before the API read it disconnected, which also keeps the server assigned (Section 5.6, issue #4007). The Worker sends nothing more of that snapshot, though the data plane may still commit a body of it that it holds; the retry only takes the snapshot again, and a retry that fails waits for that upload ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5.1). A final snapshot lost to a drop the API saw still waits the full `grace_seconds` from the drop. Must be positive. |
 | `reconciler.backoff_base_seconds` | `30` | | Base of the per-server exponential backoff after a failed re-dispatch; the wait doubles per consecutive failure. The count is forgotten once the reconciler has read the server converged (`running` on its assigned Worker, or stopped, released and at rest) on every tick for at least the wait it last applied, however it got there, so a later divergence starts from the base again; a server that crashes again sooner keeps escalating. A start the Worker refuses `BUSY` is not a failure for this purpose — the id is only not free yet, and the same start is accepted once the Worker settles — so it neither counts toward nor clears the backoff and is retried on the next tick. That refusal is what a start meets after a reconnect (a reservation held by a command from the previous session) or over a failed-stop orphan; a start that queues behind an in-flight command on the same session times out instead, which is an ordinary failure and does back off. A start or hydrate the Worker answers `EXPIRED` in time is treated like `BUSY`. That answer means the command waited past its expiry and was not applied ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"). A start or hydrate the Worker answers `UNAVAILABLE` is not: its Docker daemon did not answer, or a container a failed start left behind could not be ended, and no other command holds the id, so it counts like any other failure. The same split holds for a stop's final snapshot the Worker refuses (issue #3697): `BUSY` is not counted and is retried on the next tick, and `UNAVAILABLE` counts. A start that finds, just before it is sent, that a stop intent has committed, that the server was placed on another Worker, or that a stop, a drain or a failed start's revert has withdrawn the start's intent since the start began, is not sent and is not counted either: the newer transition owns the server ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Nor is a placement, or a re-sent start, that finds no start intent because a stop withdrew it after the tick listed the server. Must be positive. |
 | `reconciler.backoff_max_seconds` | `3600` | | Cap on the per-server backoff wait. Also doubles as the slack past `next_eligible_at` that keeps crash-loop damping alive across a slow (modded) boot's `starting` window. That expiry does not apply while the server reads converged; there only the settled wait described under `backoff_base_seconds` forgives the count. A deleted server's count is dropped at once. Must be positive, `>=` `backoff_base_seconds`, and `>= 600` (a smaller slack lets a still-diverged server expire and reset its failure count, re-arming the boot-crash loop). |
 
@@ -625,7 +685,10 @@ The API tracks each server's Minecraft game port (DATABASE.md Section 7,
 in-range port, unique deployment-wide — so two servers never collide on a port.
 An operator may instead supply an explicit `game_port` in the
 create request; it is rejected with 422 when out of range and 409 when already
-taken. A delete frees the server's port for reuse.
+taken. A delete frees the server's port for reuse. The allocator skips port
+25575, the RCON port in every server's `server.properties`, and a create or
+update request that asks for it explicitly is refused with 409 like a taken
+port.
 
 The API also tracks each server's public Bedrock **UDP** port
 (`server.bedrock_port`), allocated from a dedicated window — an
@@ -809,8 +872,26 @@ the poll cadence; the schedules themselves are per-server rows.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too: their send grace is derived as max(60 s, `tick_seconds`), so warnings are reliable whenever the tick is at most 60. With a coarser tick a warning fires up to one tick late (always strictly before the action), and a warning offset smaller than the tick may be skipped entirely — logged, never silent. |
-| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` sets none, so Docker kills the API 10 s after the stop ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9, Decide #4185). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
+| `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too, in a pass of their own beside the tick, so a long scheduled action on any server (a backup, or a stop's final snapshot) does not delay them. Their send grace is derived as max(60 s, `tick_seconds`), so a warning fires at worst one tick late, always strictly before the action, unless a warning pass itself runs long on a Worker slow to answer, or the server is mid-transition at the warn instant (a restart in flight): that warning goes out once the server runs again within the grace. A warning offset smaller than the tick may be skipped entirely — logged, never silent. |
+| `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
+
+**A backup of a server that has not changed** (issue #4083). The store
+generation moves when a publish (a snapshot or a restore) or an at-rest
+write (a file edit, an upload, a plugin change) changes the store, and also
+when one fails after its generation bump ([`STORAGE.md`](STORAGE.md) Section
+4.4), which can cost one extra archive. A due
+`backup` occurrence on a server at rest whose store is still at the generation
+of the server's newest scheduled backup, whichever schedule took it, writes no
+archive, since it would hold the same bytes. A scheduled backup a check has since
+found `unreadable` or `quarantined` does not count, so the newest one that is
+neither is compared, and with none the occurrence writes an archive. A skip is
+recorded as a `skipped` run with the detail `unchanged`, and the schedule
+advances; no retention prune follows. Only scheduled backups count: a manual
+backup always writes an archive, and does not stand in for a scheduled one. A
+running server is never skipped this way, because its world changes before a
+snapshot moves the generation. Rows from before this rule carry no generation,
+so the first scheduled run after the upgrade writes one archive. Deleting the
+newest scheduled backup makes the next run write one again.
 
 **A backup on a server a stop still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and an archive taken before then would lack
@@ -858,14 +939,48 @@ backup it cancels leaves no row unless its row's COMMIT was already sent:
 - Before the COMMIT is sent, the backup deletes the archive it wrote, in a
   delete shielded from any later cancellation and bounded at 5 s. A delete that
   fails or runs out is logged, and leaves an archive with no row for the
-  row-less archive reclaim (Section 5.15).
+  row-less archive reclaim (Section 5.15). So does a backup that had already
+  failed for another reason and was deleting its archive when the cancel came:
+  that delete is not shielded, so the cancel stops it.
 - During the archive write, there is nothing to delete yet. The object store
-  aborts its upload. On the fs backend the write's thread runs on and still
-  writes the archive, which the reclaim deletes after its grace; the process
-  waits for that thread before it exits, and a kill first leaves a
-  `.backup.*.tmp` spool, which the storage sweep removes.
+  aborts its upload. On the fs backend the write's thread runs on to its end,
+  and, if the thread ends within the 300 s executor join, its archive is then
+  deleted: the process waits up to those 300 s for that thread before it
+  exits. A kill before that leaves a `.backup.*.tmp` spool, which the storage
+  sweep removes, or, once the thread has renamed the archive into place, an
+  archive with no row for the row-less archive reclaim.
 - Once the COMMIT is sent, the archive is kept, since the COMMIT may have
   applied.
+
+**The shutdown budget** (issue #4185). The api service deliberately has no
+`stop_grace_period` in `compose.yaml` (issue #2934, kept by Decide #4185), so
+Docker kills the API 10 s after its `SIGTERM`, and a kill runs no cleanup. With
+the defaults, the shutdown fits in those 10 s. Its steps run in this order:
+
+| Step | Bound |
+|---|---|
+| uvicorn stops accepting connections, asks the open ones to close, and waits for the HTTP requests still open | about 0.2 s, plus any request still open, which it sets no limit for |
+| The schedule drain | `schedule.shutdown_drain_seconds`, `0` by default |
+| A backup the drain cancels deletes its archive | 5 s |
+| The metrics listener stops, when `metrics.enabled` | 5 s |
+| The other background tasks are cancelled, the retention prunes that policy writes started among them, and the gRPC server stops with every RPC aborted | milliseconds |
+| The Worker sessions' teardowns finish ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.4) | 1 s, then 2 s for the ones cancelled at 1 s to settle |
+| The engines are disposed | milliseconds |
+
+With the defaults the bounded waits add up to 8 s: the 5 s, then the
+teardowns' 1 s and 2 s. That leaves 2 s for uvicorn's own steps and a margin. A
+test in the api suite runs the teardowns' wait at these bounds and fails if,
+after the default drain and the 5 s, it leaves less than 1 s of the api's
+grace. The budget does not cover an HTTP request still open
+after the stop, the metrics listener, a database that stops answering (a
+cancelled backup or retention prune then also waits up to 5 s for its
+lifecycle lock's release, and 2 s more to close that connection), or the fs
+archive write's thread above.
+
+A `PUT …/backups/retention` answers once the policy is committed, and the
+prune it starts runs on in the background (issue #4168). The shutdown cancels
+such a prune rather than wait for it: the backups it has yet to delete are left
+for the next prune, after the next successful scheduled backup or policy write.
 
 To let a scheduled run finish instead, set `schedule.shutdown_drain_seconds`
 and give the api service a `stop_grace_period` above the drain plus 5 s plus the
@@ -896,8 +1011,11 @@ store's last-modified time, so the grace must also exceed how far the API's
 clock runs ahead of the store's. The 7-day default also spares, for a while,
 the archives a database restored to an earlier point no longer has rows for
 (STORAGE.md Section 4.3). A reclaim that fails at startup is logged and the
-API still starts. The archives left under a deleted server are not reclaimed
-(issue #4165).
+API still starts. Under a deleted server, the reclaim deletes each archive past
+the same grace except the one `DeleteServer` kept, which its `kept-backup.json`
+record names (STORAGE.md Section 2.1). Such an archive is one a backup that
+lost its lifecycle lock wrote after the delete. A server deleted before the
+record existed is skipped, with an INFO line on each pass.
 
 The sweep loop's first pass comes one full interval after startup, because the
 one-shot startup sweep and reclaim have just run. The resource-pack GC's first
@@ -908,7 +1026,7 @@ passes of both follow the interval.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `storage_sweep.interval_seconds` | `86400` | | Loop resolution: how often the sweep wakes to reclaim orphan staging/snapshot prefixes, abort orphan in-progress multipart uploads and reclaim row-less backup archives, and how often the resource-pack GC wakes to reclaim stored packs no row names. A daily default matches the sibling GC loops and bounds accumulation without a restart. Must be positive. |
-| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How old a backup archive no row names must be before the row-less archive reclaim deletes it, by the store's last-modified time (7 days by default). The age counts from the archive's write, not from when it lost its row. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
+| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How old a backup archive no row names must be before the row-less archive reclaim deletes it, by the store's last-modified time (7 days by default). Under a deleted server, the same for every archive but the one its delete kept. The age counts from the archive's write, not from when it lost its row. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
 
 ---
 
@@ -959,8 +1077,8 @@ section fixes only what the operator configures.
 | `driver.container.game_bind_ip` | `127.0.0.1` | | Host interface the `container` driver publishes each server's **game** port on. The default is loopback-only; set `0.0.0.0` to accept players from outside the host (the firewall then governs exposure). Must be a valid IP address. RCON always stays on loopback regardless of this value. |
 | `driver.container.network` | *(empty)* | | User-defined Docker network the `container` driver attaches each MC container to. Empty (default): containers run on the default bridge and RCON is published to the host loopback. When set — the containerized-worker topology — the driver attaches MC containers to this network, **drops** the host RCON publication, and dials RCON at the container's name over the network (the network's container-name DNS resolves it). The game-port publication is unchanged either way. **Must be a *user-defined* network** (`docker network create …`): the default `bridge` has no container-name DNS, so the RCON dial would silently fail. The value is not validated against the daemon at config load. |
 | `driver.container.user` | `25565:25565` under a root Worker; the Worker's own `uid:gid` otherwise | | Numeric `uid:gid` the `container` driver runs every MC container as — the launch container and the Forge install container — and hands the server's working set to before each container create (a recursive `chown` of whatever that user does not already own), so the server can write its world, logs and config (SECURITY.md Section 6, "Container hardening"). Uid `0` and names are rejected. A Worker running as **root** (the shipped compose topology) can read, snapshot and delete what any uid wrote, so any unprivileged `uid:gid` works; the default is a fixed id with no account behind it. A Worker running **unprivileged** can only run servers as itself: leave the key unset — setting it to anything but the Worker's own `uid:gid` is a startup error. The same user must not be shared with a service whose data the servers should not own (the `api` and `relay` images run as `10001`). |
-| `driver.container.log_max_size` | `50m` | | Size at which each MC container's `json-file` log rotates. The `container` driver sets the log driver, this size and `driver.container.log_max_file` on every container it creates, the launch container and the Forge install container alike, so they take precedence over the Docker daemon's `log-driver` and `log-opts` ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4, "Container log rotation"). A positive integer plus `k`, `m` or `g`, in either case; anything else, `-1` (unlimited) included, is a startup error. A changed value reaches a server when it next starts, which creates its container anew. `compose.yaml` forwards `MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE` from `.env`. |
-| `driver.container.log_max_file` | `5` | | Most `json-file` log files the `container` driver keeps per MC container, the live one included, so a container holds at most `log_max_size` times `log_max_file` of log: 250 MB at the defaults. A positive integer; anything else is a startup error. `compose.yaml` forwards `MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE` from `.env`. |
+| `driver.container.log_max_size` | `50m` | | Size at which each MC container's `json-file` log rotates. The `container` driver sets the log driver, this size and `driver.container.log_max_file` on every container it creates, the launch container and the Forge install container alike, so they take precedence over the Docker daemon's `log-driver` and `log-opts` ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4, "Container log rotation"). A positive integer plus `k`, `m` or `g`, in either case, of at least `1m`; Docker reads the units as decimal, so `1000k` is the same 1,000,000 bytes. Anything else, `-1` (unlimited) included, is a startup error, and so is a size of 2^63 bytes or more, which Docker refuses. The Worker reads each server's console, and the startup-complete line that marks the server ready, through this log. Below `1m` that read can lose console lines as the log rotates, and so that line too: it did at `10k` and `1k` on Docker 29.5.3, hence the floor (issue #4201). A changed value reaches a server when it next starts, which creates its container anew. `compose.yaml` forwards `MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE` from `.env`. |
+| `driver.container.log_max_file` | `5` | | Most `json-file` log files the `container` driver keeps per MC container, the live one included, so a container holds at most `log_max_size` times `log_max_file` of log: 250 MB at the defaults. An integer of at least `2`; anything else, `1` included, is a startup error. The console and the startup-complete line are read through this log too, and with a single file that read can lose lines, as it did on Docker 29.5.3; hence the floor (`log_max_size`, issue #4201). `compose.yaml` forwards `MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE` from `.env`. |
 
 The `container` driver picks a base image per server: `driver.container.images`
 maps a Java major version to a base image that provides that JRE (the server JAR
@@ -995,7 +1113,11 @@ The `container` driver names each container deterministically (`mcsd-<server_id>
 and labels it with this Worker's id (`mcsd.worker.id`), the server id
 (`mcsd.server.id`) and the server's Minecraft version (`mcsd.mc.version`, which
 the sweep below reads to decode the container's `server.properties` the way that
-version's server does). At startup it sweeps and force-removes every container
+version's server does). A launch container also carries the RCON port it was
+created with (`mcsd.rcon.port`): the sweep's best-effort RCON `save-on` to a
+running container dials that port, not the `rcon.port` the server's own code may
+since have written to its `server.properties`, and is skipped for a container
+without the label (issue #4513). At startup it sweeps and force-removes every container
 carrying its own worker-id label before launching any server, then removes a
 container after the server exits, and a Forge install container once the install
 is over. Each removal waits at most 10 s for the daemon; a container it leaves
@@ -1029,10 +1151,13 @@ working set to decide whether Forge is installed, so it never reads what a
 container of the server is still writing. Forge counts as installed only while
 the record of a completed install is present: `.mcsd_forge_installed` at the
 working-set root, which the driver writes once an installer exited 0 and left an
-args file or a legacy `forge-*.jar`. It is an ordinary file of the working set, so
-snapshots and hydrates carry it. A server without it, one installed by a Worker
-from before the record existed included, runs the installer on its next start
-and never launches what its working set holds. A Forge install, the first
+args file or a legacy `forge-*.jar`. It holds the SHA-256 of that installer, and
+counts only while it names the installer at the start's JAR relpath, or no
+installer is there. It is an ordinary file of the working set, so snapshots and
+hydrates carry it. A server without it, or whose installer is another one (a
+Forge update), runs the installer on its next start and never launches what its
+working set holds; so does one installed by a Worker from before the record
+named the installer. A Forge install, the first
 attempt or a retry, passes both checks before it removes that record and the
 stale install artifacts an earlier install left, and removes nothing when it is
 refused ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 6, "Forge servers
@@ -1095,8 +1220,10 @@ can end the wait up to that scan's length past the 90 s; the stop then still
 goes on as below. A scan that fails, other than on an entry that changed under
 it, ends the wait at once, since no later scan can settle either: for example a
 working set nested deeper than 128 directories (issue #3977). A flush whose wait
-ends settled logs `stop flush: working set settled` at `INFO`, with the
-`save-off` and `save-all` round trips as `save_off_ms` and `save_all_ms`; one
+ends settled logs `stop flush: working set settled` at `INFO`, with how long
+the `save-off` and `save-all` commands took as `save_off_ms` and `save_all_ms`,
+each being any wait for another RCON command to the same server to finish (the
+Worker sends one at a time per server) plus the command's own round trip; one
 that does not logs `stop flush: working set did not settle; stopping anyway` at
 `WARN`, with the reason as `error`. If that flush succeeds the container is
 killed outright, since the world is already on disk. Otherwise the
@@ -1161,15 +1288,19 @@ that at its default:
 | API `control.stop_timeout_seconds` (Section 5.1) | 600 s | the 550 s stop round trip, with 50 s to spare |
 | API restart budget (`stop_timeout_seconds + command_timeout_seconds`) | 630 s | the same stop leg, then the relaunch |
 | API `reconciler.grace_seconds` (Section 5.6) | 660 s | above its 630 s floor, so a stop still in flight is never replayed |
-| Worker `stop_grace_period` (`compose.yaml`) | 600 s | `Manager.Close`'s 550 s worst case: a retry stop it joins, then the same restore |
+| Worker `stop_grace_period` (`compose.yaml`) | 600 s | `Manager.Close`'s 550 s worst case: every stop executing when the shutdown begins, then the same restore |
 
 A test (`TestComposeWorkerStopGraceCoversClose`, `worker/cmd/worker`) fails if
 the compose value ever falls below the Worker's computed bound.
 
 **When the Worker shuts down mid-stop.** The final SIGKILL is the Worker's to
-send, and an operator's stop is not one the Worker's shutdown waits for (only a
-retry stop is). So at shutdown, before anything else, the Worker hands every
-stop still in flight to the Docker daemon. It sends `docker stop` with the grace
+send. The Worker's shutdown waits for every stop executing when it begins,
+whoever dispatched it: a `StopServer`, a `RestartServer`'s stop leg, or the
+Worker's own retry stop (issue #3168). A stop still queued is discarded. The
+wait alone does not secure the kill: the Worker is SIGKILLed at its
+`stop_grace_period`, and a stop can begin after the shutdown has. So at
+shutdown, before anything else, the Worker hands every stop still in flight to
+the Docker daemon. It sends `docker stop` with the grace
 that stop had left: up to the flush budget plus the cap while the flush is
 running, and the cap's remainder once the escalation has started. Docker
 finishes a stop even after the client that sent it has gone (verified on Docker
@@ -1205,7 +1336,8 @@ background, each time with the grace left until the same due time, until one
 request is confirmed written to the daemon or the due time passes. A repeated
 `docker stop` on a container that is already stopping is harmless; the daemon
 still owns the kill. The retries add nothing to the stop or to the Worker's
-shutdown.
+shutdown. Because the shutdown waits for a stop that was executing, the Worker
+stays up, and its retries go on, until that stop ends.
 
 Some cases are not covered. If no request ever reaches the daemon (it stays
 unreachable for the whole window while the Worker shuts down), the stop fails

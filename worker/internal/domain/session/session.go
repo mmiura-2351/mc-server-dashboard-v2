@@ -39,6 +39,14 @@ type Runner struct {
 	// #1617). Quick commands bypass it (issue #169).
 	sem chan struct{}
 
+	// undelivered is the status change whose send failed as its session ended,
+	// as the handler queued it (issue #3746). The handler has handed it over, so
+	// the next serve sends it before anything else. Everything still queued for
+	// its server is newer, the next registration's resync reports included, so
+	// it reaches the API in the order an unbroken stream would have sent it
+	// (#3587). Only Run's goroutine touches it, so it needs no lock.
+	undelivered *StatusEvent
+
 	// dispatcher holds the per-server command lanes for the active stream. It is
 	// (re)created on every serve and torn down with the stream; nil between
 	// connections. Stored on the Runner so tests can observe lane lifecycle.
@@ -228,6 +236,13 @@ const maxConcurrentLanes = 4
 // lanes and the inline path) flow back through the results channel so all
 // transport Sends happen on this one goroutine (a gRPC stream is not safe for
 // concurrent Send).
+//
+// serve joins no lane when it returns, at a Worker shutdown as at a dropped
+// stream (issue #3168). A command still queued is discarded (runLane). A stop
+// already executing, a StopServer or a RestartServer's stop leg, is waited for by
+// the handler instead: the instance manager's Close joins it before the Worker
+// exits. Every other command already executing is abandoned at a shutdown, a
+// hydrate or a snapshot by design, since its blocked I/O cannot be interrupted.
 func (r *Runner) serve(ctx context.Context, transport Transport, interval time.Duration) error {
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -266,6 +281,13 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 	heartbeat := r.clock.NewTimer(interval)
 	defer heartbeat.Stop()
 
+	if r.undelivered != nil {
+		if err := r.sendStatusChange(serveCtx, transport, *r.undelivered); err != nil {
+			return fmt.Errorf("send status change: %w", err)
+		}
+		r.undelivered = nil
+	}
+
 	for {
 		select {
 		case <-serveCtx.Done():
@@ -273,20 +295,20 @@ func (r *Runner) serve(ctx context.Context, transport Transport, interval time.D
 		case err := <-recvErr:
 			return err
 		case o := <-results:
+			// select picks at random among ready cases, so it can take a result
+			// after the session has ended. That result reaches no one, and a final
+			// snapshot cancelled by the session's end would answer TRANSFER_FAILED,
+			// releasing the server the API holds for it (issue #4007). Such a
+			// result exists only once serveCtx is done, so this check catches it.
+			if err := serveCtx.Err(); err != nil {
+				return err
+			}
 			if err := r.sendResult(serveCtx, transport, o); err != nil {
 				return fmt.Errorf("send command result: %w", err)
 			}
 		case event := <-events:
-			err := transport.SendStatusChange(serveCtx, event)
-			if errors.Is(err, ErrMessageTooLarge) {
-				// The transition is what the API reconciles on; only the free-text
-				// detail can be this large, so it is what gives way.
-				r.logger.Warn("status change exceeds the control-plane message limit; sending it without its detail",
-					"server_id", event.ServerID, "state", event.State)
-				event.Detail = ""
-				err = transport.SendStatusChange(serveCtx, event)
-			}
-			if err != nil {
+			if err := r.sendStatusChange(serveCtx, transport, event); err != nil {
+				r.undelivered = &event
 				return fmt.Errorf("send status change: %w", err)
 			}
 		case logEvent := <-logs:
@@ -344,6 +366,21 @@ func (r *Runner) receiveLoop(ctx context.Context, transport Transport, disp *dis
 
 		disp.dispatch(queuedCommand{cmd: cmd, receivedAt: r.clock.Now()})
 	}
+}
+
+// sendStatusChange sends a status change. One the transport refuses as over the
+// control-plane message limit is sent again without its detail.
+func (r *Runner) sendStatusChange(ctx context.Context, transport Transport, event StatusEvent) error {
+	err := transport.SendStatusChange(ctx, event)
+	if errors.Is(err, ErrMessageTooLarge) {
+		// The transition is what the API reconciles on; only the free-text
+		// detail can be this large, so it is what gives way.
+		r.logger.Warn("status change exceeds the control-plane message limit; sending it without its detail",
+			"server_id", event.ServerID, "state", event.State)
+		event.Detail = ""
+		err = transport.SendStatusChange(ctx, event)
+	}
+	return err
 }
 
 // outcome is a command's result on its way to the single serialized sender,

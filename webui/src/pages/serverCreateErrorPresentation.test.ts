@@ -9,8 +9,8 @@ import {
 
 describe("serverCreateErrorPresentation", () => {
   // Each reason names the one thing to change; the generic toast would not.
-  // `config_too_large` and `config_lone_surrogate` are the config-blob rules
-  // (issue #94) this wizard's flat string overrides can trip (issue #2838).
+  // `config_too_large` is the config-blob rule (issue #94) this wizard's flat
+  // string overrides can trip.
   it.each([
     ["port_taken", "serverCreate.error.port_taken"],
     ["port_out_of_range", "serverCreate.error.port_out_of_range"],
@@ -19,7 +19,10 @@ describe("serverCreateErrorPresentation", () => {
     ["invalid_memory_limit", "serverCreate.error.invalid_memory_limit"],
     ["invalid_cpu_allocation", "serverCreate.error.invalid_cpu_allocation"],
     ["config_too_large", "serverCreate.error.config_too_large"],
-    ["config_lone_surrogate", "serverCreate.error.config_lone_surrogate"],
+    // A retry does not help these three, or helps only later (issue #4544).
+    ["port_range_exhausted", "serverCreate.error.port_range_exhausted"],
+    ["retired_config_key", "serverCreate.error.retired_config_key"],
+    ["catalog_unavailable", "serverCreate.error.catalog_unavailable"],
   ] as const)("toasts %s with its specific message", (reason, key) => {
     expect(serverCreateErrorPresentation(reason)).toEqual({
       target: "toast",
@@ -34,6 +37,19 @@ describe("serverCreateErrorPresentation", () => {
     ["slug_taken", "slug", "serverCreate.error.slug_taken"],
   ] as const)("puts %s inline on the %s field", (reason, target, key) => {
     expect(serverCreateErrorPresentation(reason)).toEqual({ target, key });
+  });
+
+  // The API refuses a lone surrogate in any request string as a
+  // validation_error (issue #4520); in an override it keeps its own message.
+  it("toasts a lone surrogate in an override with its message", () => {
+    const body = {
+      reason: "validation_error",
+      errors: [{ type: "string_unicode", loc: ["body", "config", "motd"] }],
+    };
+    expect(serverCreateErrorPresentation("validation_error", body)).toEqual({
+      target: "toast",
+      key: "serverCreate.error.config_lone_surrogate",
+    });
   });
 
   // A structural validation_error the name field could not claim, or a failure

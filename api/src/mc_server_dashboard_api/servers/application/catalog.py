@@ -23,6 +23,8 @@ from mc_server_dashboard_api.servers.application.plugin_manifest import (
 )
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
+    holds_jar,
+    reconciled,
     undo_on_failure,
     withdraw_install,
 )
@@ -64,10 +66,12 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
     content_dir_for_server_type,
+    current_working_set_path,
     is_valid_plugin_filename,
     loader_type_for_server_type,
     modrinth_loader_for_server_type,
     sanitize_plugin_filename,
+    strip_disabled_suffix,
     working_set_path,
     working_set_present,
 )
@@ -524,7 +528,7 @@ class InstallFromCatalog:
                 # tracked + cached but never written there. The write follows
                 # the commit so a commit failure cannot orphan a working-set
                 # jar with no DB row (issue #1826), and a failed write takes
-                # the row back out (issue #4001).
+                # the row back out (issue #4001) unless the jar landed (#4231).
                 if working_set_present(enabled=True, side=side):
                     async with undo_on_failure(
                         self.uow,
@@ -535,6 +539,14 @@ class InstallFromCatalog:
                             bedrock_port=bedrock_port,
                             now=now,
                         ),
+                        landed=lambda: holds_jar(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=rel_path,
+                            sha256=sha256,
+                        ),
+                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``: one level deep, under a
                         # name ``_catalog_filename`` bounds to 246 bytes, so the
@@ -751,11 +763,8 @@ class UpdatePlugin:
         # no file. Reconciling old -> new keeps rel_path and the on-disk file
         # consistent and never orphans the prior .disabled file.
         new_clean_path = f"{content_dir}/{safe_filename}"
-        old_path = working_set_path(
-            clean_path=plugin.rel_path.removesuffix(".disabled"),
-            enabled=plugin.enabled,
-            side=plugin.side,
-        )
+        old_clean_path = strip_disabled_suffix(plugin.rel_path)
+        old_path = current_working_set_path(plugin)
         new_path = working_set_path(
             clean_path=new_clean_path, enabled=plugin.enabled, side=plugin.side
         )
@@ -811,10 +820,21 @@ class UpdatePlugin:
                 # file after the DB commit so a commit failure does not leave
                 # diverged files (#1826), and put the row back on its old
                 # version when the write fails (#4001): the old file is still
-                # in place then. A client-only jar has no working-set file.
+                # in place then. A write that landed keeps the new version, and
+                # its old file goes as on success (#4231). A client-only jar has
+                # no working-set file.
                 if new_path is not None:
                     async with undo_on_failure(
-                        self.uow, lambda: self.uow.plugins.update(plugin)
+                        self.uow,
+                        lambda: self.uow.plugins.update(plugin),
+                        landed=lambda: holds_jar(
+                            self.file_store,
+                            community_id=community_id,
+                            server_id=server_id,
+                            rel_path=new_path,
+                            sha256=sha256,
+                        ),
+                        server_id=server_id,
                     ):
                         # ``<content dir>/<filename>``, ``.disabled`` or not: one
                         # level deep, under a name ``_catalog_filename`` bounds
@@ -826,15 +846,32 @@ class UpdatePlugin:
                             rel_path=new_path,
                             content=content,
                         )
+                # A failed delete of the old file puts the row back on its old
+                # version too (#4472), in a block of its own, as it reads back
+                # its own step: the old file gone. The new file stays beside the
+                # old one, and a repeat writes it again and deletes the old one.
                 if old_path is not None and old_path != new_path:
-                    try:
-                        await self.file_store.delete_file(
+                    async with undo_on_failure(
+                        self.uow,
+                        lambda: self.uow.plugins.update(plugin),
+                        landed=lambda: reconciled(
+                            self.file_store,
                             community_id=community_id,
                             server_id=server_id,
-                            rel_path=old_path,
-                        )
-                    except ServerFileNotFoundError:
-                        pass
+                            clean_path=old_clean_path,
+                            current_path=old_path,
+                            desired_path=None,
+                        ),
+                        server_id=server_id,
+                    ):
+                        try:
+                            await self.file_store.delete_file(
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=old_path,
+                            )
+                        except ServerFileNotFoundError:
+                            pass
                 return updated_plugin
 
 

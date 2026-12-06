@@ -51,6 +51,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     PortOutOfRangeError,
     RetiredConfigKeyError,
     ServerAssignedError,
+    ServerDeleteIncompleteError,
     ServerFileNotFoundError,
     ServerNameAlreadyExistsError,
     ServerNotFoundError,
@@ -259,7 +260,9 @@ class CreateServer:
     validated against the range (422 out of range) and the taken set (409 taken).
     The deployment-wide ``UNIQUE(game_port)`` constraint is the ultimate guard; the
     pre-read is the friendly check that turns the common case into a typed error
-    rather than an IntegrityError. The assigned port is persisted on the row.
+    rather than an IntegrityError. The assigned port is persisted on the row. A
+    create that chose no port and loses its picked port to a racer's commit picks
+    again once (issue #4544).
 
     After the row commits, an **initial working-set seeding** step writes any seed
     files into the server's first published version through the Storage write path
@@ -385,62 +388,77 @@ class CreateServer:
         # half-written. Nothing else knows the id yet, so the lock is free.
         server_id = ServerId.new()
         async with self.lifecycle_lock.hold(server_id) as lock:
-            async with self.uow:
-                # Resolve the game port inside the transaction that adds the row,
-                # so the taken-set read and the insert are consistent; the UNIQUE
-                # constraint backstops a concurrent racer (raises on commit). An
-                # explicit port is validated (range -> 422, taken -> 409);
-                # otherwise pick the lowest free.
-                taken = await self.uow.servers.list_game_ports()
-                if game_port is None:
-                    assigned_port = pick_lowest_free_port(self.port_range, taken=taken)
+            # Two creates that both chose no port can read the same lowest free
+            # port, and the second commit then loses it to UNIQUE(game_port). That
+            # request chose no port, so it picks again from a fresh read, once
+            # (issue #4544). A second loss is the 409 an explicit port gets.
+            for attempt in (1, 2):
+                try:
+                    async with self.uow:
+                        # Resolve the game port inside the transaction that adds the
+                        # row, so the taken-set read and the insert are consistent; the
+                        # UNIQUE constraint backstops a concurrent racer (raises on
+                        # commit). An explicit port is validated (range -> 422, taken
+                        # -> 409); otherwise pick the lowest free.
+                        taken = await self.uow.servers.list_game_ports()
+                        if game_port is None:
+                            assigned_port = pick_lowest_free_port(
+                                self.port_range, taken=taken
+                            )
+                        else:
+                            assigned_port = validate_explicit_port(
+                                game_port, self.port_range, taken=taken
+                            )
+                        # Assign the relay slug (issue #955, #981): if the caller
+                        # supplied an explicit non-blank slug, validate it (422 invalid,
+                        # 409 taken) and use it; otherwise auto-generate a 6-char random
+                        # slug. Both paths run inside the same transaction that inserts
+                        # the row so the taken-set read and insert are consistent; the
+                        # UNIQUE constraint backstops a racer.
+                        taken_slugs = await self.uow.servers.list_slugs()
+                        explicit_slug = (
+                            slug.strip() if slug is not None and slug.strip() else None
+                        )
+                        if explicit_slug is not None:
+                            validate_slug(explicit_slug)
+                            if explicit_slug in taken_slugs:
+                                raise SlugAlreadyTakenError(explicit_slug)
+                            assigned_slug = explicit_slug
+                        else:
+                            assigned_slug = generate_slug(taken=taken_slugs)
+                        server = Server(
+                            id=server_id,
+                            community_id=community_id,
+                            name=server_name,
+                            mc_edition=mc_edition,
+                            mc_version=mc_version,
+                            server_type=parsed_type,
+                            config=config,
+                            game_port=assigned_port,
+                            slug=assigned_slug,
+                            # A new server is at rest: the operator has not asked it to
+                            # run, and no Worker has reported on it (DATABASE.md
+                            # Section 7).
+                            desired_state=DesiredState.STOPPED,
+                            observed_state=ObservedState.STOPPED,
+                            observed_at=None,
+                            assigned_worker_id=None,
+                            created_at=now,
+                            updated_at=now,
+                            # Unstartable until its working set is whole (issue #4065).
+                            creation_incomplete=True,
+                        )
+                        await self.uow.servers.add(server)
+                        # A start may take the lock once it is lost, so the row is not
+                        # made visible without it (issues #3927, #4045): a loss here
+                        # refuses with no row.
+                        await lock.ensure_held()
+                        await self.uow.commit()
+                except PortAlreadyTakenError:
+                    if game_port is not None or attempt == 2:
+                        raise
                 else:
-                    assigned_port = validate_explicit_port(
-                        game_port, self.port_range, taken=taken
-                    )
-                # Assign the relay slug (issue #955, #981): if the caller supplied an
-                # explicit non-blank slug, validate it (422 invalid, 409 taken) and use
-                # it; otherwise auto-generate a 6-char random slug. Both paths run
-                # inside the same transaction that inserts the row so the taken-set read
-                # and insert are consistent; the UNIQUE constraint backstops a racer.
-                taken_slugs = await self.uow.servers.list_slugs()
-                explicit_slug = (
-                    slug.strip() if slug is not None and slug.strip() else None
-                )
-                if explicit_slug is not None:
-                    validate_slug(explicit_slug)
-                    if explicit_slug in taken_slugs:
-                        raise SlugAlreadyTakenError(explicit_slug)
-                    assigned_slug = explicit_slug
-                else:
-                    assigned_slug = generate_slug(taken=taken_slugs)
-                server = Server(
-                    id=server_id,
-                    community_id=community_id,
-                    name=server_name,
-                    mc_edition=mc_edition,
-                    mc_version=mc_version,
-                    server_type=parsed_type,
-                    config=config,
-                    game_port=assigned_port,
-                    slug=assigned_slug,
-                    # A new server is at rest: the operator has not asked it to run, and
-                    # no Worker has reported on it (DATABASE.md Section 7).
-                    desired_state=DesiredState.STOPPED,
-                    observed_state=ObservedState.STOPPED,
-                    observed_at=None,
-                    assigned_worker_id=None,
-                    created_at=now,
-                    updated_at=now,
-                    # Unstartable until its working set is whole (issue #4065).
-                    creation_incomplete=True,
-                )
-                await self.uow.servers.add(server)
-                # A start may take the lock once it is lost, so the row is not
-                # made visible without it (issues #3927, #4045): a loss here
-                # refuses with no row.
-                await lock.ensure_held()
-                await self.uow.commit()
+                    break
             await self._seed_initial_working_set(
                 community_id=community_id,
                 server_id=server.id,
@@ -484,10 +502,11 @@ class CreateServer:
         There is no ``ensure_held()`` between attempts either, for the same
         reason: every write the clear vouches for is done. Any other failure of
         the write or its commit, or the last attempt's, is
-        :class:`WorkingSetSeedFailedError`, the row still unstartable.
+        :class:`WorkingSetSeedFailedError`, the row still unstartable. A retry
+        that succeeds logs one INFO with the attempts it took (issue #4216).
         """
 
-        for delay in (*_END_CREATION_RETRY_DELAYS, None):
+        for attempt, delay in enumerate((*_END_CREATION_RETRY_DELAYS, None), 1):
             try:
                 async with self.uow:
                     await self.uow.servers.clear_creation_incomplete(server.id)
@@ -504,6 +523,12 @@ class CreateServer:
                 await self.sleep(delay)
             else:
                 server.creation_incomplete = False
+                if attempt > 1:
+                    _logger.info(
+                        "ended the server's creation after %d attempts",
+                        attempt,
+                        extra={"server_id": str(server.id.value)},
+                    )
                 return
 
     async def _seed_initial_working_set(
@@ -658,6 +683,30 @@ class BedrockJoinability:
 
 
 @dataclass(frozen=True)
+class EnabledBackupSchedules:
+    """Whether a server has an enabled ``backup`` schedule (issue #4167).
+
+    The server read's ``has_enabled_backup_schedule`` and the status snapshot's:
+    with no retention policy, such a server keeps every scheduled backup, so
+    the WebUI warns any ``backup:read`` holder from it without reading the
+    schedules, which need ``schedule:read``. Derived from the schedule rows at
+    read time, so it never goes stale. :meth:`for_servers` is the batched form
+    for the servers list and the community snapshot.
+    """
+
+    uow: UnitOfWork
+
+    async def for_server(self, server_id: ServerId) -> bool:
+        return server_id in await self.for_servers([server_id])
+
+    async def for_servers(
+        self, server_ids: Sequence[ServerId]
+    ) -> AbstractSet[ServerId]:
+        async with self.uow:
+            return await self.uow.schedules.enabled_backup_server_ids(server_ids)
+
+
+@dataclass(frozen=True)
 class UpdateServer:
     """Edit a server's name/config/game port (server:update).
 
@@ -677,10 +726,11 @@ class UpdateServer:
     override on a running server is a 422, not a 409 (the precedence ruling).
 
     A **game port** change (issue #311) is at-rest only and validated like create:
-    the new port must be in the configured range (422 out of range) and free
-    deployment-wide (409 taken), the deployment-wide ``UNIQUE(game_port)`` the
-    ultimate backstop (#261). It rewrites ``server-port=<port>`` in the at-rest
-    ``server.properties`` through the file write seam so the DB ``game_port`` and
+    the new port must be in the configured range (422 out of range), free
+    deployment-wide and not reserved (409 taken), the deployment-wide
+    ``UNIQUE(game_port)`` the ultimate backstop (#261). It rewrites
+    ``server-port=<port>`` in the at-rest ``server.properties`` through the file
+    write seam so the DB ``game_port`` and
     the real bind port stay in sync; a server with no properties file is refused
     (#2623) rather than handed a file holding only the port line. The range check
     runs before the state gate (the same 422-before-409 precedence); the file
@@ -688,19 +738,22 @@ class UpdateServer:
     unique-violation race) does not leave the file and row out of step.
 
     The inverse divergence, a committed row and a failed file write, is repaired
-    by a retry (issue #2825). An edit that finds the server quiescent brings the
-    file to what the row says for what the edit carries, whether or not it
-    changed the row: the retry finds the row already as it asks, so only the
-    file can say what is still owed. A ``game_port`` or a ``config`` brings the
-    tracked port. A ``config`` brings the overrides when it changes them or is
-    the config the row already holds, as a retry's is; one that changes only
-    other keys, such as the memory limit, leaves the file's overrides alone, so
-    a value the console wrote there (``/whitelist`` writes ``white-list``) is
-    not taken back. An edit of a server a Worker still holds, which only a
-    safe-keys-only edit can be, leaves the file to a later one. An override the
-    failed edit removed is the exception: the row no longer names it, so its
-    line stays in the file until it is removed there, which the files API
-    allows for a key the platform does not manage.
+    by a retry (issue #2825), with the two exceptions below. An edit that finds
+    the server quiescent brings the file to what the row says for what the edit
+    carries, whether or not it changed the row: the retry finds the row already
+    as it asks, so only the file can say what is still owed. A ``game_port`` or
+    a ``config`` brings the tracked port. A ``config`` brings the overrides when
+    it changes them or is the config the row already holds, as a retry's is;
+    one that changes only other keys, such as the memory limit, leaves the
+    file's overrides alone, so a value the console wrote there (``/whitelist``
+    writes ``white-list``) is not taken back. Hence the first exception: once
+    such an edit has come after the failed one, the retry's ``config`` is no
+    longer the row's and writes no overrides; sending the row's own does.
+    An edit of a server a Worker still holds, which only a safe-keys-only edit
+    can be, leaves the file to a later one. An override the failed edit removed
+    is the other exception: the row no longer names it, so its line stays in
+    the file until it is removed there, which the files API allows for a key
+    the platform does not manage.
 
     A **config-overrides** edit on a server whose ``server.properties`` is absent
     seeds the whole platform half before applying the overrides (issue #2810), so
@@ -773,6 +826,15 @@ class UpdateServer:
             found = await self.uow.servers.get_by_id(server_id)
         if found is None or found.community_id != community_id:
             raise ServerNotFoundError(str(server_id.value))
+        # Every edit — including a no-op PATCH that touches nothing — requires
+        # ``server:update`` (the conservative default, so a PATCH cannot leak
+        # server detail or act as a state oracle without any permission). It is
+        # checked after existence (a missing server is 404, no existence signal)
+        # and before the lock, so a held lock is no 409 to a caller without it
+        # (issue #4510). The per-key ``backup:schedule`` branch (#458) is gone:
+        # the backup cadence moved to the general scheduler (#1840).
+        if not await authorize(_SERVER_UPDATE_PERMISSION):
+            raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
         # Hold the per-server lifecycle lock around the read-check-mutate-commit
         # transaction (issue #827): the at-rest gate and the same-transaction
         # server.properties rewrite must serialize against a concurrent start, so a
@@ -792,22 +854,12 @@ class UpdateServer:
                 # The config diff drives the at-rest gate (issue #115): it applies
                 # unless this is a safe-keys-only config edit — a config update
                 # whose changed keys are all in ``_SAFE_CONFIG_KEYS``, with no name
-                # change and no port change, may run in any state. Every edit is
-                # gated by ``server:update`` (checked after existence — a missing
-                # server is 404, no existence signal — and before the at-rest
-                # gate).
+                # change and no port change, may run in any state.
                 changed_keys = (
                     set()
                     if config is None
                     else _changed_config_keys(server.config, config)
                 )
-                # Every edit — including a no-op PATCH that touches nothing —
-                # requires ``server:update`` (the conservative default, so a PATCH
-                # cannot leak server detail or act as a state oracle without any
-                # permission). The per-key ``backup:schedule`` branch (#458) is
-                # gone: the backup cadence moved to the general scheduler (#1840).
-                if not await authorize(_SERVER_UPDATE_PERMISSION):
-                    raise PermissionDeniedError(_SERVER_UPDATE_PERMISSION)
                 # Slug rename is safe while running (routing is consulted only at
                 # join time; RELAY.md Section 3). The at-rest gate fires only for
                 # name/port changes and unsafe-key config edits.
@@ -850,11 +902,13 @@ class UpdateServer:
                 port_changed = False
                 if game_port is not None and game_port != server.game_port:
                     # Uniqueness check excluding the server's own current port;
-                    # the file rewrite is deferred to after commit (#1705).
+                    # the file rewrite is deferred to after commit (#1705). A
+                    # reserved port (the relay binds, #1002, and the RCON port,
+                    # #4543) is refused like a taken one, as create refuses it.
                     taken = await self.uow.servers.list_game_ports()
                     if server.game_port is not None:
                         taken.discard(server.game_port)
-                    if game_port in taken:
+                    if game_port in taken or game_port in self.port_range.reserved:
                         raise PortAlreadyTakenError(str(game_port))
                     # The deferred rewrite preserves the file's other keys, so
                     # it needs a file to preserve. Refuse here -- before the
@@ -942,9 +996,15 @@ class UpdateServer:
         The comparison is with the file, not with what the row held before this
         edit (issue #2825). The row commits first (#1705), so a write that fails
         leaves the row changed and the file not, and a retry finds the row
-        already as it asks. The retry then writes what the failed edit did not.
-        So does any other edit that carries the same values, whatever split the
-        row and the file apart. A removal is the one thing it cannot write
+        already as it asks. The retry then writes what the failed edit did not,
+        and for the tracked port so does any other edit that carries a
+        ``game_port`` or a ``config``, whatever split the row and the file
+        apart. The overrides are the exception: they reach here only when
+        ``__call__`` finds them owed, and a ``config`` edit that changed only
+        other keys, such as the memory limit, leaves them unwritten. A retry
+        sent after such an edit leaves them unwritten too, as its ``config``
+        neither changes them nor equals the row's; a ``config`` equal to the
+        row's writes them. A removal is the one thing no retry can write
         again: the row no longer names the dropped key, so a retry leaves its
         line in the file.
 
@@ -1023,7 +1083,7 @@ class UpdateServer:
         except Exception as exc:
             _logger.warning(
                 "rewriting server.properties for a server update failed; the "
-                "update is committed and the file is behind it",
+                "update is committed and the file may not carry it",
                 extra={"server_id": str(server_id.value)},
             )
             raise WorkingSetSeedFailedError(str(server_id.value)) from exc
@@ -1047,6 +1107,11 @@ class DeleteServer:
        fail-closed: the pack runs through the backup seam BEFORE the row delete, so
        a pack failure aborts the whole delete and the working set is never silently
        lost. A server with no published snapshot has nothing to pack (no-op).
+
+    Once the other archives are deleted, and before the row is, it records which
+    archive it kept, or that it kept none, at the server root (issue #4165). An
+    archive that lands under the server after the delete is then told apart from
+    the kept one, and the row-less archive reclaim deletes it past its grace.
 
     The pack and the archive prune happen before the row delete so a crash between
     the Storage work and the commit leaves the server row intact (the delete is
@@ -1105,60 +1170,98 @@ class DeleteServer:
                     raise ServerNotStoppedError(str(server_id.value))
                 if server.assigned_worker_id is not None:
                     raise ServerAssignedError(str(server_id.value))
-            # Pack the working set into the retained final tar.gz first. This is
-            # mandatory and fail-closed (#777): if it raises, the row is untouched
-            # and the whole delete fails rather than dropping the latest state. The
-            # prune advances the store generation, never lowers it (#3434; the
-            # adapters' prune_to_final_snapshot guarantees it), so if the commit
-            # below fails the surviving row's next publish still mints a generation
-            # above any scratch a Worker holds.
-            #
-            # The store confirms the lock after the pack and before it removes
-            # anything, under its own per-server lock (issue #3927): a check here
-            # would leave the whole pack unguarded.
-            await self.backup_store.prune_to_final_snapshot(
-                community_id=community_id,
-                server_id=server_id,
-                fence=lock.ensure_held,
-            )
-            async with self.uow:
-                # Re-check at-rest in the final transaction as belt-and-suspenders:
-                # the lifecycle lock already blocks a concurrent start for the whole
-                # delete, so this cannot fire in normal operation, but it keeps the
-                # never-delete-a-running-server invariant if the lock is ever
-                # mis-wired (e.g. a NullLifecycleLock), independent of the lock.
-                server = await self.uow.servers.get_by_id(server_id)
-                if server is None or server.community_id != community_id:
-                    raise ServerNotFoundError(str(server_id.value))
-                if not server.is_at_rest():
-                    raise ServerNotStoppedError(str(server_id.value))
-                if server.assigned_worker_id is not None:
-                    raise ServerAssignedError(str(server_id.value))
-                # Filesystem-driven archive prune (#1707): list every archive
-                # ref that physically exists on storage, regardless of whether a
-                # metadata row tracks it. This catches both row-tracked archives
-                # and orphans (archives written before their row committed, or
-                # whose row commit failed). The newest DB row's ref is the
-                # retained head; every other physical archive is deleted.
-                backups = await self.uow.backups.list_for_server(server_id)
-                head_ref = backups[0].storage_ref if backups else None
-                all_refs = await self.backup_store.list_archive_refs(
-                    community_id=community_id, server_id=server_id
-                )
-                # Each archive delete and the row delete rely on the lock (issue
-                # #3927).
-                for ref in all_refs:
-                    if ref != head_ref:
-                        await lock.ensure_held()
-                        await self.backup_store.delete(
-                            community_id=community_id,
-                            server_id=server_id,
-                            storage_ref=ref,
-                        )
+            # What this delete has changed in Storage, for a failure before its row
+            # delete commits (issue #3961). The audit row has no column for it, so
+            # the steps are logged.
+            done: list[str] = []
+
+            async def fence() -> None:
                 await lock.ensure_held()
-                # The server's resource grants cascade from the row (Section 10).
-                await self.uow.servers.delete(server_id)
-                await self.uow.commit()
+                done.append("working-set prune started")
+
+            try:
+                # Pack the working set into the retained final tar.gz first. This is
+                # mandatory and fail-closed (#777): if it raises, the row is untouched
+                # and the whole delete fails rather than dropping the latest state. The
+                # prune advances the store generation, never lowers it (#3434; the
+                # adapters' prune_to_final_snapshot guarantees it), so if the commit
+                # below fails the surviving row's next publish still mints a generation
+                # above any scratch a Worker holds.
+                #
+                # The store confirms the lock after the pack and before it removes
+                # anything, under its own per-server lock (issue #3927): a check here
+                # would leave the whole pack unguarded.
+                await self.backup_store.prune_to_final_snapshot(
+                    community_id=community_id,
+                    server_id=server_id,
+                    fence=fence,
+                )
+                done.append("working-set prune finished")
+                async with self.uow:
+                    # Re-check at-rest in the final transaction as belt-and-suspenders:
+                    # the lifecycle lock already blocks a concurrent start for the whole
+                    # delete, so this cannot fire in normal operation, but it keeps the
+                    # never-delete-a-running-server invariant if the lock is ever
+                    # mis-wired (e.g. a NullLifecycleLock), independent of the lock.
+                    server = await self.uow.servers.get_by_id(server_id)
+                    if server is None or server.community_id != community_id:
+                        raise ServerNotFoundError(str(server_id.value))
+                    if not server.is_at_rest():
+                        raise ServerNotStoppedError(str(server_id.value))
+                    if server.assigned_worker_id is not None:
+                        raise ServerAssignedError(str(server_id.value))
+                    # Filesystem-driven archive prune (#1707): list every archive
+                    # ref that physically exists on storage, regardless of whether a
+                    # metadata row tracks it. This catches both row-tracked archives
+                    # and orphans (archives written before their row committed, or
+                    # whose row commit failed). The newest DB row's ref is the
+                    # retained head; every other physical archive is deleted.
+                    backups = await self.uow.backups.list_for_server(server_id)
+                    head_ref = backups[0].storage_ref if backups else None
+                    all_refs = await self.backup_store.list_archive_refs(
+                        community_id=community_id, server_id=server_id
+                    )
+                    # Each archive delete, and the record and the row delete below,
+                    # rely on the lock (issue #3927).
+                    for ref in all_refs:
+                        if ref != head_ref:
+                            await lock.ensure_held()
+                            await self.backup_store.delete(
+                                community_id=community_id,
+                                server_id=server_id,
+                                storage_ref=ref,
+                            )
+                            done.append(f"archive {ref} deleted")
+                    await lock.ensure_held()
+                    # Record the archive this delete kept before the row goes
+                    # (issue #4165): the row-less archive reclaim deletes every
+                    # other archive under the deleted server, and once the rows
+                    # cascade nothing else names it. Written on every attempt, so
+                    # a retry whose head changed records its own.
+                    await self.backup_store.record_kept_archive(
+                        community_id=community_id,
+                        server_id=server_id,
+                        storage_ref=head_ref,
+                    )
+                    done.append("kept-archive record written")
+                    # The server's resource grants cascade from the row (Section 10).
+                    await self.uow.servers.delete(server_id)
+                    await self.uow.commit()
+            except Exception as exc:
+                if not done:
+                    # Nothing was removed: the delete failed as it always did.
+                    raise
+                # The prune got past its lock check, so Storage changed while the
+                # row stays: the edge audits the attempt (issue #3961).
+                _logger.warning(
+                    "deleting the server failed before its row delete, after: %s; "
+                    "the row stays",
+                    ", ".join(done),
+                    extra={"server_id": str(server_id.value)},
+                )
+                raise ServerDeleteIncompleteError(
+                    str(server_id.value), cause=exc
+                ) from exc
         # Forget the deleted server's Bedrock tunnel credential (issue #1544).
         # After the commit and outside the lock: the row is gone, so an at-rest
         # server that had a lingering entry (e.g. left at observed=unknown) can

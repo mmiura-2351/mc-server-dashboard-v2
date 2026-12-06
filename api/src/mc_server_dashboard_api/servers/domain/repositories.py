@@ -134,8 +134,12 @@ class ServerRepository(abc.ABC):
 
     @abc.abstractmethod
     async def update_backup_retention(
-        self, server_id: ServerId, retention: dict[str, Any] | None
-    ) -> None:
+        self,
+        server_id: ServerId,
+        retention: dict[str, Any] | None,
+        *,
+        only_if_unset: bool = False,
+    ) -> bool:
         """Set (or clear, with ``None``) a server's backup retention policy (#1841).
 
         A narrow single-column write — deliberately not folded into
@@ -144,6 +148,10 @@ class ServerRepository(abc.ABC):
         jsonb shape produced by ``RetentionPolicy.to_json()``; the caller
         validates before writing. A missing id matches no row (a no-op — the
         caller has already loaded the community-checked server).
+
+        With ``only_if_unset`` the write matches the row only while it holds no
+        policy (issue #4168), in the same statement, so of two such writes at
+        once only one sets it. Returns whether a row was written.
         """
 
     @abc.abstractmethod
@@ -156,6 +164,27 @@ class ServerRepository(abc.ABC):
         flag: no entity-wide write touches it, so a write built from an entity
         read before the end cannot set it again. A missing id or a row already
         clear matches nothing (a no-op). Not announced.
+        """
+
+    @abc.abstractmethod
+    async def lock(self, server_id: ServerId) -> None:
+        """Hold the server's row until the transaction ends (issue #4167).
+
+        A backup schedule write takes it before it writes a schedule row, the
+        order the server's deletion locks them in, so that two such writes of
+        one server read whether an enabled backup schedule remains one after
+        the other, and publish in commit order. A missing id locks nothing.
+        """
+
+    @abc.abstractmethod
+    async def announce_backup_schedule(
+        self, server_id: ServerId, enabled: bool
+    ) -> None:
+        """Announce whether the server has an enabled backup schedule (#4167).
+
+        Writes nothing: stages the status event ``{has_enabled_backup_schedule}``
+        that the commit publishes. Called by a backup schedule write, under
+        :meth:`lock`, with the value the transaction commits.
         """
 
     @abc.abstractmethod
@@ -332,6 +361,7 @@ class ServerRepository(abc.ABC):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         """Clear the assignment of a wedged stop, as it was read (issue #3766).
 
@@ -347,6 +377,10 @@ class ServerRepository(abc.ABC):
         clear is announced to live subscribers as a status event once the
         transaction commits (issue #3818). It clears ``awaiting_hydrate`` (issue
         #3890) and ``final_snapshot_refusal`` (issue #4054) with the assignment.
+
+        ``observe_unknown_at`` also writes ``observed_state=unknown`` stamped
+        with it, in the same guarded write, for a row read ``stopping`` (issue
+        #3850). The state rides the release's one status event.
         """
 
     @abc.abstractmethod
@@ -421,6 +455,19 @@ class ServerRepository(abc.ABC):
         so the two are never apart. The write lands only while the row is
         ``desired_state=stopped`` and unassigned, as the release left it. Returns
         ``True`` when the row took it, which is announced to live subscribers as a
+        status event once the transaction commits.
+        """
+
+    @abc.abstractmethod
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        """Record on a held stop that its final snapshot keeps failing (#4007).
+
+        ``failure`` names the Worker that holds the row. The write lands only
+        while the row is ``desired_state=stopped`` and still assigned to that
+        Worker, and it changes the two failure columns alone. Returns ``True``
+        when the row took it, which is announced to live subscribers as a
         status event once the transaction commits.
         """
 

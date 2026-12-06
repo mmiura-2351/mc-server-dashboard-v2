@@ -6,9 +6,11 @@ identified two ways:
 
 - **By refresh token** (``current_refresh_token``): hashed and matched against
   the stored rows. Original mechanism.
-- **By session id** (``keep_session_id``): the row id returned by ``GET
+- **By session id** (``keep_session_id``): the id returned by ``GET
   /users/me/sessions``. Added in issue #606 so the SPA (whose refresh cookie is
   ``/api/auth``-confined) can keep its current session without echoing the token.
+  The whole session is kept, though a refresh since the listing has replaced
+  the row the id names (issue #4534).
 
 If neither is provided, there is no row to spare: every active session is
 revoked, including the current one. This is the safe choice -- it never revokes

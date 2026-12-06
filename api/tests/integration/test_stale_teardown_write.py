@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -67,7 +68,8 @@ _ANSWER_GUARD_SECONDS = 10.0
 
 class _StallableTeardownSink(FakeServerStateSink):
     """Registers and reports through the real sink, and writes each teardown's
-    mark-unknown through one whose database the test can stall.
+    mark-unknown through one whose database the test can stall. A
+    registration's repeat of that write goes through the real sink.
 
     With ``refuse_first``, the first registration's rebuild fails, so that
     registration is refused. It is not refused at its deadline: the teardown of
@@ -106,7 +108,16 @@ class _StallableTeardownSink(FakeServerStateSink):
         self.applied.append(applied)
         return applied
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
+        if observed_at is not None:
+            # The next registration's repeat of the write (issue #3745), not
+            # the teardown's own.
+            await self._real.mark_worker_servers_unknown(
+                worker_id=worker_id, observed_at=observed_at
+            )
+            return
         self.marking.set()
         try:
             await self._stallable.mark_worker_servers_unknown(worker_id=worker_id)

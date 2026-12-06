@@ -24,15 +24,22 @@ from fastapi import FastAPI
 from mc_server_dashboard_api import dependencies
 from mc_server_dashboard_api.app import create_app
 from mc_server_dashboard_api.core.adapters import periodic_runner
-from mc_server_dashboard_api.dependencies import get_audit_recorder
+from mc_server_dashboard_api.dependencies import (
+    get_audit_recorder,
+    get_enabled_backup_schedules,
+)
 from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
     Authentication,
 )
 from mc_server_dashboard_api.logging import _TAG as _APP_LOG_HANDLER_TAG
+from mc_server_dashboard_api.servers.application.manage_server import (
+    EnabledBackupSchedules,
+)
 from tests.argon2_diagnostics import RECENT_NODE_IDS
 from tests.client_utils import bind_exit_stack
 from tests.identity.fakes import FakeTokenService, FakeUnitOfWork, make_user
+from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.store_ownership import FakeStoreOwnership
 
 # ``--run-order-log``, which the gate's api run passes (issue #3750).
@@ -359,10 +366,17 @@ def shared_app(_session_app: FastAPI) -> Iterator[FastAPI]:
 
     The baseline includes a no-op :class:`AuditRecorder` so the real recorder
     never dials the dummy test DB (issue #1758).  Tests that need to inspect
-    audit events override ``get_audit_recorder`` explicitly.
+    audit events override ``get_audit_recorder`` explicitly.  For the same
+    reason it reads every server as having no enabled backup schedule (issue
+    #4167); a test that needs one overrides ``get_enabled_backup_schedules``.
     """
     _session_app.dependency_overrides = _BaselineOverrides(
-        {get_audit_recorder: lambda: _noop_audit_recorder}
+        {
+            get_audit_recorder: lambda: _noop_audit_recorder,
+            get_enabled_backup_schedules: lambda: EnabledBackupSchedules(
+                uow=ServersFakeUnitOfWork()
+            ),
+        }
     )
     yield _session_app
     _session_app.dependency_overrides = {}

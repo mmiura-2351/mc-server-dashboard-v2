@@ -12,7 +12,12 @@ import {
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, api } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
-import { MAX_CONSOLE_LINE_BYTES, utf8ByteLength } from "../api/limits.ts";
+import {
+  MAX_CONSOLE_LINE_BYTES,
+  MAX_SERVER_NAME_LENGTH,
+  serverNameFits,
+  utf8ByteLength,
+} from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -185,6 +190,9 @@ function Loaded({
   serverId: string;
 }) {
   const can = useCan();
+  // The header's incomplete-creation notice (#4068), which Start and both
+  // Exports name as their reason (#4069).
+  const creationNoticeId = useId();
   // Active tab lives in the URL hash (#514) so Back walks the tab history;
   // #overview is the default and keeps a clean URL.
   const [tab, setTab] = useTabHash(TABS);
@@ -231,6 +239,7 @@ function Loaded({
         degraded={events.degraded}
         statusDetail={events.statusDetail}
         onOpenConsole={() => setTab("console")}
+        creationNoticeId={creationNoticeId}
       />
       <div className="tabs" role="tablist">
         {visibleTabs.map((name) => (
@@ -318,7 +327,12 @@ function Loaded({
       )}
       {tab === "settings" && (
         <TabPanel name="settings">
-          <Settings server={server} communityId={communityId} can={can} />
+          <Settings
+            server={server}
+            communityId={communityId}
+            can={can}
+            creationNoticeId={creationNoticeId}
+          />
         </TabPanel>
       )}
     </>
@@ -371,6 +385,7 @@ function Header({
   degraded,
   statusDetail,
   onOpenConsole,
+  creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
@@ -378,6 +393,7 @@ function Header({
   degraded: boolean;
   statusDetail: string;
   onOpenConsole: () => void;
+  creationNoticeId: string;
 }) {
   const state = normalizeState(server.observed_state);
   // The last crash is stored with the observed state and live frames patch
@@ -405,9 +421,14 @@ function Header({
   // wait Start would show (#4057).
   const refusal = finalSnapshotRefusal(server.final_snapshot_refusal);
   const heldNoticeId = useId();
-  // The server's create seed or import has not finished (#4068): say so, to
-  // every reader, and Start names the notice as its reason.
-  const creationNoticeId = useId();
+  // The stop is still held, and its final snapshot keeps meeting the end of
+  // the host's session (#4007): the save-failed notice says so instead.
+  const sessionEnded = server.final_snapshot_failure === "session_ended";
+  // A refusal recorded beside the session ends, before or after them, keeps
+  // the server held when another stop finds its host away (#4111), which the
+  // session-end notice gives as a way out. So the refusal's notice and its
+  // release stand alone (#4007).
+  const refusalAlone = sessionEnded && refusal !== null;
 
   return (
     <div className="page-head">
@@ -493,22 +514,33 @@ function Header({
             {t(heldNoticeKey(refusal))}
           </div>
         )}
-        {/* The last stop was released without its final snapshot (#3977). The
-            API clears it on the next published snapshot or run, so there is
-            nothing to dismiss. */}
-        {server.final_snapshot_failure && (
+        {/* The last stop was released without its final snapshot (#3977),
+            or, with session_ended, is still held because its final snapshot
+            keeps meeting the end of the host's session (#4007). The API
+            clears it on the next published snapshot or run, or with the
+            hold, so there is nothing to dismiss. */}
+        {server.final_snapshot_failure && !refusalAlone && (
           <div
             className="snapshot-failed-notice"
             title={server.final_snapshot_failed_worker_id ?? undefined}
           >
             <div className="snapshot-failed-notice-title">
-              {t("serverDetail.snapshotFailed.title")}
+              {t(
+                sessionEnded
+                  ? "serverDetail.snapshotFailed.sessionEnded.title"
+                  : "serverDetail.snapshotFailed.title",
+              )}
             </div>
             <div>
-              {t("serverDetail.snapshotFailed.body", {
-                reason: snapshotFailureReason(server.final_snapshot_failure),
-                worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
-              })}
+              {t(
+                sessionEnded
+                  ? "serverDetail.snapshotFailed.sessionEnded.body"
+                  : "serverDetail.snapshotFailed.body",
+                {
+                  reason: snapshotFailureReason(server.final_snapshot_failure),
+                  worker: shortId(server.final_snapshot_failed_worker_id ?? ""),
+                },
+              )}
             </div>
           </div>
         )}
@@ -607,7 +639,9 @@ function Controls({
   // writes do (409 server_unsettled / server_assigned, #3998). While a stop
   // still holds its Worker, Export gives the release reason as its tooltip,
   // as a dashboard card's Start does: a second note beside Start's held one
-  // would repeat it (#4146).
+  // would repeat it (#4146). While the creation has not finished, the API
+  // refuses the export as it does the start (409 creation_incomplete, #4069),
+  // and the header's incomplete-creation notice is the reason.
   const exportRefused = atRestWriteRefusal(state, desired, assigned);
   const [eulaOpen, setEulaOpen] = useState(false);
 
@@ -723,7 +757,13 @@ function Controls({
             />
           )}
         {can("server:stop", { serverId: server.id }) &&
-          releaseWithoutSnapshotApplies(state, desired, assigned, refusal) && (
+          releaseWithoutSnapshotApplies(
+            state,
+            desired,
+            assigned,
+            refusal,
+            server.final_snapshot_failure === "session_ended",
+          ) && (
             <ReleaseControl
               disabled={pending}
               onRelease={() => release.mutate()}
@@ -744,7 +784,12 @@ function Controls({
           <button
             type="button"
             className="btn"
-            disabled={pending || exportRefused !== null}
+            disabled={
+              pending || exportRefused !== null || server.creation_incomplete
+            }
+            aria-describedby={
+              server.creation_incomplete ? creationNoticeId : undefined
+            }
             title={
               exportRefused === "server_assigned"
                 ? t(serverAssignedKey(refusal))
@@ -1683,10 +1728,13 @@ function Settings({
   server,
   communityId,
   can,
+  creationNoticeId,
 }: {
   server: ServerResponse;
   communityId: string;
   can: Can;
+  // The header's incomplete-creation notice, Export's reason (#4069).
+  creationNoticeId: string;
 }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
@@ -1766,11 +1814,10 @@ function Settings({
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugValid(slug);
+  // An unchanged name is not sent (#3988), so a server stored with a longer
+  // name before the limit (#3915) can still save its other settings.
+  const nameOk = name === server.name || serverNameFits(name);
   const canDelete = can("server:delete", { serverId: server.id });
-  // A stop holds its Worker until the final snapshot and the release, and the
-  // API refuses a delete until then (409 server_assigned, #3852): hold Delete,
-  // with the reason, while the live cache shows a Worker assigned.
-  const deleteHeld = server.assigned_worker_id !== null;
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
   // names that refusal (#4057).
@@ -1788,6 +1835,12 @@ function Settings({
   const saveHeld = writeRefusal === "server_assigned";
   const saveHeldId = useId();
   const exportHeldId = useId();
+  // The API deletes a server only at rest with no Worker assigned, so Delete is
+  // held wherever it refuses, with the reason. A stop holds its Worker until
+  // the final snapshot and the release (409 server_assigned, #3852). Held with
+  // no Worker, the server is not at rest, as under a running intent no Worker
+  // has taken yet (409 server_not_stopped, #3876).
+  const deleteHeld = writeRefusal !== null;
   const canExport = can("file:read", { serverId: server.id });
 
   const onError = (error: unknown) => {
@@ -1798,6 +1851,7 @@ function Settings({
     const { target, key } = serverSettingsErrorPresentation(
       error instanceof ApiError ? error.reason : undefined,
       refusal,
+      error instanceof ApiError ? error.body : undefined,
     );
     if (target === "slug") {
       setSlugError(t(key));
@@ -1941,6 +1995,13 @@ function Settings({
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
+          {!nameOk && (
+            <span className="field-error">
+              {t("serverDetail.settings.nameTooLong", {
+                max: MAX_SERVER_NAME_LENGTH,
+              })}
+            </span>
+          )}
         </label>
         {server.join_hostname !== null && (
           <label className="field">
@@ -2055,6 +2116,7 @@ function Settings({
           className="btn primary"
           disabled={
             !canUpdate ||
+            !nameOk ||
             !memoryLimitOk ||
             !cpuAllocationOk ||
             !slugOk ||
@@ -2090,9 +2152,17 @@ function Settings({
             <button
               type="button"
               className="btn"
-              disabled={exportMutation.isPending || writeRefusal !== null}
+              disabled={
+                exportMutation.isPending ||
+                writeRefusal !== null ||
+                server.creation_incomplete
+              }
               aria-describedby={
-                writeRefusal === "server_assigned" ? exportHeldId : undefined
+                server.creation_incomplete
+                  ? creationNoticeId
+                  : writeRefusal === "server_assigned"
+                    ? exportHeldId
+                    : undefined
               }
               onClick={() => exportMutation.mutate()}
             >
@@ -2108,9 +2178,11 @@ function Settings({
               {deleteHeld && (
                 <div className="field-hint" id={deleteHeldId}>
                   {t(
-                    refusal === null
-                      ? "serverDetail.danger.deleteAwaitsRelease"
-                      : serverAssignedKey(refusal),
+                    server.assigned_worker_id === null
+                      ? "serverDetail.danger.deleteNotAtRest"
+                      : refusal === null
+                        ? "serverDetail.danger.deleteAwaitsRelease"
+                        : serverAssignedKey(refusal),
                   )}
                 </div>
               )}

@@ -499,7 +499,9 @@ def _set_property(content: bytes, key: str, value: str) -> bytes:
     The first property line for *key* is replaced in place by ``key=value``, in the
     canonical spelling whatever spelling it had; every later line for the key is
     removed, because Java would read that one instead. When the file has no such
-    line, ``key=value`` is appended. Other lines and their order are preserved.
+    line, ``key=value`` is appended, after ending a dangling continuation the
+    way :func:`_rewrite` does, so the line is not swallowed into the one above
+    it (issue #2847). Other lines and their order are preserved.
 
     Key and value are escaped on the way out (:func:`_escape_key`,
     :func:`_escape_value`), so caller-supplied text is written as ONE property
@@ -515,11 +517,15 @@ def _set_property(content: bytes, key: str, value: str) -> bytes:
     """
 
     new_line = f"{_escape_key(key)}={_escape_value(value)}".encode("latin-1")
-    matches = [prop for prop in _parse(content) if prop.key == key]
+    props = _parse(content)
+    matches = [prop for prop in props if prop.key == key]
     if not matches:
+        closer = b""
+        if _ends_in_dangling_continuation(content, props):
+            closer = _continuation_end(content, props[-1])
         if content and not content.endswith(b"\n"):
             content += b"\n"
-        return content + new_line + b"\n"
+        return content + closer + new_line + b"\n"
     out = bytearray()
     cursor = 0
     for index, prop in enumerate(matches):
@@ -539,8 +545,9 @@ def _ends_in_dangling_continuation(content: bytes, props: list[_Property]) -> bo
     appended, which that continuation then swallows, merging the two into one
     property spelled as neither the file nor the write said. The appended key is
     then absent from the file the server reads, which is a setting the caller
-    explicitly asked for silently dropped (issue #2994), so :func:`_rewrite` ends
-    the continuation before it appends.
+    explicitly asked for silently dropped (issues #2994, #2847), so
+    :func:`_rewrite` and :func:`_set_property` end the continuation before they
+    append.
 
     Only the LAST logical line can dangle -- an earlier one would have consumed
     the line below it -- and it dangles only when its last natural line carries

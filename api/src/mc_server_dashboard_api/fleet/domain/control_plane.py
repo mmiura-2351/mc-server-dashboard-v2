@@ -19,7 +19,7 @@ from __future__ import annotations
 import abc
 import datetime as dt
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.fleet.domain.errors import FleetError
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
@@ -120,6 +120,19 @@ class FileAccessReason(enum.Enum):
     PAYLOAD_TOO_LARGE = "payload_too_large"
 
 
+class TransferFailureReason(enum.Enum):
+    """Refines a ``TRANSFER_FAILED`` result (issue #3976).
+
+    Mirrors the wire ``TransferFailureReason``. ``UNSPECIFIED`` is a transfer
+    failure the Worker did not name, and any other failure.
+    """
+
+    UNSPECIFIED = "unspecified"
+    # A hydrate refused the stored working set: it holds a member the Worker's
+    # snapshot walk would refuse to pack.
+    MEMBER_NAME_REFUSED = "member_name_refused"
+
+
 class FileEntryKind(enum.Enum):
     """What a listed entry itself is, mirroring the wire ``FileEntryKind`` (#3359).
 
@@ -187,6 +200,9 @@ class CommandResult:
     # it was. ``None`` is "not said": any other failure, or a Worker too old to
     # send the field.
     swap_began: bool | None = None
+    # Refines a TRANSFER_FAILED failure (issue #3976); UNSPECIFIED for any other
+    # code.
+    transfer_failure_reason: TransferFailureReason = TransferFailureReason.UNSPECIFIED
     # The instant the API read the Worker's answer off the stream, before any
     # await, as a report is stamped (issues #4117, #4118). A write that converges
     # observed state from the answer is stamped with it, so it orders against the
@@ -233,6 +249,10 @@ class StartServerCommand:
     # Files the Worker writes into the working set right before the launch
     # (issue #3271).
     edits_before_launch: tuple[EditFileCommand, ...] = ()
+    # The server.properties the Worker writes before the launch when the working
+    # set has none (issue #2826); empty writes nothing. It holds the RCON
+    # password, so it is kept out of the repr.
+    server_properties_seed: bytes = field(default=b"", repr=False)
 
 
 @dataclass(frozen=True)
@@ -283,11 +303,17 @@ class SnapshotCommand:
     assigned), so only its timeout may promote a late-result record. Periodic and
     on-demand snapshots leave it ``False``: they end nothing, and a stale late
     result of theirs must never clear a later final snapshot's hold.
+
+    ``hold`` names the hold a final snapshot settles: the server row's
+    ``updated_at`` as the stop read it before the dispatch (issue #4081). It never
+    goes on the wire. The dispatcher keeps it with a late result's record, so a
+    held retry of that result cannot release a newer hold of the server.
     """
 
     transfer_url: str
     transfer_token: str
     final: bool = False
+    hold: dt.datetime | None = None
 
 
 @dataclass(frozen=True)

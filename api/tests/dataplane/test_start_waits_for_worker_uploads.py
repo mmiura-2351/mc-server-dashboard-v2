@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import io
+import os
 import tarfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
@@ -72,6 +74,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.domain.errors import (
+    ObjectStoreUnavailableError,
+    StorageUnavailableError,
+)
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
     RESTORE_PUBLISHER,
@@ -91,6 +97,7 @@ from tests.servers.fakes import (
     FakeFileStore,
     FakeJarProvisioner,
     FakeLifecycleLock,
+    FakeStoreGenerationReader,
     FakeUnitOfWork,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
@@ -165,15 +172,25 @@ async def _no_jar(_c: uuid.UUID, _s: uuid.UUID) -> str | None:
 
 
 async def _serve_hydrate(
-    storage: Storage, community: uuid.UUID, server: uuid.UUID
+    storage: Storage, community: uuid.UUID, server: uuid.UUID, worker: WorkerId
 ) -> int:
     """Serve a hydrate through the data plane's handler, as a Worker's GET does.
 
+    The GET comes from ``worker``, the Worker the start placed the server on.
     Returns the generation it served.
     """
 
+    async def _assigned(_c: uuid.UUID, _s: uuid.UUID) -> WorkerAssignment:
+        return WorkerAssignment(worker_id=str(worker.value), awaiting_hydrate=True)
+
     response = await hydrate_working_set(
-        community, server, storage, _no_jar, asyncio.Semaphore(1)
+        community,
+        server,
+        storage,
+        _no_jar,
+        _assigned,
+        asyncio.Semaphore(1),
+        str(worker.value),
     )
     async for _ in response.body_iterator:
         pass
@@ -220,7 +237,9 @@ class _WorkerServesHydrates(FakeControlPlane):
             timeout_seconds=timeout_seconds,
         )
         self.served.append(
-            await _serve_hydrate(self._storage, community_id.value, server_id.value)
+            await _serve_hydrate(
+                self._storage, community_id.value, server_id.value, worker_id
+            )
         )
         return outcome
 
@@ -295,9 +314,12 @@ async def _stop(
     By default the stop runs before the start, so its writes are stamped earlier.
     """
 
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(at))(
-        community_id=server.community_id, server_id=server.id
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(at),
+    )(community_id=server.community_id, server_id=server.id)
     assert uow.servers.by_id[server.id].assigned_worker_id is None
 
 
@@ -423,9 +445,9 @@ def test_a_start_on_the_same_worker_hydrates_the_late_final_snapshot_it_waited_f
     # A's marker reads 1 and its working set is the tree it published 2 from. Its
     # final snapshot declares base 1 (the lost-response allowance passes it). The
     # snapshot answers at A's deadline while the API still commits it, and that
-    # answer releases A. A start places the server on A again: A holds 1, the
-    # store is at 2, so A hydrates. The start waits for the late commit, and the
-    # hydrate serves it.
+    # answer releases A. A start places the server on A again: A holds 1, as
+    # its registration advertised, the store is at 2, so A hydrates. The start
+    # waits for the late commit, and the hydrate serves it.
     storage = make_storage(tmp_path)
     server = _server(
         desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
@@ -463,6 +485,101 @@ def test_a_start_on_the_same_worker_hydrates_the_late_final_snapshot_it_waited_f
     assert cp.served == [3]
     assert uploads.held_at_wait == [False]
     assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
+
+
+# 21 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(21 * 10 + 30)
+@_BACKENDS
+def test_a_start_on_the_same_worker_after_a_lost_publish_response_skips_the_hydrate(
+    tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
+) -> None:
+    # Issue #4005. A published generation 1, which the API recorded as held
+    # from A's declaration. Then A published 2 from base 1, and the
+    # acknowledgement of 2 was lost, so A's marker reads 1 and its working set is
+    # the tree it published 2 from, or newer. Its final snapshot declares base 1
+    # (the lost-response allowance passes it). The snapshot answers at A's
+    # deadline while the API still commits it, and that answer releases A. A
+    # start places the server on A again in the same registration: A holds 1,
+    # and the store's stamp says A published 2 from 1, so A's scratch descends
+    # from the store's working set. The start skips the hydrate, which would
+    # park that scratch aside, and does not wait. The late commit lands over the
+    # same lineage.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.RUNNING, on_a=True
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    uploads = _WatchedUploads()
+    resp = asyncio.run(_post_snapshot(shared_app, storage, uow, uploads, server))
+    assert resp.status_code == 204
+    cp = _WorkerServesHydrates(
+        storage, place_to=_WORKER_A, held={}, outcomes={"snapshot": _DEADLINE}
+    )
+    cp.record_held_generation(worker_id=_WORKER_A, server_id=server.id, generation=1)
+
+    resp, error = asyncio.run(
+        _upload_meets_start(
+            shared_app,
+            storage,
+            uow,
+            uploads,
+            server,
+            base=1,
+            before_start=lambda: _stop(uow, cp, server),
+            start=lambda: _start(uow, cp, storage, uploads)(
+                community_id=server.community_id, server_id=server.id
+            ),
+        )
+    )
+
+    assert error is None
+    assert resp.status_code == 204
+    assert _kinds(cp) == ["stop", "snapshot", "start"]
+    assert uploads.held_at_wait == []
+    assert asyncio.run(_live(storage, server)) == (3, b"packed-by-a")
+    stamp = asyncio.run(storage.settled_stamp(*_scope(server)))
+    assert (stamp.generation, stamp.publisher, stamp.base) == (
+        3,
+        str(_WORKER_A.value),
+        1,
+    )
+
+
+# 14 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(14 * 10 + 30)
+@_BACKENDS
+def test_a_start_after_the_worker_registers_again_hydrates_over_its_own_publish(
+    tmp_path: Path, shared_app: FastAPI, make_storage: Callable[[Path], Storage]
+) -> None:
+    # Issue #4005, PR #4485 review. A's snapshot of 2 from base 1 commits, and
+    # the host loses power before A syncs the tree it packed and stamps its
+    # marker (#3999). A boots, and its registration advertises the marker it
+    # carries, 1, over a scratch that may be older than what the store
+    # committed. The store's stamp says A published 2 from 1, but the held 1
+    # came from the registration, not from a record in it, so the start does not
+    # take the scratch for that lineage. It hydrates the store's 2.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.UNKNOWN, on_a=True
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    uploads = _WatchedUploads()
+    resp = asyncio.run(_post_snapshot(shared_app, storage, uow, uploads, server))
+    assert resp.status_code == 204
+    cp = _WorkerServesHydrates(storage, held={(_WORKER_A, server.id): 1})
+
+    asyncio.run(
+        _start(uow, cp, storage, uploads).redispatch_start(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["hydrate", "start"]
+    assert cp.served == [2]
 
 
 # 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
@@ -1143,3 +1260,120 @@ def test_a_start_after_a_restore_or_edit_hydrates_instead_of_skipping(
     assert _kinds(cp) == ["hydrate", "start"]
     assert cp.served == [3]
     assert asyncio.run(_live(storage, server)) == (3, b"a-g1")
+
+
+def _fail_the_flip(storage: Storage, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next write of the live pointer fail without landing."""
+
+    if isinstance(storage, FsStorage):
+        real_replace = os.replace
+
+        def _replace(src: str | Path, dst: str | Path) -> None:
+            if Path(dst).name == "current":
+                raise OSError(errno.EIO, "Input/output error")
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", _replace)
+        return
+
+    async def _write_pointer(*_: object) -> None:
+        raise ObjectStoreUnavailableError("injected outage: put_object")
+
+    monkeypatch.setattr(storage, "_write_pointer", _write_pointer)
+
+
+async def _a_publish_whose_flip_fails(
+    storage: Storage, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A's snapshot of 2 from base 1, committed as the snapshot route commits
+    it. The generation is bumped, and then the flip fails, so the store still
+    holds generation 1's world."""
+
+    handle = await storage.begin_snapshot(*_scope(server))
+
+    async def _stream() -> AsyncIterator[bytes]:
+        yield _tar(b"packed-by-a")
+
+    await storage.write_snapshot(handle, _stream(), expected_base=1)
+    _fail_the_flip(storage, monkeypatch)
+    with pytest.raises(StorageUnavailableError):
+        await storage.commit_snapshot(
+            handle,
+            publisher=str(_WORKER_A.value),
+            expected_base=1,
+            declared_base=1,
+        )
+    monkeypatch.undo()
+    await storage.abort_snapshot(handle)
+
+
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(13 * 10 + 30)
+@_BACKENDS
+def test_a_start_on_the_worker_whose_flip_failed_after_its_bump_skips_the_hydrate(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #4495. A published generation 1, which the API recorded as held.
+    # A's snapshot of 2 from base 1 bumps the generation, and its flip fails:
+    # the store keeps generation 1's world under A's stamp of 2 from base 1. A's
+    # scratch is the tree it packed, newer than that world, so a start on A in
+    # the same registration runs it instead of hydrating the older world over it.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, on_a=False
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    asyncio.run(_a_publish_whose_flip_fails(storage, server, monkeypatch))
+    stamp = asyncio.run(storage.settled_stamp(*_scope(server)))
+    assert (stamp.generation, stamp.publisher, stamp.base) == (
+        2,
+        str(_WORKER_A.value),
+        1,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = _WorkerServesHydrates(storage, place_to=_WORKER_A, held={})
+    cp.record_held_generation(worker_id=_WORKER_A, server_id=server.id, generation=1)
+
+    asyncio.run(
+        _start(uow, cp, storage, _WatchedUploads())(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["start"]
+
+
+# 13 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(13 * 10 + 30)
+@_BACKENDS
+def test_a_start_on_another_worker_after_a_flip_failed_past_its_bump_hydrates(
+    tmp_path: Path,
+    make_storage: Callable[[Path], Storage],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #4495. The same failed publish of A's. B holds generation 1, which
+    # the store's generation 2 has passed, and A published it, so a start on B
+    # hydrates whatever the store holds at 2.
+    storage = make_storage(tmp_path)
+    server = _server(
+        desired=DesiredState.STOPPED, observed=ObservedState.STOPPED, on_a=False
+    )
+    asyncio.run(_publish(storage, server, b"a-g1"))
+    asyncio.run(_a_publish_whose_flip_fails(storage, server, monkeypatch))
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = _WorkerServesHydrates(
+        storage, place_to=_WORKER_B, held={(_WORKER_B, server.id): 1}
+    )
+
+    asyncio.run(
+        _start(uow, cp, storage, _WatchedUploads())(
+            community_id=server.community_id, server_id=server.id
+        )
+    )
+
+    assert _kinds(cp) == ["hydrate", "start"]
+    assert cp.served == [2]

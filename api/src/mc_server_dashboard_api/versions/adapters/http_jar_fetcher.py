@@ -42,7 +42,7 @@ class HttpxJarFetcher(JarFetcher):
     async def fetch(self, url: str) -> bytes:
         try:
             pinned = await assert_url_allowed(url)
-            async with httpx2.AsyncClient(timeout=_TIMEOUT) as client:
+            async with httpx2.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
                 async with client.stream(
                     "GET",
                     pinned.url,

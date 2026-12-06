@@ -3,9 +3,10 @@
  *
  * Wires the framework-free {@link ServerEventsClient} into the detail page as
  * ONE socket shared by all tabs: it subscribes to status + log + metrics once,
- * accumulates a bounded log buffer and a windowed metrics buffer in React state,
- * and patches the server-detail query cache on each status frame so the header
- * pill updates live without a refetch. A `gap` frame is appended to the log
+ * accumulates a bounded log buffer in an external store (see Performance below)
+ * and a windowed metrics buffer in React state, and patches the server-detail
+ * query cache on each status frame so the header pill updates live without a
+ * refetch. A `gap` frame is appended to the log
  * buffer as a marker so log views can render an inline "missed events" divider;
  * the hook appends the same marker itself when an open socket drops, because
  * lines emitted while it is down are never replayed (#1726).
@@ -233,10 +234,11 @@ export function useServerEvents(
 
     // The live observed and desired states, assignment, final-snapshot
     // refusal, failed final snapshot, backup retention policy, whether the
-    // creation has yet to finish, last crash and whether the reconciler leaves
-    // it alone, not yet superseded by a REST read, each stamped with when it
-    // was received (#3213). They are stamped apart, as different frames carry
-    // them (#3428, #3818, #4054, #3977, #4169, #4068, #3281).
+    // creation has yet to finish, whether a backup schedule is enabled, last
+    // crash and whether the reconciler leaves it alone, not yet superseded by
+    // a REST read, each stamped with when it was received (#3213). They are
+    // stamped apart, as different frames carry them (#3428, #3818, #4054,
+    // #3977, #4169, #4068, #4167, #3281).
     let observed: { value: string; at: number } | null = null;
     let desired: { value: string; at: number } | null = null;
     let assigned: { value: string | null; at: number } | null = null;
@@ -244,6 +246,7 @@ export function useServerEvents(
     let failure: { value: SnapshotFailure; at: number } | null = null;
     let retention: { value: RetentionPolicy | null; at: number } | null = null;
     let unfinished: { value: boolean; at: number } | null = null;
+    let backingUp: { value: boolean; at: number } | null = null;
     let crash: { value: Crash; at: number } | null = null;
     let notRestarted: { value: boolean; at: number } | null = null;
 
@@ -264,6 +267,7 @@ export function useServerEvents(
           | "final_snapshot_failed_worker_id"
           | "backup_retention"
           | "creation_incomplete"
+          | "has_enabled_backup_schedule"
           | "crash_reason"
           | "crash_detail"
           | "crash_not_restarted"
@@ -307,6 +311,9 @@ export function useServerEvents(
         if (unfinished !== null && unfinished.at < readStartedAt) {
           unfinished = null;
         }
+        if (backingUp !== null && backingUp.at < readStartedAt) {
+          backingUp = null;
+        }
         if (crash !== null && crash.at < readStartedAt) {
           crash = null;
         }
@@ -322,6 +329,9 @@ export function useServerEvents(
           ...(retention !== null && { backup_retention: retention.value }),
           ...(unfinished !== null && {
             creation_incomplete: unfinished.value,
+          }),
+          ...(backingUp !== null && {
+            has_enabled_backup_schedule: backingUp.value,
           }),
           ...(crash !== null && crashFields(crash.value)),
           ...(notRestarted !== null && {
@@ -370,6 +380,13 @@ export function useServerEvents(
     const applyUnfinished = (value: boolean) => {
       unfinished = { value, at: stamp() };
       patch({ creation_incomplete: value });
+    };
+
+    // Whether the server has an enabled backup schedule (#4167): the keep-all
+    // warning follows it.
+    const applyBackingUp = (value: boolean) => {
+      backingUp = { value, at: stamp() };
+      patch({ has_enabled_backup_schedule: value });
     };
 
     // The last crash (#3281), which the crash banner explains: a crashed
@@ -429,6 +446,9 @@ export function useServerEvents(
         if (frame.creationIncomplete !== undefined) {
           applyUnfinished(frame.creationIncomplete);
         }
+        if (frame.hasEnabledBackupSchedule !== undefined) {
+          applyBackingUp(frame.hasEnabledBackupSchedule);
+        }
         if (frame.state !== undefined) {
           applyState(frame.state);
           // The API stores this report's reason and detail as the last
@@ -463,6 +483,9 @@ export function useServerEvents(
         }
         if (frame.creationIncomplete !== undefined) {
           applyUnfinished(frame.creationIncomplete);
+        }
+        if (frame.hasEnabledBackupSchedule !== undefined) {
+          applyBackingUp(frame.hasEnabledBackupSchedule);
         }
         applyState(frame.state);
         if (frame.crash !== undefined) {

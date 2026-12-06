@@ -17,6 +17,7 @@ deadline; the registrations come over the real control-plane stream.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import os
 import time
 import uuid
@@ -117,14 +118,19 @@ class _RealRegistrationSink(FakeServerStateSink):
     async def running_assignment_ids(self, *, worker_id: str) -> dict[str, int]:
         return await self._real.running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
-        await self._real.mark_worker_servers_unknown(worker_id=worker_id)
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
+        await self._real.mark_worker_servers_unknown(
+            worker_id=worker_id, observed_at=observed_at
+        )
 
 
 async def test_a_stalled_registration_is_refused_in_time_and_the_next_succeeds(
     world: _World,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    production_deadline = grpc_server._REGISTRATION_DATABASE_TIMEOUT_SECONDS
     monkeypatch.setattr(
         grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", _DEADLINE_SECONDS
     )
@@ -166,6 +172,12 @@ async def test_a_stalled_registration_is_refused_in_time_and_the_next_succeeds(
         refused_outbound = h.control_plane.outbound_for(worker)
 
         proxy.answering.set()
+        # The next registration rebuilds on a fresh connection under the
+        # production deadline: under the short one, a runner stall of half a
+        # second refused it too (issue #4397).
+        monkeypatch.setattr(
+            grpc_server, "_REGISTRATION_DATABASE_TIMEOUT_SECONDS", production_deadline
+        )
         accepted = stub.Session(metadata=_auth(_CREDENTIAL))
         await accepted.write(_register_message())
         ack = await asyncio.wait_for(accepted.read(), timeout=_ANSWER_GUARD_SECONDS)
@@ -225,9 +237,13 @@ class _RefusedTeardownSink(FakeServerStateSink):
         await asyncio.Event().wait()
         return await super().running_assignment_ids(worker_id=worker_id)
 
-    async def mark_worker_servers_unknown(self, *, worker_id: str) -> None:
+    async def mark_worker_servers_unknown(
+        self, *, worker_id: str, observed_at: dt.datetime | None = None
+    ) -> None:
         self.marking.set()
-        await self._real.mark_worker_servers_unknown(worker_id=worker_id)
+        await self._real.mark_worker_servers_unknown(
+            worker_id=worker_id, observed_at=observed_at
+        )
 
 
 async def test_a_refused_registrations_stalled_teardown_write_frees_its_connection(

@@ -36,24 +36,27 @@ every failure where NO instance can be live on the assigned Worker — not only
 pre-dispatch ones. That includes the pre-dispatch failures where the start command
 demonstrably never reached the Worker (placement, jar provisioning, a failing
 skip-hydrate generation read, a failed hydrate, a failed re-read before the send,
-or a pre-dispatch ``WorkerUnavailableError``) AND a post-dispatch explicit
+or a hydrate the Worker was not connected for) AND a post-dispatch explicit
 refusal that definitively did not start (``PORT_CONFLICT``, ``IMAGE_MISSING``,
 ``DRIVER_UNAVAILABLE``, ``INTERNAL``). Only a timeout/lost-response AFTER the start
 was sent (the command MAY have been applied), a post-dispatch ``BUSY`` outcome (the
 Worker refusing because another mutating command is already in flight, or because a
 failed-stop orphan it is still converging holds the id — either way the outcome is
-unknown), an ``INVALID_STATE`` outcome of the start or of its hydrate (the Worker
+unknown), a post-dispatch ``UNAVAILABLE`` or ``EXPIRED`` outcome (a container the
+driver could not end may run, or the start waited behind a restart of the server,
+issue #3923), an ``INVALID_STATE`` outcome of the start or of its hydrate (the Worker
 refusing because an instance is already live there), and a hydrate refused ``BUSY``,
-``UNAVAILABLE`` or ``EXPIRED`` (an answer that does not rule an instance there out),
-do NOT compensate — see the assignment-stickiness note below.
+``UNAVAILABLE`` or ``EXPIRED`` or left unanswered (an answer that does not rule an
+instance there out, or none), do NOT compensate — see the assignment-stickiness
+note below.
 
 Start dispatch is hydrate-then-start (FR-DATA-4). After the intent commits,
 ``StartServer`` first drives the Worker to pull the authoritative working set from
 Storage (a server with no published working set yet hydrates to an empty dir, the
 data-plane endpoint being 204), then dispatches the launch; a failure before the
-start command is sent (a failed hydrate, unless its refusal leaves an instance on
-the Worker possible as below, or a pre-dispatch ``WorkerUnavailableError``)
-compensates the committed intent. The
+start command is sent (a failed hydrate, unless its refusal or lost answer leaves
+an instance on the Worker possible as below, or a hydrate the Worker was not
+connected for) compensates the committed intent. The
 launch carries a conventional ``server.jar`` relpath and the server's recorded MC
 version (FR-EXE-5: the Worker picks the Java runtime).
 
@@ -80,11 +83,11 @@ before dispatch in the sense above, though no start was sent: it proves an insta
 already live on that Worker, one the row did not name, which placement cannot see
 (issue #3865). Both ``__call__`` and ``place_and_start`` keep the assignment and
 record observed=running. In the same transaction they owe the group-managed player
-files again: the start regenerated them into the store and cleared their marks,
-but the instance runs its own working set, and its snapshots publish that set's
-files over the store. ``place_and_start`` then returns, as nothing failed;
-``__call__`` answers ``InvalidLifecycleTransitionError``, since its start launched
-nothing and the instance may run an older working set than the store's.
+files again: the start regenerated them into the store, but the instance runs its
+own working set, and its snapshots publish that set's files over the store.
+``place_and_start`` then returns, as nothing failed; ``__call__`` answers
+``InvalidLifecycleTransitionError``, since its start launched nothing and the
+instance may run an older working set than the store's.
 
 A hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` is not a failure before
 dispatch in that sense either (issue #3890). It proves no instance, but it does not
@@ -93,7 +96,9 @@ command or a failed-stop orphan holds the id, a container the Worker does not tr
 may run against the working set, or the hydrate expired before the Worker looked.
 Both ``__call__`` and ``place_and_start`` keep the assignment, record
 observed=unknown, and raise the refusal as before, so the reconciler retries the
-start on that same Worker.
+start on that same Worker. A hydrate that got no answer, because it timed out or
+the Worker's session ended while it waited, is kept the same way (issue #3923): the
+lost answer may have been any of these, or ``INVALID_STATE``.
 
 A kept Worker has not hydrated the server, and its scratch may be a leftover older
 than the store. The placement's commit sets the row's ``awaiting_hydrate``, as
@@ -121,8 +126,9 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager, nullcontext, suppress
+import math
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.command_dispatch import (
@@ -131,10 +137,14 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     dispatch_failure as _dispatch_failure,
 )
+from mc_server_dashboard_api.servers.application.final_snapshot_session_ends import (
+    FinalSnapshotSessionEnds,
+)
 from mc_server_dashboard_api.servers.application.groups import (
     regenerate_pending_group_files,
     render_pending_group_files,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.start_intent_lock import (
     StartIntentLock,
 )
@@ -188,6 +198,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotFoundError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
+    WorkerNotYetReconnectedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.groups import GroupKind, PendingGroupSync
@@ -202,11 +213,18 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     memory_limit_from_config,
 )
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    new_rcon_password,
+    new_server_properties,
+)
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
+    may_skip_hydrate,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    FINAL_SNAPSHOT_SESSION_ENDED,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -309,6 +327,11 @@ _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER = {
 _FINAL_SNAPSHOT_NOT_SENT = "not_sent"
 _FINAL_SNAPSHOT_NOT_CONNECTED = UnavailableWorkerState.NOT_CONNECTED.value
 
+# How many final snapshots in a row of one hold meet a session end before the
+# row records it (``FINAL_SNAPSHOT_SESSION_ENDED``, issue #4007). The first is
+# usually the operator's stop, so the next two are the reconciler's retries.
+_SESSION_ENDS_RECORDED_AT = 3
+
 
 def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
     """Whether an outcome is the Worker's "I hold no working set for this id" refusal.
@@ -345,6 +368,21 @@ def is_working_set_absent_refusal(outcome: CommandOutcome) -> bool:
     return (
         outcome.status is CommandStatus.SERVER_NOT_FOUND
         and _WORKING_SET_ABSENT_MARKER in outcome.message
+    )
+
+
+def _unanswered_hydrate(exc: Exception) -> bool:
+    """Whether a start's hydrate reached the Worker and got no answer (#3923).
+
+    It timed out, or the Worker's session ended while it waited. Either way the
+    Worker may have answered that an instance of the server runs there, so the
+    start keeps it, as for a hydrate refused BUSY (issue #3890). A hydrate the
+    Worker was not connected for, or that this API could not send, was never
+    sent, and gives the Worker back.
+    """
+
+    return isinstance(exc, WorkerUnavailableError) and (
+        exc.upload_may_be_live or exc.session_ended_in_flight
     )
 
 
@@ -433,10 +471,12 @@ class _FinalSnapshot:
 
     All of it unset is a snapshot that was not owed or found nothing to take (the
     ``awaiting_hydrate`` skip, working_set_absent): the release then leaves a
-    recorded failure as it is.
+    recorded failure as it is, but for the record of the hold it ends (issue
+    #4007).
     """
 
-    # The dispatch TIMED OUT and the Worker may still be uploading: the caller
+    # The dispatch TIMED OUT and the Worker may still be uploading, or it failed
+    # while the data plane still commits its upload (issue #4004): the caller
     # holds the assignment (issue #847).
     upload_may_be_live: bool = False
     # The instant the API read the answer (issue #4117), ``None`` with no answer.
@@ -454,15 +494,24 @@ async def _record_final_snapshot(
 
     Called in the release's transaction once it landed, so a release that fails
     records nothing: the row stays held, and the reconciler takes the snapshot
-    again. ``server`` is the row as read before the snapshot.
+    again. ``server`` is the row as read before the snapshot. A release that
+    records nothing still clears a record of the hold it ends (issue #4007).
     """
 
     if snapshot.failure is not None:
         await uow.servers.record_final_snapshot_failure(server.id, snapshot.failure)
-    elif snapshot.published and server.final_snapshot_failure is not None:
+    elif server.final_snapshot_failure is not None and (
+        snapshot.published or _of_the_hold(server.final_snapshot_failure)
+    ):
         await uow.servers.clear_final_snapshot_failure(
             server.id, server.final_snapshot_failure
         )
+
+
+def _of_the_hold(failure: FinalSnapshotFailure | None) -> bool:
+    """Whether ``failure`` is the record of a held row, which its release ends."""
+
+    return failure is not None and failure.reason == FINAL_SNAPSHOT_SESSION_ENDED
 
 
 async def _mark_stopped(uow: UnitOfWork, server: Server, *, at: dt.datetime) -> bool:
@@ -492,13 +541,18 @@ def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
 
     A release clears the hydrate mark and the recorded refusal with the
     assignment, so the response does not show either on a server no Worker holds.
-    It shows what the release recorded of the final snapshot (issue #3977).
+    It shows what the release recorded of the final snapshot (issue #3977), or
+    cleared of the hold (issue #4007).
     """
 
     server.assigned_worker_id = None
     server.awaiting_hydrate = False
     server.final_snapshot_refusal = None
-    if snapshot.failure is not None or snapshot.published:
+    if (
+        snapshot.failure is not None
+        or snapshot.published
+        or _of_the_hold(server.final_snapshot_failure)
+    ):
         server.final_snapshot_failure = snapshot.failure
 
 
@@ -509,6 +563,35 @@ async def _load(
     if server is None or server.community_id != community_id:
         raise ServerNotFoundError(str(server_id.value))
     return server
+
+
+def _skips_hydrate(
+    held: int | None,
+    held_recorded: bool,
+    store: StoreStamp,
+    worker_id: WorkerId,
+    server_id: ServerId,
+) -> bool:
+    """:func:`may_skip_hydrate`, logging a skip below the store's generation.
+
+    That skip is the Worker's own publish whose answer it never got (issue
+    #4005): the store's stamp names it as the publisher, from the generation it
+    holds, which the API recorded in the Worker's current registration.
+    """
+
+    skip = may_skip_hydrate(held, store, worker_id, held_recorded=held_recorded)
+    if skip and held is not None and held < store.generation:
+        _LOG.info(
+            "server %s: worker %s holds generation %s, behind the store's %s, which "
+            "it published from base %s; the start keeps its working set instead of "
+            "hydrating (issue #4005)",
+            server_id.value,
+            worker_id.value,
+            held,
+            store.generation,
+            store.base,
+        )
+    return skip
 
 
 async def _clear_applied_group_files(
@@ -587,9 +670,10 @@ class StartServer:
     Ensure-on-start (FR-VER-3): before placement, the resolved server JAR is made
     present in the content-addressed pool (download + verify + store on first need)
     and its content key recorded on the server. The ensure runs *before* the
-    placement/dispatch path and outside the lifecycle transaction (it crosses the
-    network), so a download/verify failure fails the start cleanly with the server
-    untouched — no Worker placed, no desired-state flip.
+    placement/dispatch path, inside the lifecycle lock and transaction and after
+    the EULA and owed player-file writes, so a download/verify failure fails the
+    start with no Worker placed and no desired-state flip. The working set keeps
+    the EULA and player-file writes made before it.
     """
 
     uow: UnitOfWork
@@ -607,9 +691,18 @@ class StartServer:
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
     # Held across an intent's count read and commit, and across a revert's check
     # and write (issue #3741, ``start_intent_lock.py``). Process-wide in
-    # production, shared by every StartServer; the private default only serves the
-    # call sites (unit tests) that never race two starts of one server.
+    # production, shared by every StartServer and the drain; the private default
+    # only serves the call sites (unit tests) that never race a second start or a
+    # drain of one server.
     start_intent_lock: StartIntentLock = field(default_factory=StartIntentLock)
+    # Which Worker holds nothing for each server (issue #4312, ``nothing_held.py``):
+    # a start forgets its server's mark as it is enqueued. Process-wide in
+    # production, shared with the snapshot scheduler and every StopServer; the
+    # private default only serves the call sites (unit tests) that read no mark.
+    nothing_held: NothingHeld = field(default_factory=NothingHeld)
+    # The RCON password of the server.properties seed each start carries (issue
+    # #2826, ``_launch``).
+    token_generator: Callable[[], str] = field(default=new_rcon_password)
 
     async def __call__(
         self,
@@ -746,14 +839,6 @@ class StartServer:
                         # committed count change so the lost race causes no double
                         # placement (FR-SRV-2).
                         raise LifecycleTransitionConflictError(str(server_id.value))
-                    # Clear the owed regenerations made above in the commit that makes
-                    # the start durable (issue #3223), so a start that fails before
-                    # this point leaves them owed. Token-guarded: a group change that
-                    # committed since they were read keeps its mark for the next
-                    # start.
-                    await self.uow.groups.clear_sync_pending(
-                        server_id, owed_group_files
-                    )
                     await self.uow.commit()
                     # Confirm the placement reservation as a committed assignment now
                     # the intent is durable (#778); a no-op if a reconnect rebuild
@@ -775,11 +860,16 @@ class StartServer:
                 raise
 
         # Generation-gated skip-hydrate (#1007): the placed Worker may already
-        # hold a working set at least as fresh as the store (a same-worker
-        # stop→start where the final snapshot published before this start ran).
-        # Hydrating would unpack the snapshot OVER the Worker's newer scratch,
-        # rolling back region data while playerdata survives. Check the held
-        # generation exactly as redispatch_start does (#763).
+        # hold a working set at least as fresh as the store (such as the scratch
+        # a same-worker stop left behind when its final snapshot failed or never
+        # arrived, or the one a start hydrated before its launch failed; a final
+        # snapshot that publishes removes the scratch, issue #841), or the
+        # lineage of the store's generation when it published that
+        # generation itself and lost the answer, in the registration the API
+        # recorded its held generation in (issue #4005). Hydrating would
+        # unpack the snapshot OVER the Worker's newer scratch, rolling back region
+        # data while playerdata survives. Check the held generation exactly as
+        # redispatch_start does (#763).
         # The store read waits for a publish already past its assignment fence
         # (issue #3552). A final snapshot that failed at the Worker's deadline
         # released the hold, but its upload can still be committing, and its fence
@@ -788,7 +878,7 @@ class StartServer:
         # that publish replaces. The assignment committed above, so the fence
         # refuses any publish that reaches it after this read.
         # A failure of these reads (a transient Storage error on
-        # ``current_generation``) is a PRE-dispatch failure: no start command has
+        # ``current_stamp``) is a PRE-dispatch failure: no start command has
         # been sent, so the committed intent compensates back exactly as a failed
         # hydrate does (issue #2001). Without it the caller sees "start failed"
         # while desired=running survives and the reconciler starts the server a
@@ -797,7 +887,10 @@ class StartServer:
             held_generation = self.control_plane.held_generation(
                 worker_id=worker_id, server_id=server_id
             )
-            store_generation = await self.store_generation.current_generation(
+            held_recorded = self.control_plane.held_generation_recorded(
+                worker_id=worker_id, server_id=server_id
+            )
+            store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
         except Exception as exc:
@@ -812,8 +905,8 @@ class StartServer:
             )
             raise
         jar_changed = provisioned.key != previous_key and previous_key is not None
-        skip_hydrate = (
-            held_generation is not None and held_generation >= store_generation
+        skip_hydrate = _skips_hydrate(
+            held_generation, held_recorded, store, worker_id, server_id
         )
         if skip_hydrate and jar_changed:
             # The JAR updated but the Worker holds a fresh working set (issue
@@ -823,16 +916,20 @@ class StartServer:
             # snapshot removes it), on another Worker, or after a store write moves
             # the store past the held set before a start.  A publish from the
             # running set does not do it: the Worker declares the generation it
-            # published, so held still equals store (issue #4046).
+            # published, so held still equals store (issue #4046), and one whose
+            # answer was lost leaves the store's stamp naming the Worker's own
+            # publish from what it holds (issue #4005).
             _LOG.warning(
                 "server %s JAR updated (%s -> %s) but skip-hydrate is active "
-                "(held generation %s >= store %s); the new JAR will not be "
-                "delivered until the next full hydrate",
+                "(held generation %s, store %s published by %s from base %s); the "
+                "new JAR will not be delivered until the next full hydrate",
                 server_id.value,
                 previous_key,
                 provisioned.key,
                 held_generation,
-                store_generation,
+                store.generation,
+                store.publisher,
+                store.base,
             )
 
         dispatch = _Dispatch()
@@ -868,9 +965,16 @@ class StartServer:
             # resolves it as already-running. Compensating here would orphan a live
             # instance and let a later start place a second one on a different
             # Worker. Only a PRE-dispatch failure never reached the Worker, so the
-            # committed intent is safe to compensate: an unavailable hydrate, or the
-            # re-read before the send raising (a database error, issue #3741).
-            if not dispatch.attempted:
+            # committed intent is safe to compensate: a hydrate the Worker was not
+            # connected for, or the re-read before the send raising (a database
+            # error, issue #3741). A hydrate that reached the Worker and got no
+            # answer keeps the Worker instead (issue #3923), as one refused BUSY does
+            # below: the lost answer may have said an instance runs there.
+            if not dispatch.attempted and _unanswered_hydrate(exc):
+                await self._record_unknown(
+                    server, worker_id, owe_again=owed_group_files
+                )
+            elif not dispatch.attempted:
                 await self._compensate(
                     community_id,
                     server_id,
@@ -882,6 +986,10 @@ class StartServer:
                 )
             raise
         if outcome.success:
+            # The files regenerated above are in the working set the server now
+            # runs, so their marks clear only here (issue #3901). A start that ends
+            # any other way, cancelled or interrupted included, leaves them owed.
+            await _clear_applied_group_files(self.uow, server_id, owed_group_files)
             return server
         if outcome.status is CommandStatus.INVALID_STATE:
             # The Worker refused the START, or its HYDRATE, because an instance for
@@ -928,7 +1036,11 @@ class StartServer:
         failure = _dispatch_failure(
             server_id=server_id, kind="StartServer", outcome=outcome
         )
-        if dispatch.attempted and outcome.status is CommandStatus.BUSY:
+        if dispatch.attempted and outcome.status in (
+            CommandStatus.BUSY,
+            CommandStatus.UNAVAILABLE,
+            CommandStatus.EXPIRED,
+        ):
             # The Worker refused the START with BUSY, which means one of two unsettled
             # states — another mutating lifecycle command for this id is already in
             # flight (issue #824), or the Worker holds a failed-stop orphan its
@@ -943,6 +1055,13 @@ class StartServer:
             # genuine success then emits a StatusChange; a failure leaves the row
             # diverged for the next retry). A PRE-dispatch BUSY, a hydrate refused
             # for either reason, keeps the Worker too, in the arm below.
+            #
+            # UNAVAILABLE and EXPIRED keep it the same way (issue #3923), as
+            # ``place_and_start`` does: neither proves that nothing of the server
+            # runs there. An UNAVAILABLE start may have left a container the driver
+            # could not end, and an EXPIRED one may have waited behind a restart of
+            # the server. The #2499 replay's hydrate, sent after the start, is kept
+            # on these answers too.
             raise failure
         if (
             not dispatch.attempted
@@ -994,7 +1113,7 @@ class StartServer:
 
         - Before the start command was dispatched (placement, jar provisioning, a
           failed hydrate) -> safe: ``_unassign`` so a later tick re-places. No start
-          ever reached a Worker, so re-placing elsewhere cannot double-start. Four
+          ever reached a Worker, so re-placing elsewhere cannot double-start. Five
           exceptions keep the assignment. The re-read just before the send raising
           (a database error, issue #3741): the hydrate succeeded, so the
           assignment is kept for a re-send to the same Worker (see ``_launch``).
@@ -1009,7 +1128,8 @@ class StartServer:
           #3950): no hydrate was sent, and the server stays on this Worker so
           that the retry's hydrate serves what the upload publishes. That one
           records observed=unknown and raises as well, and the next tick retries
-          this Worker.
+          this Worker. And a hydrate that got no answer (issue #3923), kept as a
+          refused ``BUSY`` one is.
         - After the start was dispatched (a failed outcome, or a timeout/lost-response
           ``WorkerUnavailableError`` — the command MAY have been applied) -> KEEP the
           assignment. Subsequent ticks then take the ``redispatch_start`` path to the
@@ -1088,9 +1208,6 @@ class StartServer:
                         # committed count change so the lost race causes no double
                         # placement.
                         raise LifecycleTransitionConflictError(str(server_id.value))
-                    await self.uow.groups.clear_sync_pending(
-                        server_id, owed_group_files
-                    )
                     await self.uow.commit()
                     # Confirm the placement reservation as a committed assignment now
                     # the intent is durable (#778); a no-op if a reconnect rebuild
@@ -1125,8 +1242,13 @@ class StartServer:
             # A timeout/lost-response AFTER the start was sent (dispatch.attempted)
             # MAY have been applied by the Worker: keep the assignment so the next
             # tick redispatches to the SAME Worker (stickiness invariant). Only a
-            # pre-dispatch unavailable (a failed hydrate) is safe to unassign.
-            if not dispatch.attempted:
+            # pre-dispatch unavailable is safe to unassign, and not a hydrate that
+            # got no answer (issue #3923): it is kept as in ``__call__``.
+            if not dispatch.attempted and _unanswered_hydrate(exc):
+                await self._record_unknown(
+                    server, worker_id, owe_again=owed_group_files
+                )
+            elif not dispatch.attempted:
                 await self._unassign(
                     community_id,
                     server_id,
@@ -1194,6 +1316,8 @@ class StartServer:
                         original=failure,
                     )
             raise failure
+        # As in ``__call__`` (issue #3901).
+        await _clear_applied_group_files(self.uow, server_id, owed_group_files)
         return server
 
     async def redispatch_start(
@@ -1201,7 +1325,7 @@ class StartServer:
         *,
         community_id: CommunityId,
         server_id: ServerId,
-        store_generation: int | None = None,
+        store: StoreStamp | None = None,
     ) -> Server:
         """Re-send the start to an assigned, desired-running server.
 
@@ -1276,22 +1400,25 @@ class StartServer:
         # Generation-gated skip-hydrate (issue #763, generalizing #698): a
         # same-worker restart must NOT hydrate-clobber a live, newer working set, but
         # MUST hydrate a stale one. Compare the generation the assigned Worker reports
-        # holding against the authoritative store generation: skip the destructive
+        # holding against the authoritative store stamp: skip the destructive
         # hydrate only when the Worker holds a generation at least as fresh as the
-        # store (its scratch is at least as new as the last snapshot). Hydrate when
+        # store (its scratch is at least as new as the last snapshot), or the one
+        # the store's stamp names as the base of the Worker's own publish of the
+        # store's generation, whose answer it lost, when the API recorded it in
+        # the Worker's current registration (issue #4005). Hydrate when
         # the Worker reports NOTHING held (None — a fresh/wiped/GC'd scratch, or a
         # Worker too old to report) OR holds a STALE generation (presence at an older
         # generation, e.g. an A->B->A leftover scratch B has since advanced past) —
         # never silently boot an empty/absent/stale working set.
         #
-        # The threshold is Storage's authoritative current_generation, read straight
-        # from Storage (the single source of truth). The generation advances
+        # The threshold is Storage's authoritative stamp, read straight from
+        # Storage (the single source of truth). The generation advances
         # atomically with the working set it names, so there is no lag window in which
         # a Worker holding the prior generation could satisfy held >= store and
         # WRONGLY skip a hydrate it needs — a #696-class world rollback.
         #
-        # ``store_generation`` may be supplied by the reconciler, which already read
-        # it to pick this redispatch's grace (issue #999). Reusing that exact value —
+        # ``store`` may be supplied by the reconciler, which already read it to
+        # pick this redispatch's grace (issue #999). Reusing that exact stamp —
         # rather than reading a second time — keeps the grace decision and this
         # skip-hydrate decision from being made from different generations, which a
         # store bump between two reads could otherwise cause: hydrating under the
@@ -1300,12 +1427,15 @@ class StartServer:
         held_generation = self.control_plane.held_generation(
             worker_id=worker_id, server_id=server_id
         )
-        if store_generation is None:
-            store_generation = await self.store_generation.current_generation(
+        held_recorded = self.control_plane.held_generation_recorded(
+            worker_id=worker_id, server_id=server_id
+        )
+        if store is None:
+            store = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
-        skip_hydrate = (
-            held_generation is not None and held_generation >= store_generation
+        skip_hydrate = _skips_hydrate(
+            held_generation, held_recorded, store, worker_id, server_id
         )
         # The row as this start read it when its own mark changed it, so that a
         # hydrate that leaves the Worker's tree as it was can put the mark back.
@@ -1447,8 +1577,11 @@ class StartServer:
         ``skip_hydrate`` SKIPS the hydrate and goes straight to start (issue #696).
         Both ``__call__`` and ``redispatch_start`` perform a generation-gated check
         (#763/#1007): when the placed Worker reports holding a generation at least as
-        fresh as the store, hydrating would unpack the last authoritative snapshot
-        over the Worker's newer scratch and roll the world back. Only
+        fresh as the store, or, recorded in its current registration, the one the
+        store's stamp names as the base of the Worker's own publish of the store's
+        generation (issue #4005), hydrating would
+        unpack the last authoritative snapshot over the Worker's newer scratch and
+        roll the world back. Only
         ``place_and_start`` (orphan re-placement) always hydrates — the Worker was
         freshly placed and may have an empty/absent scratch.
 
@@ -1607,8 +1740,9 @@ class StartServer:
         #
         # The same unit of work clears the row's ``awaiting_hydrate`` (issue
         # #3890): the Worker now holds the store's working set, because the hydrate
-        # above landed or its held generation is at least the store's, so its
-        # snapshots may publish again. That is true of this start's placement
+        # above landed, or its held generation is at least the store's or the base
+        # of its own publish of the store's (issue #4005), so its snapshots may
+        # publish again. That is true of this start's placement
         # only. A stop may have released the row meanwhile and a newer start
         # placed it on this same Worker, whose hydrate has not landed (r2 review).
         # So the clear runs only once the re-read passes the compare, and its write
@@ -1651,8 +1785,23 @@ class StartServer:
         # carry it as-is on the wire (#723). Unset -> 0, so the Worker driver applies
         # its default weight. No derivation (unlike the memory -> -Xmx path).
         cpu_millis = cpu_allocation_from_config(server.config) or 0
+        # The server.properties a new server is seeded with, from the row's
+        # assigned game port and a fresh RCON password (issue #2826). The Worker
+        # writes it only when the working set has none, which would otherwise
+        # launch on Minecraft's 25565 with RCON off. A row with no assigned port
+        # (#310) has nothing to seed.
+        seed = (
+            new_server_properties(
+                game_port=current.game_port, rcon_password=self.token_generator()
+            )
+            if current.game_port is not None
+            else b""
+        )
         # Noted as it is enqueued, for a stop convergence to see (issue #3766).
         self.stop_intents.start_sent(server_id)
+        # The Worker may hold a working set again once it runs this start, even
+        # one whose launch fails without a report (issue #4312).
+        self.nothing_held.forget(server_id)
         outcome = await self.control_plane.start(
             worker_id=worker_id,
             server_id=server_id,
@@ -1662,6 +1811,7 @@ class StartServer:
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=seed,
         )
         if skip_hydrate and is_working_set_absent_refusal(outcome):
             # The Worker refused the start because the working set this launch was
@@ -1748,7 +1898,7 @@ class StartServer:
         Worker sent carries no instant and is stamped now.
 
         ``owe_again`` is passed when the refused step was the hydrate (issue
-        #3865): the marks the start cleared with its intent, for a launch that did
+        #3865): the marks of the files the start regenerated, for a launch that did
         not happen. The instance keeps its own working set, and its snapshots
         publish that set's player files over the store, so the files are owed
         again in this same transaction, as :meth:`_owe_group_files_again` says.
@@ -1791,7 +1941,8 @@ class StartServer:
         """Record observed=unknown for a server kept on ``worker_id`` (issue #3890).
 
         The Worker refused the hydrate with an answer that does not rule out an
-        instance of the server there, and the start keeps the server on it. The
+        instance of the server there, or left it unanswered (issue #3923), and the
+        start keeps the server on it. The
         observed state the row carries was not reported by this Worker, which
         cannot report on a server no record named, so it says nothing about it.
         ``unknown`` is what the API knows. It also sends both reconciler arms back
@@ -1807,7 +1958,7 @@ class StartServer:
         round trip has landed already, and the #216 guard keeps that newer fact
         rather than overwrite it, a crash reason included.
 
-        ``owe_again`` is the marks the start cleared with its intent, for a launch
+        ``owe_again`` is the marks of the files the start regenerated, for a launch
         that did not happen. They are owed again in the same transaction, by the
         rule :meth:`_owe_group_files_again` states for an instance adopted on this
         Worker. That is the instance this Worker may turn out to run, and
@@ -1837,13 +1988,12 @@ class StartServer:
         start's Worker that it adopts (:meth:`_record_running`) or may turn out to
         run (:meth:`_record_unknown`, issue #3890). That instance keeps its own
         working set, and its snapshots publish that set's player files over the
-        store. So two sets of files are owed: the marks the start cleared
-        (``owe_again``), and every file a group manages, since an earlier start
-        that never launched on this Worker may have cleared a mark the instance
-        never applied. A file no group manages is left as the game left it. That
-        includes one whose last group was detached or deleted, if an earlier start
-        that never launched cleared the mark that change left: nothing owes it any
-        more, so the instance's copy stays.
+        store. So two sets of files are owed: those of the marks the start read
+        (``owe_again``), and every file a group manages, since the launch of another
+        instance may have cleared a mark this one never applied. A file no group
+        manages is left as the game left it. That includes one whose last group was
+        detached or deleted, if the launch of another instance cleared the mark that
+        change left: nothing owes it any more, so the instance's copy stays.
         """
 
         attached = await self.uow.groups.list_groups_for_server(server_id)
@@ -1866,7 +2016,7 @@ class StartServer:
         """
 
         try:
-            return await self.store_generation.current_generation(
+            stamp = await self.store_generation.current_stamp(
                 community_id=community_id, server_id=server_id
             )
         except Exception:
@@ -1877,6 +2027,7 @@ class StartServer:
                 exc_info=True,
             )
             return None
+        return stamp.generation
 
     async def _place(self, server: Server) -> WorkerId | None:
         """Place ``server`` with commit-based resource awareness (#710).
@@ -2027,14 +2178,16 @@ class StartServer:
         ``place_and_start``) hold it too, from their count read on, so no newer
         intent can land in between, and a newer start reads its count only after
         this revert's bump and confirms its load only after this revert's
-        decrement. A stop or a drain takes no such lock, but it only withdraws:
-        one that lands in between moves the row out of running, and the
-        compare-and-set below then matches nothing. The revert does not take the
-        lifecycle lock. Operations that cannot create an intent hold that one
-        across Storage I/O (a backup upload or delete, a prune, the integrity
-        sweep), and a revert waiting behind one would give up busy and leave the
-        row running with no start sent. A count that has already moved skips the
-        revert without taking any lock: nothing of this start's is left to undo.
+        decrement. A drain holds it too, from before its compare-and-sets through
+        its bumps and decrements (issue #3854). A stop takes no such lock, but it
+        only withdraws: one that lands in between moves the row out of running,
+        and the compare-and-set below then matches nothing. The revert does not
+        take the lifecycle lock. Operations that cannot create an intent hold
+        that one across Storage I/O (a backup upload or delete, a prune, the
+        integrity sweep), and a revert waiting behind one would give up busy and
+        leave the row running with no start sent. A count that has already moved
+        skips the revert without taking any lock: nothing of this start's is left
+        to undo.
 
         Placement-load decrement semantics (symmetric with StartServer's
         increment): decrement **iff** the revert compare-and-set actually
@@ -2131,7 +2284,8 @@ class StartServer:
         Called by ``place_and_start`` only when the failure happened BEFORE the start
         command was sent (a failed hydrate, but not one refused ``INVALID_STATE``,
         which proves a live instance, nor one whose refusal leaves an instance
-        possible, issue #3890): no start ever reached a Worker, so
+        possible, issue #3890, nor one left unanswered, issue #3923): no start
+        ever reached a Worker, so
         clearing the assignment to let a later tick re-place elsewhere cannot
         double-start (issue #101's stickiness invariant). A post-dispatch failure
         does NOT call this — the assignment must stick for a same-Worker redispatch.
@@ -2240,6 +2394,10 @@ class StopServer:
     uow: UnitOfWork
     control_plane: ControlPlane
     clock: Clock
+    # Where a failed final snapshot waits for the Worker's uploads of the server
+    # that the data plane still commits (issue #4004). Required, so no site can
+    # release over such an upload by leaving it out.
+    store_generation: StoreGenerationReader
     bedrock_tunnel_sync: BedrockTunnelSync = NullBedrockTunnelSync()
     # Where a settled stop refusal is recorded for the reconciler to read (issue
     # #2478): it is the only thing that tells a stop the Worker REFUSED apart from
@@ -2260,6 +2418,14 @@ class StopServer:
     unannounced_refusals: UnannouncedRefusals = field(
         default_factory=UnannouncedRefusals
     )
+    # How many final snapshots in a row of a hold met a session end (issue #4007,
+    # ``final_snapshot_session_ends.py``). Process-wide in production, since the
+    # reconciler builds a StopServer per retry; defaulted for the same reason as
+    # ``stop_refusals``, and kept so by the late-snapshot sink, which takes no
+    # final snapshot.
+    final_snapshot_session_ends: FinalSnapshotSessionEnds = field(
+        default_factory=FinalSnapshotSessionEnds
+    )
     # The per-server exclusion every snapshot-then-release flow holds (issue #3491,
     # ``stop_convergence.py``). Process-wide in production — every construction
     # site wires the one app-state instance; the private default only serves the
@@ -2272,6 +2438,20 @@ class StopServer:
     # StartServer; the private default only serves the call sites that never race
     # a start, the late-snapshot sink among them (its release withdraws nothing).
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
+    # Which Worker holds nothing for each server (issue #4312, ``nothing_held.py``):
+    # a stale-stop release with the Worker gone records no failure while it names
+    # the row's Worker and last report. Process-wide in production, shared with
+    # the snapshot scheduler and every StartServer; the private default records
+    # the failure as before, as does the late-snapshot sink's, which never reads it.
+    nothing_held: NothingHeld = field(default_factory=NothingHeld)
+    # When this process's control-plane listener started, and the reconciler's
+    # ``grace_seconds`` (issue #3966). Until a grace has passed since the start,
+    # a Worker that has not registered with this process may only not have yet,
+    # so an operator stop does not release its server without the final
+    # snapshot. ``None`` (no listener, and the sites that never take an
+    # operator's second stop) releases at once.
+    listener_started_at: dt.datetime | None = None
+    grace_seconds: int = 0
 
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -2349,10 +2529,36 @@ class StopServer:
                     # arm would release it without the snapshot it is held for. Only
                     # the Worker's return, the disconnected-Worker grace (PM ruling
                     # 2(a) on #3697) or ``ReleaseHeldServer`` releases it. A row
-                    # with no refusal recorded is released at once, as before: the
-                    # manual move off a Worker that never returns (CONFIGURATION.md
-                    # Section 5.6).
+                    # with no refusal recorded is released at once, as before, once
+                    # no upload of it from that Worker is in flight (issue #4483)
+                    # and the Worker has had its chance to re-register (below):
+                    # the manual move off a Worker that never returns
+                    # (CONFIGURATION.md Section 5.6).
                     raise HeldServerWorkerNotConnectedError(str(owed_worker.value))
+                if (
+                    owed_worker is not None
+                    and not owed_on_connected_worker
+                    and self.listener_started_at is not None
+                    and self.control_plane.worker_offline_since(worker_id=owed_worker)
+                    is None
+                ):
+                    # A Worker this process has never seen (issue #3966): within a
+                    # grace of the listener's start it may only not have registered
+                    # yet, and may come back with the instance alive. A release now
+                    # would take neither a stop nor a final snapshot, so the stop
+                    # leaves the row assigned, as the reconciler does (#3916).
+                    remaining = (
+                        self.listener_started_at
+                        + dt.timedelta(seconds=self.grace_seconds)
+                        - self.clock.now()
+                    )
+                    if remaining > dt.timedelta(0):
+                        raise WorkerNotYetReconnectedError(
+                            str(owed_worker.value),
+                            retry_after_seconds=max(
+                                1, math.ceil(remaining.total_seconds())
+                            ),
+                        )
             else:
                 # ``None`` is a start intent no Worker holds yet, while the
                 # reconciler retries its placement (issue #3815). The stop withdraws
@@ -2379,6 +2585,26 @@ class StopServer:
                     await self.uow.commit()
                 finally:
                     self.stop_intents.bump(server_id, flipped_at=server.updated_at)
+                # Decrement the placement load symmetrically with StartServer's
+                # increment, right after desired flips to stopped. This keeps the
+                # in-memory count consistent with the authoritative running-server
+                # tally (running_assignment_ids_for_worker, used to rebuild after a
+                # reconnect): both define load as "servers assigned with
+                # desired=running". Deferring the decrement to the
+                # StatusChange(stopped) event was considered but would leave the
+                # count disagreeing with the desired-state tally during the
+                # graceful-stop window and on a missed event.
+                # As the commit returns, with no await in between, and before the
+                # unit of work's exit (#840): an exit that raises or is cancelled
+                # after the flip committed would otherwise skip it, and the entry
+                # would stay counted until a reconnect rebuild (issue #3849). A
+                # commit that raises skips it: the flip may not have landed, and
+                # the rebuild reconciles the count, as after a revert's (see
+                # ``StartServer._compensate``).
+                if worker_id is not None:
+                    self.control_plane.decrement_assignment(
+                        worker_id=worker_id, server_id=server_id
+                    )
 
         if owed == "redispatch_stop":
             # The same replay the reconciler sends, with the operator's ``force``.
@@ -2402,17 +2628,6 @@ class StopServer:
             # sends no start.
             return server
 
-        # Decrement the placement load symmetrically with StartServer's
-        # increment, right after desired flips to stopped. This keeps the
-        # in-memory count consistent with the authoritative running-server tally
-        # (running_assignment_ids_for_worker, used to rebuild after a reconnect): both
-        # define load as "servers assigned with desired=running". Deferring the
-        # decrement to the StatusChange(stopped) event was considered but would
-        # leave the count disagreeing with the desired-state tally during the
-        # graceful-stop window and on a missed event.
-        self.control_plane.decrement_assignment(
-            worker_id=worker_id, server_id=server_id
-        )
         self.stop_refusals.forget(server_id)
         self.unrecorded_stops.forget(server_id)
         outcome = await self.control_plane.stop(
@@ -2461,6 +2676,19 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # The Worker tracks no instance and could not end a container of
+                # the server it left (issue #3923), which is why it would refuse
+                # the final snapshot UNAVAILABLE too. A row that reads unknown is
+                # sent the stop again, never that snapshot, so the stop records
+                # the refusal, and the operator may release the server without
+                # the snapshot (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )
@@ -2512,16 +2740,19 @@ class StopServer:
         the dispatch may raise by its underlying cause (issue #847):
 
         * SESSION END (``not_connected``, ``upload_may_be_live`` False — the worker
-          session ended before or while the snapshot ran, or a fast reconnect
-          retired it, so its ``serveCtx`` cancelled the transfer worker-side and
-          nothing is uploading): the clear is SKIPPED too, and ``_final_snapshot``
-          raises (issue #3981). The Worker may still hold the working set and be
-          back seconds later. Releasing would orphan that set in its retained
-          scratch (#845) while a start placed the server from the older store. The
-          reconciler's stale-stop arm takes the snapshot once the Worker is back,
-          or releases the row a grace after the drop. A stop sent by ``__call__``
-          still answers, with the server stopped and assigned; ``redispatch_stop``
-          raises, so the reconciler counts the failed attempt.
+          session ended before or while the snapshot ran, or a fast reconnect retired
+          it, so its ``serveCtx`` cancelled the transfer worker-side and the Worker
+          sends nothing more of it, though the data plane may still commit a body of it
+          that it holds, which a later release of the row waits for unless the
+          snapshot it takes publishes or finds no working set (issues #4004,
+          #4483)): the clear is SKIPPED too, and ``_final_snapshot`` raises (issue
+          #3981). The Worker may still hold the working set and be back seconds later.
+          Releasing would orphan that set in its retained scratch (#845) while a start
+          placed the server from the older store. The reconciler's stale-stop arm takes
+          the snapshot once the Worker is back, or releases the row a grace after the
+          drop. A stop sent by ``__call__`` still answers, with the server stopped and
+          assigned; ``redispatch_stop`` raises, so the reconciler counts the failed
+          attempt.
         * TIMEOUT (``upload_may_be_live`` True — the worker session is healthy and
           the API deadline only abandoned the pending future; the proto has no
           command-cancel, so the worker uploads to completion and may publish late):
@@ -2534,6 +2765,11 @@ class StopServer:
           margin lands while the row is STILL HELD (base == current, assignment
           intact) → the late publish succeeds, then the stale-stop arm clears and the
           next start hydrates the captured generation; the race never opens.
+        * FAILED while the data plane still commits its upload (issue #4004,
+          ``upload_may_be_live`` True): the clear is SKIPPED, as on a timeout.
+          ``_final_snapshot`` waits for that upload out of the snapshot budget
+          first, so this is a commit that outlasted it. The Worker has answered,
+          so no late result follows: the stale-stop arm takes the snapshot again.
         * REFUSED ``BUSY`` or ``UNAVAILABLE`` (issue #3697): the clear is SKIPPED,
           and ``_final_snapshot`` raises :class:`FinalSnapshotRefusedError`. The
           Worker packed nothing and still holds the working set the snapshot owes,
@@ -2552,9 +2788,11 @@ class StopServer:
 
         In both held cases the dispatch discarded its pending future, so the
         worker's late ``CommandResult`` — once the upload settles — releases the
-        hold immediately via the late-snapshot sink (#891/#901); the reconciler's
-        stale-stop arm (``clear_stale_assignment``) is the backstop, recovering the
-        row once the grace window lapses if no late result arrives — grace-bounded.
+        hold via the late-snapshot sink (#891/#901), except a failure that finds an
+        upload of the server from that Worker still in flight on the data plane,
+        which releases nothing (issue #4004); the reconciler's stale-stop arm
+        (``clear_stale_assignment``) is the backstop, recovering the row once the
+        grace window lapses if no late result releases it — grace-bounded.
         """
 
         # Stamped as the Worker's answer was read, as ``_record_running`` is (issue
@@ -2589,10 +2827,12 @@ class StopServer:
         #
         # ``_final_snapshot`` returns normally on success, on a failed snapshot, and
         # on a dispatch TIMEOUT (``WorkerUnavailableError`` is caught and logged
-        # inside it), reporting ``upload_may_be_live`` only for the timeout. The clear
-        # runs for success and failure — the worker is done uploading, so releasing
-        # the assignment is correct — but is SKIPPED on a timeout, because the worker
-        # is still uploading; holding the row lets the stale-stop arm recover it
+        # inside it), reporting ``upload_may_be_live`` for the timeout, and for a
+        # failure whose upload the data plane still commits (issue #4004). The clear
+        # runs for success and any other failure — nothing of the upload is in
+        # flight, so releasing the assignment is correct — but is SKIPPED on those
+        # two, because the upload may still publish; holding the row lets the
+        # stale-stop arm recover it
         # (issue #847), the same as the cancellation path, which propagates OUT of
         # ``_final_snapshot`` and skips the clear too. So does a session end, which
         # ``_final_snapshot`` re-raises (issue #3981), and a refusal that keeps the
@@ -2698,7 +2938,8 @@ class StopServer:
         the snapshot then, or releases the row a grace after the drop. So does a
         snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``, which it raises
         too (issue #3697): the row records the refusal and the stale-stop arm
-        retries the snapshot. Any other
+        retries the snapshot. So does a snapshot that FAILED while the data plane
+        still commits its upload (``upload_may_be_live``, issue #4004). Any other
         snapshot FAILURE still releases: the server is down and the operator's stop
         succeeded; ``_final_snapshot`` logs publication as unconfirmed and names the
         cross-worker exposure, and the release records it on the row (issue #3977).
@@ -2847,13 +3088,16 @@ class StopServer:
         because only it knows the (community, server) scope.)
 
         Returns what became of it. ``upload_may_be_live`` (issue #847) is ``True``
-        only when the snapshot dispatch TIMED OUT — the worker session is healthy and
+        when the snapshot dispatch TIMED OUT — the worker session is healthy and
         the transfer is still uploading, so the caller must HOLD the assignment
-        rather than release it while the upload is in flight. It is ``False`` for
-        success and for a failed snapshot, including one the API could not send at
-        all (no data-plane URL), which says nothing about the Worker — clearing is
-        safe. With it comes the instant the API read the snapshot's answer (issue
-        #4117), for the caller's release to record if its write fails, and whether
+        rather than release it while the upload is in flight. It is ``True`` too
+        for a failed snapshot whose upload the data plane still commits once the
+        rest of the snapshot budget has run out (``_unless_upload_in_flight``,
+        issue #4004). It is ``False`` for success and for any other failed
+        snapshot, including one the API could not send at all (no data-plane URL),
+        which says nothing about the Worker — clearing is safe. With it comes the
+        instant the API read the snapshot's answer (issue #4117), for the caller's
+        release to record if its write fails, and whether
         the snapshot published or how it failed, for that release to write on the
         row (issue #3977). A failed one is on the row with its release or not at
         all: if the release fails, the row stays held, and the snapshot is taken
@@ -2861,13 +3105,28 @@ class StopServer:
 
         A Worker whose session ended re-raises the ``WorkerUnavailableError``
         (``not_connected``) instead: at dispatch, in flight, or retired by a fast
-        reconnect that left the Worker connected on a new session (issues #3963,
-        #3981). No upload is live, but the Worker may still hold the working set and
-        be back within the disconnected-Worker grace, so every caller keeps the
-        assignment for the reconciler's stale-stop arm. It takes the snapshot once
-        the Worker is back, or releases the row a grace after the drop. Releasing
-        here would orphan the set in the Worker's scratch while a start placed the
-        server from the older store.
+        reconnect that left the Worker connected on a new session (issues #3963, #3981).
+        The Worker sends nothing more of it, though the data plane may still commit a
+        body of it that it holds, and the Worker may still hold the working set and be
+        back within the disconnected-Worker grace, so every caller keeps the assignment
+        for the reconciler's stale-stop arm. It takes the snapshot once the Worker is
+        back, or releases the row a grace after the drop. Releasing here would orphan
+        the set in the Worker's scratch while a start placed the server from the older
+        store. A Worker the reconnect left connected, with no drop instant, sends
+        nothing more of the snapshot, so the stop is also recorded for the reconciler
+        (``unrecorded_stops``), which retries the snapshot on the short grace (issue
+        #4007): the retry only takes the snapshot again, and one that fails waits for
+        any upload of it the data plane still commits (``_unless_upload_in_flight``). A
+        drop the API saw is never recorded: that Worker may be back with the working
+        set, and its row waits a full grace from the drop.
+
+        The hold has no bound (#3701), so a Worker that comes back but loses its
+        session at every final snapshot would keep the row held with only logs to
+        say so. The session ends in a row of one hold are counted
+        (``final_snapshot_session_ends``), and any other end of the snapshot
+        forgets the count. At ``_SESSION_ENDS_RECORDED_AT`` the row records it
+        (``final_snapshot_failure`` = ``session_ended``, issue #4007), once per
+        hold, and stays held. Its release replaces or clears that record.
 
         A snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE``
         (``_FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER``) raises
@@ -2885,10 +3144,10 @@ class StopServer:
         left unanswered (a timeout or a session end) keeps the row and the refusal
         alike (issue #4111): the snapshot the row is held for is still owed, and
         a stop while its Worker is gone must not mistake the row for one never
-        refused. A later refusal rewrites it. It is written only from here and
-        from the late result of a final snapshot, both under the stop-convergence
-        claim, so the value this reads before the dispatch is still the row's
-        when it answers.
+        refused. A later refusal rewrites it. It is written only from here,
+        from the late result of a final snapshot and from a stop refused over a
+        leftover (issue #4596), all under the stop-convergence claim, so the
+        value this reads before the dispatch is still the row's when it answers.
 
         A row whose Worker is not known to hold the store's working set
         (``awaiting_hydrate``: it has not hydrated the server under this assignment,
@@ -2911,6 +3170,10 @@ class StopServer:
         async with self.uow:
             current = await self.uow.servers.get_by_id(server_id)
         recorded = None if current is None else current.final_snapshot_refusal
+        # The hold this snapshot settles: for a held retry of its late result
+        # (issue #4081), and for the count of its session ends (issue #4007).
+        hold = None if current is None else current.updated_at
+        session_ends = self.final_snapshot_session_ends
         if (
             current is not None
             and current.assigned_worker_id == worker_id
@@ -2924,14 +3187,19 @@ class StopServer:
                 server_id.value,
                 worker_id.value,
             )
+            session_ends.forget(server_id)
             return _FinalSnapshot()
+        # The snapshot budget runs from here, for a failure's wait for the upload.
+        began = self.clock.monotonic()
         try:
             snapshot = await self.control_plane.snapshot(
                 worker_id=worker_id,
                 community_id=server.community_id,
                 server_id=server_id,
                 final=True,
+                hold=hold,
             )
+            session_ends.forget(server_id)
             refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(snapshot.status)
             if refusal is not None:
                 detail = snapshot.message or snapshot.status.value
@@ -2961,10 +3229,15 @@ class StopServer:
                 raise FinalSnapshotRefusedError(detail, status=snapshot.status)
             if not snapshot.success:
                 _log_failed_final_snapshot(server_id, snapshot)
-            return _FinalSnapshot(
-                answered_at=snapshot.answered_at,
-                published=snapshot.success,
-                failure=_final_snapshot_failure(worker_id, snapshot),
+            return await self._unless_upload_in_flight(
+                _FinalSnapshot(
+                    answered_at=snapshot.answered_at,
+                    published=snapshot.success,
+                    failure=_final_snapshot_failure(worker_id, snapshot),
+                ),
+                server=server,
+                worker_id=worker_id,
+                began=began,
             )
         except WorkerUnavailableError as exc:
             if exc.upload_may_be_live:
@@ -2978,8 +3251,27 @@ class StopServer:
                     "assignment for the stale-stop arm to clear once grace lapses",
                     server_id.value,
                 )
+                session_ends.forget(server_id)
                 return _FinalSnapshot(upload_may_be_live=True)
             if exc.worker_state is UnavailableWorkerState.NOT_CONNECTED:
+                # A Worker that reads connected with no drop instant is back on a
+                # new session, which retired this snapshot (issue #4007). The
+                # Worker sends nothing more of it, though the data plane may
+                # still commit a body of it that it holds (``uploads.py``). The
+                # reconciler retries it on the short grace, which only takes the
+                # snapshot again, and a retry that fails waits for that upload
+                # (``_unless_upload_in_flight``, issue #4004). A
+                # real drop never passes: the teardown fails the snapshot and
+                # marks the Worker disconnected with no await between them. The
+                # instant is taken before the reads, so any later drop is no
+                # earlier than the record.
+                at = self.clock.now()
+                if (
+                    self.control_plane.is_worker_connected(worker_id=worker_id)
+                    and self.control_plane.worker_offline_since(worker_id=worker_id)
+                    is None
+                ):
+                    self.unrecorded_stops.record(server_id, at=at)
                 _LOG.warning(
                     "final snapshot could not reach the Worker for server %s: its "
                     "session ended. Holding the assignment for the "
@@ -2987,6 +3279,17 @@ class StopServer:
                     "takes the snapshot (issues #3963, #3981)",
                     server_id.value,
                 )
+                if (
+                    session_ends.record(server_id, worker_id=worker_id, hold=hold)
+                    >= _SESSION_ENDS_RECORDED_AT
+                ):
+                    await self._record_held_session_ends(
+                        server,
+                        worker_id,
+                        recorded=None
+                        if current is None
+                        else current.final_snapshot_failure,
+                    )
                 raise
             _LOG.error(
                 "final snapshot could not reach the Worker for server %s; the "
@@ -2994,11 +3297,126 @@ class StopServer:
                 "and progression since the last periodic snapshot is lost",
                 server_id.value,
             )
-        return _FinalSnapshot(
-            failure=FinalSnapshotFailure(
-                reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
-            )
+        session_ends.forget(server_id)
+        return await self._unless_upload_in_flight(
+            _FinalSnapshot(
+                failure=FinalSnapshotFailure(
+                    reason=_FINAL_SNAPSHOT_NOT_SENT, worker_id=worker_id
+                )
+            ),
+            server=server,
+            worker_id=worker_id,
+            began=began,
         )
+
+    async def _unless_upload_in_flight(
+        self,
+        snapshot: _FinalSnapshot,
+        *,
+        server: Server,
+        worker_id: WorkerId,
+        began: float,
+    ) -> _FinalSnapshot:
+        """``snapshot``, or a hold while the data plane commits its upload (#4004).
+
+        A failed final snapshot does not mean its upload has ended. The Worker's
+        command can end at its deadline, or its connection to the data plane can
+        be cut, while the API holds the whole body and goes on committing it.
+        Released then, the server is open to an at-rest edit or a restore, which
+        advances the store, and the commit then loses to it (``stale_generation``)
+        with the world since the last periodic snapshot. So a failure first waits
+        for the server's uploads from ``worker_id`` that the data plane still has
+        in flight, out of what the dispatch left of the snapshot budget, measured
+        from ``began`` on the monotonic clock. The stop then takes no longer than
+        the budget. An upload still in flight after that holds the server, as a
+        timeout does (``upload_may_be_live``), and the stale-stop arm takes the
+        snapshot again once its grace lapses. Like a timeout's, the hold is no
+        session end: the count of those is forgotten before it (issue #4007).
+
+        The wait runs outside any unit of work and holds nothing the commit
+        needs. A snapshot that published, or that found no working set, does
+        not wait: nothing of it is still committed.
+        """
+
+        if snapshot.failure is None:
+            return snapshot
+        left = self.control_plane.snapshot_timeout_seconds() - (
+            self.clock.monotonic() - began
+        )
+        if await self.store_generation.uploads_settled(
+            community_id=server.community_id,
+            server_id=server.id,
+            worker_id=worker_id,
+            timeout=max(left, 0.0),
+        ):
+            return snapshot
+        _LOG.warning(
+            "final snapshot for server %s failed while the data plane still "
+            "commits an upload of it from worker %s; holding the assignment, so "
+            "nothing is written over that upload, for the stale-stop arm to take "
+            "the snapshot again once grace lapses (issue #4004)",
+            server.id.value,
+            worker_id.value,
+        )
+        return _FinalSnapshot(upload_may_be_live=True)
+
+    async def _record_held_session_ends(
+        self,
+        server: Server,
+        worker_id: WorkerId,
+        *,
+        recorded: FinalSnapshotFailure | None,
+    ) -> None:
+        """Record on the held row that its final snapshot keeps meeting a session
+        end (issue #4007).
+
+        ``recorded`` is the row's record as read before the dispatch. The same
+        record is not written again, so a hold writes it, and publishes its
+        frame, once, unless a COMMIT of it went unanswered. A write that fails
+        is logged, not raised, as a refusal's is (issue #4103): the session end
+        decides what the caller does, and the next one of the hold that records
+        it writes it again. The entity takes the record once the row holds it.
+
+        A COMMIT that fails, or whose caller is cancelled at its await, may
+        have landed with its answer unread, and then the row holds the record
+        with no frame published. That write is noted
+        (``final_snapshot_session_ends``, issue #4507), and the next session
+        end that records it writes it even when it reads it recorded, which
+        publishes the frame. A COMMIT that returns drops the note at once,
+        before the block exits, as ``_commit_refusal`` does (issue #4216).
+        """
+
+        failure = FinalSnapshotFailure(
+            reason=FINAL_SNAPSHOT_SESSION_ENDED, worker_id=worker_id
+        )
+        session_ends = self.final_snapshot_session_ends
+        if recorded != failure or session_ends.unannounced(server.id):
+            try:
+                async with self.uow:
+                    written = await self.uow.servers.record_held_final_snapshot_failure(
+                        server.id, failure
+                    )
+                    try:
+                        await self.uow.commit()
+                    except BaseException:
+                        # A cancellation at the await may leave it landed too.
+                        session_ends.record_unannounced(server.id)
+                        raise
+                    session_ends.announced(server.id)
+            except Exception:
+                _LOG.warning(
+                    "could not record on server %s that its final snapshot keeps "
+                    "meeting the end of worker %s's session: the next session end "
+                    "records it, or announces it if this write's COMMIT landed "
+                    "unanswered (issues #4007, #4507)",
+                    server.id.value,
+                    worker_id.value,
+                    exc_info=True,
+                )
+                return
+            if not written:
+                return
+        server.final_snapshot_failure = failure
 
     async def _record_final_snapshot_refusal(
         self,
@@ -3009,6 +3427,9 @@ class StopServer:
         recorded: FinalSnapshotRefusal | None,
     ) -> None:
         """Record on the row that the final snapshot was refused (issue #3697).
+
+        A stop refused over a leftover records the refusal the final snapshot
+        would draw for it (issue #4596).
 
         ``recorded`` is the value the row held before the dispatch; an unchanged
         value is not written again, so a refusal repeated every reconciler tick
@@ -3040,12 +3461,7 @@ class StopServer:
                     await self.uow.servers.set_final_snapshot_refusal(
                         server.id, worker_id, refusal, retry=retry
                     )
-                    try:
-                        await self.uow.commit()
-                    except BaseException:
-                        # A cancellation at the await may leave it landed too.
-                        self.unannounced_refusals.record(server.id)
-                        raise
+                    await self._commit_refusal(server.id)
             except Exception:
                 _LOG.warning(
                     "could not record the final-snapshot refusal of server %s: it "
@@ -3058,8 +3474,25 @@ class StopServer:
                 )
                 server.final_snapshot_refusal = recorded
                 return
-            self.unannounced_refusals.forget(server.id)
         server.final_snapshot_refusal = refusal
+
+    async def _commit_refusal(self, server_id: ServerId) -> None:
+        """Commit the open unit of work, which wrote the refusal (issue #4152).
+
+        A COMMIT that fails, or whose caller is cancelled at its await, may have
+        landed with its answer unread, so it is recorded as unannounced. One that
+        returns has published the frame, so the record is forgotten at once,
+        before the block exits: an exit that raises after it must not leave the
+        record behind to repeat the frame (issue #4216).
+        """
+
+        try:
+            await self.uow.commit()
+        except BaseException:
+            # A cancellation at the await may leave it landed too.
+            self.unannounced_refusals.record(server_id)
+            raise
+        self.unannounced_refusals.forget(server_id)
 
     async def redispatch_stop(
         self, *, community_id: CommunityId, server_id: ServerId, force: bool = False
@@ -3142,6 +3575,15 @@ class StopServer:
                     else outcome.answered_at
                 ),
             )
+            if outcome.status is CommandStatus.UNAVAILABLE:
+                # A leftover the Worker could not end, recorded as ``_stop``
+                # records it (issue #4596).
+                await self._record_final_snapshot_refusal(
+                    server,
+                    worker_id,
+                    FinalSnapshotRefusal.UNAVAILABLE,
+                    recorded=server.final_snapshot_refusal,
+                )
             raise _dispatch_failure(
                 server_id=server_id, kind="StopServer", outcome=outcome
             )
@@ -3183,7 +3625,9 @@ class StopServer:
         has answered the stop, when it fails on a session end (issue #3981).
 
         Raises ``LifecycleTransitionConflictError`` without dispatching or releasing
-        when another stop convergence for the server is in flight (issue #3491).
+        when another stop convergence for the server is in flight (issue #3491),
+        and when a release without the final snapshot finds an upload of the
+        server from its Worker in flight (issue #4483).
         """
 
         with self.stop_convergence.claim(server_id):
@@ -3249,8 +3693,16 @@ class StopServer:
         caller chose this convergence and still at Step A skips the snapshot (the
         worker is gone; same exposure as today, logged loud). Every release made with
         the Worker gone, this one and the unknown and stopping ones, records the
-        missing snapshot on the row as ``not_connected`` (issue #3977). A snapshot
-        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off. A
+        missing snapshot on the row as ``not_connected`` (issue #3977), unless this
+        process knows that Worker holds nothing for the server as of the row's last
+        report (issue #4312, ``nothing_held.py``). Every release made without Step
+        B's snapshot first reads the data plane's count of the server's uploads
+        from that Worker, and while one is still being received or committed it
+        raises ``LifecycleTransitionConflictError`` and releases nothing: that
+        upload may still publish (issue #4483). A snapshot
+        TIMEOUT raises ``WorkerUnavailableError`` so the reconciler backs off, and
+        so does a failure whose upload the data plane still commits once the wait
+        for it runs out (issue #4004). A
         snapshot the Worker refuses ``BUSY`` or ``UNAVAILABLE`` raises
         :class:`FinalSnapshotRefusedError` before Step C too, keeping the row and
         its recorded refusal for the next retry (issue #3697). Any other snapshot
@@ -3278,6 +3730,8 @@ class StopServer:
         still assigned to that worker), and also by the ``observed_at`` Step A read
         (issue #3766): a Worker report that landed since, during Step B's snapshot
         say, leaves the row assigned, and the next reconcile acts on that report.
+        The stopping leg's release carries the same guard (issue #3850), so a
+        Worker that reconnects after Step A and reports keeps the row too.
         The cached ``observed`` is trusted only as long as nothing has replaced it.
         No placement-load decrement (the stop that wedged the row already
         decremented).
@@ -3304,16 +3758,22 @@ class StopServer:
         the row assigned: when the Worker reads disconnected after Step A, and when
         Step B's snapshot fails because its session is gone, at dispatch or in
         flight, which also covers a Worker already back on a new session. The
-        reconciler counts that as a failed action, and the next tick measures the
-        row's grace from no earlier than the drop, a finished-stop record made
-        before it included, so the release without a snapshot waits a full grace
-        from it, or longer under the backoff. Both callers pass the connectivity
+        reconciler counts that as a failed action. After a drop, the next tick
+        measures the row's grace from no earlier than the drop, a finished-stop
+        record made before it included, so the release without a snapshot waits a
+        full grace from it, or longer under the backoff. A Worker already back
+        has no drop, and ``_final_snapshot`` recorded the stop for it, so the
+        snapshot is retried on the short grace once the backoff allows (issue
+        #4007). Both callers pass the connectivity
         they read with the row, since a drop before Step A's read would otherwise
         look like a Worker long gone: the reconciler the one it measured the grace
         on, an operator stop the one it read in its own unit of work. A Worker
         already gone when the operator's stop began is released at once, as
-        documented, unless the row records a refused final snapshot: that stop
-        never reaches here (issue #4111). The owed stop's own release, once the
+        documented, once no upload of it from that Worker is in flight (above),
+        unless the row records a refused final snapshot, or the Worker has not
+        registered with this process and a grace has not passed since its
+        listener started: that stop never reaches here (issues #4111, #3966).
+        The owed stop's own release, once the
         Worker has answered it, keeps the row the same way when its final snapshot
         fails on a session end (issue #3981).
 
@@ -3386,22 +3846,44 @@ class StopServer:
         ):
             snapshot = await self._final_snapshot(server=server, worker_id=worker_id)
             if snapshot.upload_may_be_live:
-                # The connected Worker has not answered the snapshot yet.
+                # The connected Worker has not answered the snapshot yet, or the
+                # data plane still commits its upload (issue #4004).
                 raise WorkerUnavailableError(
                     str(worker_id.value),
                     upload_may_be_live=True,
                     worker_state=UnavailableWorkerState.NO_ANSWER,
                 )
-        elif not server.awaiting_hydrate:
-            # The Worker is gone, so the release below is made without the stop's
-            # final snapshot (issue #3977). One that met a session end comes here
-            # as ``unknown``, since the disconnect marked the row. A row awaiting
-            # its hydrate is owed no snapshot (``_final_snapshot``).
-            snapshot = _FinalSnapshot(
-                failure=FinalSnapshotFailure(
-                    reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
+        else:
+            # No final snapshot is taken here, so none waits for an upload of the
+            # server the Worker left in flight. The data plane goes on committing
+            # one whose body it holds after the Worker's session has ended
+            # (``uploads.py``). Released under it, the server is open to a write
+            # the commit then loses to, with the world it was saving (issue
+            # #4483). So the row is kept, with the answer a stop convergence
+            # already in flight gets, and the next stop or tick releases it once
+            # the upload has settled.
+            if not await self.store_generation.uploads_settled(
+                community_id=community_id,
+                server_id=server_id,
+                worker_id=worker_id,
+                timeout=0,
+            ):
+                raise LifecycleTransitionConflictError(str(server_id.value))
+            if not server.awaiting_hydrate and not self.nothing_held.holds_nothing(
+                server_id, worker_id=worker_id, observed_at=server.observed_at
+            ):
+                # The Worker is gone, so the release below is made without the
+                # stop's final snapshot (issue #3977). One that met a session end
+                # comes here as ``unknown``, since the disconnect marked the row.
+                # A row awaiting its hydrate is owed no snapshot
+                # (``_final_snapshot``). Nor is one whose Worker holds nothing for
+                # it since the report the row carries: the store already has
+                # everything that Worker had (issue #4312).
+                snapshot = _FinalSnapshot(
+                    failure=FinalSnapshotFailure(
+                        reason=_FINAL_SNAPSHOT_NOT_CONNECTED, worker_id=worker_id
+                    )
                 )
-            )
 
         # --- Step C: clear the assignment ---------------------------------
         # The state the row was wedged at, read before Step C rewrites it: the
@@ -3422,18 +3904,16 @@ class StopServer:
             # and the TOCTOU guard above has just established the worker really is
             # disconnected. It lands the same terminal shape the #1599 unknown leg
             # produces — at rest, unassigned, startable, claimed by no arm.
-            observed_at = self.clock.now()
+            unknown_at = self.clock.now()
             async with self.uow:
-                cleared = await self.uow.servers.record_observed_state(
+                cleared = await self.uow.servers.clear_stale_assignment(
                     server_id,
-                    observed_state=ObservedState.UNKNOWN,
-                    observed_at=observed_at,
-                    unassign=True,
-                    # Same ownership guard the clear below carries (issue #1708/#847):
-                    # the write lands only while this worker is STILL the assigned
-                    # one, and, as it unassigns, the intent still stopped (issue
-                    # #3766), so a row that moved on since Step A is left untouched.
-                    expected_worker=worker_id,
+                    worker_id,
+                    # The guard the clear below carries (issue #3850): a report
+                    # from a Worker back since Step A matches no row, nor does a
+                    # row that moved on otherwise, so it is left untouched.
+                    observed_at=server.observed_at,
+                    observe_unknown_at=unknown_at,
                 )
                 if cleared:
                     await _record_final_snapshot(self.uow, server, snapshot)
@@ -3441,13 +3921,14 @@ class StopServer:
             # Keep the return honest (issue #292): mutate the entity only when the
             # guarded write landed.
             if cleared:
-                server.observe(ObservedState.UNKNOWN, observed_at)
+                server.observe(ObservedState.UNKNOWN, unknown_at)
         else:
             # Record a failed release of a stopped or crashed row (issue #3619): the
             # process is gone, and no final snapshot can still be uploading. Step B's
             # own snapshot settled (a timeout raised above), the claim is granted
-            # only while no other final snapshot is outstanding, and a disconnected
-            # Worker's uploads died with its session. The stopping leg above and the
+            # only while no other final snapshot is outstanding, and a release
+            # without Step B's snapshot found no upload of the server from the
+            # Worker in flight (issue #4483). The stopping leg above and the
             # unknown leg here record nothing: their stop was interrupted, not
             # finished, and the Worker may still be driving it. A release after
             # Step B's snapshot is recorded as its answer was read (issue #4117);
@@ -3501,6 +3982,17 @@ class StopServer:
                         server_id.value,
                         worker_id.value,
                     )
+                elif snapshot.failure is None:
+                    # Step B recorded nothing: the Worker holds nothing the store
+                    # lacks (issues #3890, #4312), so the release loses nothing.
+                    _LOG.info(
+                        "recovered a stop wedged at (stopped, crashed, assigned) for "
+                        "server %s: released worker %s (issue #2439). The worker was "
+                        "disconnected, but it holds no working set the store lacks "
+                        "(issues #3890, #4312), so nothing was lost",
+                        server_id.value,
+                        worker_id.value,
+                    )
                 else:
                     _LOG.warning(
                         "recovered a stop wedged at (stopped, crashed, assigned) for "
@@ -3543,6 +4035,7 @@ class StopServer:
         worker_id: WorkerId,
         outcome: CommandOutcome,
         retry: bool = False,
+        hold: dt.datetime | None = None,
     ) -> None:
         """``_clear_assignment_after_late_snapshot``, unless anything is in flight.
 
@@ -3572,6 +4065,7 @@ class StopServer:
                 worker_id=worker_id,
                 outcome=outcome,
                 retry=retry,
+                hold=hold,
             )
 
     async def _clear_assignment_after_late_snapshot(
@@ -3581,6 +4075,7 @@ class StopServer:
         worker_id: WorkerId,
         outcome: CommandOutcome,
         retry: bool,
+        hold: dt.datetime | None,
     ) -> None:
         """Release a held assignment on a late final-snapshot result (issue #891).
 
@@ -3593,6 +4088,13 @@ class StopServer:
         but potentially any failure, or a SUCCESS whose response was slow — the
         upload is settled and there is no reason to wait out grace: this releases
         the assignment minutes earlier, exactly what #874's issue text anticipated.
+
+        A late failure does not prove that, though: the Worker's deadline can end
+        its command while the data plane still commits the upload (issue #4004).
+        While the data plane still has an upload of the server from ``worker_id``
+        in flight, a failure releases nothing and records nothing. This runs on the
+        Worker's inbound stream, so it does not wait for that upload: the row stays
+        held for the stale-stop arm, whose final snapshot waits for it.
 
         The held row reads ``(stopped, stopped, assigned)`` OR
         ``(stopped, crashed, assigned)``: since issue #2448 both release paths for a
@@ -3639,6 +4141,18 @@ class StopServer:
         server was found already released, since another flow may have made the
         release.
 
+        ``hold`` is the hold the snapshot was dispatched to settle: the row's
+        ``updated_at`` as ``_final_snapshot`` read it (issue #4081). Between a
+        failed attempt and its retry, the result's record no longer counts as
+        outstanding, so a start can place the server on the same Worker again and
+        a stop or a drain hold it there. A retry that finds the row still held by
+        ``worker_id`` under another stamp leaves it, release and refusal alike:
+        that hold waits on its own snapshot. A first attempt is not checked:
+        until the result arrives, its record counts as outstanding, which keeps
+        every release from the row, and no start places a row still assigned.
+        An edit committed between the attempts also moves the stamp, and leaves
+        a row this result still holds to the stale-stop arm.
+
         A late refusal that keeps the Worker (``BUSY`` or ``UNAVAILABLE``, issue
         #3697) releases nothing: the row is held exactly as on a refusal answered
         in time, records the refusal, and the refusal is recorded for the
@@ -3652,8 +4166,8 @@ class StopServer:
         announce, and the row it held was released since. On a row it still
         holds, it announces the refusal even when it finds it recorded, by its
         earlier attempt or before (issue #4104). So does a first attempt that
-        follows an in-time write of the refusal whose COMMIT failed (issue
-        #4152), which may have landed unannounced.
+        follows a write of the refusal, in time or late, whose COMMIT failed
+        (issues #4152, #4216), which may have landed unannounced.
         """
 
         refusal = _FINAL_SNAPSHOT_REFUSALS_KEEPING_THE_WORKER.get(outcome.status)
@@ -3688,6 +4202,51 @@ class StopServer:
                     # The row moved since the snapshot was dispatched (a racing start
                     # re-placed it, or it is no longer a held triple): nothing to do.
                     return
+                if (
+                    retry
+                    and server.assigned_worker_id == worker_id
+                    and server.updated_at != hold
+                ):
+                    # The row changed since the snapshot was dispatched, canonically
+                    # placed on this Worker again and stopped since the earlier
+                    # attempt (issue #4081): a newer hold, which waits on its own
+                    # snapshot. This result does not answer it.
+                    _LOG.info(
+                        "held retry of a late final-snapshot result for server %s "
+                        "from worker %s left unapplied: the server changed since "
+                        "the snapshot was dispatched (placed on the worker again "
+                        "and stopped, or edited), so its own convergence decides "
+                        "the release (issue #4081)",
+                        server_id.value,
+                        worker_id.value,
+                    )
+                    return
+                if (
+                    refusal is None
+                    and server.assigned_worker_id == worker_id
+                    and _final_snapshot_failure(worker_id, outcome) is not None
+                    and not await self.store_generation.uploads_settled(
+                        community_id=server.community_id,
+                        server_id=server_id,
+                        worker_id=worker_id,
+                        timeout=0,
+                    )
+                ):
+                    # The data plane still commits the snapshot's upload (issue
+                    # #4004). Released now, the server is open to a write that the
+                    # commit then loses to. This runs on the Worker's inbound
+                    # stream, so it does not wait: the row stays held, with
+                    # nothing recorded, for the stale-stop arm.
+                    _LOG.info(
+                        "late failed final snapshot for server %s from worker %s "
+                        "left unapplied: the data plane still commits an upload of "
+                        "the server from that worker, so the server stays assigned "
+                        "to it for the stale-stop arm to take the snapshot again "
+                        "once grace lapses (issue #4004)",
+                        server_id.value,
+                        worker_id.value,
+                    )
+                    return
                 # Only a retry gets here with the row unassigned. It did not make
                 # the release it logs: its earlier attempt or another flow did.
                 found_released = (
@@ -3697,14 +4256,15 @@ class StopServer:
                     else ""
                 )
                 if refusal is not None:
-                    # An in-time write of the refusal whose COMMIT failed may
-                    # have landed unannounced (issue #4152).
+                    # A write of the refusal, in time or late, whose COMMIT
+                    # failed may have landed unannounced (issue #4152).
                     await self.uow.servers.set_final_snapshot_refusal(
                         server_id,
                         worker_id,
                         refusal,
                         retry=retry or self.unannounced_refusals.pending(server_id),
                     )
+                    await self._commit_refusal(server_id)
                     cleared = False
                 else:
                     cleared = (
@@ -3727,9 +4287,8 @@ class StopServer:
                                 failure=_final_snapshot_failure(worker_id, outcome),
                             ),
                         )
-                await self.uow.commit()
+                    await self.uow.commit()
         if refusal is not None:
-            self.unannounced_refusals.forget(server_id)
             # Answered, so nothing of the snapshot is in flight.
             self.unrecorded_stops.record(server_id, at=answered_at)
             _LOG.warning(
@@ -3747,6 +4306,15 @@ class StopServer:
             return
         self.unannounced_refusals.forget(server_id)
         if outcome.success:
+            # The publish removed the Worker's scratch (issue #4005), so the held
+            # entry from before it names a tree that is gone, as on time (the
+            # control-plane adapter's ``snapshot``). Not on a row found released:
+            # the server may have been placed on this Worker again since the
+            # earlier attempt (issue #4081), whose entry this would drop.
+            if not found_released:
+                self.control_plane.forget_held_generation(
+                    worker_id=worker_id, server_id=server_id
+                )
             _LOG.info(
                 "released worker %s for server %s on a LATE successful final "
                 "snapshot: the publish landed but its result arrived after the "
@@ -3784,8 +4352,9 @@ class StopServersAssignedToWorker:
     Returns the ids whose compare-and-set APPLIED, in the order they were flipped:
     a server a concurrent stop already moved out of running, or one that moved off
     this Worker since it was listed (issue #3792), is skipped (not an error) and NOT
-    reported, so the caller sheds placement load only for flips this call actually
-    made. The assignment is left intact — the reconciler's
+    reported. The caller only counts them: this call drops the placement load of
+    each flip itself, as its commit returns (issue #3849). The assignment is left
+    intact — the reconciler's
     ``redispatch_stop`` clears it on the confirmed stop, which is also what drives
     the actual graceful stop and its final snapshot; this use case only records the
     intent (see the ``SetWorkerDrain`` module docstring for the convergence model).
@@ -3793,9 +4362,16 @@ class StopServersAssignedToWorker:
 
     uow: UnitOfWork
     clock: Clock
+    control_plane: ControlPlane
     # Bumped for every server this drain withdraws from running (issue #3739,
     # ``stop_intents.py``); the one process-wide instance in production.
     stop_intents: StopIntentCounter = field(default_factory=StopIntentCounter)
+    # Held for each listed server from before its compare-and-set through the
+    # commit, the bumps and the load decrements (issue #3854,
+    # ``start_intent_lock.py``). Process-wide in production, shared with every
+    # StartServer; the private default only serves the call sites (unit tests)
+    # that never race a start.
+    start_intent_lock: StartIntentLock = field(default_factory=StartIntentLock)
 
     async def __call__(self, *, worker_id: WorkerId) -> list[ServerId]:
         stopped: list[Server] = []
@@ -3805,20 +4381,44 @@ class StopServersAssignedToWorker:
                 for server in await self.uow.servers.list_desired_running_assigned()
                 if server.assigned_worker_id == worker_id
             ]
-            for server in assigned:
-                if await _mark_stopped(self.uow, server, at=self.clock.now()):
-                    stopped.append(server)
-            # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of these
-            # intents that has not sent yet sees it, and one that has is ahead of
-            # the stop the reconciler sends. A commit that raises may have landed,
-            # so it bumps too, at the same cost: if it truly failed, an in-flight
-            # start is refused and waits for the reconciler's re-send. Each bump
-            # records the stamp its flip wrote, as a stop's does (issue #4024).
-            try:
-                await self.uow.commit()
-            finally:
+            # In id order: each flip holds its row lock until the commit, and every
+            # bulk write of server rows locks them in that order too (the
+            # repository's ``mark_worker_servers_unknown`` and
+            # ``_write_observed_state``), so a drain cannot deadlock with a
+            # disconnect of its Worker (issue #3925). The listing has no order.
+            ordered = sorted(assigned, key=lambda server: server.id.value)
+            async with AsyncExitStack() as held:
+                # Every lock before any write (issue #3854), so the drain holds no
+                # row lock while it waits for one: the start or revert holding it
+                # writes that server's row.
+                for server in ordered:
+                    await held.enter_async_context(
+                        self.start_intent_lock.hold(server.id)
+                    )
+                for server in ordered:
+                    if await _mark_stopped(self.uow, server, at=self.clock.now()):
+                        stopped.append(server)
+                # Withdrawn, as in ``StopServer`` (issue #3739): a start of one of
+                # these intents that has not sent yet sees it, and one that has is
+                # ahead of the stop the reconciler sends. A commit that raises may
+                # have landed, so it bumps too, at the same cost: if it truly
+                # failed, an in-flight start is refused and waits for the
+                # reconciler's re-send. Each bump records the stamp its flip wrote,
+                # as a stop's does (issue #4024).
+                try:
+                    await self.uow.commit()
+                finally:
+                    for server in stopped:
+                        self.stop_intents.bump(server.id, flipped_at=server.updated_at)
+                # Each flip's load drops as the commit returns, before the unit of
+                # work's exit, as in ``StopServer`` (#840, issue #3849), and not on
+                # a commit that raises. Still under the locks: a newer start of one
+                # of these servers reads its count after the bump above and
+                # confirms its load after this, so neither lands on its intent.
                 for server in stopped:
-                    self.stop_intents.bump(server.id, flipped_at=server.updated_at)
+                    self.control_plane.decrement_assignment(
+                        worker_id=worker_id, server_id=server.id
+                    )
         return [server.id for server in stopped]
 
 

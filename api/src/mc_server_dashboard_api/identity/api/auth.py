@@ -48,7 +48,11 @@ from mc_server_dashboard_api.dependencies import (
     get_settings,
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
-from mc_server_dashboard_api.http_problem import ProblemException, problem
+from mc_server_dashboard_api.http_problem import (
+    ProblemException,
+    problem,
+    problem_openapi_response,
+)
 from mc_server_dashboard_api.identity.api.problems import password_hasher_unavailable
 from mc_server_dashboard_api.identity.application.login import Login
 from mc_server_dashboard_api.identity.application.logout import Logout
@@ -138,7 +142,23 @@ class AccessTokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
-@router.post("/auth/login")
+@router.post(
+    "/auth/login",
+    # The lockout's 401 carries Retry-After (issue #2883).
+    responses={
+        status.HTTP_401_UNAUTHORIZED: problem_openapi_response(
+            "Invalid credentials",
+            headers={
+                "Retry-After": {
+                    "description": "Seconds until a login refused by the "
+                    "brute-force lockout or IP throttle may be tried again; "
+                    "absent from other refusals.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        )
+    },
+)
 async def login(
     body: LoginRequest,
     response: Response,

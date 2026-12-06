@@ -37,6 +37,7 @@ from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
     SnapshotScan,
     StoredArchive,
+    StoredServer,
 )
 from mc_server_dashboard_api.servers.domain.bedrock_tunnel import BedrockTunnelSync
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
@@ -106,6 +107,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginId,
     ServerPlugin,
     has_enabled_geyser,
+    strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import (
     CacheEntry,
@@ -144,6 +146,8 @@ from mc_server_dashboard_api.servers.domain.schedule_repository import (
 )
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
+    may_skip_hydrate,
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -208,16 +212,16 @@ class FakeStoreGenerationReader(StoreGenerationReader):
     Returns a fixed generation for every server (default 0, the "no snapshot
     published" case). Pass ``generation`` to pin a non-zero authoritative store
     generation (issue #763) so a test can drive the reconciler's
-    ``held >= store`` comparison.
+    ``held >= store`` comparison. The stamp names no publisher.
     """
 
     def __init__(self, *, generation: int = 0) -> None:
         self._generation = generation
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return self._generation
+    ) -> StoreStamp:
+        return StoreStamp(self._generation)
 
     async def uploads_settled(
         self,
@@ -620,15 +624,10 @@ class FakeFileStore(FileStore):
         # copied), so the old path is a miss afterwards exactly as ``list_dir``
         # already reports one.
         #
-        # A destination that ALREADY EXISTS is deliberately not modelled, because
-        # there is no single production behaviour to be faithful to (#2923's rule):
-        # fs's ``os.rename`` silently replaces an empty directory, 409s on a file
-        # (ENOTDIR through ``_dest_mutation_errnos``) and lets ENOTEMPTY escape
-        # untranslated, while the object backend's copy loop merges into the
-        # destination prefix without checking it at all. It also never reaches this
-        # seam: ``RenameFile`` 409s an occupied destination from its own
-        # ``path_exists`` never-clobber probe before dispatching here, and
-        # ``FileStore.rename_dir`` names only the missing-source error.
+        # A destination that ALREADY EXISTS is deliberately not modelled: both
+        # backends refuse it (``FileAlreadyExistsError``, #3030), but it never
+        # reaches this seam, because ``RenameFile`` 409s an occupied destination
+        # from its own ``path_exists`` never-clobber probe before dispatching here.
         for path, key in files.items():
             self.files[to_prefix + path[len(prefix) :]] = self.files.pop(key)
         for recorded, key in dirs.items():
@@ -966,10 +965,15 @@ class FakeServerRepository(ServerRepository):
         current.updated_at = server.updated_at
 
     async def update_backup_retention(
-        self, server_id: ServerId, retention: dict[str, Any] | None
-    ) -> None:
+        self,
+        server_id: ServerId,
+        retention: dict[str, Any] | None,
+        *,
+        only_if_unset: bool = False,
+    ) -> bool:
         # Mirror the real adapter's narrow single-column write (issue #1841):
-        # a missing id matches no row — a harmless no-op.
+        # a missing id matches no row — a harmless no-op. With
+        # ``only_if_unset``, neither does a row that holds a policy (#4168).
         #
         # The value is copied all the way down for the same reason ``_copy``
         # copies it (issue #2516): the adapter's UPDATE serializes the jsonb
@@ -977,8 +981,10 @@ class FakeServerRepository(ServerRepository):
         # dict nor a nested edit inside it can reach the row afterwards. The
         # column is held raw, so the copy may not assume it flat.
         server = self.by_id.get(server_id)
-        if server is not None:
-            server.backup_retention = deepcopy(retention)
+        if server is None or (only_if_unset and server.backup_retention is not None):
+            return False
+        server.backup_retention = deepcopy(retention)
+        return True
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # Mirror the real adapter's narrow single-column write (issue #4065): a
@@ -986,6 +992,16 @@ class FakeServerRepository(ServerRepository):
         server = self.by_id.get(server_id)
         if server is not None:
             server.creation_incomplete = False
+
+    async def lock(self, server_id: ServerId) -> None:
+        # No concurrency in memory: the row lock is the real adapter's concern.
+        return None
+
+    async def announce_backup_schedule(
+        self, server_id: ServerId, enabled: bool
+    ) -> None:
+        # Writes nothing, and this fake stages no status events.
+        return None
 
     def lifecycle_matches(
         self,
@@ -1129,6 +1145,7 @@ class FakeServerRepository(ServerRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         # Mirror the real adapter's guard (issue #3766): the final-snapshot clear's,
         # plus the observed_at the caller read, None matching None only.
@@ -1140,6 +1157,9 @@ class FakeServerRepository(ServerRepository):
             or server.observed_at != observed_at
         ):
             return False
+        # Mirror the real adapter (issue #3850): unknown in the same write.
+        if observe_unknown_at is not None:
+            _observe(server, ObservedState.UNKNOWN, observe_unknown_at)
         server.assigned_worker_id = None
         server.awaiting_hydrate = False
         server.final_snapshot_refusal = None
@@ -1207,6 +1227,21 @@ class FakeServerRepository(ServerRepository):
             server is None
             or server.desired_state is not DesiredState.STOPPED
             or server.assigned_worker_id is not None
+        ):
+            return False
+        server.final_snapshot_failure = failure
+        return True
+
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #4007): the stop still held by
+        # the Worker the failure names.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.desired_state is not DesiredState.STOPPED
+            or server.assigned_worker_id != failure.worker_id
         ):
             return False
         server.final_snapshot_failure = failure
@@ -1763,12 +1798,12 @@ class FakePluginRepository(PluginRepository):
         # Normalize the .disabled suffix so a clean path and its disabled variant
         # share the same per-server slot (issue #1316), mirroring the adapter:
         # prefer an exact-path match, else fall back to the suffix sibling.
-        clean = rel_path.removesuffix(".disabled")
+        clean = strip_disabled_suffix(rel_path)
         candidates = [
             plugin
             for plugin in self.by_id.values()
             if plugin.server_id == server_id
-            and plugin.rel_path.removesuffix(".disabled") == clean
+            and strip_disabled_suffix(plugin.rel_path) == clean
         ]
         exact = next((p for p in candidates if p.rel_path == rel_path), None)
         if exact is not None:
@@ -2012,6 +2047,16 @@ class FakeScheduleRepository(ScheduleRepository):
             key=lambda s: s.name,
         )
 
+    async def enabled_backup_server_ids(
+        self, server_ids: Iterable[ServerId]
+    ) -> set[ServerId]:
+        wanted = set(server_ids)
+        return {
+            s.server_id
+            for s in self.by_id.values()
+            if s.server_id in wanted and s.action is ScheduleAction.BACKUP and s.enabled
+        }
+
     async def update(self, schedule: Schedule) -> None:
         # Mirror the adapter's staged UPDATE: a missing id matches no row.
         if schedule.id in self.by_id:
@@ -2235,6 +2280,40 @@ class CommitAnswerLostUnitOfWork(FakeUnitOfWork):
             raise lost
 
 
+class RefusalExitFailsUnitOfWork(FakeUnitOfWork):
+    """A :class:`FakeUnitOfWork` whose first block that writes a final-snapshot
+    refusal and commits raises :class:`DatabaseOutageError` as it exits: the real
+    adapter's rollback or close failing after its COMMIT returned and published
+    the frames (issue #4216). Once only."""
+
+    servers: RefusalWriteFailsRepository
+
+    def __init__(self, servers: RefusalWriteFailsRepository) -> None:
+        super().__init__(servers=servers)
+        self._spent = False
+        self._writes_at_entry = 0
+        self._committed = False
+
+    async def __aenter__(self) -> "RefusalExitFailsUnitOfWork":
+        self._writes_at_entry = self.servers.refusal_writes
+        self._committed = False
+        return self
+
+    async def commit(self) -> None:
+        await super().commit()
+        self._committed = True
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if (
+            not self._spent
+            and exc is None
+            and self._committed
+            and self.servers.refusal_writes > self._writes_at_entry
+        ):
+            self._spent = True
+            raise DatabaseOutageError("connection closed after the commit")
+
+
 @dataclass
 class BumpHookStopIntents(StopIntentCounter):
     """A :class:`StopIntentCounter` that runs ``on_bump`` after the next bump."""
@@ -2366,8 +2445,10 @@ class FakeControlPlane(ControlPlane):
         self.session_ended_at = session_ended_at or {}
         # Held-working-set generation map for the skip-hydrate decision (issue #763);
         # a (worker, server) pair absent here returns None (NOT held), so the default
-        # is to hydrate.
+        # is to hydrate. ``held`` is what the Workers advertised at registration.
         self._held = held or {}
+        # The pairs record_held_generation wrote since (issue #4005).
+        self._held_recorded: set[tuple[WorkerId, ServerId]] = set()
         # Every record_held_generation call (issue #2477) — (worker, server, generation)
         # — so a test can pin the value recorded and the paths that record nothing.
         self.recorded_held: list[tuple[WorkerId, ServerId, int]] = []
@@ -2427,7 +2508,19 @@ class FakeControlPlane(ControlPlane):
         # Mirror the real registry: refresh the held entry (issue #2477) and record the
         # call so a test can assert WHICH generation was recorded, and when it was not.
         self._held[(worker_id, server_id)] = generation
+        self._held_recorded.add((worker_id, server_id))
         self.recorded_held.append((worker_id, server_id, generation))
+
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        self._held.pop((worker_id, server_id), None)
+        self._held_recorded.discard((worker_id, server_id))
+
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        return (worker_id, server_id) in self._held_recorded
 
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
@@ -2435,10 +2528,14 @@ class FakeControlPlane(ControlPlane):
         return self._held.get((worker_id, server_id))
 
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        held = self._held.get((worker_id, server_id))
-        return held is not None and held >= store_generation
+        return may_skip_hydrate(
+            self._held.get((worker_id, server_id)),
+            store,
+            worker_id,
+            held_recorded=(worker_id, server_id) in self._held_recorded,
+        )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:
         self.incremented.append(worker_id)
@@ -2477,12 +2574,14 @@ class FakeControlPlane(ControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         self.start_edits.append(tuple(edits))
         self.start_launch_server_type = server_type
         self.start_jar_relpath = jar_relpath
         self.start_memory_limit_bytes = memory_limit_bytes
         self.start_cpu_millis = cpu_millis
+        self.start_server_properties_seed = server_properties_seed
         return await self._record("start", worker_id, server_id)
 
     async def stop(
@@ -2521,6 +2620,9 @@ class FakeControlPlane(ControlPlane):
     def hydrate_timeout_seconds(self) -> float:
         return self._hydrate_timeout_seconds
 
+    def snapshot_timeout_seconds(self) -> float:
+        return 600.0
+
     def command_expiry_margin_seconds(self) -> float:
         return EXPIRY_MARGIN_SECONDS
 
@@ -2531,6 +2633,7 @@ class FakeControlPlane(ControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         return await self._record("snapshot", worker_id, server_id)
 
@@ -2680,7 +2783,19 @@ class FakeBackupArchiveStore(BackupArchiveStore):
         # server in ``list_errors`` fails its listing with that error.
         self.archive_times: dict[ServerId, dict[str, dt.datetime]] = {}
         self.list_errors: dict[ServerId, Exception] = {}
+        # The archive ``record_kept_archive`` recorded for each server (issue
+        # #4165). ``list_stored_servers`` lists no server: the deleted servers'
+        # pass is exercised over the real adapters.
+        self.kept: dict[ServerId, str | None] = {}
+        # The store generation ``current_generation`` reads (issue #4083). A test
+        # moves it to model a publish or an at-rest write between two backups.
+        self.generation = 1
         self._counter = 0
+
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        return self.generation
 
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
@@ -2706,6 +2821,18 @@ class FakeBackupArchiveStore(BackupArchiveStore):
             StoredArchive(storage_ref=ref, modified_at=at)
             for ref, at in sorted(self.archive_times.get(server_id, {}).items())
         ]
+
+    async def record_kept_archive(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        storage_ref: str | None,
+    ) -> None:
+        self.kept[server_id] = storage_ref
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        return []
 
     async def restore(
         self,

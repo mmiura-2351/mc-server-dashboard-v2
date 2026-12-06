@@ -111,6 +111,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -188,10 +189,10 @@ class _StoreGeneration(StoreGenerationReader):
     def __init__(self, generation: int) -> None:
         self.generation = generation
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return self.generation
+    ) -> StoreStamp:
+        return StoreStamp(self.generation)
 
     async def uploads_settled(
         self,
@@ -229,12 +230,14 @@ class _PublishingControlPlane(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         outcome = await super().snapshot(
             worker_id=worker_id,
             community_id=community_id,
             server_id=server_id,
             final=final,
+            hold=hold,
         )
         if outcome.success:
             self._store.generation += 1
@@ -323,6 +326,7 @@ def _stop_server_use_case(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> StopServer:
     return StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=ServersUnitOfWork(
             session_factory or create_session_factory(engine),
             InProcessRealTimeEvents(),
@@ -665,6 +669,7 @@ async def test_stop_cancelled_mid_snapshot_holds_then_reconciler_clears(
             community_id: CommunityCommunityId,  # type: ignore[override]
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # The client disconnects: the request task is cancelled at this await.
             raise asyncio.CancelledError
@@ -2382,6 +2387,7 @@ async def test_late_snapshot_release_whose_write_failed_converges_on_the_short_g
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             raise WorkerUnavailableError(str(worker_id.value), upload_may_be_live=True)
 
@@ -2399,6 +2405,7 @@ async def test_late_snapshot_release_whose_write_failed_converges_on_the_short_g
     state = ControlPlaneState(
         late_snapshot_sink=ServersLateSnapshotResultSink(
             outage.factory(),
+            store_generation=FakeStoreGenerationReader(),
             control_plane=FakeControlPlane(),
             clock=clock,
             stop_convergence=StopConvergenceGuard(),
@@ -2480,12 +2487,14 @@ async def test_recovery_whose_release_failed_retries_on_the_short_grace(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             outcome = await super().snapshot(
                 worker_id=worker_id,
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
             outage.down = True
             return outcome
@@ -2694,6 +2703,7 @@ async def test_a_refused_final_snapshot_hold_is_released_without_it_then_starts(
         uow=ServersUnitOfWork(factory, bus),
         stop_convergence=StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
     )(community_id=community, server_id=server_id)
 
     # The returned server is the row as the release wrote it (issue #4056).
@@ -2853,6 +2863,7 @@ class _SnapshotMeetingADrop(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         self.end_session(worker_id, at=_NOW)

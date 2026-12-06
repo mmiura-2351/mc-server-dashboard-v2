@@ -42,8 +42,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from mc_server_dashboard_api.http_streaming import aclose_stream
 from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
+    KeptArchive,
     SnapshotScan,
     StoredArchive,
+    StoredServer,
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
@@ -93,6 +95,15 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
 
     def __init__(self, *, storage: Storage) -> None:
         self._storage = storage
+
+    async def current_generation(
+        self, *, community_id: CommunityId, server_id: ServerId
+    ) -> int:
+        community, server = _scope(community_id, server_id)
+        try:
+            return await self._storage.settled_generation(community, server)
+        except StorageUnavailableError as exc:
+            raise BackupStorageUnavailableError(str(server_id.value)) from exc
 
     async def create_from_current(
         self, *, community_id: CommunityId, server_id: ServerId, storage_ref: str
@@ -150,6 +161,42 @@ class StorageBackupStoreAdapter(BackupArchiveStore):
         return [
             StoredArchive(storage_ref=e.key.value, modified_at=e.modified_at)
             for e in entries
+        ]
+
+    async def record_kept_archive(
+        self,
+        *,
+        community_id: CommunityId,
+        server_id: ServerId,
+        storage_ref: str | None,
+    ) -> None:
+        community, server = _scope(community_id, server_id)
+        key = None if storage_ref is None else BackupKey(storage_ref)
+        try:
+            await self._storage.record_kept_backup(community, server, key)
+        except StorageUnavailableError as exc:
+            # As the archive deletes DeleteServer makes beside it (issue #4165).
+            raise BackupStorageUnavailableError(str(server_id.value)) from exc
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        try:
+            stored = await self._storage.list_stored_servers()
+        except StorageUnavailableError as exc:
+            # As list_archives: the reclaim reads the typed error (#4165).
+            raise BackupStorageUnavailableError("the stored servers") from exc
+        return [
+            StoredServer(
+                community_id=CommunityId(s.community_id.value),
+                server_id=ServerId(s.server_id.value),
+                kept=(
+                    None
+                    if s.kept is None
+                    else KeptArchive(
+                        storage_ref=None if s.kept.key is None else s.kept.key.value
+                    )
+                ),
+            )
+            for s in stored
         ]
 
     async def restore(

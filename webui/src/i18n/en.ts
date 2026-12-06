@@ -1,5 +1,5 @@
-// English dictionary (shipped). A second locale (e.g. Japanese) can be added as
-// a sibling object with the same keys; see WEBUI_SPEC.md Section 7.5.
+// English dictionary (shipped). Japanese (`ja.ts`) is a sibling object with the
+// same keys; see WEBUI_SPEC.md Section 7.5.
 export const en = {
   "app.title": "mc-server-dashboard",
 
@@ -112,6 +112,10 @@ export const en = {
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.toastRepeated": "Raised {count} times",
+  // The marker on the toast stack for errors its cap dropped (#3915): shown,
+  // and read out.
+  "common.toastMore": "+{count} more",
+  "common.toastDropped": "Older errors not shown: {count}",
   // A toast about one server, such as a lifecycle action's (#3862): it names
   // the server, since the dashboard acts on several at once.
   "common.toastAboutServer": "{server}: {message}",
@@ -120,10 +124,24 @@ export const en = {
   "common.resizeColumn": "Drag to resize, double-click to reset",
   "common.chooseFile": "Choose file",
   "common.noFileChosen": "No file chosen",
+  // A field error from a 422 validation_error, keyed by the validator's
+  // `type` (issue #4517). The API drops `ctx`, so no limit is named.
+  "common.fieldError.required": "Enter a value.",
+  "common.fieldError.tooShort": "This is empty or too short.",
+  "common.fieldError.tooLong": "This is too long.",
+  "common.fieldError.tooSmall": "This value is too small.",
+  "common.fieldError.tooLarge": "This value is too large.",
+  "common.fieldError.badFormat": "This is not in the expected format.",
+  "common.fieldError.invalid": "This value is not valid.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down (issue #4010).
   "common.databaseUnavailable":
     "The dashboard's database is unavailable right now. Please try again shortly.",
+  // A 503 `lifecycle_lock_lost`: the operation lost the server's lifecycle
+  // lock and stopped before its next write, so retrying is the remedy. Neither
+  // the server's Worker nor its host is at fault (issue #4498).
+  "common.lifecycleLockLost":
+    "The operation was interrupted before it finished. Please try again.",
   // A write the stop's Worker still holds the server for (409
   // server_assigned, #3998), and the reason beside a control held for it
   // (#4003). One key on every surface, so a hold can be worded by its cause.
@@ -262,10 +280,9 @@ export const en = {
   // 409 command_expired (issue #3305): the command waited on the host, behind
   // other work, past its budget, and the host never ran it, so a retry is safe.
   // Not commandFailed: nothing was half-done, so there is no state to check. A
-  // restart leaves nothing pending, nor does a start whose start command expired;
-  // one whose hydrate expired stays pending for the reconciler (issue #3890). A
-  // stop keeps its intent, which the system replays on its own after a short
-  // grace, and a retry replays it at once.
+  // restart leaves nothing pending. A stop keeps its intent, which the system
+  // replays on its own after a short grace, and a retry replays it at once. A
+  // start stays pending, so it has startExpired below (issue #3923).
   "dashboard.lifecycle.commandExpired":
     "Not applied: the server host was busy with other work and did not get to it in time. Try again.",
   // 409 command_failed (issue #2420): the host took the command and could not
@@ -288,17 +305,36 @@ export const en = {
     "Could not restart the server: it may be stopped for now. The system will bring it back automatically.",
   // 409 worker_busy on start (issue #2445). A start refused with worker_busy is
   // left pending for the reconciler, whether the start or its hydrate was
-  // refused (the hydrate since issue #3890), but this does not promise the start
-  // will happen. It says it MAY still come up and to start again only if it
-  // stays stopped, rather than the plain "try again" that on the pending path
-  // collides with invalid_transition.
+  // refused (the hydrate since issue #3890), so a retry would answer
+  // invalid_transition. It promises a retry, not that the start will succeed,
+  // and names the stop the controls offer there to cancel it (issue #3923).
   "dashboard.lifecycle.startPending":
-    "Could not start the server right now: another operation on it is still in progress. The start may still be applied automatically — check the server's state, and start it again only if it stays stopped.",
+    "Could not start the server right now: another operation on it is still in progress. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
   // 409 invalid_transition on start (issue #2445): the server is already
   // desired-running, so a retry after being told the start is pending gets this
   // instead of the contradictory generic state-changed toast.
   "dashboard.lifecycle.startAlreadyRunning":
     "The server is already running or starting up, so there is nothing to start.",
+  // 409 command_expired on start (issue #3923): the start or its hydrate waited
+  // on the host past its budget, and the start stays pending on that host for
+  // the reconciler, so a retry would answer invalid_transition. The controls
+  // offer Stop on such a server, whether it reads unknown or stopped.
+  "dashboard.lifecycle.startExpired":
+    "Not started yet: the server host was busy with other work and did not get to the start in time. The start stays pending, and the system will retry it on that host automatically. To cancel it, stop the server.",
+  // 503 worker_unavailable on start (issue #3923): the host did not answer in
+  // time, or answered that its container backend did not cooperate. Either way
+  // the start stays pending on that host, as above. A hydrate this API could
+  // not send for want of its data-plane settings arrives the same way and was
+  // undone, so the copy says when starting again is right.
+  "dashboard.lifecycle.startUnconfirmed":
+    "The server host did not confirm the start. The start normally stays pending, and the system will retry it on that host automatically. To cancel it, stop the server. If Start is available again instead, nothing was started: start the server again.",
+  // The same 503 from a host the API names not_connected (issue #3923). A start
+  // whose host was gone before its hydrate was sent was undone; one whose host
+  // dropped while it waited stays pending until the host is back, and reads
+  // unknown, so Stop is offered. The client cannot tell the two apart, so the
+  // copy covers both.
+  "dashboard.lifecycle.startWorkerOffline":
+    "The server host is not reachable. If Start is available again, nothing was started: start the server again. Otherwise the start stays pending until the host reconnects: wait for it, or stop the server to cancel the start.",
   // 409 final_snapshot_refused on stop (#4056): a stop of a server held by a
   // refused final snapshot retried it, and the Worker refused it again. The
   // server stays held and the API keeps retrying; the release without the
@@ -309,6 +345,17 @@ export const en = {
   // finish, and no retry clears that.
   "dashboard.lifecycle.creationIncomplete":
     "This server's creation did not finish, so it cannot be started. Delete it and create or import it again.",
+  // 409 member_name_refused on start (#3976): the stored files hold a folder or
+  // path the host could not save again, so it refused to load them. No retry
+  // clears it.
+  "dashboard.lifecycle.memberNameRefused":
+    "Could not start: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. With the server stopped, delete or move that folder in the Files tab, then start the server again.",
+  // 409 launch_file_is_a_directory on start or restart (#3299): the launch
+  // could not write a player-group file because a folder is at its name. No
+  // retry clears it. A failed start is undone, but a restart leaves the start
+  // pending and retried, so the copy names Stop where the controls offer it.
+  "dashboard.lifecycle.launchFileIsADirectory":
+    "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -326,14 +373,20 @@ export const en = {
     "Could not reach the server host. Please wait a moment and try again.",
   "dashboard.lifecycle.jarUnavailable":
     "Could not prepare the server files. Please wait a moment and try again.",
+  // 503 storage_unavailable / seed_failed on start (issue #3317): the store
+  // failed before the start committed anything, so nothing was started. Not
+  // the host's fault; a retry repeats the step.
+  "dashboard.lifecycle.storageUnavailable":
+    "Could not start: the storage that holds the server's files is unavailable right now, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
+  "dashboard.lifecycle.seedFailed":
+    "Could not start: a change to the server's player groups could not be written to its ops.json or whitelist.json, so nothing was started. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   // 503 worker_unavailable on stop / restart (issue #2440): the dispatch timed
   // out or its session dropped AFTER the intent was committed, so nothing was
   // undone and the outcome is simply unknown — a graceful stop outliving the
   // dispatch deadline is the commonest case. The Worker can also answer
   // UNAVAILABLE itself, when its container backend did not cooperate (issue
-  // #3673). A start refused that way is compensated back to stopped (a start
-  // whose hydrate was refused stays pending instead, issue #3890), which is
-  // why start stays on workerUnavailable above; a restart whose relaunch was
+  // #3673). A start answered either way stays pending (issues #3890, #3923),
+  // so it has startUnconfirmed above; a restart whose relaunch was
   // refused shares restartUnconfirmed, since the reconciler starts the server if
   // it stays down and its Worker stays connected. Distinct from the *Pending
   // pair above, which can say the server did not move; these can only say the
@@ -356,7 +409,7 @@ export const en = {
   // nothing fences an instance still alive there. The copy carries the steps
   // and the precondition itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it now, without that snapshot, then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
   // (#4111): the stop releases nothing, so "stop again to release" is wrong
   // there. The copy names what does release it instead (#4057).
@@ -364,6 +417,12 @@ export const en = {
     "The server host is not reachable, and the server stays held: the host refused its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+  // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
+  // above, right after an API restart, while the Worker has not re-registered.
+  // It released nothing, since the host may come back with the server running;
+  // a stop once the reconcile wait since the restart has passed releases it.
+  "dashboard.lifecycle.stopWorkerNotYetReconnected":
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
@@ -518,22 +577,32 @@ export const en = {
   // The last stop was released without its final snapshot (#3977). {reason} is
   // one of the lines below; {worker} is the host's short id. The API takes the
   // notice down, so it says what does.
-  "serverDetail.snapshotFailed.title": "The final save failed",
+  // The host's failed answer does not prove the save failed: storage may still
+  // have taken the upload (#4493), so neither the title nor a reason says so.
+  "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
   "serverDetail.snapshotFailed.body":
-    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. This notice clears once the server runs again or a snapshot of it succeeds.",
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. A start on host {worker} loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. This notice clears once the server runs again or a snapshot of it succeeds.",
   "serverDetail.snapshotFailed.reason.transferFailed":
-    "the host could not take the save or send it to storage (transfer_failed)",
+    "the host could not confirm that the save reached storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
     "the host was not connected, so the save was not taken (not_connected)",
   "serverDetail.snapshotFailed.reason.notSent":
     "the dashboard is not configured to ask the host for the save (not_sent)",
   "serverDetail.snapshotFailed.reason.other": "the host answered {status}",
+  // A stop still held whose final snapshot keeps meeting the end of the host's
+  // session (#4007): the server stays with that host, so it says what to check
+  // and what giving up the save takes. {worker} is the host's short id.
+  "serverDetail.snapshotFailed.sessionEnded.title":
+    "The final save keeps failing",
+  "serverDetail.snapshotFailed.sessionEnded.body":
+    "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
-  // too. The body is also Start's reason (a dashboard card's tooltip).
+  // too. The body is also Start's reason (a dashboard card's tooltip), and
+  // both Exports' (#4069).
   "serverDetail.creationIncomplete.title": "Creation did not finish",
   "serverDetail.creationIncomplete.body":
-    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
+    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started or exported, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
   // The release of a held server without its final snapshot (#4055, #4057).
   // Its own dialog, never the force-stop one: it names what the release gives
   // up (WEBUI_SPEC.md 2.3).
@@ -541,11 +610,12 @@ export const en = {
   "serverDetail.release.dialogTitle":
     "Release this server without its final save?",
   "serverDetail.release.dialogBody":
-    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
+    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A start on the same host loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
   "serverDetail.release.confirm": "Release without saving",
-  // 409 invalid_transition: no refusal holds the server any more.
+  // 409 invalid_transition: neither a refusal nor session ends hold the
+  // server any more (#4007).
   "serverDetail.release.error.notHeld":
-    "The server is no longer held for a refused final save, so nothing was released. Its final save may have succeeded in the meantime.",
+    "The server is no longer held for a final save that was refused or keeps failing, so nothing was released. Its final save may have succeeded in the meantime.",
   // 409 transition_conflict: a stop or a final snapshot of it is in flight.
   "serverDetail.release.error.inFlight":
     "A stop or a final save of this server is still in progress, so nothing was released. Wait a moment and try again.",
@@ -555,6 +625,8 @@ export const en = {
   // Settings tab (WEBUI_SPEC.md 6.9).
   "serverDetail.settings.general": "General",
   "serverDetail.settings.name": "Server name",
+  "serverDetail.settings.nameTooLong":
+    "A server name can be at most {max} characters.",
   "serverDetail.settings.gamePort": "Game port",
   "serverDetail.settings.config": "Config overrides",
   "serverDetail.settings.configKey": "Key",
@@ -611,6 +683,11 @@ export const en = {
   // toasts common.serverAssigned (#4003).
   "serverDetail.danger.deleteAwaitsRelease":
     "Stop the server and wait for it to be released before deleting it.",
+  // Delete held with no Worker assigned, as the server is not at rest: a
+  // running intent no Worker has taken yet (#3876). The API would answer 409
+  // server_not_stopped. Worded as a condition, like atRestHint: in a stale
+  // state the Stop button is not offered.
+  "serverDetail.danger.deleteNotAtRest": "Deleting needs the server stopped.",
   "serverDetail.delete.dialogTitle": "Delete server",
   "serverDetail.delete.dialogBody":
     "This permanently deletes the server, its data and backups. This cannot be undone. Type the server name to confirm.",
@@ -624,6 +701,10 @@ export const en = {
   // and actions-bar surfaces via the lifecycle mapping, so it names no single
   // action (issue #2360).
   "serverDetail.error.unsettled": "The server must be stopped for this action.",
+  // 409 server_busy on a save or delete (#3876): another operation held the
+  // server past the wait, and this one was refused without being applied.
+  "serverDetail.error.serverBusy":
+    "Another operation on this server is still running, so nothing was changed. Try again in a moment.",
   "serverDetail.error.invalidServerName":
     "That server name is not allowed. Enter a name that is not blank and has no control characters.",
   "serverDetail.error.serverNameExists":
@@ -639,10 +720,12 @@ export const en = {
     "The memory limit must be a whole number between 512 and 1048576 MiB.",
   "serverDetail.error.invalidCpuAllocation":
     "The CPU allocation must be a whole number between 100 and 128000 millicores.",
-  // The config-blob guard (issue #94). All four of its reasons are reachable
-  // from this editor because it reads every value as JSON (`settings.configHint`):
-  // a typed `null`, a deeply nested literal, an oversized paste and an unpaired
-  // surrogate escape each survive the round trip to the API. Each string names
+  // The config-blob guard (issue #94), and the API's refusal of an unpaired
+  // surrogate escape as a `validation_error` (issue #4520). All four are
+  // reachable from this editor because it reads every value as JSON
+  // (`settings.configHint`): a typed `null`, a deeply nested literal, an
+  // oversized paste and an unpaired surrogate escape each survive the round
+  // trip to the API. Each string names
   // the rule and its limit rather than the reason code, which is what the user
   // needs in order to fix the row.
   "serverDetail.error.configTooLarge":
@@ -725,15 +808,15 @@ export const en = {
   "backups.retention.hint":
     "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted.",
   "backups.retention.keepLastHint":
-    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others, and those of unknown size, Damaged or not, rank behind those: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep.",
+    "Applies only to scheduled backups — manual, uploaded, and event backups are never auto-deleted. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach the number to keep. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.tieredHint":
-    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others, and one of unknown size, Damaged or not, ranks behind that: such a backup is kept only when its period has no backup ranked ahead of it.",
+    "Keeps one scheduled backup for each of the most recent days, weeks, and months you set, and prunes the other scheduled backups. Each period keeps its newest backup, but one marked Damaged ranks behind the others: such a backup is kept only when its period has no backup ranked ahead of it. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand.",
   "backups.retention.save": "Save retention",
   "backups.retention.saved": "Retention policy saved.",
   "backups.retention.cleared": "Retention policy cleared.",
-  "backups.retention.error.keepLast": "Enter a whole number of 1 or more.",
+  "backups.retention.error.keepLast": "Enter a whole number from 1 to {max}.",
   "backups.retention.error.tiered":
-    "Enter whole numbers (0 or more), with at least one above 0.",
+    "Enter whole numbers from 0 to {max}, with at least one above 0.",
   "backups.retention.error.invalid": "That retention policy is not valid.",
   // An enabled backup schedule with no retention policy (keep all) grows
   // without bound (#4084): warned on both the Backups and Schedules tabs.
@@ -787,6 +870,10 @@ export const en = {
     "The backup was restored, but a follow-up step did not complete. Please retry the restore.",
   "backups.error.restoreOutcomeUnknown":
     "The backup may have been restored, but the restore did not complete. Please retry the restore.",
+  // A 500 working_set_corrupt on restore (#4547): the API marked the backup
+  // quarantined, and the dialog now offers the forced restore.
+  "backups.error.restoreCorrupt":
+    "Not restored: this backup's data is damaged. It is now marked Damaged. To restore it anyway, accept the risk in the restore dialog.",
   "backups.error.unsettled":
     "The server is starting or stopping — try again once it is fully stopped or running.",
   "backups.error.invalidArchive": "That file is not a valid backup archive.",
@@ -812,10 +899,15 @@ export const en = {
   "backups.error.serverBusy": "Another operation is in progress. Please wait.",
   "backups.error.serverPropertiesUnreadable":
     "Backup not taken: the server's server.properties is not a regular file (for example, a symbolic link) or is larger than 4 MiB, so the running world could not be paused for the backup. A stopped server can be backed up; restore a regular server.properties before starting it again.",
+  // 409 command_expired (#4547): the host never took the backup, so retry.
+  "backups.error.commandExpired":
+    "Backup not taken: the server host was busy with other work and did not get to it in time. Try again.",
   "backups.error.tooLarge": "That file exceeds the 8 GiB upload limit.",
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
   "backups.error.generic": "Something went wrong. Please try again.",
+  // A row action the API answers 404 not_found: the list is read again (#4530).
+  "backups.error.gone": "This backup no longer exists.",
 
   // Schedules tab (WEBUI_SPEC.md 6.13, issue #1842). One contiguous block to
   // keep merge conflicts with sibling tab PRs minimal.
@@ -902,7 +994,7 @@ export const en = {
   // (#4084): keep the last N (prefilled 7) or opt out to keep all. The hint
   // follows the choice.
   "schedules.dialog.retentionKeepLastHint":
-    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others, and those of unknown size, Damaged or not, rank behind those: such a backup is kept only when the backups ranked ahead of it are too few to reach N. Manual, uploaded and event backups are never deleted.",
+    "This server has no retention policy yet. Creating the schedule sets one that keeps the last N scheduled backups and deletes the other scheduled backups, existing ones included. Scheduled backups marked Damaged rank behind the others: such a backup is kept only when the backups ranked ahead of it are too few to reach N. One of unknown size, Damaged or not, ranks behind all of them, so it never displaces another backup. It is not deleted automatically while its size stays unknown, but you can still delete it by hand. Manual, uploaded and event backups are never deleted.",
   "schedules.dialog.retentionKeepAllHint":
     "This server has no retention policy, so every scheduled backup is kept until it is deleted or a policy is set on the Backups tab.",
   // Keep-last N prunes at once: the count of existing scheduled backups it
@@ -941,6 +1033,8 @@ export const en = {
   "schedules.error.invalidWarnings":
     "Warnings need distinct offsets of 1–120 minutes (shorter than the interval) with a message.",
   "schedules.error.generic": "Something went wrong. Please try again.",
+  // A row action the API answers 404 not_found: the list is read again (#4530).
+  "schedules.error.gone": "This schedule no longer exists.",
   "schedules.error.retentionNotSet":
     "The schedule was created, but its retention policy could not be set, so scheduled backups are still kept without limit. Set one on the Backups tab.",
   "schedules.deleteDialog.title": "Delete schedule",
@@ -1066,7 +1160,7 @@ export const en = {
   "files.error.pathTooDeep":
     "The path is nested too deeply. A server's files may be at most 128 folders deep.",
   "files.error.pathTooLong":
-    "The path is too long. A path may be at most 4,095 bytes.",
+    "The path is too long. A path may be at most 847 bytes, and a new folder's 842.",
   "files.error.invalidNameCharacter":
     "The name contains a character that cannot be used, such as a control character or \\. Choose another name.",
   // A save of an existing file whose name the rule refuses (issue #3973).
@@ -1097,6 +1191,10 @@ export const en = {
     "The server agent is disconnected. Please try again later.",
   "files.error.storageUnavailable":
     "File storage is unavailable right now. Please try again shortly.",
+  // A delete, rename or rollback the store stopped answering during (issue
+  // #3317): unlike a read, it may have landed, so the remedy is to check first.
+  "files.error.storageMayHaveApplied":
+    "File storage stopped answering during this change, so it may have been applied in part or in full. Check the files, then try again if needed.",
   "files.error.uploadBusy":
     "Too many archive uploads are being checked right now. Nothing was extracted. Please try again shortly.",
   // 409 server_busy: refused without being applied, so the remedy is to retry
@@ -1292,6 +1390,8 @@ export const en = {
   "serverCreate.portCheckFailed": "Could not check that port.",
   "serverCreate.nameLabel": "Server name",
   "serverCreate.namePlaceholder": "survival",
+  // A name is at most 100 characters, counted as the API counts them (#3915).
+  "serverCreate.nameTooLong": "A server name can be at most {max} characters.",
   // Per-server resource allocation in the create wizard (issue #715), mirroring
   // the Settings tab: a memory limit (MiB) and a soft CPU share (millicores).
   // Both are optional — blank means the default / auto.
@@ -1342,12 +1442,14 @@ export const en = {
     "That join address name is not valid. Use lowercase letters, digits and hyphens only.",
   "serverCreate.error.slug_taken":
     "That join address name is already in use. Choose another.",
-  // The config-blob guard (issue #94). Only two of its four reasons are
-  // reachable from this wizard: it posts a flat object whose values are the raw
-  // override strings plus the two range-checked numbers, so no value can be
-  // `null` and nothing nests — `config_null_value` and `config_invalid_shape`
-  // need a JSON-typed value, which only the Settings tab's editor parses. Size
-  // and lone surrogates ride through verbatim from what was typed or pasted.
+  // The config-blob guard (issue #94), and the API's refusal of a lone
+  // surrogate as a `validation_error` (issue #4520). Only the size ceiling of
+  // the former is reachable from this wizard: it posts a flat object whose
+  // values are the raw override strings plus the two range-checked numbers, so
+  // no value can be `null` and nothing nests — `config_null_value` and
+  // `config_invalid_shape` need a JSON-typed value, which only the Settings
+  // tab's editor parses. Size and lone surrogates ride through verbatim from
+  // what was typed or pasted.
   "serverCreate.error.config_too_large":
     "The server.properties overrides are too large. Keep them under 64 KiB in total — shorten or remove some values.",
   "serverCreate.error.config_lone_surrogate":
@@ -1356,6 +1458,12 @@ export const en = {
   // finish, so the server exists and cannot start.
   "serverCreate.error.seed_failed":
     "The server was created, but its creation did not finish, so it cannot be started. Delete it and create it again.",
+  "serverCreate.error.port_range_exhausted":
+    "Every game port in the allowed range is in use. Delete a server you no longer need, or ask a platform administrator to widen the port range.",
+  "serverCreate.error.retired_config_key":
+    "backup_interval_hours is no longer supported. Remove that override, and set up scheduled backups under Schedules once the server exists.",
+  "serverCreate.error.catalog_unavailable":
+    "The version catalog cannot be reached, so the version could not be checked. Please try again later.",
   "serverCreate.genericError": "Could not create the server. Please try again.",
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
@@ -1390,7 +1498,7 @@ export const en = {
   "serverCreate.import.error.name_too_long":
     "That archive has an entry whose name is longer than 255 bytes. Rename that entry and import again.",
   "serverCreate.import.error.path_too_long":
-    "That archive has an entry whose path is longer than 4,095 bytes. Shorten its path and import again.",
+    "That archive has an entry whose path is longer than 847 bytes. Shorten its path and import again.",
   // The import assigns the join address itself, so a 409 here is never the
   // operator's input: another server claimed that address between the import
   // picking it and the row committing (issue #3022). Nothing was created, and a
@@ -1455,6 +1563,8 @@ export const en = {
     "Could not remove the member. Please try again.",
   "communitySettings.members.roleError":
     "Could not update roles. Please try again.",
+  "communitySettings.members.errLastOwner":
+    "A community needs at least one Owner. Give the Owner role to another member first.",
 
   // Audit tab (WEBUI_SPEC.md 6.10).
   "communitySettings.audit.heading": "Audit log",
@@ -1697,6 +1807,8 @@ export const en = {
     "Pick a member, a server, and at least one permission.",
   "communitySettings.grants.createError":
     "Could not create the grant. Please try again.",
+  "communitySettings.grants.errGrantExists":
+    "This member already has a grant on this server. Revoke it first to grant different permissions.",
 
   // General tab.
   "communitySettings.general.heading": "General",
@@ -1744,6 +1856,8 @@ export const en = {
   "communitySettings.groups.kindLabel": "Kind",
   "communitySettings.groups.createSubmit": "Create group",
   "communitySettings.groups.nameEmpty": "Enter a group name.",
+  "communitySettings.groups.errNameTaken":
+    "A group with this name already exists.",
   "communitySettings.groups.created": "Group created.",
   "communitySettings.groups.renameDialogTitle": "Rename group",
   "communitySettings.groups.renameSubmit": "Save name",
@@ -1767,6 +1881,8 @@ export const en = {
   "communitySettings.groups.usernameLabel": "Username",
   "communitySettings.groups.usernamePlaceholder": "username",
   "communitySettings.groups.playerFieldsEmpty": "Enter a UUID and username.",
+  "communitySettings.groups.errInvalidPlayer":
+    "That is not a valid player UUID.",
   "communitySettings.groups.playerAdded": "Player added.",
   "communitySettings.groups.serversHeading": "Applied to servers",
   "communitySettings.groups.serversLoading": "Loading servers…",
@@ -1836,6 +1952,20 @@ export const en = {
   // "Freed 412 MiB by deleting 3 unused JARs.".
   "admin.versions.gcDone": "Freed {bytes} by deleting {count} unused JARs.",
   "admin.versions.gcError": "Could not free up disk space.",
+  // A GC whose response has failed > 0 (issue #3887): the JARs it could not
+  // delete stay orphans, so the next pass tries them again (jar_gc.py). It says
+  // nothing of the rest: a pass that stops after five failures in a row leaves
+  // orphans it never reached, counted in neither total.
+  "admin.versions.gcDoneWithFailures":
+    "Freed {bytes} by deleting {count} unused JARs. {failed} could not be deleted; the next run tries them again.",
+  // 409 store_not_owned (issue #3887). One reason covers four refusals: the
+  // API never claimed the store, or its owner marker cannot be read back, names
+  // no installation, or names another one. The API's detail shown under this
+  // says which. The steps are STORAGE.md Section 4.3's way to settle a refusal,
+  // with their preconditions (this database should own the store, and no other
+  // uses it) and what the claim then lets the GCs delete.
+  "admin.versions.gcStoreNotOwned":
+    "Nothing was deleted: the API could not confirm that the storage belongs to this dashboard's database. If this dashboard's database should own the storage and no other dashboard uses it, stop every API that uses it, delete mcsd-owner.json from it if there is one, and start this API again. If it still refuses, run python -m mc_server_dashboard_api.store_claim_cli and restart the API. After that, the API's clean-ups delete every file in the storage that this database does not list.",
   // Communities (WEBUI_SPEC.md 6.12) — #476, #489
   "admin.communities.subtitle":
     "All communities on the platform. Provisioning is admin-only; self-service creation is not supported.",
@@ -2140,7 +2270,9 @@ export const en = {
   "plugins.error.workerUnavailable":
     "The server agent is disconnected. Please try again later.",
   "plugins.error.storageUnavailable":
-    "Storage is unavailable right now, so nothing was changed. Please try again shortly.",
+    "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
+  "plugins.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
@@ -2233,6 +2365,8 @@ export const en = {
   "resourcePacks.error.downloadFailed": "Could not download the resource pack.",
   "resourcePacks.error.storageUnavailable":
     "Resource pack storage is unavailable right now. Please try again shortly.",
+  "resourcePacks.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was stored. Please try again shortly.",
 
   // Server resource pack assignment (issue #1179). Displayed as a card in the
   // server detail Settings tab.

@@ -97,7 +97,10 @@ on it as a substitute for keeping heavy build pipelines off the game host.
   The first start of a given Java tier therefore needs outbound network and may
   take minutes while the base image downloads (hundreds of MB); the image is
   cached on the host afterwards. On an offline host the start fails with an
-  `image_missing` error.
+  `image_missing` error. The API's manifest/JAR/plugin-catalog fetches connect
+  directly and ignore `HTTPS_PROXY` and the other proxy variables
+  (`CONFIGURATION.md` Section 2), so an egress proxy is not a way to give them
+  network access.
 
 To warm the cache up front on a production host so the first start of each tier
 is instant, pre-pull the base images (the set comes from the worker's
@@ -410,6 +413,34 @@ owner claim on that version. On 2026-11-21 the canonical host's store still ran
 4.41 has not been checked for the faults above. Recreate the `seaweedfs`
 container on the pinned image with or before the API upgrade.
 
+### A backslash in an object key
+
+`compose.yaml` starts SeaweedFS with `-s3.allowBackslashInKey`, and the
+`live-s3` job runs its copy of the command line with it too (issues #4499,
+#4500). Storage reads a `\` in a name as an ordinary character, and the fs
+backend keeps it in the file name. The files API refuses to write such a
+name, but a server import, a backup upload or restore, and a snapshot of what
+a running server wrote can carry one. Without the flag, SeaweedFS rewrites `\` in a key
+to `/`, so such a name was stored somewhere else:
+
+- A server import whose archive held a `\server.properties` member wrote it
+  over the root `server.properties`, the file the import gives the server's
+  port and RCON keys. The server could then run with the archive's own port
+  and RCON settings.
+- A backup holding `world\..\x.dat` uploaded, and every restore of it then
+  failed with `503 storage_unavailable`.
+
+With the flag, such a name is a key of its own, and the object backend
+behaves as fs does. An S3 store other than SeaweedFS must keep `\` in a key
+the same way.
+
+**The flag rewrites no stored key.** A key written under a `\` name before
+the flag sits at the `/` path SeaweedFS made of it, and stays there. Listings,
+hydrates and reads show it under that `/` name, and a read by its old `\`
+name now answers not found. Data that the rewrite already changed is not
+repaired: a server imported from such an archive before the flag keeps the
+archive's port and RCON settings in its `server.properties`.
+
 ### Operational trade-off: cost/perf scales with operation count
 
 The object backend's cost and latency are driven by **operation count**, not
@@ -533,7 +564,7 @@ SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml
 
 docker run -d --name swfs-test -p 8333:8333 \
   -e AK=testak -e SK=testsk --entrypoint sh "$SWFS_IMAGE" -c \
-  'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -volume.max=24'
+  'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
 cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
   MCD_TEST_S3_ACCESS_KEY=testak MCD_TEST_S3_SECRET_KEY=testsk \
@@ -543,6 +574,10 @@ cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
 
 docker rm -f swfs-test
 ```
+
+`-s3.allowBackslashInKey` is the deployment's own flag
+([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
+backslash cases fail.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
@@ -703,11 +738,15 @@ no archive bytes and does not run the integrity sweep.
   unless the archive is younger than `storage_sweep.rowless_archive_grace_seconds`
   (7 days by default). The grace counts from when the store wrote the archive,
   not from the `--apply`, so the archive of a backup older than the grace gets
-  no window at all. One left under a server that has since been deleted is not
-  reclaimed; issue #4165 tracks those. Copying the archives of the rows the dry
-  run lists out of the store is the only way to keep them. Before the
+  no window at all. One left under a server that has since been deleted is
+  reclaimed the same way, unless that server was deleted before `DeleteServer`
+  recorded the archive it kept (STORAGE.md Section 2.1). Copying the archives
+  of the rows the dry run lists out of the store is the only way to keep them.
+  Before the
   `--apply`, do one of these:
-  - copy them out of `communities/<community-id>/servers/<server-id>/backups/`;
+  - copy them out of
+    `communities/<community-id>/servers/<server-id>/backups/<storage_ref>.tar.gz`;
+    the dry run names all three for each row;
   - set `storage_sweep.rowless_archive_grace_seconds` above the age of the
     oldest of them, restart the API, and only then run the `--apply`. A
     running API keeps the grace it started with. This only delays the
@@ -726,7 +765,10 @@ no archive bytes and does not run the integrity sweep.
 - **A marker that cannot be read stops `--apply`.** When the store fails on the
   marker read, before the pass or before a deletion, the command stops with
   exit 1 and one line naming the error, and deletes nothing more. Re-run it
-  once the store is healthy.
+  once the store is healthy. Not every such error is an outage: an fs root
+  that is a file (`NotADirectoryError`), or a directory in place of the marker
+  file `mcsd-owner.json` (`IsADirectoryError`), fails the same way on every
+  run. Check the store path the error names before you re-run.
 
 The other exit statuses are the command's usual ones: 3 when the database failed
 or a lifecycle lock was lost. Rows already deleted stay deleted, so a re-run is
@@ -759,9 +801,9 @@ lists those rows, newest first:
 ```text
 servers scanned: <n>
 dangling backup rows (the store reports no archive): 21
-  backup <backup-id> of server <server-id>, created 2026-10-15T14:09:<ss>+00:00, source scheduled
+  backup <backup-id> of server <server-id>, created 2026-10-15T14:09:<ss>+00:00, source scheduled, community <community-id>, storage_ref <storage-ref>
   ...
-  backup <backup-id> of server <server-id>, created 2026-10-15T12:19:36+00:00, source scheduled
+  backup <backup-id> of server <server-id>, created 2026-10-15T12:19:36+00:00, source scheduled, community <community-id>, storage_ref <storage-ref>
 skipped (the store could not say whether the archive exists; re-run once it is healthy): 0
 skipped (server busy; re-run to check them): 0
 dry run: nothing was deleted. Re-run with --apply to delete the dangling rows listed above.
@@ -1167,23 +1209,29 @@ working-set root instead, and the worker launches that jar.
 
 Once an install has completed — the installer exited 0 and left an args file or
 such a jar — the worker records it in `.mcsd_forge_installed` at the working-set
-root, and subsequent starts skip the install and launch what it left. A start
+root, with the SHA-256 of the installer that made it, and subsequent starts with
+that installer at `server.jar` skip the install and launch what it left. A start
 without that record runs the installer, whatever install outputs the working set
 holds: an args file or jar left by an install that failed, that was stopped part
 way, or that a snapshot captured while it ran says nothing about whether the
-install finished (issue #3355). Before every install, the first attempt or a
-retry, the worker removes the record, and refuses the install if it cannot, then
-removes the stale args files and root `forge-*.jar` an earlier install left. The
-record is an ordinary file of the working set: it travels with the server's
-snapshots and hydrates, and deleting it through the file API makes the next start
-install again.
+install finished (issue #3355). So does a start whose `server.jar` is another
+installer than the one recorded (issue #4058): a Forge version update installs
+the new version at the first start that hydrates its installer, which is when a
+JAR change reaches the worker ([`../app/STORAGE.md`](../app/STORAGE.md), "JAR
+posture"). A start with no `server.jar` launches the recorded install. Before
+every install, the first attempt or a retry, the worker removes the record, and
+refuses the install if it cannot, then removes the stale args files and root
+`forge-*.jar` an earlier install left; the libraries of the earlier version stay
+in `libraries/`. The record is an ordinary file of the working set: it travels
+with the server's snapshots and hydrates, and deleting it through the file API
+makes the next start install again.
 
-A Forge server installed by a worker from before this record existed has none.
-Its first start after the upgrade runs the installer once more, which needs the
-installer's download hosts to be reachable and the installer at `server.jar`
-(every hydrate puts it back), and then records the install; it
-never launches the tree it held without it. If that install fails, the server
-goes `crashed` as below, and its next start installs again.
+A Forge server installed by a worker from before this record named the installer
+has an empty record or none. Its first start after the upgrade runs the
+installer once more, which needs the installer's download hosts to be reachable
+and the installer at `server.jar` (every hydrate puts it back), and then records
+the install; it never launches the tree it held without it. If that install
+fails, the server goes `crashed` as below, and its next start installs again.
 
 The first start therefore takes noticeably longer than a vanilla/Paper start while
 the installer downloads Forge's libraries. The installer's combined output is
@@ -1254,9 +1302,14 @@ the host. Players connect to the host on the server's game port. Because these M
 containers are created at runtime — not declared in `compose.yaml` — the host
 firewall must allow inbound traffic to whichever game ports your servers use.
 
-An **absent** `server.properties` takes the 25565 default. A file that
-exists but cannot be read to the end — a line longer than 64 KiB, a permission
-problem — fails the start with an error naming the file instead: 25565 is the
+A server whose working set has **no** `server.properties` at launch does not
+take Minecraft's 25565 default: the worker first writes the file a new server
+is created with, the server's assigned game port and its RCON settings, which
+the API sends with the start. Only a server with no assigned port takes the
+25565 default. A file that
+exists but cannot be read — a link or another entry that is not a regular file,
+one larger than 4 MiB, a permission problem — fails the start with an error
+naming the file instead: 25565 is the
 relay's port, so a silent fallback turns a correctly tracked server into a
 host-port collision that never starts.
 
@@ -1801,6 +1854,40 @@ for any new code is in place before the worker starts emitting it.
 > See [`../app/STORAGE.md`](../app/STORAGE.md) Section 8 ("Upgrading") and
 > Section 4.6.
 
+> **The first update with the container log bound (issue #4150) recreates
+> every service.** The bound is a `logging:` setting that `compose.yaml` adds to
+> every service, so it changes each service's configuration. Besides the
+> services the update rebuilds, its `docker compose up -d` also recreates `db`
+> and, when their profiles are enabled, `seaweedfs` and `cloudflared`.
+> See Section 4, "Container log rotation", under "Existing deployments".
+
+> **Upgrading past issue #4005: upgrade the API and the Worker together.** From
+> that version on, the API serves a hydrate only to the Worker the server is
+> assigned to, which names itself in the `X-Worker-Id` header. A Worker from
+> before it sends no such header, and the new API answers its hydrate `422`, so
+> that Worker cannot start a server that needs a hydrate: the start fails with
+> `TRANSFER_FAILED`. A start sent from the Web UI is then reverted and must be
+> sent again; one the reconciler re-dispatches is retried on a later tick. An
+> older API ignores the header, so a Worker may be upgraded before the API.
+> `docker compose up -d --build` and `make update` rebuild both, the API first,
+> so only a start that hydrates between the two restarts fails. See
+> [`../app/STORAGE.md`](../app/STORAGE.md) Section 8.
+
+> **Upgrading past issues #4499 and #4500: recreate the `seaweedfs`
+> container.** From that version on, `compose.yaml` starts SeaweedFS with
+> `-s3.allowBackslashInKey`, and a container keeps the command it was created
+> with. `docker compose up -d --build` and `make update` recreate it, because
+> its configuration changed; a `docker compose restart seaweedfs` does not. To
+> confirm the running store has the flag, read the argv of its `weed`
+> process, which must include `-s3.allowBackslashInKey`:
+>
+> ```sh
+> docker compose exec seaweedfs sh -c 'tr "\0" " " < /proc/1/cmdline; echo'
+> ```
+>
+> The flag rewrites no key stored before it, and repairs nothing the old
+> rewrite changed. See Section 5, "A backslash in an object key".
+
 **Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
 detects which components changed since the last deploy (via `.last-deploy-sha`),
 rebuilds only what changed (api before worker — worker restart bounces running MC
@@ -1828,23 +1915,26 @@ kills it 10 s after the stop. The stop goes through these steps, in this order
 3. A tick still going when the drain runs out is cancelled, with one WARNING
    line. A backup cancelled before its row's COMMIT leaves no row, and spends up
    to 5 s deleting the archive it wrote; its occurrence runs again on the next
-   boot. The details are in
+   boot. A backup that had already failed for another reason and was deleting
+   its archive stops that delete, and leaves the archive to the row-less
+   archive reclaim. The details are in
    [`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14.
 4. The rest of the teardown runs: the other background tasks, the gRPC server,
-   the engine. It is prompt.
+   the engine. It normally takes milliseconds; its bounds are below.
 
 Docker kills the process when the grace runs out, and a kill runs no cleanup. A
 backup killed mid-run leaves no row, since its archive is written before its
 row, but it can leave an archive with no row, which the row-less archive
 reclaim deletes after its grace ([`../app/STORAGE.md`](../app/STORAGE.md)
-Section 4.3). With the defaults, the cancel and its 5 s cleanup fit in the 10 s,
-unless the HTTP requests of step 1 use them up first. Two parts of the
-teardown are outside that 5 s: its wait for the Worker sessions' teardowns,
-which normally takes milliseconds but is bounded only at 10 s plus 2 s
-(#3555), and a cancel that lands during a backup's archive write, which the
-store finishes or abandons itself (#4186). A test in the api suite pins that
-the default drain and the 5 s cleanup stay below the api's grace: a necessary
-condition, not a proof that the whole teardown fits.
+Section 4.3). With the defaults, the teardown fits in the 10 s, unless the HTTP
+requests of step 1 use them up first: the cancel's 5 s cleanup and the wait for
+the Worker sessions' teardowns, which normally takes milliseconds and is
+bounded at 1 s plus 2 s (#3555, #4185), add up to 8 s
+([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14, "The
+shutdown budget"). A cancel that lands during a backup's archive write is
+outside them: the store finishes or abandons that write itself (#4186). A test
+in the api suite runs the sessions' wait at its bounds and fails if, after the
+default drain and the 5 s cleanup, it leaves less than 1 s of the api's grace.
 
 **To let a scheduled run finish on a stop**, set both on the `api` service, for
 example in a `compose.override.yaml` beside `compose.yaml`, which `docker
@@ -1866,7 +1956,7 @@ does not reach the container. The grace must exceed the drain, the 5 s cleanup
 and the teardown, and leave room for the HTTP wait of step 1. It is a ceiling,
 not a wait: a stop with nothing in flight still exits at once. The cost is that
 step 1 can now hold the API up but unreachable for up to the grace, instead of
-10 s. Whether to ship this by default is Decide #4185.
+10 s. Decide #4185 kept the bundled default: no grace, and a drain of `0`.
 
 A drain longer than the grace less 5 s is worse than none: Docker kills the API
 mid-drain, and the cleanup of step 3 never runs.
@@ -2494,11 +2584,33 @@ A whole server moves in and out as a single ZIP archive:
   streams a ZIP of the server's authoritative working set plus an
   `export_metadata.json` descriptor. Export is at-rest only: a running server is
   refused (409) because the authoritative copy is only well-defined when stopped.
+  A server whose create or import did not finish is refused too (409
+  `creation_incomplete`, DATABASE.md Section 7): its files are only what was
+  written, and the archive would import as a whole server that can start. Such
+  a server can only be deleted and created or imported again. Its files stay
+  readable, so download them through the files API or back them up first.
 - **Import** — `POST /api/communities/{community_id}/servers/import` takes a multipart
   ZIP upload, creates a fresh server (auto-assigned game port; EULA is **not**
   implied — the imported working set carries its own `eula.txt` if any), and
   publishes the archive contents as the new server's initial working set. The new
   server's `name` comes from the request, not the archive.
+
+An export carries the working set's files, the server's type and version, and
+its plugin rows (below). A server made by import does not get these from the
+source server:
+
+- the source's `config` settings: `memory_limit_mb` becomes the deployment
+  default (`memory_limit.default_mb`, CONFIGURATION.md Section 5.9; unset means
+  no limit), and `cpu_millis` and `snapshot_interval_seconds` are unset. The
+  server.properties overrides the source's `config` recorded are not in the new
+  server's `config` either, though their values stay in the `server.properties`
+  the archive carries;
+- the backup retention policy;
+- the resource-pack assignment (import clears the resource-pack keys in
+  `server.properties`);
+- schedules;
+- backups;
+- empty directories: the archive holds files only.
 
 ### Export format (`format: 1`)
 
@@ -2512,6 +2624,7 @@ A whole server moves in and out as a single ZIP archive:
 | `mc_version`  | the Minecraft version                                |
 | `server_type` | the server type (`vanilla` / `paper` / `fabric` / `forge`) |
 | `exported_at` | the export timestamp (ISO 8601, UTC)                 |
+| `plugins`     | the server's plugin and mod rows (file path, name, source, version, checksums, enabled state, metadata); import creates a row for each |
 
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an

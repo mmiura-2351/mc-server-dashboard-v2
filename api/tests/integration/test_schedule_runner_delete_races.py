@@ -38,6 +38,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from mc_server_dashboard_api.audit.domain.operations import SCHEDULE_RUN
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.fleet.adapters.real_time_events import (
+    InProcessRealTimeEvents,
+)
 from mc_server_dashboard_api.servers.adapters.cronsim_next_run_calculator import (
     CronsimNextRunCalculator,
 )
@@ -260,6 +263,7 @@ class _World:
             uow=uow or SqlAlchemyUnitOfWork(self.factory),
             make_execute=lambda: cast(ExecuteScheduleAction, execute),
             send_command=None,  # type: ignore[arg-type]  # no warnings here
+            warning_uow=SqlAlchemyUnitOfWork(self.factory),
             calculator=CronsimNextRunCalculator(),
             audit=self.audit,
             notifier=FakeServerNotifier(),
@@ -421,7 +425,11 @@ async def test_retry_of_a_deleted_schedule_is_not_dispatched(
     world = _World(engine)
     execute = _Execute(world.community_id)
     runner, server_id, schedule_id = await _armed_retry(world, execute)
-    await world.delete(server_id, schedule_id, SqlAlchemyUnitOfWork(world.factory))
+    await world.delete(
+        server_id,
+        schedule_id,
+        SqlAlchemyUnitOfWork(world.factory, InProcessRealTimeEvents()),
+    )
 
     await runner.tick()
 
@@ -439,7 +447,11 @@ async def test_delete_during_a_retry_audits_the_retry(
     runner, server_id, schedule_id = await _armed_retry(world, execute)
 
     async def delete_now() -> None:
-        await world.delete(server_id, schedule_id, SqlAlchemyUnitOfWork(world.factory))
+        await world.delete(
+            server_id,
+            schedule_id,
+            SqlAlchemyUnitOfWork(world.factory, InProcessRealTimeEvents()),
+        )
 
     execute.on_dispatch = delete_now
 

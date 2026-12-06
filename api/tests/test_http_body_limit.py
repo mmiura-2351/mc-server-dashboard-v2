@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import re
+import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -324,6 +325,34 @@ async def test_a_json_body_past_the_limit_is_413_not_a_parse_error() -> None:
 
     assert result.status == 413
     assert result.json() == _problem("request_too_large")
+
+
+async def test_a_json_body_past_the_anonymous_limit_is_parsed_off_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A storm of large bodies parsed on the loop held every other request, a
+    # login included, for seconds (issue #4572): the route class parses a body
+    # past the anonymous limit on the request-text thread instead.
+    parsed_on: list[str] = []
+    loads = json.loads
+
+    def recording_loads(text: Any, *args: Any, **kwargs: Any) -> Any:
+        if len(text) > ANONYMOUS_MAX_REQUEST_BODY_BYTES:
+            parsed_on.append(threading.current_thread().name)
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", recording_loads)
+    body = json.dumps({"value": "x" * ANONYMOUS_MAX_REQUEST_BODY_BYTES}).encode()
+    result = await _request(
+        _small_app(),
+        "POST",
+        "/json",
+        iter([body]),
+        headers={"content-type": "application/json"},
+    )
+
+    assert result.status == 200
+    assert parsed_on == ["request-text_0"]
 
 
 def _multipart(size: int) -> tuple[dict[str, str], Iterator[bytes]]:

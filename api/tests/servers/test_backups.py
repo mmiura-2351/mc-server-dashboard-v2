@@ -62,6 +62,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupNotFoundError,
     BackupStorageUnavailableError,
+    BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
     FileTooLargeError,
@@ -100,6 +101,12 @@ from tests.servers.fakes import (
     SessionTrackingUnitOfWork,
 )
 from tests.servers.streamed_upload import ThreadRecordingSpool
+from tests.storage.helpers import (
+    INVALID_SPARSE_LAYOUTS,
+    SPARSE_EXTENSION_CUTS,
+    tar_cut_in_a_sparse_extension_block,
+    tar_with_an_invalid_sparse_layout,
+)
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _COMMUNITY = CommunityId(uuid.uuid4())
@@ -273,6 +280,64 @@ async def test_create_at_rest_refuses_a_server_a_worker_still_holds(
     assert archive.created == []
     assert await uow.backups.list_for_server(server.id) == []
     assert control_plane.dispatched == []
+
+
+@pytest.mark.parametrize("source", [BackupSource.MANUAL, BackupSource.EVENT])
+async def test_only_a_scheduled_create_refuses_an_unchanged_store(
+    source: BackupSource,
+) -> None:
+    # Issue #4083: at the generation of the previous scheduled backup, a
+    # scheduled create is refused as unchanged, and a manual or event create
+    # still writes its archive.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    uow = FakeUnitOfWork(servers=repo)
+    archive = FakeBackupArchiveStore()
+    create = _make_create(uow, FakeControlPlane(), archive)
+    await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+
+    with pytest.raises(BackupUnchangedError):
+        await create(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            source=BackupSource.SCHEDULED,
+        )
+    for _ in range(2):
+        await create(community_id=_COMMUNITY, server_id=server.id, source=source)
+
+    assert len(archive.created) == 3
+    rows = await uow.backups.list_for_server(server.id)
+    assert sorted(row.source.value for row in rows) == sorted(
+        [BackupSource.SCHEDULED.value, source.value, source.value]
+    )
+
+
+@pytest.mark.parametrize("health", [BackupHealth.UNREADABLE, BackupHealth.QUARANTINED])
+async def test_an_unchanged_store_is_archived_again_past_an_unsound_backup(
+    health: BackupHealth,
+) -> None:
+    # Issue #4083: a newest scheduled backup found unreadable or corrupt since is
+    # no stand-in for a new one, so an unchanged store is archived again.
+    server = _at_rest()
+    repo = FakeServerRepository()
+    repo.seed(server)
+    uow = FakeUnitOfWork(servers=repo)
+    archive = FakeBackupArchiveStore()
+    create = _make_create(uow, FakeControlPlane(), archive)
+    first = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+    await uow.backups.update_health(first.id, health)
+
+    second = await create(
+        community_id=_COMMUNITY, server_id=server.id, source=BackupSource.SCHEDULED
+    )
+
+    assert len(archive.created) == 2
+    assert second.generation == first.generation
 
 
 async def test_create_with_nothing_published_raises_not_found() -> None:
@@ -1428,6 +1493,33 @@ def test_validate_refuses_a_chain_of_extended_headers(
     # RecursionError, a 500 (issue #3810).
     with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
         _validate_backup_archive(io.BytesIO(build()), max_entries=10)
+
+
+@pytest.mark.parametrize(
+    "archive",
+    [
+        *(
+            pytest.param(
+                tar_cut_in_a_sparse_extension_block(cut, after={"a.txt": b"A"}),
+                id=cut,
+            )
+            for cut in SPARSE_EXTENSION_CUTS
+        ),
+        *(
+            pytest.param(
+                tar_with_an_invalid_sparse_layout(layout, after={"a.txt": b"A"}),
+                id=layout,
+            )
+            for layout in INVALID_SPARSE_LAYOUTS
+        ),
+    ],
+)
+def test_validate_refuses_an_unreadable_sparse_header(archive: bytes) -> None:
+    # The gate reads member headers as restore does (issue #3828): a tar cut
+    # inside an old GNU sparse extension block raised IndexError, a 500, and a
+    # sparse header no file can have was stored, then refused by restore.
+    with pytest.raises(InvalidBackupArchiveError, match="not a gzip tar"):
+        _validate_backup_archive(io.BytesIO(gzip.compress(archive)), max_entries=10)
 
 
 @pytest.mark.parametrize("slack", [0, -1], ids=["at-the-cap", "one-byte-under"])

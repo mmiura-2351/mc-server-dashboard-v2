@@ -264,17 +264,28 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// stopped once registered (issues #3486, #3514).
 	var swept []string
 
-	// containerRconHost resolves the RCON dial host for a server. It is empty
-	// (loopback) unless a container driver with a configured network is built, in
-	// which case it returns the MC container's name so RCON is reached over the
-	// docker network rather than the unreachable host loopback (issue #218).
-	containerRconHost := func(string) string { return "" }
+	// containerRconAddr resolves the RCON dial address for a server: the RCON port
+	// its launch container was created with (issue #4513), at the host loopback,
+	// or at the MC container's name when a network is configured so RCON is
+	// reached over the docker network rather than the unreachable host loopback
+	// (issue #218). With no container driver built there is no such port.
+	containerRconAddr := func(serverID string) (string, error) {
+		return "", fmt.Errorf("no container driver runs server %s", serverID)
+	}
 	// containerGameHost resolves the relay tunnel's game dial host for a server,
-	// the same way containerRconHost resolves the RCON host: empty (loopback)
+	// the same way containerRconAddr resolves the RCON host: empty (loopback)
 	// unless a container driver with a configured network is built, then the MC
 	// container's name so the tunnel reaches the game port over the docker network
 	// rather than the worker's own unreachable loopback (issue #979).
 	containerGameHost := func(string) string { return "" }
+	// containerGamePort resolves the game port the tunnel dials, the one the
+	// server's launch container was created with (issue #4513).
+	containerGamePort := func(serverID string) (int, error) {
+		return 0, fmt.Errorf("no container driver runs server %s", serverID)
+	}
+	// Every RCON connection, the driver's and the manager's, opens through one
+	// Gates, so commands to one server go out one at a time (issue #4257).
+	gates := rcon.NewGates()
 
 	drivers := map[string]execution.ExecutionDriver{}
 	for _, name := range wc.Drivers {
@@ -284,11 +295,12 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 			if err != nil {
 				return nil, false, err
 			}
-			// The container driver dials RCON at the host the driver derives from its
+			// The container driver dials RCON at the address the driver derives from its
 			// topology (loopback when no network, the container name when a network is
-			// configured); the graceful-stop control func threads that host through.
-			openContainerControl := func(ctx context.Context, spec execution.InstanceSpec, rconHost string) (execution.ServerControl, error) {
-				return rcon.OpenFromWorkingDir(ctx, spec.WorkingDir, rconHost, spec.MinecraftVersion)
+			// configured) and the RCON port it recorded at launch; the graceful-stop
+			// control func threads that address through.
+			openContainerControl := func(ctx context.Context, spec execution.InstanceSpec, rconAddr string) (execution.ServerControl, error) {
+				return gates.OpenFromWorkingDir(ctx, spec.ServerID, spec.WorkingDir, rconAddr, spec.MinecraftVersion)
 			}
 			cd := containerdriver.New(
 				docker,
@@ -296,8 +308,9 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 				openContainerControl,
 				containerDriverOptions(cfg, logger),
 			)
-			containerRconHost = cd.RconHost
+			containerRconAddr = cd.RconAddr
 			containerGameHost = cd.GameHost
+			containerGamePort = cd.GamePort
 			// The sweep force-removes every container labelled for this Worker,
 			// including ones still running: a graceful restart while servers are up
 			// kills those live servers. That is the deliberate M1 stateless-worker
@@ -319,25 +332,29 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	}
 
 	// ServerCommand forwarding and the pre-snapshot save-all open RCON by server
-	// id; the dial host is resolved from the driver that actually runs that server.
-	// Only a container-driven server with a configured network is dialed over the
-	// network (its container name); any other server keeps the host loopback
-	// (issue #218).
+	// id; the dial address is resolved from the driver that actually runs that
+	// server. Only a container-driven server has one: the RCON port its launch
+	// container was created with (issue #4513), over the network at its container
+	// name when one is configured, else on the host loopback (issue #218).
 	openControl := func(ctx context.Context, serverID, driver, mcVersion string) (execution.ServerControl, error) {
-		host := resolveRconHost(driver, containerRconHost, serverID)
-		return rcon.OpenFromWorkingDir(ctx, filepath.Join(wc.ScratchDir, serverID), host, mcVersion)
+		addr, err := resolveRconAddr(driver, containerRconAddr, serverID)
+		if err != nil {
+			return nil, err
+		}
+		return gates.OpenFromWorkingDir(ctx, serverID, filepath.Join(wc.ScratchDir, serverID), addr, mcVersion)
 	}
 	// The relay dial-back dialer (RELAY.md Section 5) splices a player session to
-	// the server's game port. ctx here is the signal-cancelled context (run()
-	// passes sigCtx), so the splice goroutines are torn down when the Worker
+	// the server's game port, the one its launch container was created with
+	// (containerGamePort, issue #4513). ctx here is the signal-cancelled context
+	// (run() passes sigCtx), so the splice goroutines are torn down when the Worker
 	// receives SIGINT/SIGTERM. The dial host is resolved per server the same way
-	// RCON is: containerGameHost returns the container name when a user-defined
+	// RCON's is: containerGameHost returns the container name when a user-defined
 	// network is configured (reached over that network — the worker is itself a
 	// container there, issue #979), otherwise the game bind IP picks the loopback
 	// (when 0.0.0.0). tunnelDialerAdapter bridges the application-layer TunnelSpec
 	// to the adapter's own Spec, keeping the adapter free of an application-layer
 	// import (ARCHITECTURE.md Section 2).
-	tunnelDialer := tunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, logger)
+	tunnelDialer := tunnel.New(ctx, cfg.Driver.Container.GameBindIP, containerGameHost, containerGamePort, logger)
 	// The Bedrock relay QUIC tunnel manager (docs/app/BEDROCK_TUNNEL.md, issue
 	// #1546) resolves its Geyser dial target the same way (containerGameHost /
 	// GameBindIP), so it shares ctx with the TCP tunnel dialer: cancelling it on
@@ -359,11 +376,10 @@ type tunnelDialerAdapter struct{ d *tunnel.Dialer }
 
 func (a tunnelDialerAdapter) Dial(ctx context.Context, spec instancemanager.TunnelSpec) error {
 	return a.d.Dial(ctx, tunnel.Spec{
-		ServerID:   spec.ServerID,
-		WorkingDir: spec.WorkingDir,
-		Endpoint:   spec.Endpoint,
-		Token:      spec.Token,
-		CAPEM:      spec.CAPEM,
+		ServerID: spec.ServerID,
+		Endpoint: spec.Endpoint,
+		Token:    spec.Token,
+		CAPEM:    spec.CAPEM,
 	})
 }
 
@@ -385,17 +401,18 @@ func (a bedrockTunnelerAdapter) Open(spec instancemanager.BedrockTunnelSpec) err
 
 func (a bedrockTunnelerAdapter) Close(serverID string) { a.m.Close(serverID) }
 
-// resolveRconHost picks the RCON dial host for a server. It is empty (the host
-// loopback) for every server except a container-driven one, which is dialed at
-// the host the container driver derives from its topology (its container name
-// when a network is configured). containerRconHost is the container driver's
-// resolver, or the no-container-driver stub that always returns empty (issue
-// #218).
-func resolveRconHost(driver string, containerRconHost func(string) string, serverID string) string {
+// resolveRconAddr picks the RCON dial address for a server. Only a
+// container-driven server has one: the address the container driver derives
+// from its topology (its container name when a network is configured, the host
+// loopback otherwise, issue #218) and the RCON port its launch container was
+// created with (issue #4513). containerRconAddr is the container driver's
+// resolver, or the no-container-driver stub that always errors. Any other
+// driver errors: no port was recorded for it to dial.
+func resolveRconAddr(driver string, containerRconAddr func(string) (string, error), serverID string) (string, error) {
 	if driver == "container" {
-		return containerRconHost(serverID)
+		return containerRconAddr(serverID)
 	}
-	return ""
+	return "", fmt.Errorf("server %s runs on driver %q, which records no RCON port", serverID, driver)
 }
 
 // newLogger builds the structured logger from the log configuration. Secrets are

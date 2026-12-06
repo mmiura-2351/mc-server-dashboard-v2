@@ -2,9 +2,9 @@
 
 A restore publishes every member of an uploaded backup as a name of the working
 set, so the gate refuses a member the Worker could not snapshot (more than 128
-directory levels, or a path over 4,095 bytes) or no backend can hold (a
-component over 255 bytes). It answers 422 ``invalid_archive``, its ``detail``
-naming the member and the reason.
+directory levels) or no backend can hold (a component over 255 bytes, or a
+path over 847 bytes, issue #4278). It answers 422 ``invalid_archive``, its
+``detail`` naming the member and the reason.
 
 The characters the files-API doors refuse are not refused here. A running
 server can create any name its game or a plugin writes, and the platform backs
@@ -66,7 +66,7 @@ def _directory(name: str) -> tarfile.TarInfo:
         (_file(_deep(129)), "path_too_deep"),
         (_directory(_deep(129, None)), "path_too_deep"),
         (_file("world/" + "n" * 256), "name_too_long"),
-        (_file(_exactly(4096)), "path_too_long"),
+        (_file(_exactly(848)), "path_too_long"),
     ],
     ids=["file-too-deep", "directory-too-deep", "name-too-long", "path-too-long"],
 )
@@ -86,7 +86,7 @@ def test_the_gate_refuses_a_member_the_rule_refuses(
         _file(_deep(128)),
         _directory(_deep(128, None)),
         _file("world/" + "n" * 255),
-        _file(_exactly(4095)),
+        _file(_exactly(847)),
         # Names a files-API door refuses: a backslash, C1, a noncharacter.
         _file("a\\b"),
         _file("a\x85b"),
@@ -120,7 +120,14 @@ async def test_a_backup_of_names_a_door_refuses_uploads_again(
     harness = build_harness(backend, tmp_path)
     storage = harness.storage
     community, server = new_scope()
-    names = {"a\\b": b"1", "a\x85b": b"2", "a\ufffeb": b"3", _deep(128): b"4"}
+    names = {
+        "a\\b": b"1",
+        "a\x85b": b"2",
+        "a\ufffeb": b"3",
+        _deep(128): b"4",
+        # A ``..`` between backslashes is one ordinary name (issue #4274).
+        "world\\..\\x.dat": b"5",
+    }
     await harness.publish(community, server, names)
 
     key = await storage.create_backup_from_current(community, server)

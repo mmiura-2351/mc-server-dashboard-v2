@@ -65,8 +65,8 @@ export type AtRestWriteRefusal = "not_at_rest" | "server_assigned";
  * Why the API would refuse a write to the server's at-rest data, or `null`
  * where it accepts one: the one rule the at-rest write controls gate on (the
  * Files, Plugins and Backups restore tabs, the resource pack and the Settings
- * save), and the export and a manual backup, which the API holds the same way
- * (issue #4146). It is the API's `Server.is_quiescent()` gate, in the order
+ * save), and the export, a manual backup and the Settings delete, which the
+ * API holds the same way (issues #4146, #3876). It is the API's `Server.is_quiescent()` gate, in the order
  * `not_quiescent_error` names it (issue #3998).
  *
  * - `not_at_rest`: running, transitional or under a running intent
@@ -108,16 +108,21 @@ export function finalSnapshotRefusal(
 /**
  * Whether the API releases the server without its final snapshot
  * (`…/release-without-snapshot`, #4055): at rest under a stopped intent, still
- * assigned, and held by a refusal. It is that route's precondition, so the
- * release is offered exactly where the API accepts it.
+ * assigned, and held by a refusal or by final snapshots that keep meeting the
+ * end of the host's session (`final_snapshot_failure` is `session_ended`,
+ * #4007). It is that route's precondition, so the release is offered exactly
+ * where the API accepts it.
  */
 export function releaseWithoutSnapshotApplies(
   state: ObservedState,
   desired: string,
   assigned: boolean,
   refusal: FinalSnapshotRefusal | null,
+  sessionEnded: boolean,
 ): boolean {
-  return refusal !== null && assigned && atRest(state, desired);
+  return (
+    (refusal !== null || sessionEnded) && assigned && atRest(state, desired)
+  );
 }
 
 /**
@@ -316,7 +321,11 @@ export function startRefusal(
  * place) stop applies to a stopped, crashed or unknown server: the API
  * withdraws the intent, with no Worker to tell (issue #3815). Not to a running
  * one: the stopped intent would keep reading running, with no Worker to report
- * otherwise, and nothing converges that.
+ * otherwise, and nothing converges that. With a Worker `assigned` stop also
+ * applies to a stopped server: a start that Worker kept without launching it
+ * reads stopped there, Start is refused, and the stop is how the operator gives
+ * the start up. The API stops it on the Worker and releases the server
+ * (issue #3923).
  *
  * Under a stopped intent, stop applies exactly while a Worker is still
  * `assigned`: the API then runs the convergence the reconciler would (a drain
@@ -351,6 +360,9 @@ export function actionApplies(
   }
   if (desired === "running" && state === "crashed") {
     return action === "stop";
+  }
+  if (desired === "running" && state === "stopped") {
+    return action === "stop" && assigned === true;
   }
   return state === "running";
 }

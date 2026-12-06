@@ -53,6 +53,7 @@ from mc_server_dashboard_api.dependencies import (
     get_list_plugins,
     get_membership_visibility,
     get_permission_checker,
+    get_plugin_and_pack_upload_admission,
     get_remove_plugin,
     get_set_plugin_side,
     get_toggle_plugin,
@@ -64,6 +65,9 @@ from mc_server_dashboard_api.servers.adapters.file_store import (
 )
 from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
     ObjectPluginCacheStore,
+)
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
     InstallFromCatalog,
@@ -131,6 +135,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -603,6 +608,29 @@ def test_install_plugin_accepts_a_unicode_filename(filename: str) -> None:
     )
     assert resp.status_code == 201
     assert [call["filename"] for call in install.calls] == [filename]
+
+
+def test_install_while_every_plugin_and_pack_slot_is_held_is_503_upload_busy() -> None:
+    # The plugin and resource-pack uploads read their zips on the
+    # archive-validation pool, so they admit only a few at a time between them
+    # and refuse the rest at once (issue #3917).
+    install = _FakeInstall(result=_plugin())
+    admission = ArchiveUploadAdmission(limit=1)
+    app = _app(member=True, allow=True, install=install)
+    cast(FastAPI, app).dependency_overrides[get_plugin_and_pack_upload_admission] = (
+        lambda: admission
+    )
+
+    with admission.slot():
+        resp = _client(app).post(
+            _url(uuid.uuid4(), uuid.uuid4()),
+            data={"display_name": "Test"},
+            files={"file": ("test.jar", b"jar-bytes", "application/java-archive")},
+        )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "upload_busy"
+    assert install.calls == []
 
 
 # --- remove plugin ---------------------------------------------------------
@@ -1401,23 +1429,42 @@ def test_update_plugin_cache_outage_is_503() -> None:
     assert resp.json()["reason"] == "storage_unavailable"
 
 
-def test_install_plugin_working_set_outage_after_the_commit_stays_500() -> None:
-    # The working-set write follows the row's commit, and the use case takes the
-    # row back out when it fails (issue #4001). The outage reaches the edge as
-    # the servers type, which this route does not map: it answers the 500.
-    app = _app(
-        member=True,
-        allow=True,
-        install=_FakeInstall(error=ServerFileStorageUnavailableError("x")),
-    )
+@pytest.mark.parametrize(
+    ("route", "error"),
+    [
+        ("enable", PluginCacheStorageUnavailableError("x")),
+        ("disable", PluginCacheStorageUnavailableError("x")),
+        ("set_side", PluginCacheStorageUnavailableError("x")),
+        ("resolve_apply", PluginCacheStorageUnavailableError("x")),
+        ("remove", ServerFileStorageUnavailableError("x")),
+    ],
+)
+def test_a_store_outage_a_repeat_converges_from_is_503(
+    route: str, error: Exception
+) -> None:
+    # Enable, disable and side read the cache inside the step that takes their
+    # row back (issue #4001); apply stops with each dep installed whole or taken
+    # back; remove commits nothing until its jar is gone (#3317). So the outage
+    # is the retryable 503, with nothing audited.
+    recorder = RecordingAuditRecorder()
+    key = "toggle" if route in {"enable", "disable"} else route
+    use_case: dict[str, Any] = {key: _FakeUseCase(error=error)}
+    app = _app(member=True, allow=True, recorder=recorder, **use_case)
     client = _client(app)
-    resp = client.post(
-        _url(uuid.uuid4(), uuid.uuid4()),
-        data={"display_name": "Test"},
-        files={"file": ("test.jar", b"jar-bytes", "application/java-archive")},
-    )
-    assert resp.status_code == 500
-    assert resp.json()["reason"] == "internal_error"
+    base = _url(uuid.uuid4(), uuid.uuid4())
+    plugin = f"{base}/{uuid.uuid4()}"
+    if route == "resolve_apply":
+        resp = client.post(f"{base}/resolve/apply")
+    elif route == "remove":
+        resp = client.delete(plugin)
+    elif route == "set_side":
+        resp = client.post(f"{plugin}/side", json={"side": "client"})
+    else:
+        resp = client.post(f"{plugin}/{route}")
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert recorder.events == []
 
 
 def test_download_client_modpack_cache_outage_on_open_is_503() -> None:
@@ -1706,6 +1753,23 @@ class _WriteFailureRig:
         )
         self.catalog.seed_file(new_file.url, _NEW_JAR)
 
+    def seed_dependent(self) -> None:
+        """Seed a client mod that requires the catalog's ``proj-1``, so a
+        resolve/apply installs it."""
+
+        dependent = _plugin(server_id=self.server.id.value, side="client")
+        dependent.mod_identifier = "dependent"
+        dependent.dependencies = [
+            {
+                "mod_identifier": "dep",
+                "version_range": "",
+                "required": True,
+                "conflict": False,
+                "project_id": "proj-1",
+            }
+        ]
+        self.uow.plugins.seed(dependent)
+
     def app(self, file_store: FileStore | None) -> object:
         deps: dict[str, Any] = {
             "uow": self.uow,
@@ -1783,19 +1847,29 @@ _WRITE_FAILURE_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("request_name", "rig_args"), _WRITE_FAILURE_CASES)
+@pytest.mark.parametrize(
+    ("request_name", "rig_args"),
+    [
+        *_WRITE_FAILURE_CASES,
+        pytest.param("resolve/apply", {"installed": False}, id="resolve-apply"),
+    ],
+)
 def test_a_failed_working_set_write_leaves_the_row_and_the_jar_as_they_were(
     request_name: str, rig_args: dict[str, Any]
 ) -> None:
     # The row is committed before the working set is written (issues #1706,
     # #1826), so a failed write must take the row back (issue #4001): the
-    # plugin list and the working set then still describe the same jar.
+    # plugin list and the working set then still describe the same jar, and the
+    # outage is the 503 a repeat converges from (#3317). An apply stops there.
     rig = _WriteFailureRig(ServerFileStorageUnavailableError("down"), **rig_args)
+    if request_name == "resolve/apply":
+        rig.seed_dependent()
     before = rig.state()
 
     resp = rig.send(request_name)
 
-    assert resp.status_code >= 400
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
     assert rig.state() == before
 
 
@@ -1836,18 +1910,7 @@ async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
     # with the rows and everything the store holds left as they were.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     if request_name == "resolve/apply":
-        dependent = _plugin(server_id=rig.server.id.value, side="client")
-        dependent.mod_identifier = "dependent"
-        dependent.dependencies = [
-            {
-                "mod_identifier": "dep",
-                "version_range": "",
-                "required": True,
-                "conflict": False,
-                "project_id": "proj-1",
-            }
-        ]
-        rig.uow.plugins.seed(dependent)
+        rig.seed_dependent()
     storage = FsStorage(tmp_path)
     await storage.write_file(
         StorageCommunityId(rig.server.community_id.value),
@@ -1857,6 +1920,50 @@ async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
     )
 
     def state() -> tuple[list[ServerPlugin], dict[Path, bytes | None]]:
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
+    ],
+)
+async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # Enable and disable rename the jar, and a directory already at the new name
+    # is in the way: the files routes' rename answer to an existing destination
+    # (issue #4351), on either backend, with the row and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    (plugin,) = rig.uow.plugins.by_id.values()
+    await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
+    await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
         tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
         return rig.state()[0], tree
 

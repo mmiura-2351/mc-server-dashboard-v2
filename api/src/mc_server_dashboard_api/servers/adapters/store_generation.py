@@ -1,9 +1,10 @@
 """Storage-backed adapter for the servers :class:`StoreGenerationReader` seam.
 
-Binds the reconciler's skip-hydrate threshold (issue #763) to Storage's
-authoritative generation — the single source of truth that advances atomically
-with the published working set — read as ``settled_generation``, so it waits for
-a publish in progress (issue #3552). It maps the servers value objects onto
+Binds the skip-hydrate threshold (issue #763) to Storage's authoritative
+generation — the single source of truth that advances atomically with the
+published working set — and the publisher and declared base stamped with it
+(issue #4005), read as ``settled_stamp``, so it waits for a publish in progress
+(issue #3552). It maps the servers value objects onto
 the storage value objects at the bounded-context boundary (the lifecycle layer
 never imports the storage domain).
 
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.servers.domain.store_generation import (
     StoreGenerationReader,
+    StoreStamp,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
@@ -35,18 +37,19 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 
 @dataclass(frozen=True)
 class StorageGenerationReader(StoreGenerationReader):
-    """Read Storage's authoritative working-set generation (issue #763)."""
+    """Read Storage's authoritative working-set stamp (issues #763, #4005)."""
 
     storage: Storage
     uploads: SnapshotUploads
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
-        return await self.storage.settled_generation(
+    ) -> StoreStamp:
+        stamp = await self.storage.settled_stamp(
             StorageCommunityId(community_id.value),
             StorageServerId(server_id.value),
         )
+        return StoreStamp(stamp.generation, stamp.publisher, stamp.base)
 
     async def uploads_settled(
         self,

@@ -32,6 +32,7 @@ from pydantic_settings import (
 
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
 from mc_server_dashboard_api.identity.domain.password_policy import PRESETS
+from mc_server_dashboard_api.logging import LINE_ESCAPES
 from mc_server_dashboard_api.servers.domain.memory_limit import (
     MEMORY_LIMIT_CEILING_MB,
     MEMORY_LIMIT_FLOOR_MB,
@@ -462,20 +463,26 @@ class ScheduleSettings(_Section):
 
     Schedules themselves (cron / interval, per-server) live in the ``schedule``
     table; this only tunes how often the runner *wakes* to poll ``next_run_at``.
-    ``tick_seconds`` is the loop resolution — finer than the backup loop's
-    cadence since a schedule can fire as often as every minute (the domain
-    interval floor, matching cron's granularity), and it must stay well under
+    ``tick_seconds`` is the loop resolution — a schedule can fire as often as
+    every minute (the domain interval floor, matching cron's granularity), and
+    it must stay well under
     the runner's fixed late-run grace (``LATE_RUN_GRACE``, 300 s) so an on-time
     occurrence is never judged stale; it defaults to twenty seconds. Capped at
     that grace: a coarser tick would land every non-backup occurrence beyond
     the grace before the loop ever saw it — perpetually stale, never executed.
 
     Player warnings on stop/restart schedules (issue #1839) key off this
-    cadence too: their send grace is derived as ``max(60 s, tick_seconds)``, so
-    warnings are reliable whenever ``tick_seconds <= 60``. With a coarser tick
-    a warning fires up to one tick late (always strictly before the action),
-    and a step whose offset is smaller than the tick can be skipped entirely —
-    logged, never silent.
+    cadence too, in a pass of their own beside the tick, so a long scheduled
+    action on any server does not delay them (issue #4531). Their send grace is
+    derived as ``max(60 s, tick_seconds)``, so a warning fires at worst one tick
+    late, always strictly before the action, unless a warning pass itself runs
+    long on a Worker slow to answer, or the server is mid-transition at the warn
+    instant (a restart or a stop in flight). That warning is held (issue #4551):
+    it goes out if the server runs again within the grace; it is consumed unsent,
+    with only a DEBUG log, if the server reaches rest within it; and it is logged
+    as missed, with a WARNING, if the server is still mid-transition when the
+    grace runs out or the occurrence comes. A step whose offset is smaller than
+    the tick can be skipped entirely — logged, never silent.
 
     ``shutdown_drain_seconds`` is how long an API shutdown waits for the tick
     in flight, a scheduled backup for one, before it cancels it (issue #4109).
@@ -496,8 +503,8 @@ class ReconcilerSettings(_Section):
     The reconciler periodically re-dispatches durable-but-unsent lifecycle intent
     (a start/stop committed before a crash, or a compensation-failure orphan) so a
     desired/observed divergence converges instead of lingering. It is gated on the
-    control plane like the snapshot/backup loops — with no Worker channel there is
-    nothing to re-dispatch.
+    control plane like the snapshot and schedule loops — with no Worker channel
+    there is nothing to re-dispatch.
 
     ``interval_seconds`` is the loop resolution: how often it wakes to scan for
     diverged servers. ``grace_seconds`` is how long a divergence must persist
@@ -606,8 +613,9 @@ class StorageSweepSettings(_Section):
     interval, on the object backend only. Each pass, and the startup sweep, is
     followed by the row-less backup archive reclaim (issue #4106), which deletes
     a live server's archives no backup row names once they are older than
-    ``rowless_archive_grace_seconds`` (7 days by default). The grace must be
-    longer than any backup takes to write.
+    ``rowless_archive_grace_seconds`` (7 days by default), and a deleted server's
+    archives but the one its delete kept (issue #4165). The grace must be longer
+    than any backup takes to write.
     """
 
     interval_seconds: int = Field(default=86400, gt=0)
@@ -1119,7 +1127,9 @@ def describe_settings_error(exc: ValueError | OSError) -> str:
     pydantic's own message runs over several lines, so a ``ValidationError`` is
     its first failing key and message and how many keys failed (issue #3942). A
     config file that cannot be read or parsed is its error's type and message.
-    No validator here puts a secret's value in its message.
+    No validator here puts a secret's value in its message. A control character,
+    such as one in a quoted TOML key, is written as an escape, as the log lines
+    write it, so the line stays one line and cannot drive the terminal.
     """
 
     if isinstance(exc, ValidationError):
@@ -1127,5 +1137,7 @@ def describe_settings_error(exc: ValueError | OSError) -> str:
         key = ".".join(str(part) for part in first["loc"]) or "settings"
         count = exc.error_count()
         errors = "1 error" if count == 1 else f"first of {count} errors"
-        return f"{key}: {first['msg']} ({errors})"
-    return f"{type(exc).__name__}: {exc}"
+        line = f"{key}: {first['msg']} ({errors})"
+    else:
+        line = f"{type(exc).__name__}: {exc}"
+    return line.translate(LINE_ESCAPES)

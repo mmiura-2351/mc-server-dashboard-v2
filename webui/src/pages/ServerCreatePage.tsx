@@ -7,6 +7,11 @@ import {
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
+import {
+  MAX_SERVER_NAME_LENGTH,
+  serverNameBlank,
+  serverNameFits,
+} from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
@@ -240,6 +245,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const [slugError, setSlugError] = useState<string | undefined>();
+  const [portError, setPortError] = useState<string | undefined>();
 
   const typesQuery = useQuery({
     queryKey: ["versions"],
@@ -331,11 +337,13 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugCreateValid(slug);
+  const nameOk = serverNameFits(name);
 
   async function onCreate() {
     setSubmitting(true);
     setNameError(undefined);
     setSlugError(undefined);
+    setPortError(undefined);
     const config: Record<string, string | number> = {};
     for (const { key, value } of props) {
       if (key.trim() !== "") {
@@ -375,7 +383,13 @@ function NewServerWizard({ communityId }: { communityId: string }) {
       );
       navigate(`${dashboardPath(communityId)}/servers/${server.id}`);
     } catch (err) {
-      handleCreateError(err, showToast, setNameError, setSlugError);
+      handleCreateError(
+        err,
+        showToast,
+        setNameError,
+        setSlugError,
+        setPortError,
+      );
       const created = incompleteServerId(err);
       if (created !== undefined) {
         navigate(`${dashboardPath(communityId)}/servers/${created}`);
@@ -483,10 +497,18 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               placeholder={t("serverCreate.namePlaceholder")}
               onChange={(e) => setName(e.target.value)}
             />
-            {nameError !== undefined && (
+            {!nameOk ? (
               <div className="error" role="alert">
-                {nameError}
+                {t("serverCreate.nameTooLong", {
+                  max: MAX_SERVER_NAME_LENGTH,
+                })}
               </div>
+            ) : (
+              nameError !== undefined && (
+                <div className="error" role="alert">
+                  {nameError}
+                </div>
+              )
             )}
           </div>
 
@@ -500,10 +522,17 @@ function NewServerWizard({ communityId }: { communityId: string }) {
                 onChange={(e) => {
                   setPortTouched(true);
                   setPort(e.target.value);
+                  setPortError(undefined);
                 }}
                 onBlur={() => portCheck.check()}
               />
-              <PortFeedback state={portCheck.state} />
+              {portError !== undefined ? (
+                <div className="error" role="alert">
+                  {portError}
+                </div>
+              ) : (
+                <PortFeedback state={portCheck.state} />
+              )}
             </div>
           )}
 
@@ -608,7 +637,8 @@ function NewServerWizard({ communityId }: { communityId: string }) {
               className="btn primary"
               disabled={
                 submitting ||
-                name.trim() === "" ||
+                serverNameBlank(name) ||
+                !nameOk ||
                 !memoryLimitOk ||
                 !cpuAllocationOk ||
                 !slugOk
@@ -814,6 +844,7 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
+  const nameOk = serverNameFits(name);
   const progress = useUploadProgress();
 
   async function onSubmit(event: FormEvent) {
@@ -869,10 +900,16 @@ function ImportForm({ communityId }: { communityId: string }) {
           onChange={(e) => setName(e.target.value)}
           required
         />
-        {nameError !== undefined && (
+        {!nameOk ? (
           <div className="error" role="alert">
-            {nameError}
+            {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
           </div>
+        ) : (
+          nameError !== undefined && (
+            <div className="error" role="alert">
+              {nameError}
+            </div>
+          )
         )}
       </div>
       <div className="field">
@@ -899,7 +936,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         <button
           type="submit"
           className="btn primary"
-          disabled={submitting || name.trim() === ""}
+          disabled={submitting || serverNameBlank(name) || !nameOk}
         >
           {submitting
             ? t("serverCreate.import.importing")
@@ -922,12 +959,14 @@ function handleCreateError(
   showToast: (m: string, k: "error") => void,
   setNameError: (m: string) => void,
   setSlugError: (m: string) => void,
+  setPortError: (m: string) => void,
 ): void {
-  if (surfaceNameValidationError(err, setNameError)) {
+  if (surfaceFieldValidationError(err, setNameError, setPortError)) {
     return;
   }
   const { target, key } = serverCreateErrorPresentation(
     err instanceof ApiError ? err.reason : undefined,
+    err instanceof ApiError ? err.body : undefined,
   );
   if (target === "name") {
     setNameError(t(key));
@@ -946,7 +985,7 @@ function handleImportError(
   showToast: (m: string, k: "error") => void,
   setNameError: (m: string) => void,
 ): void {
-  if (surfaceNameValidationError(err, setNameError)) {
+  if (surfaceFieldValidationError(err, setNameError)) {
     return;
   }
   const problem = err instanceof ApiError ? err : undefined;
@@ -971,19 +1010,29 @@ function incompleteServerId(err: unknown): string | undefined {
     : undefined;
 }
 
-// A structural validation_error on `name` carries the API's own message, so it
-// goes inline against the name field verbatim. Returns whether it was handled.
-function surfaceNameValidationError(
+// A structural validation_error on `name`, or on `game_port` where the form has
+// a port field (issue #4544), goes inline against that field, worded by its
+// validator type. Returns whether it was handled.
+function surfaceFieldValidationError(
   err: unknown,
   setNameError: (m: string) => void,
+  setPortError?: (m: string) => void,
 ): boolean {
   if (!(err instanceof ApiError) || err.reason !== "validation_error") {
     return false;
   }
-  const fields = fieldErrorsFromValidation(err.body, ["name"]);
-  if (fields?.name === undefined) {
+  const fields = fieldErrorsFromValidation(
+    err.body,
+    setPortError === undefined ? ["name"] : ["name", "game_port"],
+  );
+  if (fields === null) {
     return false;
   }
-  setNameError(fields.name);
+  if (fields.name !== undefined) {
+    setNameError(fields.name);
+  }
+  if (fields.game_port !== undefined) {
+    setPortError?.(fields.game_port);
+  }
   return true;
 }

@@ -33,6 +33,10 @@ JAR_KEY_CONFIG_FIELD = "resolved_jar_sha256"
 # compared to this stored value; a mismatch triggers a re-download.
 JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 
+# The longest server name a write accepts, in characters (code points) once
+# trimmed (issue #3915).
+MAX_SERVER_NAME_LENGTH = 100
+
 
 @dataclass(frozen=True)
 class ServerId:
@@ -81,8 +85,10 @@ class ServerName:
     #4002), and one that carries a control character (``Cc``) or a lone
     surrogate (issue #3957), or a line or paragraph separator (issue #3988):
     the name is shown in every list and names its export's file, and a lone
-    surrogate has no UTF-8 encoding to store. The schema's
-    ``UNIQUE(community_id, name)`` handles uniqueness exactly.
+    surrogate has no UTF-8 encoding to store. So is one longer than
+    :data:`MAX_SERVER_NAME_LENGTH` characters once trimmed (issue #3915); the
+    column itself has no limit. The schema's ``UNIQUE(community_id, name)``
+    handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -94,6 +100,10 @@ class ServerName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidServerNameError("server name must not be blank")
+        if len(trimmed) > MAX_SERVER_NAME_LENGTH:
+            raise InvalidServerNameError(
+                f"server name must be at most {MAX_SERVER_NAME_LENGTH} characters"
+            )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidServerNameError(
                 "server name must carry no control character, line separator "
@@ -180,7 +190,10 @@ class FinalSnapshotRefusal(enum.Enum):
     The two refusals that keep the Worker assigned (#3697, the owner decision
     on #3701): the control-plane ``BUSY`` and ``UNAVAILABLE``. Stored on a
     stopped row still assigned to that Worker, and cleared with the assignment
-    (DATABASE.md Section 7 CHECK enum).
+    (DATABASE.md Section 7 CHECK enum). A stop the Worker refuses
+    ``UNAVAILABLE``, over a container of the server it could not end, stores
+    ``UNAVAILABLE`` too: the final snapshot would be refused for the same
+    container (issue #4596).
     """
 
     BUSY = "busy"
@@ -197,10 +210,18 @@ class FinalSnapshotFailure:
     (the Worker was gone when the server was released). It is an open set, as the
     control plane's statuses are. ``worker_id`` is the Worker whose working set
     was not captured.
+
+    One reason is recorded on a row still held instead:
+    ``FINAL_SNAPSHOT_SESSION_ENDED``, once several final snapshots in a row of
+    that hold met the end of ``worker_id``'s session (issue #4007). Every release
+    replaces or clears it.
     """
 
     reason: str
     worker_id: WorkerId
+
+
+FINAL_SNAPSHOT_SESSION_ENDED = "session_ended"
 
 
 # The crash reasons the reconciler does not restart (issue #3281): the ones the

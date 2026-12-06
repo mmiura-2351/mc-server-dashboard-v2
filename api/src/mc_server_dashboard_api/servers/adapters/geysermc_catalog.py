@@ -176,6 +176,7 @@ class GeyserMcCatalog(CatalogProvider):
             async with httpx2.AsyncClient(
                 timeout=_DOWNLOAD_TIMEOUT,
                 headers=self._headers(),
+                trust_env=False,
             ) as client:
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(
@@ -274,6 +275,7 @@ class GeyserMcCatalog(CatalogProvider):
             async with httpx2.AsyncClient(
                 timeout=_METADATA_TIMEOUT,
                 headers=self._headers(),
+                trust_env=False,
             ) as client:
                 for _ in range(_MAX_REDIRECTS):
                     async with client.stream(

@@ -107,11 +107,13 @@ _GENERATION_HEADER = "X-Working-Set-Generation"
 # (datatransfer.go).
 _BASE_GENERATION_HEADER = "X-Working-Set-Base-Generation"
 
-# The REQUEST header carrying the publishing Worker's own id (issue #847 bug 3),
-# recorded alongside the generation at commit so the guard can tell a same-Worker
-# re-publish (lost-response self-heal) from a different-Worker stale-scratch publish
-# (A->B->A). Absent means "publisher unknown" — the guard then cannot prove a foreign
-# publisher and stays permissive. Mirrors the constant the Worker sends
+# The REQUEST header carrying the Worker's own id. On a publish (issue #847 bug 3)
+# it is recorded alongside the generation at commit so the guard can tell a
+# same-Worker re-publish (lost-response self-heal) from a different-Worker
+# stale-scratch publish (A->B->A); absent there means "publisher unknown" — the
+# guard then cannot prove a foreign publisher and stays permissive. On a hydrate
+# (issue #4005) it is required, and the working set is served only to the Worker
+# the server is assigned to. Mirrors the constant the Worker sends
 # (datatransfer.go).
 _WORKER_ID_HEADER = "X-Worker-Id"
 
@@ -138,7 +140,8 @@ _MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024 * 1024  # 50 GiB
 # header, headers past the storage walks' limits or a chain of extended headers
 # too long to read (issue #3931), a member the fs extraction refuses), or the
 # ``PathTraversalError`` the object backend's member listing raises for an
-# escaping or non-canonical member name, its only source inside the handler.
+# escaping, non-canonical or too deep member name (issue #4607), its only source
+# inside the handler.
 # Both backends read the body as a plain tar, never through a decompressor, so
 # no decompressor error can reach here. A plain ``OSError`` is deliberately not
 # here: the read shares this handler with the staging's disk and object-store
@@ -259,13 +262,23 @@ def _bearer(authorization: str | None) -> str | None:
 @router.get(
     "/communities/{community_id}/servers/{server_id}/working-set",
     dependencies=[Depends(require_worker_credential)],
+    # Not a problem+json body, so the 204 is declared here (issue #2883).
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "No published working set and no resolved JAR"
+        }
+    },
 )
 async def hydrate_working_set(
     community_id: uuid.UUID,
     server_id: uuid.UUID,
     storage: Annotated[Storage, Depends(get_storage)],
     resolved_jar: Annotated[ResolvedJarLookup, Depends(get_resolved_jar_lookup)],
+    assigned_worker: Annotated[
+        AssignedWorkerLookup, Depends(get_assigned_worker_lookup)
+    ],
     transfer_semaphore: Annotated[asyncio.Semaphore, Depends(get_transfer_semaphore)],
+    worker_header: Annotated[str, Header(alias=_WORKER_ID_HEADER)],
 ) -> StreamingResponse:
     """Stream the authoritative working set + resolved JAR as a tar (hydrate).
 
@@ -281,7 +294,27 @@ async def hydrate_working_set(
     published snapshot and no resolved JAR. With a resolved JAR but no snapshot
     (e.g. a never-started-then-started fresh server), the body is a tar carrying
     just ``server.jar`` so the Worker can still launch.
+
+    The working set is served only to the Worker the server is assigned to
+    (issue #4005), named by the required ``X-Worker-Id`` header: absent or not a
+    UUID is 422, and another Worker, or a server with no assignment, is 409
+    ``worker_not_assigned``. A start sends its hydrate to the Worker it placed the
+    server on. ``awaiting_hydrate`` is not checked: the hydrate is what clears it.
+    The check runs before the transfer slot is taken, so a refused GET holds no
+    slot and no lease.
     """
+
+    worker = _canonical_publisher(worker_header)
+    assigned = await assigned_worker(community_id, server_id)
+    if assigned is None or assigned.worker_id != worker:
+        _logger.warning(
+            "hydrate refused: worker %s is not the assigned worker of server %s "
+            "(assigned %s)",
+            worker,
+            server_id,
+            None if assigned is None else assigned.worker_id,
+        )
+        raise problem(status.HTTP_409_CONFLICT, "worker_not_assigned")
 
     await transfer_semaphore.acquire()
     try:
@@ -589,34 +622,36 @@ async def publish_snapshot(
         #
         # The read is ``settled_generation``, taken under the per-server
         # lock (issue #3564). Every mutation of the published working set
-        # (a commit's flip and bump, a restore's bump and flip, an at-rest
-        # edit's write and bump, a prune) runs whole under that lock, so this
+        # (a commit's or a restore's bump and flip, an at-rest edit's bump
+        # and write, a prune) runs whole under that lock, so this
         # observation can never land inside one: it waits for a mutation in
         # progress and sees it complete. Any mutation that completes after
         # it advances the generation, which the commit's locked re-check
-        # refuses. An unlocked read could see a restore's bump without its
-        # flip, or an edit's write without its bump, and adopt a base that
-        # still matches once that mutation finishes.
+        # refuses. An unlocked read could see a restore's or a commit's bump
+        # without its flip, or an edit's bump without its write, and adopt a
+        # base that still matches once that mutation finishes.
         current = await storage.settled_generation(*scope)
         expected_base: int | None = current
         if base_generation is not None:
             if base_generation < current:
                 # The publisher's working set was hydrated from
                 # generation ``base_generation`` but the store has since
-                # moved to ``current``. Refuse ONLY when current was
-                # published by a DIFFERENT Worker -- that is the A->B->A
+                # moved to ``current``. Refuse ONLY when the store's marker
+                # names a DIFFERENT Worker as publisher -- that is the A->B->A
                 # stale-scratch case where committing would clobber
-                # another Worker's newer authoritative copy. When the
-                # SAME Worker (or an unknown publisher) produced current,
-                # the publish is allowed (issue #847 bug 3). For the same
-                # Worker that is safe while its scratch descends from the
-                # tree it published current from, which holds unless a
-                # hydrate of an older generation replaced the scratch since
-                # (issue #3950). The lags that reach it: a lost publish
-                # response, whose scratch is the tree it published; and its
-                # own upload committed after its command ended, which a
-                # start's hydrate of this Worker waits for, so the hydrate
-                # serves it. A restore or an at-rest edit never does: they
+                # another Worker's newer authoritative copy. When it names
+                # the SAME Worker (or an unknown publisher), the publish is
+                # allowed (issue #847 bug 3). For the same Worker that is
+                # safe while its scratch descends from the world current/
+                # holds, which holds unless a hydrate of an older generation
+                # replaced the scratch since (issue #3950). The lags that
+                # reach it: a lost publish response, whose scratch is the
+                # tree it published; its own upload committed after its
+                # command ended, which a start's hydrate of this Worker
+                # waits for, so the hydrate serves it; and its own commit
+                # whose bump landed and whose flip failed (issue #4495),
+                # which left current/ at the world its scratch descends
+                # from. A restore or an at-rest edit never does: they
                 # stamp an API publisher. What stays uncovered is in
                 # CONTROL_PLANE.md Section 5. Nothing was staged yet, so a
                 # refused ``current/`` is untouched.
@@ -704,11 +739,15 @@ async def publish_snapshot(
                         status.HTTP_409_CONFLICT,
                         "publisher_not_assigned",
                     )
+            # The declared base rides in the store's stamp (issue #4005): a start
+            # on this Worker reads it to tell that the Worker holds the lineage
+            # this publish came from, should this answer be lost.
             generation = await storage.commit_snapshot(
                 handle,
                 publisher=publisher,
                 expected_base=expected_base,
                 publisher_fence=publisher_fence,
+                declared_base=base_generation,
             )
             # Stamp the new authoritative generation on the response (issue #763): the
             # Worker records the header as the generation its scratch is now at (the

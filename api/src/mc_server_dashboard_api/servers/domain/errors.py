@@ -105,7 +105,9 @@ class WorkingSetSeedFailedError(ServerError):
 
     A start raises it too, when it cannot regenerate a player file a group change
     left stale (issue #3223). Nothing has committed there: the start is refused
-    before its desired-state flip, and retrying it makes the write again.
+    before its desired-state flip, and retrying it makes the write again. A
+    directory at the file's name is :class:`LaunchFileIsADirectoryError` instead
+    (issue #4608).
 
     ``server_id`` names the server the failed write was for, so the create and
     import edges can audit the row they committed but never got back (issue
@@ -115,6 +117,18 @@ class WorkingSetSeedFailedError(ServerError):
     def __init__(self, server_id: str) -> None:
         super().__init__(server_id)
         self.server_id = server_id
+
+
+class LaunchFileIsADirectoryError(ServerError):
+    """A start could not regenerate a player-group file: a directory is at its name.
+
+    The at-rest half of issue #3299 (issue #4608): the start's regeneration of
+    ``ops.json`` or ``whitelist.json`` met a directory in the stored files, where
+    :class:`WorkingSetSeedFailedError` would invite a retry that cannot succeed.
+    The edge maps it to the 409 ``launch_file_is_a_directory`` the Worker's refusal
+    of the same write answers. Nothing has started; the user deletes the directory
+    and starts again.
+    """
 
 
 class InvalidSnapshotIntervalError(ServerError):
@@ -236,6 +250,21 @@ class LifecycleLockLostError(ServerError):
     """
 
 
+class ServerDeleteIncompleteError(ServerError):
+    """A server delete failed after it began to remove Storage (issue #3961).
+
+    Its working-set prune got past its lock check, so the delete changed the
+    server's Storage, and then a step before the row delete's commit failed: the
+    row stays. The edge audits the attempt as an ``error``, as an attempt that
+    changed something, and answers as ``cause``, the failed step's own error,
+    would be answered.
+    """
+
+    def __init__(self, server_id: str, *, cause: Exception) -> None:
+        super().__init__(server_id)
+        self.cause = cause
+
+
 class StoreNotOwnedError(ServerError):
     """The store's owner marker does not name this database's installation.
 
@@ -289,8 +318,9 @@ class ServerCreationIncompleteError(ServerError):
     interrupted, so a start would hydrate that: an import missing its region
     files would run, and Minecraft would generate the chunks they held.
     :class:`StartServer` refuses the row before it writes or places anything.
-    The remedy is to delete the server and create or import it again. The edge
-    maps it to 409 ``creation_incomplete``.
+    The export refuses it too (issue #4069): its archive would import as a
+    whole server that can start. The remedy is to delete the server and create
+    or import it again. The edge maps it to 409 ``creation_incomplete``.
     """
 
 
@@ -371,6 +401,23 @@ class FinalSnapshotRefusedError(ServerError):
         self.status = status
 
 
+class WorkerNotYetReconnectedError(ServerError):
+    """A stop would release a server from a Worker that may still re-register.
+
+    An operator stop of a stopped intent whose Worker is not connected releases
+    the server at once, without the final snapshot. Until a grace has passed
+    since this process's control-plane listener started, a Worker that has not
+    registered with it may only not have yet, and may come back with the
+    instance alive, so the stop releases nothing and raises this instead (issue
+    #3966). ``retry_after_seconds`` is the time left until that grace ends. The
+    edge maps this to 503 ``worker_not_yet_reconnected`` with ``Retry-After``.
+    """
+
+    def __init__(self, message: str = "", *, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
 class ServerFileNotFoundError(ServerError):
     """A file/version operation targeted a path or version that does not exist.
 
@@ -418,6 +465,15 @@ class InvalidFilePathError(ServerError):
     def __init__(self, message: str = "", *, reason: str = "invalid_path") -> None:
         super().__init__(message)
         self.reason = reason
+
+
+class FileIsADirectoryError(InvalidFilePathError):
+    """An at-rest write's target names a directory (issue #4608).
+
+    The Storage ``PathIsADirectoryError``. A subclass, so the file routes still
+    answer it 422 ``invalid_path``; a start that regenerates a player-group file
+    tells it apart (:class:`LaunchFileIsADirectoryError`).
+    """
 
 
 class PlatformManagedKeyError(ServerError):
@@ -501,16 +557,18 @@ class UnnamableImportMemberError(ServerError):
 
 
 class UploadBusyError(ServerError):
-    """Every archive-upload admission slot is taken (issue #3843).
+    """Every slot of an upload admission is taken (issues #3843, #3917).
 
     The backup upload, the files upload's extract and the server import (issue
     #3912) validate their archives on one small pool of their own, and admit only
-    a few archive uploads at a time between them. One past that is refused before
-    its body is read, with nothing stored, written or created. That
-    says nothing about the upload, so the edge maps this to 503 ``upload_busy``:
-    the same request is worth sending again once an upload ahead of it ends. No
-    ``Retry-After`` rides along: a validation takes from milliseconds to minutes,
-    so nothing knows when a slot frees.
+    a few archive uploads at a time between them. The plugin upload and the
+    resource-pack upload read their zips on that pool too, and admit only a few at
+    a time between them, apart from those (issue #3917). One past either limit is
+    refused before its body is read, with nothing stored, written, installed or
+    created. That says nothing about the upload, so the edge maps this to 503
+    ``upload_busy``: the same request is worth sending again once an upload ahead
+    of it ends. No ``Retry-After`` rides along: a validation takes from
+    milliseconds to minutes, so nothing knows when a slot frees.
     """
 
 
@@ -541,23 +599,28 @@ class ServerFileStorageUnavailableError(ServerError):
     transport failure or a backend 5xx), not a missing path and not a refused one.
     Translating it at the seam keeps the storage type out of the servers layer.
 
-    Whether the edge answers it 503 ``storage_unavailable`` is decided per
-    operation, by what the failure leaves behind. A read leaves nothing, so every
-    read answers 503. A write answers 503 only where repeating the request
-    converges on the state a first-time success would have produced (a file write,
-    an upload, a make-dir); where it does not -- a delete, a rename or a rollback
-    interrupted after its mutation, a write that follows an already-committed row
-    -- no route maps it and the edge reports the 500 it always did.
+    Every file route and every plugin route answers it 503
+    ``storage_unavailable``, because repeating the request converges (issue
+    #3317). A read leaves nothing. A repeated file write, upload, make-dir or
+    rollback finishes the change, and so does a repeated plugin change, since it
+    reads the working set back and takes back what did not land (issues #4001,
+    #4231), and a removal deletes its jar before its row. A file delete or rename
+    interrupted after its mutation answers a repeat with a 404 or a 409 that
+    shows what stands.
     """
 
 
 class ContentDirProtectedError(ServerError):
-    """A Files API operation targeted a path under the plugin content directory.
+    """A Files API operation targeted the content directory or a managed jar.
 
     The content directory (``mods/`` for Fabric/Forge, ``plugins/`` for Paper)
-    is managed exclusively by the Plugin API; writes, deletes, renames, and
-    uploads through the Files API are rejected to prevent DB/FS divergence
-    (issue #1331). The edge maps this to 409 ``content_dir_protected``.
+    itself, and each top-level ``*.jar`` / ``*.jar.disabled`` in it (any case),
+    are managed exclusively by the Plugin API; writes, deletes, renames, and
+    uploads of them through the Files API are rejected to prevent DB/FS
+    divergence (issue #1331). A path below such a name, at any depth, is
+    rejected too: it could only make or touch a folder at a jar's name (issue
+    #4557). Every other entry under the content directory is user data (issues
+    #1670, #4541). The edge maps this to 409 ``content_dir_protected``.
     """
 
 
@@ -581,6 +644,16 @@ class InvalidRetentionPolicyError(ServerError):
     """
 
 
+class RetentionAlreadySetError(ServerError):
+    """A set-only-if-unset retention write found a policy already set (#4168).
+
+    The write asked to set the policy only while the server has none, and one
+    was set since the caller read the server, such as from another session.
+    Nothing is written and no prune starts. The edge maps this to 409
+    ``retention_already_set``.
+    """
+
+
 class BackupUnsettledError(ServerError):
     """A create-backup hit a server in a transitional state (Section 6.9).
 
@@ -588,6 +661,16 @@ class BackupUnsettledError(ServerError):
     *running* server via save-all -> snapshot -> archive; a server that is
     starting, stopping, restarting, crashed, or otherwise not settled in either
     resting state has no well-defined source. The edge maps this to 409.
+    """
+
+
+class BackupUnchangedError(ServerError):
+    """A scheduled backup found nothing changed since the previous one (#4083).
+
+    The server is at rest and the store is at the generation of its newest
+    scheduled backup, so a new archive would hold the same bytes. Only a scheduled
+    create raises it, before it writes anything; the schedule runner records the
+    occurrence as skipped ``unchanged``. No HTTP route raises it.
     """
 
 
@@ -918,10 +1001,12 @@ class PluginCacheStorageUnavailableError(ServerError):
 
     The edge answers 503 ``storage_unavailable`` where the cache is reached before
     anything is committed -- an upload or catalog install or update resolving its
-    jar, and the client-modpack download beginning its stream -- since the cache
-    is content-addressed and repeating the request stores or reads the same key.
-    Where the cache is read after a plugin row has already been committed (an
-    enable or a side change materializing the jar) no route maps it.
+    jar, as each dependency a resolve apply installs does, and the client-modpack
+    download beginning its stream -- since the cache is content-addressed and
+    repeating the request stores or reads the same key. It answers the same where
+    the cache is read after a plugin row has been committed (an enable, a disable
+    or a side change materializing the jar), since that read runs inside the step
+    that takes the row back when it fails (issues #4001, #3317).
     """
 
 

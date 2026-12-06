@@ -40,6 +40,7 @@ import gzip
 import hashlib
 import inspect
 import io
+import json
 import logging
 import os
 import posixpath
@@ -67,8 +68,14 @@ from mc_server_dashboard_api.archive_member import (
     CappedReader,
     EndCheckedReader,
     GzipReader,
+    HeaderCheckedTarInfo,
     is_canonical_name,
     without_tar_root_prefix,
+)
+from mc_server_dashboard_api.member_name import (
+    MAX_DIRECTORY_DEPTH,
+    key_bytes,
+    path_size,
 )
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
@@ -82,6 +89,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NameTooLongError,
     NotFoundError,
+    PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
@@ -104,15 +112,18 @@ from mc_server_dashboard_api.storage.domain.port import (
     HydrateSource,
     JarPoolEntry,
     JarPoolStats,
+    KeptBackup,
     PublisherFence,
     SnapshotHandle,
     Storage,
+    StoredServer,
     SubtreeExtent,
     WorkingSetView,
 )
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
+    GenerationStamp,
     JarKey,
     RelPath,
     ServerId,
@@ -122,7 +133,6 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     is_version_ring_member,
 )
 from mc_server_dashboard_api.storage.integrity.archive import (
-    HeaderCheckedTarInfo,
     archive_read_errors_as_verdicts,
     refuse_unrestorable_member,
 )
@@ -208,6 +218,11 @@ _FENCE_POLL_SECONDS = 0.1
 #   ENETDOWN     the local network is down
 #   ENETUNREACH  the file server's network is unreachable
 #
+# TRANSLATED — this process is out of file descriptors (issue #3989):
+#   EMFILE       ``delete_dir`` and the rename measure hold a descriptor a level
+#                of the tree they walk, so a few deep walks at once can meet the
+#                limit; the descriptors come free as the other work ends
+#
 # EXCLUDED as standing conditions — a 503 would invite a client to retry forever and
 # hide the real cause from the operator, so these stay a 500 (the honest "the server
 # is misconfigured / out of resources" signal), deliberately NOT translated:
@@ -237,6 +252,7 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
         errno.EHOSTUNREACH,
         errno.ENETDOWN,
         errno.ENETUNREACH,
+        errno.EMFILE,
     }
 )
 
@@ -246,11 +262,12 @@ _STORE_UNAVAILABLE_ERRNOS = frozenset(
 # is one of them (issue #3906): a soft NFS mount reports a server that stopped
 # answering as EIO, and an unlink reads no file data, so a bad block in one file is
 # an unlikely cause. EBUSY is left out because it is about one file (a file in use),
-# and a GC pass skips such a file and goes on rather than ending. EROFS is not in the
-# set above at all: a read-only filesystem is a whole-filesystem state, but each
-# delete fails at once, so the pass skips the JAR and its consecutive-failure stop
-# ends it (``gc_pass``).
-_STORE_UNREACHABLE_ERRNOS = _STORE_UNAVAILABLE_ERRNOS - {errno.EBUSY}
+# and a GC pass skips such a file and goes on rather than ending. EMFILE is left out
+# because it is about this process, not the store. EROFS is not in the set above at
+# all: a read-only filesystem is a whole-filesystem state, but each delete fails at
+# once, so the pass skips the JAR and its consecutive-failure stop ends it
+# (``gc_pass``).
+_STORE_UNREACHABLE_ERRNOS = _STORE_UNAVAILABLE_ERRNOS - {errno.EBUSY, errno.EMFILE}
 
 _R = TypeVar("_R")
 _C = TypeVar("_C", bound=type)
@@ -369,6 +386,12 @@ def _unlink_orphaned_spool(spool: Path) -> None:
     """Remove a spool whose creator was cancelled before it could own it."""
 
     spool.unlink(missing_ok=True)
+
+
+def _unlink_orphaned_archive(archive: Path) -> None:
+    """Remove a backup archive whose creator was cancelled before it returned."""
+
+    archive.unlink(missing_ok=True)
 
 
 def _release_orphaned_lease(leased: tuple[Path, Callable[[], None]]) -> None:
@@ -1079,7 +1102,11 @@ class FsStorage(Storage):
         return release
 
     async def _read_leased(
-        self, snapshot: Path, fn: Callable[..., _R], *args: Any
+        self,
+        snapshot: Path,
+        fn: Callable[..., _R],
+        *args: Any,
+        reclaim: Callable[[_R], None] | None = None,
     ) -> _R:
         """Run ``fn(*args)`` — a job that reads ``snapshot`` — off the loop.
 
@@ -1088,6 +1115,8 @@ class FsStorage(Storage):
         unwinds, while the thread is still reading (issue #3577). So the job takes
         a lease of its own, which the job's done-callback releases. The job is
         awaited shielded, so that callback runs only once the thread has finished.
+        A cancelled caller hands what the job returns to ``reclaim``, as
+        :func:`_acquire_off_loop` does (issue #4186).
         """
 
         self._acquire_lease(snapshot)
@@ -1098,7 +1127,12 @@ class FsStorage(Storage):
             release()
             raise
         reading.add_done_callback(functools.partial(_release_after_read, release))
-        return await asyncio.shield(reading)
+        try:
+            return await asyncio.shield(reading)
+        except asyncio.CancelledError:
+            if reclaim is not None:
+                reading.add_done_callback(functools.partial(_reclaim_orphan, reclaim))
+            raise
 
     # --- active-staging leases (issue #183) --------------------------------
 
@@ -1320,14 +1354,15 @@ class FsStorage(Storage):
         symlink?" — the whole per-component rule, out of the realpath every resolve
         already paid for and a string compare (issue #2432). The comparison
         classifies every shape: a plain path matches; a symlink at any position does
-        not; a loop, an over-long component and a missing path all match (a
-        non-strict realpath leaves them literal) and so fall through to the caller's
-        open, which answers them exactly as it did before.
+        not; a loop, an over-long component and a missing path all match
+        (:func:`_realpath` leaves them literal) and so fall through to the caller's
+        open, which answers them exactly as it did before. A fault while resolving a
+        component is raised, never read as "no link" (issue #4361).
         """
 
-        base_real = os.path.realpath(base)
+        base_real = _realpath(base)
         literal = os.path.join(base_real, *rel_path.parts)
-        resolved = os.path.realpath(base.joinpath(*rel_path.parts))
+        resolved = _realpath(base.joinpath(*rel_path.parts))
         if resolved != base_real and not resolved.startswith(base_real + os.sep):
             raise PathTraversalError(
                 f"rel_path {rel_path.value!r} escapes the server root"
@@ -1637,6 +1672,7 @@ class FsStorage(Storage):
         publisher: str | None = None,
         expected_base: int | None = None,
         publisher_fence: PublisherFence | None = None,
+        declared_base: int | None = None,
     ) -> int:
         fs_handle = _as_fs_handle(handle)
         if fs_handle.consumed:
@@ -1696,6 +1732,7 @@ class FsStorage(Storage):
                     publisher,
                     expected_base,
                     fence=fence,
+                    declared_base=declared_base,
                 )
         except (StaleGenerationError, MissingRegionsError, PublisherFencedError):
             # StaleGenerationError: the store advanced past the guard's base during
@@ -1787,14 +1824,19 @@ class FsStorage(Storage):
         expected_base: int | None = None,
         *,
         fence: Callable[[], bool] | None = None,
+        declared_base: int | None = None,
     ) -> int:
-        """Publish the snapshot, then bump and return the generation (issue #763).
+        """Bump the generation, publish the snapshot, return the generation (#763).
 
         The generation advances on every authoritative publish that replaces
         ``current/`` — a snapshot commit (the worker pushed a new working set) and a
-        backup restore (:meth:`_publish_restore`). A commit's is bumped after
-        ``current`` points at the new snapshot, so the persisted generation never
-        claims a set newer than ``current`` resolves to.
+        backup restore (:meth:`_publish_restore`). A commit's is written once the
+        staging has moved into ``snapshots/``, immediately before the replace of
+        ``current`` (``on_attempt``), as a restore's and an edit's lead their
+        mutation (issue #4495). A replace that lands, or a failure after it, never
+        leaves the new world live at the old generation. A replace that fails
+        leaves the prior world one generation ahead, which holders of the old one
+        only hydrate again; a failed move into ``snapshots/`` bumps nothing.
 
         The generation and the ``publisher`` (the producing Worker's id, issue #847)
         are written as ONE atomic marker: a crash between two separate writes could
@@ -1802,14 +1844,15 @@ class FsStorage(Storage):
         make the publish-time guard wrongly allow that publisher's stale republish
         and wrongly refuse the real producer's lost-response retry. A single
         temp-sibling + atomic rename makes the (generation, publisher) pair
-        all-or-nothing.
+        all-or-nothing. The base the publisher declared (issue #4005) rides in the
+        same marker.
 
         ``expected_base`` is the commit-time stale re-check (issue #899): under the
         server lock — the same lock an in-place edit takes for its bump — re-read the
         generation and refuse if it advanced past the base the pre-stream guard
-        validated against. Holding the lock across the re-check, the pointer flip, and
-        the bump is what closes the window: an edit cannot land between the re-check
-        and the flip. ``None`` skips the re-check (no base claim).
+        validated against. Holding the lock across the re-check, the bump, and the
+        pointer flip is what closes the window: an edit cannot land between the
+        re-check and the flip. ``None`` skips the re-check (no base claim).
 
         ``fence`` is the commit's publisher fence (issue #3544), called under the
         lock immediately before the publish; ``False`` raises
@@ -1858,9 +1901,14 @@ class FsStorage(Storage):
                     raise MissingRegionsError(missing)
             if fence is not None and not fence():
                 raise PublisherFencedError("the publisher fence refused the publish")
-            old_snapshot = self._publish(community_id, server_id, staging)
             generation = self._read_generation(server_root) + 1
-            self._write_marker(server_root, generation, publisher)
+
+            def _bump(_snapshot: str) -> None:
+                self._write_marker(server_root, generation, publisher, declared_base)
+
+            old_snapshot = self._publish(
+                community_id, server_id, staging, on_attempt=_bump
+            )
             return generation, old_snapshot
 
         generation, old_snapshot = await self._under_server_lock(
@@ -1881,7 +1929,7 @@ class FsStorage(Storage):
         """Publish a restored backup, bumping the generation first (issue #3564).
 
         The restore stamps the RESTORE_PUBLISHER sentinel (issue #873), and bumps
-        BEFORE the flip, the reverse of a commit: no Worker holds the restored
+        BEFORE the flip, as a commit does (issue #4495): no Worker holds the restored
         world, so a flip whose bump never landed would let a same-worker scratch
         with held == store skip the hydrate (#767) and boot the PRE-restore world,
         then publish it over the restore. A bump whose flip never lands only makes
@@ -1985,10 +2033,12 @@ class FsStorage(Storage):
 
         ``on_attempt`` is called with the new snapshot's name immediately before
         the replace of ``current``, and ``on_flip`` once that replace has returned
-        (issue #3564). A replace that returned flipped ``current``, so a later
-        failure leaves it published. One that raised may still have renamed (a
-        remote filesystem such as NFS can apply a rename and report it failed,
-        rename(2) BUGS), so only a read of the link can tell.
+        (issue #3564). A commit writes its generation marker in ``on_attempt``
+        (issue #4495), so it can raise there, with nothing replaced; the moved
+        snapshot is then left to the sweep. A replace that returned flipped
+        ``current``, so a later failure leaves it published. One that raised may
+        still have renamed (a remote filesystem such as NFS can apply a rename and
+        report it failed, rename(2) BUGS), so only a read of the link can tell.
         """
 
         server_root = self._server_root(community_id, server_id)
@@ -2051,42 +2101,41 @@ class FsStorage(Storage):
         # the pair consistent: a crash between two separate writes could attribute the
         # PREVIOUS publisher to the NEW generation, which would make the publish-time
         # guard wrongly allow that publisher's stale republish and wrongly refuse the
-        # real producer's lost-response retry.
+        # real producer's lost-response retry. Line 3 (optional) is the base that
+        # publisher declared (issue #4005), in the same write for the same reason.
         return server_root / "generation"
 
-    def _read_marker(self, server_root: Path) -> tuple[int, str | None]:
+    def _read_marker(self, server_root: Path) -> GenerationStamp:
         try:
             raw = self._marker_path(server_root).read_text()
         except FileNotFoundError:
             # No marker yet (never published): generation 0, no publisher — matching
             # the Worker's "nothing held" default so the reconciler's worker-gen <
             # store-gen comparison treats both consistently.
-            return 0, None
-        lines = raw.splitlines()
-        try:
-            generation = int(lines[0]) if lines else 0
-        except ValueError:
-            return 0, None
-        publisher = lines[1].strip() if len(lines) > 1 else ""
-        return generation, (publisher or None)
+            return GenerationStamp(0)
+        return _parse_generation_marker(raw)
 
     def _read_generation(self, server_root: Path) -> int:
-        return self._read_marker(server_root)[0]
+        return self._read_marker(server_root).generation
 
     def _read_publisher(self, server_root: Path) -> str | None:
         # The Worker id recorded for the latest publish (issue #847). Absent (never
         # published, an older Worker, or a None publisher) -> no claim, so the guard
         # cannot prove a foreign publisher and stays permissive.
-        return self._read_marker(server_root)[1]
+        return self._read_marker(server_root).publisher
 
     def _write_marker(
-        self, server_root: Path, generation: int, publisher: str | None
+        self,
+        server_root: Path,
+        generation: int,
+        publisher: str | None,
+        base: int | None = None,
     ) -> None:
         # Generation on line 1, publisher on line 2 (omitted when None — the last
         # publish declared no id, so a stale read can never wrongly attribute current
-        # to a foreign Worker). Temp-sibling + fsync + atomic rename makes the pair
-        # all-or-nothing.
-        body = str(generation) if publisher is None else f"{generation}\n{publisher}"
+        # to a foreign Worker), the declared base on line 3 (issue #4005).
+        # Temp-sibling + fsync + atomic rename makes the marker all-or-nothing.
+        body = _format_generation_marker(generation, publisher, base)
         path = self._marker_path(server_root)
         fd, tmp_name = tempfile.mkstemp(
             dir=str(server_root), prefix=".generation.", suffix=".tmp"
@@ -2107,7 +2156,8 @@ class FsStorage(Storage):
         """Bump the generation in place and stamp ``publisher`` (issue #889).
 
         An authoritative file edit (``write_file`` / ``delete_file`` / ``delete_dir``
-        / ``make_dir``) mutates ``current/`` directly rather than flipping a fresh
+        / ``make_dir`` / ``rename_file`` / ``rename_dir``) mutates ``current/``
+        directly rather than flipping a fresh
         snapshot, but it still replaces the published world, so it MUST advance the
         generation exactly like ``_publish_and_bump`` does. Otherwise a same-worker
         scratch with held == store would skip the post-edit hydrate (#767) and boot
@@ -2229,6 +2279,9 @@ class FsStorage(Storage):
             if key is None:
                 key = BackupKey(uuid.uuid4().hex)
             archive = backups / f"{key.value}.tar.gz"
+            # A cancel does not stop the pack's thread, which goes on to rename the
+            # archive into place; the reclaim deletes it once that thread finishes
+            # (issue #4186).
             await self._read_leased(
                 current,
                 self._write_backup_archive,
@@ -2236,6 +2289,7 @@ class FsStorage(Storage):
                 archive,
                 self._max_restore_bytes,
                 self._max_backup_entries,
+                reclaim=_unlink_orphaned_archive,
             )
             return key
         finally:
@@ -2244,13 +2298,14 @@ class FsStorage(Storage):
     @staticmethod
     def _write_backup_archive(
         source: Path, archive: Path, max_bytes: int, max_entries: int
-    ) -> None:
+    ) -> Path:
         # Single-file write discipline (STORAGE.md Section 4.4): pack ``source`` into a
         # temp sibling in the same directory, fsync the tar's data blocks, atomically
         # rename it into place, then fsync the directory. A power cut mid-pack leaves
         # only a ``.backup.*.tmp`` spool — never a torn ``<key>.tar.gz`` listed as a
         # normal backup (issue #837). Mirrors ``put_backup`` (the upload path) and
-        # ``prune_to_final_snapshot`` (the final-archive path).
+        # ``prune_to_final_snapshot`` (the final-archive path). Returns ``archive``
+        # for the reclaim of a cancelled create (issue #4186).
         fd, tmp_name = tempfile.mkstemp(
             dir=str(archive.parent), prefix=".backup.", suffix=".tmp"
         )
@@ -2268,6 +2323,7 @@ class FsStorage(Storage):
             tmp.unlink(missing_ok=True)
             raise
         _fsync_dir(archive.parent)
+        return archive
 
     async def list_backups(
         self, community_id: CommunityId, server_id: ServerId
@@ -2289,6 +2345,17 @@ class FsStorage(Storage):
     ) -> list[BackupEntry]:
         backups = self._server_root(community_id, server_id) / "backups"
         return await asyncio.to_thread(_list_backup_entries, backups)
+
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        server_root = self._server_root(community_id, server_id)
+        await asyncio.to_thread(
+            _write_kept_backup, server_root, _format_kept_backup(key)
+        )
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        return await asyncio.to_thread(_list_stored_servers, self._root / "communities")
 
     async def restore_backup(
         self,
@@ -2410,6 +2477,16 @@ class FsStorage(Storage):
             community_id,
             server_id,
             functools.partial(self._read_generation, server_root),
+        )
+
+    async def settled_stamp(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> GenerationStamp:
+        server_root = self._server_root(community_id, server_id)
+        return await self._under_server_lock(
+            community_id,
+            server_id,
+            functools.partial(self._read_marker, server_root),
         )
 
     async def current_publisher(
@@ -2581,9 +2658,9 @@ class FsStorage(Storage):
         unchanged, never lowered (issue #3434). A no-op when no claim is recorded.
         """
 
-        generation, publisher = self._read_marker(server_root)
-        if publisher is not None:
-            self._write_marker(server_root, generation, None)
+        stamp = self._read_marker(server_root)
+        if stamp.publisher is not None:
+            self._write_marker(server_root, stamp.generation, None)
 
     async def delete_backup(
         self, community_id: CommunityId, server_id: ServerId, key: BackupKey
@@ -2906,23 +2983,29 @@ class FsStorage(Storage):
             # atomic rename onto an existing directory raises IsADirectoryError, so
             # reject it as an invalid path rather than crashing.
             if target.is_dir():
-                raise PathTraversalError(
+                raise PathIsADirectoryError(
                     f"rel_path names a directory, not a file: {rel_path.value!r}"
                 )
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a
             # crash mid-write leaves both the old content and the retained version
             # consistent.
-            if target.is_file():
+            captured = target.is_file()
+            if captured:
                 self._capture_version(community_id, server_id, rel_path, target)
             self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Bump the generation on this authoritative edit (issue #889): an
+            # in-place write replaces the published world just like a
+            # snapshot/restore, so it advances the store generation and stamps the
+            # API_EDIT_PUBLISHER sentinel. Bumped BEFORE the write (issue #3279): a
+            # failure after the rename may leave the new bytes live, and they must
+            # never be live at the old generation.
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             self._atomic_write(target, data)
-        # Bump the generation on this authoritative edit (issue #889): an in-place
-        # write replaces the published world just like a snapshot/restore, so it
-        # advances the store generation and stamps the API_EDIT_PUBLISHER sentinel.
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
+        if captured:
+            self._prune_after_edit(community_id, server_id, rel_path)
 
     def _publish_initial(
         self,
@@ -2952,15 +3035,16 @@ class FsStorage(Storage):
             target = staging.joinpath(*rel_path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(target, data)
-            # First publish of a never-snapshotted server: there is no prior snapshot
-            # to reclaim, so ``_publish`` returns ``None`` here.
-            self._publish(community_id, server_id, staging)
             # The first published version of a never-snapshotted server is still an
             # authoritative edit (issue #889): bump past generation 0 and stamp the
             # API_EDIT_PUBLISHER sentinel so the same staleness reasoning applies.
+            # Bumped BEFORE the flip, as every edit is (issue #3279).
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
+            # First publish of a never-snapshotted server: there is no prior snapshot
+            # to reclaim, so ``_publish`` returns ``None`` here.
+            self._publish(community_id, server_id, staging)
         except BaseException:
             _rmtree(staging)
             raise
@@ -2993,11 +3077,12 @@ class FsStorage(Storage):
         # refuses it), so rollback is asymmetric here (see the Port docs).
         # Checked before ``_existing_file``, which follows the link.
         if _is_symlink(target):
-            target.unlink()
-            _fsync_dir(target.parent)
+            # Bumped before the unlink, as every edit is (issue #3279).
             self._bump_marker(
                 self._server_root(community_id, server_id), API_EDIT_PUBLISHER
             )
+            target.unlink()
+            _fsync_dir(target.parent)
             return
         # The path is a SOURCE, so an over-long name is a miss like a read's
         # (issue #2433): ``_existing_file`` answers False rather than raising
@@ -3008,12 +3093,14 @@ class FsStorage(Storage):
         # reversible by rollback exactly like an overwrite is.
         self._capture_version(community_id, server_id, rel_path, target)
         self._seam.reach(PublishPhase.AFTER_VERSION_CAPTURE)
-        target.unlink()
-        _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889).
+        # Authoritative edit -> bump the generation (issue #889), before the
+        # mutation (issue #3279).
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
+        target.unlink()
+        _fsync_dir(target.parent)
+        self._prune_after_edit(community_id, server_id, rel_path)
 
     async def delete_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3047,13 +3134,14 @@ class FsStorage(Storage):
         # ``_existing_dir`` answers False rather than raising ENAMETOOLONG.
         if not _existing_dir(target):
             raise NotFoundError(f"directory not found: {rel_path.value!r}")
-        # rmtree is per-member unlinks — not crash-atomic (#1608).
-        shutil.rmtree(target)
-        _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889).
+        # Authoritative edit -> bump the generation (issue #889), before the
+        # mutation (issue #3279).
         self._bump_marker(
             self._server_root(community_id, server_id), API_EDIT_PUBLISHER
         )
+        # rmtree is per-member unlinks — not crash-atomic (#1608).
+        shutil.rmtree(target)
+        _fsync_dir(target.parent)
 
     async def rename_file(
         self,
@@ -3092,19 +3180,29 @@ class FsStorage(Storage):
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433.
+        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. A
+        # directory already at ``to_path`` is in the way too (EISDIR -> 409, issue
+        # #4351).
         if not _existing_file(src):
             raise NotFoundError(f"file not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # A directory at the destination is refused here rather than by the
+            # rename's EISDIR, which would come after the bump (issue #3279).
+            mode = _dirent_mode(dst)
+            if mode is not None and stat.S_ISDIR(mode):
+                raise PathOccupiedError(
+                    f"rel_path {to_path.value!r} is blocked by an existing entry"
+                )
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # rename (issue #3279).
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             os.rename(src, dst)
         _fsync_dir(src.parent)
         if dst.parent != src.parent:
             _fsync_dir(dst.parent)
-        # Authoritative edit -> bump the generation (issue #889).
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     async def rename_dir(
         self,
@@ -3142,21 +3240,30 @@ class FsStorage(Storage):
         if _is_symlink(src):
             raise SymlinkRefusedError(f"rel_path {from_path.value!r} is a symlink")
         # ``from_path`` is a SOURCE (over-long -> miss), ``to_path`` a DESTINATION
-        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433.
+        # (over-long -> 422, a file-occupied parent -> 409) — issue #2433. Any
+        # entry already at ``to_path`` is in the way too (409, issue #3030).
         if not _existing_dir(src):
             raise NotFoundError(f"directory not found: {from_path.value!r}")
         with _dest_mutation_errnos(to_path):
             # Ensure parent directories exist for the destination (e.g. renaming
             # ``a/b`` to ``x/y/z`` needs ``x/y`` to exist).
             dst.parent.mkdir(parents=True, exist_ok=True)
+            # An existing destination is refused here, before the bump: rename(2)
+            # would replace an empty directory, and fail on a file or a non-empty
+            # directory only after the bump (issues #3030, #3279).
+            if _dirent_mode(dst) is not None:
+                raise PathOccupiedError(
+                    f"rel_path {to_path.value!r} is blocked by an existing entry"
+                )
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # rename (issue #3279).
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
             os.rename(src, dst)
         _fsync_dir(src.parent)
         if dst.parent != src.parent:
             _fsync_dir(dst.parent)
-        # Authoritative edit -> bump the generation (issue #889).
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     async def make_dir(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3193,17 +3300,26 @@ class FsStorage(Storage):
         # is a 409 (PathOccupiedError, EEXIST/ENOTDIR) — matching the never-clobber
         # 409. An existing DIRECTORY stays idempotent (``exist_ok=True``).
         with _dest_mutation_errnos(rel_path):
-            target.mkdir(parents=True, exist_ok=True)
+            # A file at an ancestor or at the name is refused here rather than by
+            # the leaf's mkdir, which would come after the bump (issue #3279).
+            target.parent.mkdir(parents=True, exist_ok=True)
+            mode = _dirent_mode(target)
+            if mode is not None and not stat.S_ISDIR(mode):
+                raise PathOccupiedError(
+                    f"rel_path {rel_path.value!r} is blocked by an existing entry"
+                )
+            # Authoritative edit -> bump the generation (issue #889), before the
+            # mkdir (issue #3279). An empty directory arguably adds no world
+            # content, but bumping uniformly across every authoritative
+            # ``current/`` mutation keeps the staleness invariant simple
+            # (consistency over a per-op carve-out): the hydrate-skip / clobber
+            # reasoning never has to special-case which edit "really" changed the
+            # world.
+            self._bump_marker(
+                self._server_root(community_id, server_id), API_EDIT_PUBLISHER
+            )
+            target.mkdir(exist_ok=True)
         _fsync_dir(target.parent)
-        # Authoritative edit -> bump the generation (issue #889). An empty
-        # directory arguably adds no world content, but bumping uniformly across
-        # every authoritative ``current/`` mutation keeps the staleness invariant
-        # simple (consistency over a per-op carve-out): the hydrate-skip / clobber
-        # reasoning never has to special-case which edit "really" changed the
-        # world.
-        self._bump_marker(
-            self._server_root(community_id, server_id), API_EDIT_PUBLISHER
-        )
 
     def _atomic_write(self, target: Path, data: bytes | BinaryIO) -> None:
         """temp-sibling + fsync + atomic rename (Section 4.4).
@@ -3211,7 +3327,9 @@ class FsStorage(Storage):
         The temp's name is not built from the target's (issue #3973): a name of
         255 bytes, ``NAME_MAX``, is one the object backend holds, so fs must write
         it too, and a temp named after it would be past ``NAME_MAX`` itself. A
-        file ``data`` is copied a chunk at a time (issue #3365).
+        file ``data`` is copied a chunk at a time (issue #3365). A process that
+        dies before the rename leaves the temp, which no sweep removes: STORAGE.md
+        Section 4.4 says why that is harmless (issue #3989).
         """
 
         fd, tmp_name = tempfile.mkstemp(
@@ -3269,13 +3387,12 @@ class FsStorage(Storage):
         rel_path: RelPath,
         source: Path,
     ) -> None:
-        """Copy the current content of ``source`` into ``versions/`` and prune."""
+        """Copy the current content of ``source`` into ``versions/``."""
 
         versions = self._versions_dir(community_id, server_id, rel_path)
         versions.mkdir(parents=True, exist_ok=True)
         version_id = _new_version_id()
         self._atomic_copy(source, versions / version_id)
-        self._prune_versions(versions)
 
     async def retain_file_version(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3321,6 +3438,7 @@ class FsStorage(Storage):
         if self._matches_newest_version(versions, target):
             return  # unchanged since the newest retained version: skip the churn
         self._capture_version(community_id, server_id, rel_path, target)
+        self._prune_versions(versions)
 
     def _matches_newest_version(self, versions: Path, source: Path) -> bool:
         """True if ``source`` equals the newest retained version under ``versions``.
@@ -3344,6 +3462,30 @@ class FsStorage(Storage):
         excess = len(existing) - self._version_retention
         for name in existing[:excess] if excess > 0 else []:
             (versions / name).unlink(missing_ok=True)
+
+    def _prune_after_edit(
+        self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
+    ) -> None:
+        """Prune the file's version ring once its edit has landed (issue #4475).
+
+        Not inside the capture: an edit that fails before it lands must evict no
+        version, since the oldest may be the one a rollback restores, and the
+        repeat must still find it. Best-effort, as the post-publish reclaim is
+        (issue #3269): the edit is already live, so a fault here is logged rather
+        than raised over it, and the ring stays over its size until a later edit
+        of the file prunes it.
+        """
+
+        versions = self._versions_dir(community_id, server_id, rel_path)
+        try:
+            self._prune_versions(versions)
+        except OSError:
+            _LOG.warning(
+                "pruning the versions in %s failed; a later edit of the file "
+                "prunes them",
+                versions,
+                exc_info=True,
+            )
 
     async def list_file_versions(
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
@@ -3415,6 +3557,52 @@ def _list_backup_entries(backups: Path) -> list[BackupEntry]:
     return entries
 
 
+def _write_kept_backup(server_root: Path, body: bytes) -> None:
+    """Replace the server's ``kept-backup.json`` record (issue #4165): a
+    temp sibling, fsynced, then an atomic rename, as the generation marker."""
+
+    server_root.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(server_root), prefix=".kept-backup.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(body)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, server_root / KEPT_BACKUP_RECORD)
+        _fsync_dir(server_root)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _list_stored_servers(communities: Path) -> list[StoredServer]:
+    """Every ``communities/<id>/servers/<id>/`` directory, with its kept-backup
+    record (issue #4165)."""
+
+    if not communities.is_dir():
+        return []
+    found: list[StoredServer] = []
+    for community in sorted(communities.iterdir(), key=lambda p: p.name):
+        servers = community / "servers"
+        if not servers.is_dir():
+            continue
+        for server in sorted(servers.iterdir(), key=lambda p: p.name):
+            scope = _stored_server_scope(community.name, server.name)
+            if scope is None:
+                continue
+            try:
+                raw = (server / KEPT_BACKUP_RECORD).read_bytes()
+            except FileNotFoundError:
+                kept = None
+            else:
+                kept = _parse_kept_backup(raw)
+            found.append(StoredServer(*scope, kept=kept))
+    return found
+
+
 def _is_stale_spool(path: Path) -> bool:
     """True if a spool temp file is older than the sweep age threshold (issue #903).
 
@@ -3468,6 +3656,80 @@ def _file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def _parse_generation_marker(raw: str) -> GenerationStamp:
+    """Read the ``generation`` marker's body; both backends share the format.
+
+    An unreadable generation reads as an absent marker. An unreadable base reads
+    as none, so it never moves the generation.
+    """
+
+    lines = raw.splitlines()
+    try:
+        generation = int(lines[0]) if lines else 0
+    except ValueError:
+        return GenerationStamp(0)
+    publisher = (lines[1].strip() if len(lines) > 1 else "") or None
+    try:
+        base = int(lines[2]) if len(lines) > 2 else None
+    except ValueError:
+        base = None
+    return GenerationStamp(generation, publisher, base)
+
+
+# The record ``DeleteServer`` writes at a server's root naming the backup archive
+# it kept there (issue #4165). Both backends share the name and the format.
+KEPT_BACKUP_RECORD = "kept-backup.json"
+
+
+def _format_kept_backup(key: BackupKey | None) -> bytes:
+    """The ``kept-backup.json`` body: ``null`` when no archive was kept."""
+
+    kept = None if key is None else key.value
+    return json.dumps({"kept_backup": kept}).encode()
+
+
+def _parse_kept_backup(raw: bytes) -> KeptBackup | None:
+    """Read a ``kept-backup.json`` body. One that does not read as a record
+    reads as none, never as a record that kept nothing."""
+
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or "kept_backup" not in body:
+        return None
+    kept = body["kept_backup"]
+    if kept is None:
+        return KeptBackup(None)
+    if isinstance(kept, str) and kept:
+        return KeptBackup(BackupKey(kept))
+    return None
+
+
+def _stored_server_scope(
+    community: str, server: str
+) -> tuple[CommunityId, ServerId] | None:
+    """The ids a server's ``communities/<c>/servers/<s>`` names, or ``None`` for
+    a name that is not an id."""
+
+    try:
+        return CommunityId(uuid.UUID(community)), ServerId(uuid.UUID(server))
+    except ValueError:
+        return None
+
+
+def _format_generation_marker(
+    generation: int, publisher: str | None, base: int | None
+) -> str:
+    """The ``generation`` marker's body: a base is written only with a publisher."""
+
+    if publisher is None:
+        return str(generation)
+    if base is None:
+        return f"{generation}\n{publisher}"
+    return f"{generation}\n{publisher}\n{base}"
+
+
 def _dir_has_entries(path: Path) -> bool:
     """True if ``path`` contains at least one entry (the empty-commit gate)."""
 
@@ -3489,7 +3751,30 @@ def _crosses_a_symlink_parent(literal: str) -> bool:
     """
 
     parent = os.path.dirname(literal)
-    return os.path.realpath(parent) != parent
+    return _realpath(parent) != parent
+
+
+def _realpath(path: str | Path) -> str:
+    """The realpath every resolve of the Section 6 rule takes (issue #4361).
+
+    A non-strict ``os.path.realpath`` swallows every ``OSError`` of a component's
+    ``lstat`` and keeps that component literal, so a device fault on a link's
+    ``lstat`` read as "no link": containment and the symlink refusal both passed,
+    and the caller's open then followed the link out of the root. Here only a
+    missing component is kept literal, and any other fault is raised.
+
+    A path no open can follow past some component -- below a file, a loop, an
+    over-long name (:data:`_NOT_A_LISTABLE_DIR`) -- falls back to the non-strict
+    resolve, which keeps that component literal, so the caller's open answers it
+    exactly as before.
+    """
+
+    try:
+        return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
+    except OSError as exc:
+        if exc.errno in _NOT_A_LISTABLE_DIR:
+            return os.path.realpath(path)
+        raise
 
 
 def _rmtree(path: Path) -> None:
@@ -3594,17 +3879,31 @@ def _fence_from_thread[T](
     return future.result()
 
 
+def _raise_walk_fault(exc: OSError) -> None:
+    """``os.walk``'s ``onerror``: raise a listing fault instead of skipping it.
+
+    A directory that vanished (ENOENT) is still skipped. The staging is leased, so
+    only a concurrent prune removes it, and the step under the server lock refuses
+    that publish by name: the commit's re-check, the restore's fence.
+    """
+
+    if exc.errno != errno.ENOENT:
+        raise exc
+
+
 def _fsync_tree(root: Path) -> None:
     """fsync every regular file and directory under ``root`` (post-order).
 
     Mirrors the worker's ``fsyncTree``: child data is made durable before parent
     directory entries, so a power loss after this returns cannot leave torn files
     under a directory whose entry survived. Symlinks are skipped (their target is
-    not owned by the tree).
+    not owned by the tree). A directory the walk cannot list raises, as a failed
+    fsync does, rather than being skipped with its entries unsynced (issue #4362);
+    one that vanished is a prune (``_raise_walk_fault``).
     """
 
     for dirpath, _dirnames, filenames in os.walk(
-        root, topdown=False, followlinks=False
+        root, topdown=False, onerror=_raise_walk_fault, followlinks=False
     ):
         for name in filenames:
             filepath = os.path.join(dirpath, name)
@@ -3859,6 +4158,20 @@ def _existing_dir(path: Path) -> bool:
         raise
 
 
+def _dirent_mode(path: Path) -> int | None:
+    """The ``lstat`` mode of ``path``, or ``None`` when nothing is there (#3279).
+
+    How a destination mutation refuses what its own syscall would refuse, before
+    it bumps the generation. ENAMETOOLONG propagates, for the caller's
+    :func:`_dest_mutation_errnos` to translate.
+    """
+
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+
+
 @contextlib.contextmanager
 def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
     """Translate a DESTINATION mutation's raw fs errnos into storage outcomes (#2433).
@@ -3873,6 +4186,8 @@ def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
     - EEXIST / ENOTDIR — a regular file already sits at the target, or an ancestor is
       a file the path has to descend through. Something is in the way, so it is the
       never-clobber's conflict: :class:`PathOccupiedError` (the seam maps it to 409).
+    - EISDIR — a file rename whose target is a directory (issue #4351). The same
+      conflict, the directory being what is in the way.
 
     Every other ``OSError`` propagates unchanged (EACCES / EIO name a real failure,
     not a client-supplied bad name), mirroring the read-side filter's discipline.
@@ -3885,9 +4200,9 @@ def _dest_mutation_errnos(rel_path: RelPath) -> Iterator[None]:
             raise NameTooLongError(
                 f"rel_path {rel_path.value!r} names an over-long destination"
             ) from exc
-        if exc.errno in (errno.EEXIST, errno.ENOTDIR):
+        if exc.errno in (errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
             raise PathOccupiedError(
-                f"rel_path {rel_path.value!r} is blocked by a non-directory component"
+                f"rel_path {rel_path.value!r} is blocked by an existing entry"
             ) from exc
         raise
 
@@ -3927,7 +4242,8 @@ _WALK_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _measure_subtree(target: Path, not_found: str, max_depth: int) -> SubtreeExtent:
-    """Measure ``target``'s subtree on its names' raw bytes (issue #3973).
+    """Measure ``target``'s subtree on its names' bytes (issue #3973), each path
+    as an object key would hold it (``member_name.key_bytes``, issue #3979).
 
     Each directory is opened by its name relative to its parent's descriptor, as
     the Worker's snapshot walk opens them, so no path the walk hands the kernel
@@ -3963,7 +4279,7 @@ def _measure_subtree(target: Path, not_found: str, max_depth: int) -> SubtreeExt
             for entry in entries:
                 name = os.fsencode(entry.name)
                 path = below + b"/" + name if below else name
-                longest = max(longest, len(path))
+                longest = max(longest, key_bytes(os.fsdecode(path)))
                 if entry.is_dir(follow_symlinks=False):
                     depth = max(depth, level + 1)
                     if level + 1 < max_depth:
@@ -4302,8 +4618,9 @@ def _extract_tar_into(spool: Path, dest: Path) -> None:
 
     A member whose name this filesystem cannot hold under ``dest``
     (ENAMETOOLONG) is refused as a ``FilterError`` too (issue #3931), not a raw
-    ``OSError``: the Worker packs paths of up to 4095 bytes, and the staging
-    directory's own path comes before them.
+    ``OSError``: the Worker packs paths of up to 847 bytes, but the data plane
+    takes a snapshot from any holder of its credential, and the staging
+    directory's own path comes before a member's.
     """
 
     with (
@@ -4350,12 +4667,55 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
         ) from exc
 
 
+# What extracting a member into a restore's staging raises when an earlier member
+# named its path, or a directory above it, as the other kind (issue #3989): a
+# file where its directory goes (EEXIST, ENOTDIR), or a directory where it goes
+# as a file (EISDIR). The staging holds nothing but the archive's own members.
+_NAMED_BOTH_WAYS_ERRNOS = frozenset({errno.EEXIST, errno.ENOTDIR, errno.EISDIR})
+
+
+@contextlib.contextmanager
+def _named_both_ways_refused(name: str) -> Iterator[None]:
+    """Refuse the member ``name`` as a ``FilterError`` if the archive names its
+    path both as a file and as a directory (issue #3989).
+
+    The filesystem holds the restore's members as it extracts them, so the
+    member that collides with an earlier one fails there, as an ``OSError`` of
+    :data:`_NAMED_BOTH_WAYS_ERRNOS`. Refused, it is an archive nothing can be
+    restored from, as on object (``archive_member.MemberPaths``), rather than a
+    raw ``OSError`` that names the staging directory.
+    """
+
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in _NAMED_BOTH_WAYS_ERRNOS:
+            raise
+        raise tarfile.FilterError(
+            f"{name!r}, or a directory above it, is named both as a file and as "
+            "a directory"
+        ) from exc
+
+
 def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     """:func:`_plain_member_filter` on the member read without the tar root
-    prefix (issue #3574); the ``./`` root entry itself is skipped."""
+    prefix (issue #3574); the ``./`` root entry itself is skipped.
+
+    A member past the member-name rule's :data:`MAX_DIRECTORY_DEPTH` directory
+    levels is refused first (issue #4607), as the Worker packs none: ``tarfile``
+    creates a member's missing parents with the recursive ``os.makedirs``, which
+    raised ``RecursionError`` about 1,000 levels down.
+    """
 
     plain = without_tar_root_prefix(member)
-    return None if plain is None else _plain_member_filter(plain, dest)
+    if plain is None:
+        return None
+    components, _ = path_size(plain.name)
+    if components - (0 if plain.isdir() else 1) > MAX_DIRECTORY_DEPTH:
+        raise tarfile.FilterError(
+            f"{plain.name!r} is deeper than {MAX_DIRECTORY_DEPTH} directory levels"
+        )
+    return _plain_member_filter(plain, dest)
 
 
 def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:
@@ -4567,7 +4927,10 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
     holding a member the filter refuses (issue #3371): it reads, but nothing can
     be restored from it, override or not, which is the verdict that error models.
     So does one holding a member whose name this filesystem cannot hold
-    (ENAMETOOLONG, issue #3931), which the object backend restores.
+    (ENAMETOOLONG, issue #3931), which the object backend restores. So does one
+    that names one path both as a file and as a directory (issue #3989), as on
+    object: here the extraction of the later member fails
+    (:func:`_named_both_ways_refused`), so the walk keeps no member's path.
 
     The archive is read to its end (issue #3798), as the upload gate reads it: the
     tar is decompressed by ``GzipReader`` and walked through
@@ -4610,7 +4973,10 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
                 if member is None:
                     continue
                 refuse_unrestorable_member(member)
-                with _name_too_long_refused(member.name):
+                with (
+                    _name_too_long_refused(member.name),
+                    _named_both_ways_refused(member.name),
+                ):
                     safe = _plain_member_filter(member, str(dest))
                     safe = safe.replace(name=posixpath.normpath(safe.name), deep=False)
                     if is_reserved_root_member(safe.name):

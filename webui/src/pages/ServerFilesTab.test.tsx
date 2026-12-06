@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import { unzipSync } from "fflate";
 import type { ComponentProps } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -160,6 +160,47 @@ function renderPage(
   );
   return { ...result, queryClient };
 }
+
+// Render the page under the window's own history, as main.tsx does, so a test
+// can press the browser's Back and Forward (window.history).
+function renderPageInBrowser() {
+  window.history.replaceState(null, "", `/communities/${CID}/servers/${SID}`);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <BrowserRouter>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <Routes>
+            <Route
+              path="/communities/:cid/servers/:sid"
+              element={<ServerDetailPage />}
+            />
+          </Routes>
+        </ToastProvider>
+      </QueryClientProvider>
+    </BrowserRouter>,
+  );
+}
+
+// Press the browser's Back (-1) or Forward (1). Inside act, so the router's
+// location and the tab's answer to it have rendered when this returns.
+async function browserGo(delta: number) {
+  await act(async () => {
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history.go(delta);
+    await popped;
+  });
+}
+
+function urlParam(name: string) {
+  return new URLSearchParams(window.location.search).get(name);
+}
+
+const fileViewer = () => document.querySelector(".file-viewer");
 
 async function openFiles() {
   await screen.findByText("survival");
@@ -695,6 +736,56 @@ describe("ServerFilesTab viewer / editor", () => {
     );
     expect(document.querySelector(".file-layout.two-pane")).toBeNull();
   });
+
+  it("follows the browser's Back and Forward, and asks first while a draft is held (#1484)", async () => {
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const params = new URL(url, "http://x").searchParams;
+      const path = params.get("path") ?? "";
+      if (!params.has("list")) {
+        return Promise.resolve({
+          path,
+          content_base64: encodeUtf8Base64("current"),
+        });
+      }
+      return Promise.resolve(
+        listing(
+          path === "plugins"
+            ? [{ name: "a.yml", kind: "file" }]
+            : [{ name: "plugins", kind: "directory" }],
+        ),
+      );
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/a\.yml/));
+    await screen.findByLabelText(t("files.editorLabel"));
+
+    await browserGo(-1);
+    expect(fileViewer()).toBeNull();
+    expect(screen.getByText(/a\.yml/)).toBeInTheDocument();
+    await browserGo(-1);
+    expect(screen.queryByText(/a\.yml/)).not.toBeInTheDocument();
+    await browserGo(1);
+    expect(screen.getByText(/a\.yml/)).toBeInTheDocument();
+    await browserGo(1);
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+
+    // Back with a draft held puts the URL back and asks; Discard then goes.
+    await browserGo(-1);
+    expect(screen.getByText(t("files.unsaved.title"))).toBeInTheDocument();
+    expect(urlParam("file")).toBe("plugins/a.yml");
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    expect(urlParam("dir")).toBe("plugins");
+    expect(urlParam("file")).toBeNull();
+  });
 });
 
 describe("ServerFilesTab operations", () => {
@@ -887,15 +978,329 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
-  it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
-    // The object backend drops a folder with its last file, and a parent that
-    // held only that folder with it: their listings then answer 404.
+  // Open a.txt, type a draft into it, then delete `name` from its context menu
+  // with the API answering `answer`.
+  async function deleteBesideADraft(name: string, answer: () => Promise<void>) {
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: encodeUtf8Base64("current"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(
+          listing([
+            { name: "a.txt", kind: "file" },
+            { name: "b.txt", kind: "file" },
+          ]),
+        );
+      }
+      return Promise.resolve(server());
+    });
+    mockApi.delete.mockImplementation(answer);
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    fireEvent.contextMenu(
+      screen.getByRole("checkbox", { name }).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+  }
+
+  it("keeps the open file and its draft when the store stops answering a delete of another file (#3317)", async () => {
+    await deleteBesideADraft("b.txt", () =>
+      Promise.reject(new ApiError(503, { reason: "storage_unavailable" })),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the open file and its draft when another file is deleted (#4490)", async () => {
+    await deleteBesideADraft("b.txt", () => Promise.resolve());
+
+    expect(await screen.findByText(t("files.deleted"))).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks before it drops the draft of the open file it deleted (#4490)", async () => {
+    await deleteBesideADraft("a.txt", () => Promise.resolve());
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+  });
+
+  // Open a.txt beside b.txt and the folder world2 (which holds x.txt), tick
+  // its checkbox, and return its editor. Every delete and rename succeeds.
+  async function openAndSelectA() {
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+      if (!url.includes("list=")) {
+        return Promise.resolve({
+          path,
+          content_base64: encodeUtf8Base64(`text of ${path}`),
+        });
+      }
+      if (path === "world2") {
+        return Promise.resolve(listing([{ name: "x.txt", kind: "file" }]));
+      }
+      return Promise.resolve(
+        listing([
+          { name: "a.txt", kind: "file" },
+          { name: "b.txt", kind: "file" },
+          { name: "world2", kind: "directory" },
+        ]),
+      );
+    });
+    mockApi.delete.mockResolvedValue(undefined);
+    mockApi.post.mockResolvedValue(undefined);
+    renderPage();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/a\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "a.txt" }));
+    return editor;
+  }
+
+  // Type `archive` into the move dialog and confirm it.
+  function moveToArchive() {
+    fireEvent.change(screen.getByLabelText(t("files.bulk.move.destLabel")), {
+      target: { value: "archive" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.move.confirm") }),
+    );
+  }
+
+  async function expectViewerClosed() {
+    await waitFor(() =>
+      expect(
+        screen.queryByLabelText(t("files.editorLabel")),
+      ).not.toBeInTheDocument(),
+    );
+  }
+
+  it("asks before it drops the draft of the open file it renamed with F2, then closes it (#4492)", async () => {
+    const editor = await openAndSelectA();
+    fireEvent.change(editor, { target: { value: "DRAFT" } });
+
+    fireEvent.keyDown(document, { key: "F2" });
+    fireEvent.change(screen.getByLabelText(t("files.newName")), {
+      target: { value: "z.txt" },
+    });
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: t("files.rename") })
+        .at(-1) as HTMLElement,
+    );
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await expectViewerClosed();
+  });
+
+  it("closes the open file it moved with Move to… (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "a.txt" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.moveTo") }),
+    );
+    moveToArchive();
+
+    await expectViewerClosed();
+  });
+
+  it("closes the open file a bulk delete took (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+    );
+
+    await expectViewerClosed();
+  });
+
+  it("closes the open file a bulk move took (#4492)", async () => {
+    await openAndSelectA();
+
+    fireEvent.click(screen.getByRole("button", { name: t("files.bulk.move") }));
+    moveToArchive();
+
+    await expectViewerClosed();
+  });
+
+  // Open a.txt and bulk-delete it, with the delete held until the returned
+  // `release` runs, so the test can act in the tab while it is in flight.
+  async function bulkDeleteTheOpenFileHeld() {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openAndSelectA();
+    mockApi.delete.mockImplementation(() => held);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+    return async () => {
+      await act(async () => release());
+      await screen.findByText(t("files.bulk.delete.done", { done: 1 }));
+    };
+  }
+
+  it("keeps another file and its draft opened while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.click(screen.getByText(/b\.txt/));
+    await waitFor(() =>
+      expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+        "text of b.txt",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT-B" },
+    });
+    await release();
+
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue(
+      "DRAFT-B",
+    );
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stays in the folder entered while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.click(screen.getByText(/world2/));
+    await screen.findByText(/x\.txt/);
+    await release();
+
+    expect(screen.getByText(/x\.txt/)).toBeInTheDocument();
+    expect(screen.queryByText(/b\.txt/)).not.toBeInTheDocument();
+  });
+
+  it("asks before it drops a draft typed while a delete of the open file was in flight (#4492)", async () => {
+    const release = await bulkDeleteTheOpenFileHeld();
+
+    fireEvent.change(screen.getByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+    await release();
+
+    expect(
+      await screen.findByText(t("files.unsaved.title")),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(t("files.editorLabel"))).toHaveValue("DRAFT");
+  });
+
+  it("says a delete the store stopped answering may have landed, and lists again (#3317)", async () => {
+    // The delete removed the file before the store stopped answering.
+    let attempted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      return Promise.resolve(
+        listing(
+          attempted
+            ? [{ name: "keep.txt", kind: "file" }]
+            : [
+                { name: "junk.txt", kind: "file" },
+                { name: "keep.txt", kind: "file" },
+              ],
+        ),
+      );
+    });
+    mockApi.delete.mockImplementation(() => {
+      attempted = true;
+      return Promise.reject(
+        new ApiError(503, { reason: "storage_unavailable" }),
+      );
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.contextMenu(
+      (await screen.findByText(/junk\.txt/)).closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText(/junk\.txt/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/keep\.txt/)).toBeInTheDocument();
+  });
+
+  // plugins/Foo/data/config.yml is the only file under plugins/Foo, beside
+  // plugins/Bar.jar, and every delete lands. The object backend drops a folder
+  // with its last file, and a parent that held only that folder with it: once
+  // config.yml is deleted, their listings answer 404, and so does the file.
+  function routeObjectBackendTree() {
     let deleted = false;
     mockApi.get.mockImplementation((url: string) => {
       if (!url.includes("/files?path=")) return Promise.resolve(server());
-      const dir = new URL(url, "http://x").searchParams.get("path");
-      if (deleted && (dir === "plugins/Foo/data" || dir === "plugins/Foo")) {
+      const params = new URL(url, "http://x").searchParams;
+      const dir = params.get("path");
+      if (
+        deleted &&
+        (dir === "plugins/Foo/data" ||
+          dir === "plugins/Foo" ||
+          dir === "plugins/Foo/data/config.yml")
+      ) {
         return Promise.reject(new ApiError(404, { reason: "not_found" }));
+      }
+      if (!params.has("list")) {
+        return Promise.resolve({
+          path: dir,
+          content_base64: encodeUtf8Base64("current"),
+        });
       }
       const entries = {
         "": [{ name: "plugins", kind: "directory" as const }],
@@ -918,6 +1323,10 @@ describe("ServerFilesTab operations", () => {
       deleted = true;
       return Promise.resolve(undefined);
     });
+  }
+
+  it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
+    routeObjectBackendTree();
     renderPage();
     await openFiles();
     fireEvent.click(await screen.findByText(/plugins/));
@@ -947,6 +1356,51 @@ describe("ServerFilesTab operations", () => {
       expect(screen.queryByText(/Foo/)).not.toBeInTheDocument();
       expect(screen.queryByText(/config\.yml/)).not.toBeInTheDocument();
     });
+  });
+
+  it("closes the open file its delete took on Discard, though the delete emptied its folder (#4508)", async () => {
+    routeObjectBackendTree();
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/Foo/));
+    fireEvent.click(await screen.findByText(/data/));
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "config.yml" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    // The draft asks first, while the tab steps up out of the gone folders.
+    await screen.findByText(t("files.unsaved.title"));
+    await waitFor(() => expect(urlParam("dir")).toBe("plugins"));
+    await screen.findByText(/Bar\.jar/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe("?dir=plugins"));
+    expect(screen.getByText(/Bar\.jar/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
+
+    // The next Back lands on the entry the step-up left, and the tab follows.
+    await browserGo(-1);
+    expect(urlParam("file")).toBe("plugins/Foo/data/config.yml");
+    expect(fileViewer()).not.toBeNull();
   });
 
   it("stays in the folder when a delete leaves a file in it (#4271)", async () => {
@@ -1513,6 +1967,53 @@ describe("ServerFilesTab history + rollback", () => {
     expect(await screen.findByText(t("files.rolledBack"))).toBeInTheDocument();
     expect(reads).toBe(2);
     expect(editor).toHaveValue("restored");
+  });
+
+  it("reads the open file again after a rollback the store stopped answering during (#3317)", async () => {
+    let reads = 0;
+    let landed = false;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.includes("/files/history")) {
+        return Promise.resolve({ path: "a b.txt", versions: [VID1] });
+      }
+      if (path.includes("/files?path=") && !path.includes("list=")) {
+        reads += 1;
+        return Promise.resolve({
+          path: "a b.txt",
+          content_base64: encodeUtf8Base64(landed ? "restored" : "current"),
+        });
+      }
+      if (path.includes("/files?path=")) {
+        return Promise.resolve(listing([{ name: "a b.txt", kind: "file" }]));
+      }
+      return Promise.resolve(server());
+    });
+    // The rollback landed before the store stopped answering.
+    mockApi.post.mockImplementation(() => {
+      landed = true;
+      return Promise.reject(
+        new ApiError(503, { reason: "storage_unavailable" }),
+      );
+    });
+    renderPage();
+    await openFiles();
+
+    fireEvent.click(await screen.findByText(/a b\.txt/));
+    const editor = await screen.findByLabelText(t("files.editorLabel"));
+    expect(editor).toHaveValue("current");
+    fireEvent.click(screen.getByRole("button", { name: t("files.history") }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("files.history.rollback") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.rollback.confirm") }),
+    );
+
+    expect(
+      await screen.findByText(t("files.error.storageMayHaveApplied")),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(editor).toHaveValue("restored"));
+    expect(reads).toBe(2);
   });
 
   it("shows a not-previewable message for a binary version", async () => {

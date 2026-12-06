@@ -129,12 +129,14 @@ class Server:
         The server is crashed under a running intent (a stopped one is owed no
         restart), the crash's reason is one the next attempt fails the same way
         (:data:`NOT_RESTARTED_CRASH_REASONS`), and it was reported after the
-        last write to the row (``observed_at > updated_at``). ``updated_at`` is
-        bumped by every row write, not only an intent commit: an operator start,
-        and also an edit, a rename, a Geyser install or removal that moves the
-        Bedrock port, the Bedrock gate-flip sweep, and a restart the Worker then
-        refuses. Each such write re-arms one restart, which fails the same way
-        and is reported again, so it costs one more attempt, never a loop. The
+        row's last intent commit or edit (``observed_at > updated_at``).
+        ``updated_at`` is bumped by every such write (``update`` and
+        ``update_lifecycle``), not by an observed-state report, a release or a
+        hold's record: an operator start, and also an edit, a rename, a Geyser
+        install or removal that moves the Bedrock port, the Bedrock gate-flip
+        sweep, and a restart the Worker then refuses. Each such write re-arms
+        one restart, which fails the same way and is reported again, so it costs
+        one more attempt, never a loop. The
         start case is what this protects: after a stop and start the row reads
         ``crashed`` with the old reason until the Worker reports the new launch,
         and a start whose answer was lost there is owed a replay.

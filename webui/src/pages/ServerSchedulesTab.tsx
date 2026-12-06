@@ -22,6 +22,7 @@ import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
   utf8ByteLength,
 } from "../api/limits.ts";
@@ -265,10 +266,21 @@ export function ServerSchedulesTab({
   // so a schedule:manage holder with no action permission cannot create at all.
   const permittedActions = ACTIONS.filter(canAction);
   const canCreate = canManage && permittedActions.length > 0;
+  const canReadBackups = can("backup:read", { serverId });
   // The keep-all warning links to the Backups tab's retention editor, which
   // needs both (WEBUI_SPEC.md 6.7); without them it shows the text alone.
   const canSetRetention =
-    can("backup:read", { serverId }) && can("backup:schedule", { serverId });
+    canReadBackups && can("backup:schedule", { serverId });
+  // The warning reads the server, not the schedule list (#4167), so a member
+  // who cannot read schedules but can read backups gets it too.
+  const unboundedWarning = (canRead || canReadBackups) &&
+    backupsGrowUnbounded(server) && (
+      <UnboundedBackupsWarning>
+        {canSetRetention && (
+          <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
+        )}
+      </UnboundedBackupsWarning>
+    );
 
   const listQuery = useQuery({
     queryKey: schedulesKey(communityId, serverId),
@@ -287,6 +299,12 @@ export function ServerSchedulesTab({
     queryClient.invalidateQueries({
       queryKey: schedulesKey(communityId, serverId),
     });
+    // The server read says whether a backup schedule is enabled (#4167), so
+    // the keep-all warning follows this tab's own writes without waiting on
+    // their status frame.
+    queryClient.invalidateQueries({
+      queryKey: serverKey(communityId, serverId),
+    });
   };
 
   // Show the schedule a write answered with, and refetch in the background
@@ -301,6 +319,13 @@ export function ServerSchedulesTab({
 
   const onError = (error: unknown) => {
     if (onForbidden(error)) {
+      return;
+    }
+    // A schedule another member deleted: no retry can change it, so the list
+    // is read again (#4530).
+    if (error instanceof ApiError && error.reason === "not_found") {
+      showToast(t("schedules.error.gone"), "error");
+      refresh();
       return;
     }
     showToast(t("schedules.error.generic"), "error");
@@ -353,7 +378,12 @@ export function ServerSchedulesTab({
   });
 
   if (!canRead) {
-    return <p className="sub">{t("schedules.noRead")}</p>;
+    return (
+      <>
+        {unboundedWarning}
+        <p className="sub">{t("schedules.noRead")}</p>
+      </>
+    );
   }
   if (listQuery.isPending) {
     return <p className="sub">{t("schedules.loading")}</p>;
@@ -368,13 +398,7 @@ export function ServerSchedulesTab({
 
   return (
     <section className="schedules">
-      {backupsGrowUnbounded(schedules, server.backup_retention) && (
-        <UnboundedBackupsWarning>
-          {canSetRetention && (
-            <Link to="#backups">{t("schedules.retentionWarning.link")}</Link>
-          )}
-        </UnboundedBackupsWarning>
-      )}
+      {unboundedWarning}
       {canCreate && (
         <div className="schedules-toolbar">
           <button
@@ -640,11 +664,13 @@ function ScheduleDialog({
     "keepLast",
   );
   const [keepLast, setKeepLast] = useState("7");
-  // A whole number of 1 or more, or null for any other input.
+  // A whole number from 1 to MAX_RETENTION_COUNT (#4519), or null for any
+  // other input.
   const keepLastN =
     keepLast.trim() !== "" &&
     Number.isInteger(Number(keepLast)) &&
-    Number(keepLast) >= 1
+    Number(keepLast) >= 1 &&
+    Number(keepLast) <= MAX_RETENTION_COUNT
       ? Number(keepLast)
       : null;
   // Keep-last N deletes the server's scheduled backups beyond N as soon as it
@@ -666,10 +692,15 @@ function ScheduleDialog({
         { signal },
       ),
   });
+  // A scheduled backup of unknown size is not counted. The listing has tried
+  // to size it, so the store reports its archive missing: it ranks behind
+  // every sized one and the prune does not delete it (#4162). The backups
+  // beyond N are then the sized ones beyond N.
   const scheduledBackups =
     canReadBackups && backupsQuery.isSuccess && backupsQuery.isFetchedAfterMount
       ? backupsQuery.data.backups.filter(
-          (backup) => backup.source === "scheduled",
+          (backup) =>
+            backup.source === "scheduled" && backup.size_bytes !== null,
         ).length
       : null;
   const pruneCount =
@@ -761,6 +792,18 @@ function ScheduleDialog({
       return;
     }
     switch (error.reason) {
+      case "not_found":
+        // The schedule being edited is gone, so no Save can succeed (#4530).
+        // A create's 404 is the server's, which the generic toast covers.
+        if (editing) {
+          showToast(t("schedules.error.gone"), "error");
+          queryClient.invalidateQueries({
+            queryKey: schedulesKey(communityId, serverId),
+          });
+          onClose();
+          return;
+        }
+        break;
       case "invalid_cron":
         setCadenceError(t("schedules.error.invalidCron"));
         return;
@@ -864,25 +907,25 @@ function ScheduleDialog({
       try {
         // The policy shown came from the cached server, which the status
         // frame of one set from another session may not have reached yet
-        // (#4169): read it afresh and leave a policy that now exists in place.
-        const current = await api.get(
-          apiPath("/api/communities/{community_id}/servers/{server_id}", {
-            community_id: communityId,
-            server_id: serverId,
-          }),
-        );
-        if (current.backup_retention != null) {
-          return { saved, retention: "kept" };
-        }
+        // (#4169): the PUT sets the policy only while none is set, and a
+        // policy that now exists is left in place (#4168).
         await api.put(
           apiPath(
             "/api/communities/{community_id}/servers/{server_id}/backups/retention",
             { community_id: communityId, server_id: serverId },
           ),
-          { body: JSON.stringify({ keep_last: keepLastN }) },
+          {
+            body: JSON.stringify({ keep_last: keepLastN, only_if_unset: true }),
+          },
         );
         return { saved, retention: "set" };
       } catch (error) {
+        if (
+          error instanceof ApiError &&
+          error.reason === "retention_already_set"
+        ) {
+          return { saved, retention: "kept" };
+        }
         // A 403 means the cached capabilities are stale (WEBUI_SPEC.md 7.3).
         onForbidden(error);
         return { saved, retention: "failed" };
@@ -908,8 +951,9 @@ function ScheduleDialog({
           queryKey: serverKey(communityId, serverId),
         });
         queryClient.invalidateQueries({ queryKey: serversKey(communityId) });
-        // The PUT prunes scheduled backups before it responds, so the backups
-        // table and stats strip refetch too, as after the Backups tab's editor.
+        // The PUT starts a prune of the scheduled backups, which runs on after
+        // it responds (#4168), so the backups table and stats strip refetch
+        // too, as after the Backups tab's editor.
         queryClient.invalidateQueries({
           queryKey: backupsKey(communityId, serverId),
         });
@@ -961,7 +1005,9 @@ function ScheduleDialog({
       return;
     }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
-      setRetentionError(t("backups.retention.error.keepLast"));
+      setRetentionError(
+        t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
+      );
       return;
     }
     save.mutate();
@@ -1309,6 +1355,7 @@ function ScheduleDialog({
               <input
                 type="number"
                 min={1}
+                max={MAX_RETENTION_COUNT}
                 value={keepLast}
                 onChange={(e) => {
                   setKeepLast(e.target.value);

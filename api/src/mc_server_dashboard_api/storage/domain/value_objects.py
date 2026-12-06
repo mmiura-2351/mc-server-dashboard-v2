@@ -52,6 +52,18 @@ _SHA256_HEX = re.compile(r"\A[0-9a-f]{64}\Z")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
+def _has_bytes(part: str) -> bool:
+    """Whether ``part`` encodes to bytes: UTF-8, where a surrogate escape
+    (U+DC80-U+DCFF, as a name that is not UTF-8 decodes) stands for its one byte.
+    Any other lone surrogate has none (issue #3989)."""
+
+    try:
+        part.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class JarKey:
     """The content address of a stored JAR: its lowercase-hex SHA-256.
@@ -74,6 +86,20 @@ class BackupKey:
     """An opaque handle to a retained backup archive (STORAGE.md Section 3.3)."""
 
     value: str
+
+
+@dataclass(frozen=True)
+class GenerationStamp:
+    """The server's generation marker as one read (STORAGE.md Section 2).
+
+    ``generation`` and ``publisher`` are lines 1 and 2. ``base`` (line 3) is the
+    base generation the publisher declared, written only by a snapshot commit
+    that declared one (issue #4005); every other write of the marker drops it.
+    """
+
+    generation: int
+    publisher: str | None = None
+    base: int | None = None
 
 
 @dataclass(frozen=True)
@@ -157,7 +183,11 @@ class RelPath:
     Construction enforces the string-level traversal rules (STORAGE.md Section 6):
     the path must not be absolute, must not contain a ``..`` component, and no
     component may carry an ASCII control character (C0 0x00-0x1F or DEL 0x7F) —
-    the latter is a header/log injection surface (CRLF can split a header).
+    the latter is a header/log injection surface (CRLF can split a header). Nor
+    may a component carry a lone surrogate other than a surrogate escape (issue
+    #3989): it has no bytes, so no backend can hold the name (fs cannot encode
+    it, nor can botocore a key). A surrogate escape stands for the byte of a name
+    that is not UTF-8, which fs holds, so it stays allowed.
     Quotes and non-ASCII unicode stay allowed (legitimate filenames; the quote is
     handled at the Content-Disposition reflection point). ``.`` components and
     redundant separators are normalised away. ``.`` (or the empty string) denotes
@@ -184,6 +214,10 @@ class RelPath:
             if _CONTROL_CHARS.search(part):
                 raise PathTraversalError(
                     f"rel_path component has a control character: {raw!r}"
+                )
+            if not _has_bytes(part):
+                raise PathTraversalError(
+                    f"rel_path component has a character with no bytes: {raw!r}"
                 )
             parts.append(part)
         object.__setattr__(self, "parts", tuple(parts))

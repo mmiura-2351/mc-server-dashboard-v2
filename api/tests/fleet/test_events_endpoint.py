@@ -428,6 +428,7 @@ def test_slow_consumer_receives_a_gap_frame_then_a_fresh_snapshot() -> None:
         "final_snapshot_failed_worker_id": None,
         "backup_retention": None,
         "creation_incomplete": False,
+        "has_enabled_backup_schedule": False,
     }
     assert third["payload"] == {"state": "3"}
 
@@ -605,6 +606,7 @@ def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() ->
         "final_snapshot_failed_worker_id": None,
         "backup_retention": {"keep_last": 7},
         "creation_incomplete": True,
+        "has_enabled_backup_schedule": False,
     }
     assert frame["ts"].endswith("Z")
 
@@ -623,7 +625,8 @@ def test_snapshot_wire_text_is_the_compact_frame_shape() -> None:
         '"assigned_worker_id":null,"crash_reason":null,"crash_detail":null,'
         '"crash_not_restarted":false,"final_snapshot_refusal":null,'
         '"final_snapshot_failure":null,"final_snapshot_failed_worker_id":null,'
-        '"backup_retention":null,"creation_incomplete":false}}'
+        '"backup_retention":null,"creation_incomplete":false,'
+        '"has_enabled_backup_schedule":false}}'
     )
 
 

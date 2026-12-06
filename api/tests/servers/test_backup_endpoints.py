@@ -95,8 +95,11 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
 )
 from mc_server_dashboard_api.servers.application.backups import (
     ListedBackup,
+    PruneScheduledBackups,
     RestoreBackup,
     RestoreResult,
+    RetentionPrunes,
+    SetBackupRetention,
     UploadBackup,
     download_grant_resource,
 )
@@ -323,7 +326,7 @@ def _app(
     upload: _FakeUseCase | None = None,
     statistics: _FakeUseCase | None = None,
     global_statistics: _FakeUseCase | None = None,
-    set_retention: _FakeUseCase | None = None,
+    set_retention: _FakeUseCase | SetBackupRetention | None = None,
     clear_retention: _FakeUseCase | None = None,
     recorder: RecordingAuditRecorder | None = None,
     is_admin: bool = False,
@@ -3487,7 +3490,6 @@ def _upload_through_the_route(
         pytest.param(_member("dev/null", tarfile.CHRTYPE), id="char-device"),
         pytest.param(_member("dev/sda", tarfile.BLKTYPE), id="block-device"),
         pytest.param(_member("pipe", tarfile.FIFOTYPE), id="fifo"),
-        pytest.param(_member("world\\..\\escape"), id="backslash-dot-dot"),
     ],
 )
 def test_upload_of_a_member_restore_refuses_is_422_and_stores_nothing(
@@ -3497,6 +3499,60 @@ def test_upload_of_a_member_restore_refuses_is_422_and_stores_nothing(
 
     assert resp.status_code == 422
     assert resp.json()["reason"] == "invalid_archive"
+    assert store.stored == []
+    assert backups.by_id == {}
+
+
+def _members(*members: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in members:
+            info = tarfile.TarInfo(name=name)
+            info.type = kind
+            data = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data) if data else None)
+    return buf.getvalue()
+
+
+_BOTH_WAYS = "unsafe member: 'a' is named both as a file and as a directory"
+
+
+@pytest.mark.parametrize(
+    ("content", "detail"),
+    [
+        pytest.param(
+            _members(("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+            f"{_BOTH_WAYS} (above 'a/b')",
+            id="file-then-below",
+        ),
+        pytest.param(
+            _members(("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+            _BOTH_WAYS,
+            id="file-then-directory",
+        ),
+        pytest.param(
+            _members(("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+            f"{_BOTH_WAYS} (above 'a/b')",
+            id="below-then-file",
+        ),
+        pytest.param(
+            _members(("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+            _BOTH_WAYS,
+            id="directory-then-file",
+        ),
+    ],
+)
+def test_upload_of_a_path_named_both_as_a_file_and_a_directory_is_422(
+    content: bytes, detail: str
+) -> None:
+    # No restore can hold a file and a directory at one path, in either order
+    # (issue #3989), so the upload refuses the archive before storing it.
+    resp, store, backups, _ = _upload_through_the_route(content)
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "invalid_archive"
+    assert resp.json()["detail"] == detail
     assert store.stored == []
     assert backups.by_id == {}
 
@@ -3881,6 +3937,91 @@ def test_put_retention_unknown_server_is_404() -> None:
         _url(uuid.uuid4(), uuid.uuid4(), "/retention"), json={"keep_last": 3}
     )
     assert resp.status_code == 404
+
+
+class _RecordingPrunes(RetentionPrunes):
+    """Records the servers whose prune a policy write starts, and runs none."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started: list[ServerId] = []
+
+    def start(
+        self,
+        prune: PruneScheduledBackups,
+        *,
+        community_id: ServerCommunityId,
+        server_id: ServerId,
+    ) -> None:
+        self.started.append(server_id)
+
+
+def test_put_retention_only_if_unset_refuses_a_policy_already_set() -> None:
+    # Issue #4168: a write that sets the policy only while none is set finds
+    # one set since, such as from another session. It answers 409, the stored
+    # policy stays, and no prune starts.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    stored = _stopped_server(community_id, server_id)
+    stored.backup_retention = {"keep_last": 3}
+    servers.seed(stored)
+    uow = ServersFakeUnitOfWork(servers=servers)
+    prunes = _RecordingPrunes()
+    use_case = SetBackupRetention(
+        uow=uow,
+        prune=PruneScheduledBackups(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            audit=RecordingAuditRecorder(),
+            clock=ServersFakeClock(_NOW),
+            lifecycle_lock=FakeLifecycleLock(),
+        ),
+        prunes=prunes,
+    )
+    app = _app(member=True, allow=True, set_retention=use_case)
+    client = _client(app)
+
+    resp = client.put(
+        _url(community_id, server_id, "/retention"),
+        json={"keep_last": 1, "only_if_unset": True},
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "retention_already_set"
+    assert servers.by_id[ServerId(server_id)].backup_retention == {"keep_last": 3}
+    assert prunes.started == []
+
+
+@pytest.mark.parametrize("field", ["keep_last", "daily", "weekly", "monthly"])
+def test_put_retention_refuses_a_count_over_the_bound(field: str) -> None:
+    # Issue #4519: an unbounded count made the prune loop without end. A count
+    # over 10,000 is refused before the use case runs: nothing is stored and
+    # no prune starts.
+    community_id, server_id = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    servers.seed(_stopped_server(community_id, server_id))
+    uow = ServersFakeUnitOfWork(servers=servers)
+    prunes = _RecordingPrunes()
+    use_case = SetBackupRetention(
+        uow=uow,
+        prune=PruneScheduledBackups(
+            uow=uow,
+            backup_store=FakeBackupArchiveStore(),
+            audit=RecordingAuditRecorder(),
+            clock=ServersFakeClock(_NOW),
+            lifecycle_lock=FakeLifecycleLock(),
+        ),
+        prunes=prunes,
+    )
+    app = _app(member=True, allow=True, set_retention=use_case)
+    client = _client(app)
+
+    resp = client.put(_url(community_id, server_id, "/retention"), json={field: 10_001})
+
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert servers.by_id[ServerId(server_id)].backup_retention is None
+    assert prunes.started == []
 
 
 def test_delete_retention_is_204_and_not_parsed_as_backup_id() -> None:

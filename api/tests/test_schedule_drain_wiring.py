@@ -58,6 +58,9 @@ class _HeldRunner:
             raise
         self.finished += 1
 
+    async def send_warnings(self) -> None:
+        await asyncio.sleep(0)
+
 
 async def _drained(self: SqlAlchemyWorkerDrainStore) -> frozenset[WorkerId]:
     return frozenset()

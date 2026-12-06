@@ -35,6 +35,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     IntegrityCheckError,
     MissingRegionsError,
     NotFoundError,
+    PathOccupiedError,
     PathTraversalError,
     SnapshotHandleError,
     StaleGenerationError,
@@ -75,6 +76,7 @@ from tests.storage.helpers import (
     gnu_tar,
     gnu_tar_sparse_archive_cut_in_its_extension_block,
     healthy_region_bytes,
+    ingest_depth_lifted,
     malicious_tar_with_escape,
     mode_invariant_corrupt_region_bytes,
     needs_gnu_tar,
@@ -2131,47 +2133,63 @@ def _files_levels_deep(levels: int) -> dict[str, bytes]:
     return {"/".join(["d"] * (levels - 1) + ["f"]): b"deep"}
 
 
-async def test_a_member_1100_levels_deep_restores_and_is_packed_again(
+async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     harness: StorageHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file 1,100 levels deep is healthy and restores on BOTH backends (issue
-    #3859), and the working set it leaves is hydrated, backed up, restored over
-    and pruned: the server can start, be backed up and be deleted. The fs
-    adapter creates a member's directories and packs a working set one level at
-    a time; ``Path.mkdir`` and ``tarfile.add`` recursed once a level and raised
-    ``RecursionError``."""
+    """A file 1,100 levels deep is published on BOTH backends (issue #3859), and
+    the working set it leaves is hydrated, backed up and pruned: the server can
+    start, be backed up and be deleted. The fs adapter creates a member's
+    directories and packs a working set one level at a time; ``Path.mkdir`` and
+    ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
+    path is past the member-name rule's 847 bytes, so restore and the health
+    probe refuse a backup of it (issue #4278), and it is published as a
+    snapshot, with a member for each directory as a pack writes it. The
+    snapshot ingest refuses a member past the rule's 128 directory levels (issue
+    #4607), so the ingest's bound is lifted here: a store written before that
+    refusal can hold such a tree."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
     monkeypatch.setattr(os, "fsync", lambda fd: None)
     files = _files_levels_deep(1100)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for level in range(1, 1100):
+            directory = tarfile.TarInfo("/".join(["d"] * level))
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
     community, server = new_scope()
-    key = await harness.storage.put_backup(
-        community, server, stream_of(gzip.compress(tar_bytes(files)))
-    )
+    handle = await harness.storage.begin_snapshot(community, server)
+    with ingest_depth_lifted():
+        await harness.storage.write_snapshot(
+            handle, stream_of(buf.getvalue(), chunk=1 << 20)
+        )
+    await harness.storage.commit_snapshot(handle)
 
-    assert (await harness.storage.check_backup_health(community, server, key)).healthy
-    await harness.storage.restore_backup(community, server, key)
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == files
     backup = await harness.storage.create_backup_from_current(community, server)
     blob = await drain(harness.storage.open_backup(community, server, backup))
     assert read_tar(blob) == files
-    await harness.storage.restore_backup(community, server, key)
     await harness.storage.prune_to_final_snapshot(community, server)
 
 
 async def test_a_backup_written_of_a_deep_working_set_restores(
     harness: StorageHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A backup the platform writes of a working set 600 levels deep restores on
-    BOTH backends (issue #3859), and the working set is hydrated again. Not at
-    1,100 levels: the fs writer gives every level a directory member, and the
-    fs restore's member filter resolves each member's path, which took about
-    46 s there."""
+    """A backup the platform writes of a working set 400 levels deep restores on
+    BOTH backends (issue #3859), and the working set is hydrated again. Not
+    deeper: 400 levels are 799 bytes, near the member-name rule's 847 (issue
+    #4278), and the fs writer gives every level a directory member, and the fs
+    restore's member filter resolves each member's path, which took about 46 s
+    at 1,100 levels."""
 
     monkeypatch.setattr(os, "fsync", lambda fd: None)  # as above
-    files = _files_levels_deep(600)
+    files = _files_levels_deep(400)
     community, server = new_scope()
     key = await harness.storage.put_backup(
         community, server, stream_of(gzip.compress(tar_bytes(files)))
@@ -2386,6 +2404,13 @@ _ODD_MEMBERS: dict[str, tuple[str, bytes, str]] = {
     "dot_segment": ("world/./level.dat", tarfile.REGTYPE, ""),
     "dot_after_root_prefix": ("././extra.dat", tarfile.REGTYPE, ""),
     "empty_after_root_prefix": (".//extra.dat", tarfile.REGTYPE, ""),
+    # One byte past the member-name rule's path cap (issue #4278): no object key
+    # of 1024 bytes holds it below a restore's staging prefix.
+    "path_past_the_cap": (
+        "/".join(["p" * 200] * 4 + ["p" * 44]),
+        tarfile.REGTYPE,
+        "",
+    ),
 }
 
 
@@ -2474,8 +2499,9 @@ async def test_snapshot_ingest_takes_a_dot_rooted_tar_on_both_backends(
 async def test_archive_member_rule_refuses_the_same_members_on_both_backends(
     harness: StorageHarness, shape: str, force: bool
 ) -> None:
-    """A link, special, absolute or ``..`` member makes the archive
-    ``ArchiveUnreadableError`` on BOTH backends (issue #3550), for the restore —
+    """A link, special, absolute or ``..`` member, or one past the path cap (issue
+    #4278), makes the archive ``ArchiveUnreadableError`` on BOTH backends (issue
+    #3550), for the restore —
     ``force`` or not, the live snapshot untouched — and for the health probe."""
 
     community, server = new_scope()
@@ -2512,6 +2538,72 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
 
     blob = await drain(harness.storage.open_hydrate_source(community, server))
     assert read_tar(blob) == _CLEAN_MEMBERS
+
+
+# An archive that names one path both as a file and as a directory, in each order
+# (issue #3989). fs raised the later member's raw OSError, and object restored
+# both keys or the later one.
+_NAMED_BOTH_WAYS = {
+    "file-then-below": (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+    "file-then-directory": (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+    "below-then-file": (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+    "directory-then-file": (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+}
+
+
+def _named_both_ways_targz(order: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in _NAMED_BOTH_WAYS[order]:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            body = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_restore_refuses_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """Restore raises ``ArchiveUnreadableError`` naming the cause on BOTH
+    backends, and the live world stays (issue #3989)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.restore_backup(community, server, key)
+
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_the_health_check_finds_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """The health probe raises ``ArchiveUnreadableError`` naming the cause on
+    BOTH backends, as restore does (issue #3989)."""
+
+    community, server = new_scope()
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.check_backup_health(community, server, key)
 
 
 async def test_delete_backup_is_idempotent(harness: StorageHarness) -> None:
@@ -3017,12 +3109,13 @@ async def test_a_255_byte_name_is_written_on_both_backends(
 
 
 async def test_subtree_extent_measures_the_names_below_as_stored(
-    harness: StorageHarness,
+    harness: StorageHarness, backend: str
 ) -> None:
     """A directory's deepest level and longest path below it (issue #3973).
 
-    Measured on the names as stored, in bytes: a name no ``RelPath`` can spell
-    (a C0 or DEL character) counts like any other, and is not refused.
+    Measured on the names as stored, in the bytes of their object keys (issue
+    #3979): a name no ``RelPath`` can spell (a C0 or DEL character) counts like
+    any other, and is not refused.
     """
 
     community, server = new_scope()
@@ -3039,9 +3132,11 @@ async def test_subtree_extent_measures_the_names_below_as_stored(
         },
     )
 
-    # An empty directory is measured as the name it is: on object, its marker key
-    # is not a name, so ``a/b/emptydir`` is 12 bytes, not 17.
+    # An empty directory is measured as stored: on object, make-dir keeps it as
+    # a marker key, a name a move carries (issue #3979), so ``a/b/emptydir/.dir``
+    # is 17 bytes; fs holds the directory alone, ``a/b/emptydir``, 12 bytes.
     await harness.storage.make_dir(community, server, RelPath("top/a/b/emptydir"))
+    marker = len("/.dir") if backend == "object" else 0
 
     extent = await harness.storage.subtree_extent(
         community, server, RelPath("top"), max_depth=129
@@ -3049,13 +3144,14 @@ async def test_subtree_extent_measures_the_names_below_as_stored(
 
     # ``a/b/emptydir`` is level 3; four three-byte characters and ``/q`` are 14
     # bytes.
-    assert extent == SubtreeExtent(depth=3, longest=14)
+    longest = max(14, 12 + marker)
+    assert extent == SubtreeExtent(depth=3, longest=longest)
     assert await harness.storage.subtree_extent(
         community, server, RelPath("."), max_depth=129
-    ) == SubtreeExtent(depth=4, longest=len("top/") + 14)
+    ) == SubtreeExtent(depth=4, longest=len("top/") + longest)
     assert await harness.storage.subtree_extent(
         community, server, RelPath("top/a/b/emptydir"), max_depth=129
-    ) == SubtreeExtent(depth=0, longest=0)
+    ) == SubtreeExtent(depth=0, longest=len(".dir") if backend == "object" else 0)
 
 
 async def test_subtree_extent_of_a_path_that_is_not_a_directory_is_a_miss(
@@ -3713,6 +3809,65 @@ async def test_make_dir_then_write_file_under_it(harness: StorageHarness) -> Non
     assert {e.name for e in entries} == {"p.jar"}
 
 
+async def test_a_file_in_the_way_of_a_mutation_is_a_conflict(
+    harness: StorageHarness,
+) -> None:
+    """A mutation that needs a file's name as a directory is a conflict (#4318).
+
+    ``regular/child`` reaches its leaf through ``regular``, a plain file. fs cannot
+    make that directory (ENOTDIR / EEXIST, issue #2433). The object backend has no
+    directories and used to write the key below the file, so the name listed as a
+    file and as a directory. Both refuse it and leave the store as it was.
+    """
+
+    community, server = new_scope()
+    await harness.publish(community, server, {"regular": b"X", "g": b"G", "dd/i": b"I"})
+    storage = harness.storage
+    under_file = RelPath("regular/child")
+
+    with pytest.raises(PathOccupiedError):
+        await storage.write_file(community, server, under_file, b"NEW")
+    with pytest.raises(PathOccupiedError):
+        await storage.make_dir(community, server, under_file)
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_file(community, server, RelPath("g"), under_file)
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_dir(community, server, RelPath("dd"), under_file)
+
+    assert await storage.read_file(community, server, RelPath("regular")) == b"X"
+    assert await storage.read_file(community, server, RelPath("g")) == b"G"
+    assert await storage.read_file(community, server, RelPath("dd/i")) == b"I"
+    root = await storage.list_dir(community, server, RelPath("."))
+    assert sorted((e.name, e.is_dir) for e in root) == [
+        ("dd", True),
+        ("g", False),
+        ("regular", False),
+    ]
+
+
+# 12 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(12 * 10 + 30)
+async def test_make_dir_onto_a_file_is_a_conflict(harness: StorageHarness) -> None:
+    """``make_dir`` onto a file's name is a conflict, and the file still saves.
+
+    The object backend used to write the ``.dir`` marker below the file, so the
+    name listed twice and every later save of the file was refused (#4324).
+    """
+
+    community, server = new_scope()
+    await harness.publish(community, server, {"occupied": b"X"})
+
+    with pytest.raises(PathOccupiedError):
+        await harness.storage.make_dir(community, server, RelPath("occupied"))
+
+    await harness.storage.write_file(community, server, RelPath("occupied"), b"Y")
+    assert (
+        await harness.storage.read_file(community, server, RelPath("occupied")) == b"Y"
+    )
+    root = await harness.storage.list_dir(community, server, RelPath("."))
+    assert [(e.name, e.is_dir) for e in root] == [("occupied", False)]
+
+
 # 11 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
 @pytest.mark.timeout(11 * 10 + 30)
 async def test_rename_file_moves_without_version_capture(
@@ -3821,7 +3976,7 @@ async def test_rename_dir_moves_a_make_dir_only_directory(
     only object-backend key is its ``.dir`` marker (#1125). Afterwards the
     destination lists empty -- still a directory, not a miss -- and the source's
     name is free. The destination is fresh: renaming onto one that already exists
-    has no single rule yet (#3030).
+    is a conflict (#3030).
     """
 
     community, server = new_scope()
@@ -3850,6 +4005,50 @@ async def test_rename_missing_dir_is_not_found(harness: StorageHarness) -> None:
         await harness.storage.rename_dir(
             community, server, RelPath("nope"), RelPath("dest")
         )
+
+
+# 10 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(10 * 10 + 30)
+@pytest.mark.parametrize("occupant", ["file", "empty_dir", "dir_with_a_file"])
+async def test_rename_dir_onto_an_existing_destination_is_a_conflict(
+    harness: StorageHarness, occupant: str
+) -> None:
+    """``rename_dir`` refuses a destination that exists, whatever stands there (#3030).
+
+    fs replaced an empty directory and let a raw ENOTEMPTY escape for one holding
+    a file; the object backend merged the source into either. Both now raise
+    ``PathOccupiedError`` and leave the source and the destination as they were.
+    """
+
+    community, server = new_scope()
+    storage = harness.storage
+    files = {"src/a": b"A"}
+    if occupant == "file":
+        files["dst"] = b"D"
+    elif occupant == "dir_with_a_file":
+        files["dst/b"] = b"B"
+    await harness.publish(community, server, files)
+    if occupant == "empty_dir":
+        await storage.make_dir(community, server, RelPath("dst"))
+
+    async def view() -> tuple[object, ...]:
+        root = await storage.list_dir(community, server, RelPath("."))
+        dst = RelPath("dst")
+        return (
+            sorted((e.name, e.is_dir) for e in root),
+            [e.name for e in await storage.list_dir(community, server, RelPath("src"))],
+            await storage.read_file(community, server, RelPath("src/a")),
+            await storage.read_file(community, server, dst)
+            if occupant == "file"
+            else [e.name for e in await storage.list_dir(community, server, dst)],
+        )
+
+    before = await view()
+
+    with pytest.raises(PathOccupiedError):
+        await storage.rename_dir(community, server, RelPath("src"), RelPath("dst"))
+
+    assert await view() == before
 
 
 async def test_sweep_never_reclaims_live_snapshot(harness: StorageHarness) -> None:

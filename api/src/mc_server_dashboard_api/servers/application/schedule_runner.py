@@ -16,7 +16,10 @@ Outcome taxonomy (owner-confirmed):
   ``restart`` on a server that is not settled-running, a ``start`` on a server
   that is not at rest, a ``backup`` with ``only_when_running`` on a server that
   is at rest (issue #2236), or any action while the server is transitional. Recorded
-  as an honest history row, *not* notified (nothing was attempted).
+  as an honest history row, *not* notified (nothing was attempted). So is a
+  ``backup`` of a server at rest whose store is still at the generation of its
+  newest scheduled backup, with the detail ``unchanged`` (issue #4083):
+  :class:`CreateBackup` decides it under the lifecycle lock and writes nothing.
 * **failure** — the dispatch reached the Worker / use case and was refused or the
   Worker was unavailable. Recorded and audited every occurrence; notified only on
   the failing *edge* (issue #2269): a schedule stuck failing every interval emits
@@ -134,13 +137,16 @@ the skip it ends in writes a row of its own (issue #4175). The audit event and
 the notification go out once, after the record that returns.
 Accepted: a replayed ``backup`` is one more archive, not a harmless duplicate. It
 takes storage, and under a keep-last retention it can push an older backup out.
+A replay of a server at rest whose store has not changed since the archive the
+first run wrote is the exception: it is skipped ``unchanged`` (issue #4083).
 A replayed lifecycle/command occurrence is bounded by the same
 :data:`LATE_RUN_GRACE` staleness gate (a restart later than the grace advances
 without executing). A backup's FAILURE run can also stand beside a complete
 backup: :class:`CreateBackup` keeps the archive of a row whose COMMIT was sent
 but not confirmed, and still raises (issue #4086). Running the occurrence once
 bounds that to one backup per run, though the FAILURE arms the one-shot retry,
-which can add another.
+which can add another, unless the server is at rest, the row stands and the
+store has not changed: the retry is then skipped ``unchanged``.
 
 A schedule edited or deleted mid-run (issue #3314): the runner claims a due
 schedule just before dispatching it, re-reading its row under ``SELECT ... FOR
@@ -199,6 +205,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
     BackupStorageUnavailableError,
     BackupTooLargeError,
+    BackupUnchangedError,
     BackupUnsettledError,
     CommandDispatchError,
     InvalidLifecycleTransitionError,
@@ -261,12 +268,16 @@ _MAX_CONCURRENT_RUNS = 4
 # The floor of the warning-send grace: how late a due player warning may still
 # broadcast (issue #1839). The effective grace is derived at wiring time as
 # max(floor, tick_seconds) — see :func:`effective_warning_grace` — so a step
-# whose offset exceeds the tick always fires: at worst one tick late, and always
-# strictly before the occurrence (the look-ahead only surfaces still-future
-# occurrences). A step whose whole send window nonetheless passes unsent — an
-# offset smaller than a coarse tick, or a schedule created/enabled after the
-# warn instant — is consumed and logged instead of broadcast late: a warning
-# that missed its moment is worthless, unlike the occurrence it heralds
+# whose offset exceeds the tick fires at worst one tick late, and before the
+# occurrence (the look-ahead only surfaces occurrences still ahead of the pass's
+# clock read). The warning pass runs beside the tick, so a long action does not
+# delay it (issue #4531). A warning pass that itself runs long, on a Worker slow
+# to answer a ``say``, still delays its later sends and the next pass. A step
+# due while its server is mid-transition waits for it to run again, within the
+# grace (issue #4551). A step whose whole send window nonetheless passes unsent
+# — an offset smaller than a coarse tick, or a schedule created/enabled after
+# the warn instant — is consumed and logged instead of broadcast late: a
+# warning that missed its moment is worthless, unlike the occurrence it heralds
 # (LATE_RUN_GRACE). The in-memory sent-state makes each step fire once.
 WARNING_GRACE_FLOOR = dt.timedelta(seconds=60)
 
@@ -283,13 +294,15 @@ def effective_warning_grace(tick_seconds: float) -> dt.timedelta:
 
 
 # Use-case exceptions that mean the action's precondition was unmet at dispatch
-# time (a state change raced the runner's pre-check): classified as a skip, not a
-# failure, so no spurious notification fires.
+# time (a state change raced the runner's pre-check, or a backup found nothing
+# changed, issue #4083): classified as a skip, not a failure, so no spurious
+# notification fires.
 _SKIP_ERRORS = (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     ServerNotRunningError,
     BackupUnsettledError,
+    BackupUnchangedError,
 )
 
 
@@ -335,6 +348,8 @@ def _skip_detail(exc: ServerError) -> str:
         return "server not running"
     if isinstance(exc, BackupUnsettledError):
         return "server transitional"
+    if isinstance(exc, BackupUnchangedError):
+        return "unchanged"
     return "precondition changed"
 
 
@@ -575,9 +590,10 @@ class ExecuteScheduleAction:
         the start command, or on a refusal :class:`StartServer` compensates, the
         intent is reverted and the start will not happen. Once the start command
         is reached, an unreachable Worker, a lost answer (a timeout or a
-        disconnect) or a ``BUSY`` refusal leaves the intent and assignment
-        standing, and so does a hydrate refused ``BUSY``, ``UNAVAILABLE`` or
-        ``EXPIRED`` (issue #3890), and a wait for the Worker's uploads that used
+        disconnect) or a ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` refusal leaves
+        the intent and assignment standing (issue #3923), and so does a hydrate
+        refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` (issue #3890) or left
+        unanswered (issue #3923), and a wait for the Worker's uploads that used
         the hydrate budget (issue #3950). The reconciler re-sends the start once the
         assigned Worker is connected (it skips the row while that Worker is gone).
         The row tells these apart.
@@ -654,6 +670,9 @@ class RunScheduleTick:
     uow: UnitOfWork
     make_execute: Callable[[], ExecuteScheduleAction]
     send_command: SendServerCommand
+    # The warning pass's own unit of work: it runs beside the tick (issue
+    # #4531), and a unit of work holds one session at a time.
+    warning_uow: UnitOfWork
     calculator: NextRunCalculator
     audit: AuditRecorder
     notifier: ServerNotifier
@@ -789,11 +808,11 @@ class RunScheduleTick:
                 _LOG.exception(
                     "schedule %s retry failed; continuing", schedule_id.value
                 )
-        # Broadcast any player warnings whose moment has arrived for still-upcoming
-        # stop/restart occurrences. Independent of the due poll above: the two
-        # never overlap (a warning fires while now < T, the occurrence while
-        # now >= T), so ordering does not matter.
-        await self._send_warnings(now)
+        # Drop the sent-state of the occurrences this tick has handled, so it
+        # stays bounded. Here rather than in the warning pass, which runs beside
+        # the tick (issue #4531): pruned there, an occurrence still waiting for
+        # its run would read its sent steps as missed.
+        self._warned = {key for key in self._warned if key[1] > now}
 
     async def _run_due(
         self,
@@ -843,8 +862,10 @@ class RunScheduleTick:
             return
         # A warning step still unsent now can never fire (a warning broadcasts
         # only strictly before its occurrence): its window fell between two
-        # coarse ticks, or a restart lost the sent-state. Best-effort means
-        # observable — name each such step before the action runs.
+        # coarse ticks, a restart lost the sent-state, or the step was held
+        # while its server stayed mid-transition up to the occurrence, before
+        # its grace ran out (issue #4551). Best-effort means observable — name
+        # each such step before the action runs.
         occurrence = schedule.next_run_at
         if occurrence is not None:
             for step in schedule.warning_steps:
@@ -1160,7 +1181,7 @@ class RunScheduleTick:
                 schedule.id.value,
             )
 
-    async def _send_warnings(self, now: dt.datetime) -> None:
+    async def send_warnings(self) -> None:
         """Broadcast due player warnings for still-upcoming stop/restart runs (#1839).
 
         The look-ahead sibling of the due poll: for each enabled stop/restart
@@ -1169,17 +1190,25 @@ class RunScheduleTick:
         arrived, as the fixed ``say <message>`` form through
         :class:`SendServerCommand`. Best-effort — an offline server or a failed
         dispatch is logged and skipped, never a run row and never touching the
-        occurrence at T. The in-memory sent-state fires each step once; stale
-        entries (occurrences now in the past) are pruned so it stays bounded.
+        occurrence at T; a server mid-transition holds the step for a later pass
+        within the grace (issue #4551). The in-memory sent-state fires each step
+        once; the tick prunes the entries of the occurrences it has handled.
+
+        The schedule loop runs it in a task of its own, beside :meth:`tick`, on
+        its own clock read (issue #4531): an action that runs for minutes on any
+        server neither delays another server's warning nor lets its send window
+        pass.
         """
 
-        self._warned = {key for key in self._warned if key[1] > now}
+        now = self.clock.now()
         until = now + dt.timedelta(minutes=MAX_WARNING_OFFSET_MINUTES)
-        async with self.uow:
-            candidates = await self.uow.schedules.list_warning_candidates(now, until)
+        async with self.warning_uow:
+            candidates = await self.warning_uow.schedules.list_warning_candidates(
+                now, until
+            )
             # Commit the poll transaction so a corrupt row quarantined by the
             # look-ahead is persisted rather than rolled back (issue #2150).
-            await self.uow.commit()
+            await self.warning_uow.commit()
         for schedule in candidates:
             try:
                 await self._warn_schedule(schedule, now)
@@ -1201,20 +1230,29 @@ class RunScheduleTick:
                 continue  # not yet due
             if now - warn_at > self.warning_grace:
                 # The whole send window passed unsent — the schedule was created
-                # or enabled after the warn instant, or the runner was down
-                # across the window. Consume the step and log once: best-effort
-                # means observable, and a warning never broadcasts this late.
+                # or enabled after the warn instant, the runner was down across
+                # the window, or the server stayed mid-transition through it.
+                # Consume the step and log once: best-effort means observable,
+                # and a warning never broadcasts this late.
                 self._warned.add(key)
                 self._log_missed_step(schedule, step)
                 continue
             due.append(step)
         if not due:
             return
-        async with self.uow:
-            server = await self.uow.servers.get_by_id(schedule.server_id)
+        async with self.warning_uow:
+            server = await self.warning_uow.servers.get_by_id(schedule.server_id)
+        if server is not None and not _is_running(server) and not server.is_at_rest():
+            # Mid-transition (another schedule's restart of the server in flight,
+            # say): leave the steps pending, so a later pass sends them once the
+            # server runs again, or the grace check above consumes them (#4551).
+            _LOG.debug(
+                "schedule %s warnings held: server transitional", schedule.id.value
+            )
+            return
         # Consume each due step up front (whether it broadcasts or is skipped) so a
-        # transient offline server or a failed dispatch is never retried — a warning
-        # that missed its moment is worthless.
+        # server at rest or a failed dispatch is never retried — a warning that
+        # missed its moment is worthless.
         for step in due:
             self._warned.add((schedule.id, occurrence, step.offset_minutes))
         if server is None or not _is_running(server):

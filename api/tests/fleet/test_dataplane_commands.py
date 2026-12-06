@@ -102,3 +102,19 @@ def test_launch_commands_carry_their_edits_in_proto() -> None:
     assert [(e.path, e.content) for e in restart.restart.edits_before_launch] == [
         ("ops.json", b"[]")
     ]
+
+
+def test_start_carries_its_server_properties_seed_in_proto() -> None:
+    # The Worker writes the seed when the working set has no server.properties,
+    # so it must reach the wire StartServer (issue #2826).
+    api = _to_api_command(
+        "cmd-9",
+        "server-9",
+        StartServerCommand(
+            driver=DriverKind.CONTAINER,
+            jar_relpath="server.jar",
+            minecraft_version="1.21",
+            server_properties_seed=b"server-port=30001\n",
+        ),
+    )
+    assert api.start.server_properties_seed == b"server-port=30001\n"

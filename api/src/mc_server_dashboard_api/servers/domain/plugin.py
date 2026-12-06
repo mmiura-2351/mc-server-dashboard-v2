@@ -255,6 +255,10 @@ def working_set_present(*, enabled: bool, side: PluginSide) -> bool:
     return enabled and side != "client"
 
 
+# What a disable appends to a jar's name (:func:`working_set_path`).
+_DISABLED_SUFFIX = ".disabled"
+
+
 def working_set_path(*, clean_path: str, enabled: bool, side: PluginSide) -> str | None:
     """The working-set path a plugin's jar should occupy (issue #1308).
 
@@ -272,7 +276,37 @@ def working_set_path(*, clean_path: str, enabled: bool, side: PluginSide) -> str
 
     if not working_set_present(enabled=True, side=side):
         return None
-    return clean_path if enabled else f"{clean_path}.disabled"
+    return clean_path if enabled else f"{clean_path}{_DISABLED_SUFFIX}"
+
+
+def strip_disabled_suffix(path: str) -> str:
+    """``path`` less a trailing ``.disabled``, in any case (issue #4566).
+
+    A restore and the Files guard take a disabled jar's suffix in any case, so
+    every reader of the suffix strips it so; :func:`working_set_path` writes it in
+    lowercase.
+    """
+
+    if path[-len(_DISABLED_SUFFIX) :].lower() == _DISABLED_SUFFIX:
+        return path[: -len(_DISABLED_SUFFIX)]
+    return path
+
+
+def current_working_set_path(plugin: ServerPlugin) -> str | None:
+    """The working-set path a plugin's jar occupies now (issue #4566).
+
+    :func:`working_set_path` of the row's recorded state, except that a row whose
+    ``rel_path`` carries the ``.disabled`` suffix names its file as it is: a
+    restore keeps the suffix in the case it found it.
+    """
+
+    clean_path = strip_disabled_suffix(plugin.rel_path)
+    path = working_set_path(
+        clean_path=clean_path, enabled=plugin.enabled, side=plugin.side
+    )
+    if path is not None and clean_path != plugin.rel_path:
+        return plugin.rel_path
+    return path
 
 
 def content_dir_for_server_type(server_type: ServerType) -> str:

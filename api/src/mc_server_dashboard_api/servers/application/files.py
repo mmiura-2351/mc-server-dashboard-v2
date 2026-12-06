@@ -61,10 +61,13 @@ from mc_server_dashboard_api.archive_member import (
     EndCheckedReader,
     GzipMemberLimitError,
     GzipReader,
+    HeaderCheckedTarInfo,
     HeaderLimitError,
 )
 from mc_server_dashboard_api.member_name import (
     MAX_DIRECTORY_DEPTH,
+    MAX_MADE_DIRECTORY_PATH_BYTES,
+    PATH_TOO_LONG,
     component_refusal,
     extent_refusal,
     member_name_refusal,
@@ -203,16 +206,17 @@ _DECOMPRESS_CHUNK_BYTES = 1024 * 1024
 # gzip members, ``GzipMemberLimitError``, which the doors catch first to name
 # it) or in
 # ``tarfile`` (``ReadError``: a bad first header, damaged deflate data under a
-# header; ``ValueError`` for a GNU sparse field that does not read as a number,
-# which it converts with a bare ``int()``: a PAX field, or the sparse 1.0 map in
-# the member's data block), and ``EndCheckedReader`` adds a ``ReadError``
+# header), and ``EndCheckedReader`` adds a ``ReadError``
 # for a walk that did not stop at the end-of-archive marker or anything but zeros
 # past it, and ``CappedReader`` one for a walk that seeks back (#3810). A walk
 # over the header limits is a ``ReadError`` too, ``HeaderLimitError``, which the
-# doors catch first to name it. ``tarfile`` reads a chain of extended headers
-# recursively, so a few hundred of them before a member are a ``RecursionError``
-# (#3810): it unwinds before it is caught, and the readers do not recurse
-# otherwise.
+# doors catch first to name it. Both readers read the headers through
+# ``HeaderCheckedTarInfo``, as restore does (issue #3828), so a header
+# ``tarfile`` fails on with ``ValueError`` (a GNU sparse field that does not read
+# as a number), ``IndexError`` (a tar cut inside an old GNU sparse extension
+# block) or ``RecursionError`` (a chain of a few hundred extended headers, #3810),
+# and one whose size, sparse map or name cannot describe a file, is a
+# ``ReadError`` too.
 # ``zipfile`` raises far more than ``BadZipFile``:
 # ``zlib.error``, ``LZMAError`` and ``OSError`` (bzip2) for damaged member data,
 # ``EOFError`` for short member data, ``RuntimeError`` for an encrypted member and
@@ -230,8 +234,6 @@ _TAR_GZ_READ_ERRORS: tuple[type[Exception], ...] = (
     EOFError,
     zlib.error,
     gzip.BadGzipFile,
-    ValueError,
-    RecursionError,
 )
 _ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
     zipfile.BadZipFile,
@@ -294,15 +296,21 @@ def _refuse_root(rel_path: str) -> None:
 
 
 def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
-    """Reject a Files API path that is a direct child of the content directory.
+    """Reject a Files API path that is the content directory or a managed jar.
 
-    The content directory (``mods/`` or ``plugins/``) is managed exclusively by
-    the Plugin API for its top-level files (the managed JARs). Subdirectory
-    config files (e.g. ``plugins/Essentials/config.yml``) are user-editable and
-    pass through (issue #1670). Server types that do not support plugins
-    (vanilla) are unguarded -- :func:`content_dir_for_server_type` raises
-    :class:`UnsupportedPluginServerTypeError` for those, which we catch and
-    skip.
+    The Plugin API alone manages the jars at the top level of the content
+    directory (``mods/`` or ``plugins/``): a name ending in ``.jar`` or
+    ``.jar.disabled``, in any case, as the restore reconcile counts them. A path
+    below such a name, at any depth, is refused too (issue #4557): a real jar has
+    no children, so the path could only make or touch a folder at a jar's name,
+    which delete and rename refuse. Everything else under the content
+    directory -- a plugin's config folder (issue #4541), a file nested in one
+    (issue #1670), any other top-level file -- is user data and passes through.
+    The judgment is by name alone, so a rename destination that does not exist
+    yet is judged the same way as an existing path. Server types that do not
+    support plugins (vanilla) are unguarded -- :func:`content_dir_for_server_type`
+    raises :class:`UnsupportedPluginServerTypeError` for those, which we catch
+    and skip.
     """
 
     try:
@@ -310,11 +318,15 @@ def _guard_content_dir(server_type: ServerType, rel_path: str) -> None:
     except UnsupportedPluginServerTypeError:
         return
 
-    normalized = str(PurePosixPath(rel_path))
-    if normalized == content_dir:
+    normalized = PurePosixPath(rel_path)
+    if str(normalized) == content_dir:
         raise ContentDirProtectedError(rel_path)
-    prefix = f"{content_dir}/"
-    if normalized.startswith(prefix) and "/" not in normalized[len(prefix) :]:
+    parts = normalized.parts
+    if (
+        len(parts) > 1
+        and parts[0] == content_dir
+        and parts[1].lower().endswith((".jar", ".jar.disabled"))
+    ):
         raise ContentDirProtectedError(rel_path)
 
 
@@ -410,7 +422,7 @@ def _refuse_unstorable(rel_path: str, *, is_dir: bool) -> None:
 
     ``rel_path`` is a name the mutation creates, ``is_dir`` whether it is a
     directory. Too deep for the Worker to snapshot is ``path_too_deep``, a
-    component past 255 bytes ``name_too_long`` and a path past 4,095 bytes
+    component past 255 bytes ``name_too_long`` and a path past 847 bytes
     ``path_too_long``, on either backend alike. A server import and the backup
     upload ask only this, so the platform's own export or backup of names a
     running server created still uploads again. So does a rollback that creates
@@ -972,6 +984,9 @@ class RollbackFile:
     A rollback of a file that no longer exists creates its name again, so it asks
     the member-name rule first (:func:`_refuse_unstorable`, issue #4008). A name
     still there is republished in place, so it does not ask.
+
+    A managed jar is the Plugin API's alone (:func:`_guard_content_dir`, issue
+    #4542), as for every other Files mutation.
     """
 
     uow: UnitOfWork
@@ -999,6 +1014,7 @@ class RollbackFile:
                 server = await _load(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerNotStoppedError)
+            _guard_content_dir(server.server_type, rel_path)
             if not await _path_exists(
                 self.file_store, community_id, server_id, rel_path
             ):
@@ -1071,6 +1087,8 @@ def _archive_entries(
     byte it decompresses counts toward ``max_bytes``, headers and skipped data
     included. A walk that seeks back, or reads a chain of extended headers too
     long for ``tarfile``, is :class:`UnreadableArchiveError` (issue #3810). So is
+    a member header the storage walks refuse, read through
+    ``HeaderCheckedTarInfo`` as they read it (issue #3828). So is
     one over the header limits, named in its ``refusal``: more than 1 MiB of
     headers between two members, or members holding more than 32 PAX records
     each or 8 Mi characters of names, link names and PAX records in all. A gzip
@@ -1252,6 +1270,69 @@ def _judge_extract_target(
     _refuse_unnamable(target, is_dir=False)
 
 
+async def _refuse_unwritable_targets(
+    file_store: FileStore,
+    community_id: CommunityId,
+    server_id: ServerId,
+    targets: list[str],
+) -> None:
+    """Refuse an extract whose member the store would refuse, before any write.
+
+    The store refuses a file written onto the root or an existing directory
+    (``invalid_path``), and one below an existing file (``destination_exists``,
+    issue #4318), only when the write reaches that member, after the members
+    before it were written (issue #4317). Judged here against the store as it
+    stands, and against what the members before it write, one such member refuses
+    the whole extract with nothing written (issue #269): a member onto a directory
+    an earlier one implies answers as onto an existing directory, one below an
+    earlier member's file as below an existing file. Duplicate members stay
+    admitted (the last one wins). Each path is probed once, however many members
+    share it.
+    """
+
+    # True for a directory, False for anything else, None when nothing is there.
+    kinds: dict[str, bool | None] = {}
+    # The files the members judged so far write, and the directories they imply.
+    member_files: set[str] = set()
+    member_dirs: set[str] = set()
+
+    async def is_dir(path: str) -> bool | None:
+        if path not in kinds:
+            if not await file_store.path_exists(
+                community_id=community_id, server_id=server_id, rel_path=path
+            ):
+                kinds[path] = None
+            else:
+                try:
+                    await file_store.list_dir(
+                        community_id=community_id, server_id=server_id, rel_path=path
+                    )
+                    kinds[path] = True
+                except ServerFileNotFoundError:
+                    kinds[path] = False
+        return kinds[path]
+
+    for target in targets:
+        _refuse_root(target)
+        parts = PurePosixPath(target).parts
+        name = "/".join(parts)
+        ancestors = ["/".join(parts[:depth]) for depth in range(1, len(parts))]
+        if name in member_dirs:
+            raise InvalidFilePathError(target)
+        if any(ancestor in member_files for ancestor in ancestors):
+            raise FileAlreadyExistsError(target)
+        member_files.add(name)
+        member_dirs.update(ancestors)
+        for depth in range(1, len(parts) + 1):
+            found = await is_dir("/".join(parts[:depth]))
+            if found is None:
+                break
+            if depth < len(parts) and not found:
+                raise FileAlreadyExistsError(target)
+            if depth == len(parts) and found:
+                raise InvalidFilePathError(target)
+
+
 def _check_entry_path(name: str) -> None:
     parts = name.split("/")
     if name.startswith("/") or ".." in parts:
@@ -1332,6 +1413,7 @@ def _tar_gz_entries(
                 )
             ),
             mode="r",
+            tarinfo=HeaderCheckedTarInfo,
             stream=True,
         ) as tf,
     ):
@@ -1371,7 +1453,9 @@ class UploadFile:
     archive member is validated per entry (zip-slip defence) and the total
     extracted size is capped. No target may land UNDER the root
     ``server.properties`` name (422 ``platform_managed_path``, issue #2846) —
-    the write would create the name as a directory.
+    the write would create the name as a directory. Nor may a member land on the
+    root or a directory, or below a file, that the store holds or an earlier
+    member creates: every member is judged before the first write (issue #4317).
 
     Versioning: each written file captures a version exactly as
     :class:`WriteFile` does (one published version per file). An archive extract
@@ -1415,19 +1499,17 @@ class UploadFile:
 
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
-            await _load(self.uow, community_id, server_id)
-        # Hold the per-server lifecycle lock across the at-rest check and the
-        # (multi-file) republish so a concurrent start cannot race the upload
-        # writing into the authoritative copy (issue #827).
-        async with self.lifecycle_lock.hold(server_id) as lock:
-            async with self.uow:
-                server = await _load(self.uow, community_id, server_id)
-            if not server.is_quiescent():
-                raise server.not_quiescent_error(ServerFilesUnsettledError)
-
-            _guard_content_dir(server.server_type, _join(dir_path, filename))
-
-            if extract:
+            server_type = (await _load(self.uow, community_id, server_id)).server_type
+        with ArchiveSpill() if extract else nullcontext(None) as spill:
+            if spill is not None:
+                # Both reads of the archive run before the lock (issue #3917). Each
+                # can queue on the pool behind other servers' validations, and a
+                # lock held meanwhile turns every lifecycle operation on this
+                # server away with 409 server_busy. Their verdicts depend on the
+                # body, the member paths and the server's type, which never
+                # changes, so nothing that runs under the lock in between can
+                # change them. The checks that read the store run under the lock.
+                #
                 # Validate the whole archive (traversal / symlink / size / entry-count)
                 # in a dry-run pass BEFORE writing anything: a mid-archive rejection
                 # then leaves no partially-written versioned files (issue #269). A
@@ -1444,6 +1526,7 @@ class UploadFile:
                     max_bytes=self.max_bytes,
                     max_entries=self.max_entries,
                 )
+
                 # Guard every extracted entry by its JOINED target before writing,
                 # so a single offending member rejects the whole archive cleanly:
                 # the content directory (issue #1337), a directory at the root
@@ -1451,24 +1534,33 @@ class UploadFile:
                 # #3433) and the name rule (issue #3973). The scan runs on the
                 # pool too, with the read that spills the entries: it is per
                 # member, and on the event loop it would block every other request.
-                server_type = server.server_type
-                with ArchiveSpill() as spill:
-
-                    def judged_entries() -> None:
-                        spill.fill(
-                            filename,
-                            content,
-                            max_bytes=self.max_bytes,
-                            max_entries=self.max_entries,
+                def judged_entries(spill: ArchiveSpill) -> None:
+                    spill.fill(
+                        filename,
+                        content,
+                        max_bytes=self.max_bytes,
+                        max_entries=self.max_entries,
+                    )
+                    for member in spill.members:
+                        _judge_extract_target(
+                            self.file_store,
+                            server_type,
+                            _join(dir_path, member.path),
                         )
-                        for member in spill.members:
-                            _judge_extract_target(
-                                self.file_store,
-                                server_type,
-                                _join(dir_path, member.path),
-                            )
 
-                    await run_archive_validation(judged_entries)
+                await run_archive_validation(judged_entries, spill)
+            # Hold the per-server lifecycle lock across the at-rest check and the
+            # (multi-file) republish so a concurrent start cannot race the upload
+            # writing into the authoritative copy (issue #827).
+            async with self.lifecycle_lock.hold(server_id) as lock:
+                async with self.uow:
+                    server = await _load(self.uow, community_id, server_id)
+                if not server.is_quiescent():
+                    raise server.not_quiescent_error(ServerFilesUnsettledError)
+
+                _guard_content_dir(server.server_type, _join(dir_path, filename))
+
+                if spill is not None:
                     # A member landing on the root server.properties is a write of
                     # that file, so it faces the same platform-key guard (issue
                     # #2809) — in this same pre-write scan, against ONE baseline read
@@ -1490,6 +1582,15 @@ class UploadFile:
                             await _refuse_platform_key_change(
                                 properties_baseline, incoming
                             )
+                    # A member landing on the root or a directory, or below a file,
+                    # is refused by the store only at its own write: judge them all
+                    # against the store first (issue #4317).
+                    await _refuse_unwritable_targets(
+                        self.file_store,
+                        community_id,
+                        server_id,
+                        [_join(dir_path, member.path) for member in spill.members],
+                    )
                     # Duplicate entry names (two members with the same path) are
                     # written in archive order, so the last occurrence wins — the
                     # same last-write semantics a sequence of plain writes would
@@ -1506,33 +1607,33 @@ class UploadFile:
                             rel_path=_join(dir_path, member.path),
                             content=spill.open(member),
                         )
-                return
-            _refuse_dir_at_root_properties(
-                str(PurePosixPath(_join(dir_path, filename)).parent)
-            )
-            _refuse_reserved_root_name(_join(dir_path, filename))
-            _refuse_unnamable(_join(dir_path, filename), is_dir=False)
-            if _is_root_server_properties(_join(dir_path, filename)):
-                # The guard refuses more than MAX_EDIT_BYTES, so no more than that
-                # and one byte is read.
-                await _guard_at_rest_properties(
-                    self.file_store,
+                    return
+                _refuse_dir_at_root_properties(
+                    str(PurePosixPath(_join(dir_path, filename)).parent)
+                )
+                _refuse_reserved_root_name(_join(dir_path, filename))
+                _refuse_unnamable(_join(dir_path, filename), is_dir=False)
+                if _is_root_server_properties(_join(dir_path, filename)):
+                    # The guard refuses more than MAX_EDIT_BYTES, so no more than that
+                    # and one byte is read.
+                    await _guard_at_rest_properties(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=_join(dir_path, filename),
+                        incoming=await asyncio.to_thread(
+                            _read_head, content, MAX_EDIT_BYTES + 1
+                        ),
+                    )
+                # The write relies on the lifecycle lock (issue #3927).
+                await lock.ensure_held()
+                content.seek(0)
+                await self.file_store.write_file(
                     community_id=community_id,
                     server_id=server_id,
                     rel_path=_join(dir_path, filename),
-                    incoming=await asyncio.to_thread(
-                        _read_head, content, MAX_EDIT_BYTES + 1
-                    ),
+                    content=content,
                 )
-            # The write relies on the lifecycle lock (issue #3927).
-            await lock.ensure_held()
-            content.seek(0)
-            await self.file_store.write_file(
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=_join(dir_path, filename),
-                content=content,
-            )
 
 
 def _read_head(content: BinaryIO, size: int) -> bytes:
@@ -1850,7 +1951,12 @@ class MakeDir:
     (issue #1944), and the root ``server.properties`` path is rejected with 422
     ``platform_managed_path`` since a directory there breaks the platform's own
     writes (issue #2812). Both backends materialize the directory (fs: real empty
-    directory; object storage: zero-byte ``.dir`` marker, issue #1125).
+    directory; object storage: zero-byte ``.dir`` marker, issue #1125). So the
+    directory is held to the member-name rule's path cap less the marker's 5
+    bytes, ``path_too_long`` past it, on both backends alike (issue #3979).
+
+    A managed jar is the Plugin API's alone (:func:`_guard_content_dir`, issue
+    #4557), as for every other Files mutation.
     """
 
     uow: UnitOfWork
@@ -1867,6 +1973,8 @@ class MakeDir:
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
+        if path_size(rel_path)[1] > MAX_MADE_DIRECTORY_PATH_BYTES:
+            raise InvalidFilePathError(rel_path, reason=PATH_TOO_LONG)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)
@@ -1877,6 +1985,7 @@ class MakeDir:
                 server = await _load(self.uow, community_id, server_id)
             if not server.is_quiescent():
                 raise server.not_quiescent_error(ServerFilesUnsettledError)
+            _guard_content_dir(server.server_type, rel_path)
             # The write relies on the lifecycle lock (issue #3927).
             await lock.ensure_held()
             await self.file_store.make_dir(

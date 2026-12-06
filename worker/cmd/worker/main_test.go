@@ -139,54 +139,50 @@ func TestContainerDriverOptionsCarryTheLogBound(t *testing.T) {
 	}
 }
 
-// TestResolveRconHost pins the RCON host-resolution gate (issue #218): only a
-// container-driven server consults the container driver's resolver; every other
-// server (and a worker with no container driver built) dials the host loopback
-// (empty host).
-func TestResolveRconHost(t *testing.T) {
-	containerResolver := func(serverID string) string {
-		if serverID == "srv-1" {
-			return "mc-srv-1"
-		}
-		return ""
+// TestResolveRconAddr pins the RCON address-resolution gate (issues #218,
+// #4513): only a container-driven server consults the container driver's
+// resolver; every other server (and a worker with no container driver built) has
+// no recorded RCON port, so there is nothing to dial.
+func TestResolveRconAddr(t *testing.T) {
+	containerResolver := func(serverID string) (string, error) {
+		return "mc-" + serverID + ":25575", nil
 	}
-	noContainerDriver := func(string) string { return "" }
+	noContainerDriver := func(string) (string, error) {
+		return "", errors.New("no container driver")
+	}
 
 	tests := []struct {
 		name              string
 		driver            string
-		containerRconHost func(string) string
-		serverID          string
+		containerRconAddr func(string) (string, error)
 		want              string
+		wantErr           bool
 	}{
 		{
-			name:              "container driver with network resolves to the container name",
+			name:              "container driver resolves to the container driver's address",
 			driver:            "container",
-			containerRconHost: containerResolver,
-			serverID:          "srv-1",
-			want:              "mc-srv-1",
+			containerRconAddr: containerResolver,
+			want:              "mc-srv-1:25575",
 		},
 		{
-			name:              "non-container driver keeps the loopback",
+			name:              "non-container driver has no address",
 			driver:            "other",
-			containerRconHost: containerResolver,
-			serverID:          "srv-1",
-			want:              "",
+			containerRconAddr: containerResolver,
+			wantErr:           true,
 		},
 		{
-			name:              "container driver with no container driver built keeps the loopback",
+			name:              "container driver with no container driver built has no address",
 			driver:            "container",
-			containerRconHost: noContainerDriver,
-			serverID:          "srv-1",
-			want:              "",
+			containerRconAddr: noContainerDriver,
+			wantErr:           true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := resolveRconHost(tc.driver, tc.containerRconHost, tc.serverID)
-			if got != tc.want {
-				t.Errorf("resolveRconHost(%q, _, %q) = %q, want %q", tc.driver, tc.serverID, got, tc.want)
+			got, err := resolveRconAddr(tc.driver, tc.containerRconAddr, "srv-1")
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Errorf("resolveRconAddr(%q, _, srv-1) = %q, %v, want %q (error %v)", tc.driver, got, err, tc.want, tc.wantErr)
 			}
 		})
 	}
@@ -590,7 +586,7 @@ type soundTreeTransfer struct {
 	gen uint64
 }
 
-func (s soundTreeTransfer) Hydrate(_ context.Context, _, _, workingDir string, _ func(uint64) []byte) (uint64, error) {
+func (s soundTreeTransfer) Hydrate(_ context.Context, _, _, workingDir, _ string, _ func(uint64) []byte) (uint64, error) {
 	if err := os.RemoveAll(workingDir); err != nil {
 		return 0, err
 	}
@@ -904,7 +900,7 @@ type stampOnlyTransfer struct {
 	gen uint64
 }
 
-func (s stampOnlyTransfer) Hydrate(context.Context, string, string, string, func(uint64) []byte) (uint64, error) {
+func (s stampOnlyTransfer) Hydrate(context.Context, string, string, string, string, func(uint64) []byte) (uint64, error) {
 	return s.gen, nil
 }
 

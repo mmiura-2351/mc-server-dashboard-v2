@@ -524,6 +524,62 @@ func TestAFailedResultIsLoggedAtInfoOnceItsSessionHasEnded(t *testing.T) {
 	}
 }
 
+// gatedStatusTransport parks the serve loop in SendStatusChange until the test
+// releases it, whatever the session's context says by then, as a send already
+// under way when the session ends.
+type gatedStatusTransport struct {
+	*fakeTransport
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (t *gatedStatusTransport) SendStatusChange(ctx context.Context, event StatusEvent) error {
+	close(t.entered)
+	<-t.release
+	return t.fakeTransport.SendStatusChange(ctx, event)
+}
+
+// gatedDialer hands out its one gated transport.
+type gatedDialer struct{ transport *gatedStatusTransport }
+
+func (d gatedDialer) Dial(context.Context) (Transport, error) { return d.transport, nil }
+
+// A result still waiting for the sender when Run is cancelled is never sent
+// (issue #4007). The API failed that command with the rest of the session's
+// in-flight commands, and a final snapshot the shutdown cancelled answers
+// TRANSFER_FAILED, which would release the server the API holds for it. The
+// serve loop picks at random among its ready cases, so each round runs a fresh
+// Runner: a loop that can pick the result does so within a few rounds.
+func TestServeSendsNoResultOnceItsSessionHasEnded(t *testing.T) {
+	for round := range 100 {
+		transport := &gatedStatusTransport{
+			fakeTransport: newFakeTransport(acceptedAck()),
+			entered:       make(chan struct{}),
+			release:       make(chan struct{}),
+		}
+		handler := newFakeHandler(CommandResult{Success: true})
+		r := NewRunner(gatedDialer{transport}, testCaps(), newFakeClock(), discardLogger(), WithCommandHandler(handler))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { _ = r.Run(ctx); close(done) }()
+
+		// The sender is busy, so the quick command's lane queues its result and
+		// exits.
+		handler.events <- StatusEvent{ServerID: "srv-1", State: "running"}
+		<-transport.entered
+		transport.commands <- Command{CommandID: "cmd-1", ServerID: "srv-1", Kind: "ServerCommand"}
+		waitFor(t, func() bool { return len(handler.handledCopy()) == 1 && r.laneCount() == 0 })
+
+		cancel()
+		close(transport.release)
+		<-done
+		if results := transport.resultsCopy(); len(results) != 0 {
+			t.Fatalf("round %d: sent %+v after the session ended, want nothing", round, results)
+		}
+	}
+}
+
 func TestFileCommandDispatchedToHandler(t *testing.T) {
 	transport := newFakeTransport(acceptedAck())
 	dialer := &fakeDialer{transports: []*fakeTransport{transport}}
@@ -1305,6 +1361,87 @@ func TestRegisterStatusResyncEmptyEmitsNothing(t *testing.T) {
 	waitFor(t, func() bool { return transport.heartbeatCount() >= 1 })
 	if n := len(transport.statusesCopy()); n != 0 {
 		t.Fatalf("statuses forwarded = %d, want 0 (empty resync is a no-op)", n)
+	}
+
+	cancel()
+	<-done
+}
+
+// A status change whose send fails is sent on the next session (issue #3746).
+// The handler has handed it over, so nothing else would report it again: the
+// next resync covers only what the Worker still holds, and a crashed instance
+// is already forgotten.
+func TestFailedStatusChangeIsSentOnTheNextSession(t *testing.T) {
+	first := newFakeTransport(acceptedAck())
+	first.statusErr = errStreamClosed
+	second := newFakeTransport(acceptedAck())
+	dialer := &fakeDialer{transports: []*fakeTransport{first, second}}
+	clock := newFakeClock()
+	handler := newFakeHandler(CommandResult{})
+	r := NewRunner(dialer, testCaps(), clock, discardLogger(),
+		WithCommandHandler(handler), WithRandFloat(func() float64 { return 0 }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = r.Run(ctx); close(done) }()
+
+	waitFor(t, func() bool { return first.registerCount() == 1 })
+	crashed := StatusEvent{ServerID: "s1", State: "crashed", Detail: "exit code 1"}
+	handler.events <- crashed
+
+	waitFor(t, func() bool {
+		clock.fireNext()
+		return second.registerCount() == 1
+	})
+	waitFor(t, func() bool { return len(second.statusesCopy()) == 1 })
+	if got := second.statusesCopy()[0]; got != crashed {
+		t.Fatalf("status on the next session = %+v, want %+v", got, crashed)
+	}
+
+	cancel()
+	<-done
+}
+
+// The status change held from a failed send goes out ahead of every event the
+// next session queues, so it never lands after a newer state for its server
+// (#3587): the API stamps each report as it reads it.
+func TestResentStatusChangeDoesNotOvertakeANewerOne(t *testing.T) {
+	first := newFakeTransport(acceptedAck())
+	first.statusErr = errStreamClosed
+	second := newFakeTransport(acceptedAck())
+	dialer := &fakeDialer{transports: []*fakeTransport{first, second}}
+	clock := newFakeClock()
+	handler := newFakeHandler(CommandResult{})
+	r := NewRunner(dialer, testCaps(), clock, discardLogger(),
+		WithCommandHandler(handler), WithRandFloat(func() float64 { return 0 }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = r.Run(ctx); close(done) }()
+
+	// The newer state is the next registration's resync report, queued before the
+	// next session sends anything.
+	waitFor(t, func() bool { return handler.resyncCallsCopy() == 1 })
+	handler.mu.Lock()
+	handler.resyncEmit = []StatusEvent{{ServerID: "s1", State: "stopped"}}
+	handler.mu.Unlock()
+	handler.events <- StatusEvent{ServerID: "s1", State: "crashed"}
+
+	waitFor(t, func() bool {
+		clock.fireNext()
+		return second.registerCount() == 1
+	})
+	waitFor(t, func() bool {
+		return slices.ContainsFunc(second.statusesCopy(), func(ev StatusEvent) bool { return ev.State == "stopped" })
+	})
+	var states []string
+	for _, ev := range second.statusesCopy() {
+		states = append(states, ev.State)
+	}
+	if want := []string{"crashed", "stopped"}; !slices.Equal(states, want) {
+		t.Fatalf("statuses on the next session = %v, want %v", states, want)
 	}
 
 	cancel()

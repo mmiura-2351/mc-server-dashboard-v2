@@ -47,6 +47,9 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     FileEntryKind as FleetFileEntryKind,
 )
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    TransferFailureReason as FleetTransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.placement import PlacementCandidate, place
 from mc_server_dashboard_api.fleet.domain.registry import WorkerRegistry
@@ -72,13 +75,21 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     FileListing as OutcomeFileListing,
 )
+from mc_server_dashboard_api.servers.domain.control_plane import (
+    TransferFailureReason as OutcomeTransferFailureReason,
+)
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreStamp,
+    may_skip_hydrate,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.object_key import unescape_key_name
 
 # Map the fleet result code to the servers outcome status (same names, distinct
 # enums on either side of the seam).
@@ -111,6 +122,16 @@ _REASON_BY_FLEET_REASON: dict[FleetFileAccessReason, OutcomeFileAccessReason] = 
     FleetFileAccessReason.PAYLOAD_TOO_LARGE: OutcomeFileAccessReason.PAYLOAD_TOO_LARGE,
 }
 
+# The same for a transfer-failure reason (issue #3976).
+_TRANSFER_REASON_BY_FLEET_REASON: dict[
+    FleetTransferFailureReason, OutcomeTransferFailureReason
+] = {
+    FleetTransferFailureReason.UNSPECIFIED: OutcomeTransferFailureReason.UNSPECIFIED,
+    FleetTransferFailureReason.MEMBER_NAME_REFUSED: (
+        OutcomeTransferFailureReason.MEMBER_NAME_REFUSED
+    ),
+}
+
 _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {
     FleetFileEntryKind.FILE: FileEntryKind.FILE,
     FleetFileEntryKind.DIRECTORY: FileEntryKind.DIRECTORY,
@@ -138,10 +159,15 @@ def _edit_commands(edits: Sequence[FileEdit]) -> tuple[EditFileCommand, ...]:
 def _to_outcome(result: CommandResult) -> CommandOutcome:
     listing = None
     if result.file_listing is not None:
+        # The Worker sends each name escaped, as an object key holds it, since a
+        # proto string must be UTF-8 (issue #4586). Its escapes are canonical; a
+        # name whose are not is kept as it came.
         listing = OutcomeFileListing(
             entries=tuple(
                 OutcomeFileEntry(
-                    name=e.name, kind=_KIND_BY_FLEET_KIND[e.kind], size=e.size
+                    name=unescape_key_name(e.name) or e.name,
+                    kind=_KIND_BY_FLEET_KIND[e.kind],
+                    size=e.size,
                 )
                 for e in result.file_listing.entries
             ),
@@ -156,6 +182,9 @@ def _to_outcome(result: CommandResult) -> CommandOutcome:
         file_access_reason=_REASON_BY_FLEET_REASON[result.file_access_reason],
         held_generation=result.held_generation,
         swap_began=result.swap_began,
+        transfer_failure_reason=_TRANSFER_REASON_BY_FLEET_REASON[
+            result.transfer_failure_reason
+        ],
         answered_at=result.answered_at,
     )
 
@@ -319,6 +348,20 @@ class FleetControlPlaneAdapter(ControlPlane):
             _fleet_worker(worker_id), str(server_id.value), generation
         )
 
+    def forget_held_generation(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> None:
+        self._registry.forget_held_generation(
+            _fleet_worker(worker_id), str(server_id.value)
+        )
+
+    def held_generation_recorded(
+        self, *, worker_id: WorkerId, server_id: ServerId
+    ) -> bool:
+        return self._registry.held_generation_recorded(
+            _fleet_worker(worker_id), str(server_id.value)
+        )
+
     def held_generation(
         self, *, worker_id: WorkerId, server_id: ServerId
     ) -> int | None:
@@ -331,14 +374,20 @@ class FleetControlPlaneAdapter(ControlPlane):
         )
 
     def holds_fresh_working_set(
-        self, *, worker_id: WorkerId, server_id: ServerId, store_generation: int
+        self, *, worker_id: WorkerId, server_id: ServerId, store: StoreStamp
     ) -> bool:
-        # Reuse the SAME held >= store predicate the lifecycle skip-hydrate decision
-        # uses (issue #763), so the reconciler's short-grace choice (issue #999) and
-        # the actual hydrate-skip can never diverge. None (nothing held) or a stale
+        # Reuse the SAME predicate the lifecycle skip-hydrate decision uses (issues
+        # #763, #4005), so the reconciler's short-grace choice (issue #999) and the
+        # actual hydrate-skip can never diverge. None (nothing held) or a stale
         # held generation -> hydrate runs -> full grace.
-        held_generation = self.held_generation(worker_id=worker_id, server_id=server_id)
-        return held_generation is not None and held_generation >= store_generation
+        return may_skip_hydrate(
+            self.held_generation(worker_id=worker_id, server_id=server_id),
+            store,
+            worker_id,
+            held_recorded=self.held_generation_recorded(
+                worker_id=worker_id, server_id=server_id
+            ),
+        )
 
     def increment_assignment(self, *, worker_id: WorkerId, server_id: ServerId) -> None:
         self._registry.increment_assignment(
@@ -366,6 +415,7 @@ class FleetControlPlaneAdapter(ControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         return await self._dispatch(
             worker_id,
@@ -378,6 +428,7 @@ class FleetControlPlaneAdapter(ControlPlane):
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
                 edits_before_launch=_edit_commands(edits),
+                server_properties_seed=server_properties_seed,
             ),
         )
 
@@ -439,6 +490,13 @@ class FleetControlPlaneAdapter(ControlPlane):
             raise RuntimeError("this control plane was built without a hydrate budget")
         return self._hydrate_timeout_seconds
 
+    def snapshot_timeout_seconds(self) -> float:
+        # A failed final snapshot waits for the Worker's uploads out of this
+        # budget (issue #4004), so an adapter that dispatches one needs it.
+        if self._snapshot_timeout_seconds is None:
+            raise RuntimeError("this control plane was built without a snapshot budget")
+        return self._snapshot_timeout_seconds
+
     def command_expiry_margin_seconds(self) -> float:
         return EXPIRY_MARGIN_SECONDS
 
@@ -449,13 +507,14 @@ class FleetControlPlaneAdapter(ControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         url = self._snapshot_url(community_id, server_id)
         outcome = await self._dispatch(
             worker_id,
             server_id,
             SnapshotCommand(
-                transfer_url=url, transfer_token=self._token(), final=final
+                transfer_url=url, transfer_token=self._token(), final=final, hold=hold
             ),
             timeout_override=self._snapshot_timeout_seconds,
         )
@@ -472,23 +531,29 @@ class FleetControlPlaneAdapter(ControlPlane):
         # declaration (dropped stream, dispatch timeout — both raise before this line)
         # is likewise safe: the inventory stays stale and the next start hydrates.
         #
-        # Recording nothing leaves an entry from earlier in the session in place, so
-        # after a stopped-id publish the inventory names a scratch that is gone, until
-        # the next registration replaces the map (issue #3350). That entry cannot skip
-        # a hydrate or earn the short held-start grace: it was at most the store
-        # generation when recorded, the publish before the deletion minted a greater
-        # one, and the store's counter never goes back, so ``held >= store`` — the
-        # only test either reader applies — stays false for it. A registration value
-        # cannot exceed the store either, since the Worker advertises only a marker
-        # it signed (issue #3349); should one ever do so, the Worker's launch guard
-        # refuses the hydrate-less start over the missing scratch and the API replays
-        # it with a hydrate.
+        # A success that declares nothing also forgets the entry from earlier in the
+        # session (issue #4005), which named the scratch it packed. That publish
+        # declared the entry as its base, and the store's stamp records it, so the
+        # same-Worker skip would take the entry for the lineage of the store's
+        # generation. Its scratch is gone (the stopped-id branch), or the Worker
+        # could not stamp its marker over it (#2284, #3999), so a start in this
+        # session hydrates. A scratch that survives is advertised again at the
+        # Worker's next registration, at the marker it still carries. Before
+        # #4005 the entry stayed until the next registration (issue #3350). A
+        # failure forgets nothing: the Worker still holds the tree it packed, and a
+        # lost publish response is the case the stamp exists for.
+        # A registration value cannot exceed the store, since the Worker advertises
+        # only a marker it signed (issue #3349); should one ever do so, the Worker's
+        # launch guard refuses the hydrate-less start over the missing scratch and
+        # the API replays it with a hydrate.
         if outcome.held_generation is not None:
             self.record_held_generation(
                 worker_id=worker_id,
                 server_id=server_id,
                 generation=outcome.held_generation,
             )
+        elif outcome.success:
+            self.forget_held_generation(worker_id=worker_id, server_id=server_id)
         return outcome
 
     async def read_file(
@@ -572,13 +637,14 @@ class FleetControlPlaneAdapter(ControlPlane):
             # the servers layer (issue #847): a TIMEOUT means the worker session is
             # healthy and the transfer is still uploading (only the API future was
             # abandoned), so the final-stop snapshot must HOLD the assignment; a
-            # DISCONNECT means the upload died with the session's ctx, and the
-            # assignment is held too, since the Worker may be back with the working
-            # set (``not_connected``, issue #3981). A disconnect that ended the
-            # session while this command awaited its answer is flagged apart from a
-            # Worker that was not connected at all: the command may have run
-            # (issue #3781). The client is told a timeout apart from a session
-            # that is gone (issue #3820, ``_unavailable_worker_state``).
+            # DISCONNECT means the Worker's transfer died with the session's ctx (a body
+            # the data plane already holds may still be committed, issue #4004), and the
+            # assignment is held too, since the Worker may be back with the working set
+            # (``not_connected``, issue #3981). A disconnect that ended the session
+            # while this command awaited its answer is flagged apart from a Worker that
+            # was not connected at all: the command may have run (issue #3781). The
+            # client is told a timeout apart from a session that is gone (issue #3820,
+            # ``_unavailable_worker_state``).
             raise WorkerUnavailableError(
                 str(worker_id.value),
                 upload_may_be_live=isinstance(exc, CommandTimedOutError),

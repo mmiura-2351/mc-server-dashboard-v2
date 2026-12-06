@@ -109,6 +109,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.http_problem import problem, problem_reason
+from mc_server_dashboard_api.http_request_text import refusing_unstorable_text
 
 _logger = logging.getLogger(__name__)
 
@@ -214,9 +215,12 @@ class RequestBodyLimitRoute(APIRoute):
     """The route class every router is built with (module docstring).
 
     Its handler puts the endpoint's declared limit on ``request.state`` and then
-    hands the request to FastAPI's own handler, which reads the body. The route
-    receives its request exactly as without it; the class only makes the limit
-    reach the middleware. FastAPI documents this hook as "Custom Request and
+    hands the request to FastAPI's own handler, which reads the body; that is how
+    the limit reaches the middleware. FastAPI's handler is wrapped first in
+    :func:`~mc_server_dashboard_api.http_request_text.refusing_unstorable_text`,
+    which refuses a NUL or a lone surrogate in a request string (issue #4520).
+    Past those two, the route receives its request exactly as without the
+    class. FastAPI documents this hook as "Custom Request and
     APIRoute class" (``get_route_handler`` and ``APIRouter(route_class=...)``,
     https://fastapi.tiangolo.com/how-to/custom-request-and-route/).
 
@@ -239,7 +243,14 @@ class RequestBodyLimitRoute(APIRoute):
         super().__init__(path, endpoint, **kwargs)
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        handler = super().get_route_handler()
+        # A body within the anonymous limit is parsed and walked on the loop:
+        # 64 KiB of tiny items holds it about 7 ms, where 1 MiB holds it about
+        # 120 ms. So a login never waits for the thread a larger body is parsed
+        # and walked on.
+        handler = refusing_unstorable_text(
+            super().get_route_handler(),
+            on_loop_max_bytes=ANONYMOUS_MAX_REQUEST_BODY_BYTES,
+        )
         limit = self._request_body_limit
         path = self.path
 

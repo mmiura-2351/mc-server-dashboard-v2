@@ -1313,18 +1313,31 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
     screen.queryByText(t("serverDetail.snapshotFailed.title"));
 
   // Both the words of a known reason and the status of one this client does not
-  // word name the reason the API sent.
+  // word name the reason the API sent. A start on that same Worker loses the
+  // working set too while a player-group change is owed (#4311).
   it.each([
-    ["en", "transfer_failed", /transfer_failed.*Host 9d4adc8c still holds/],
-    ["en", "invalid_state", /invalid_state.*Host 9d4adc8c still holds/],
+    [
+      "en",
+      "transfer_failed",
+      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+    ],
+    [
+      "en",
+      "invalid_state",
+      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+    ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
     ],
-    ["ja", "invalid_state", /invalid_state.*ホスト 9d4adc8c に残っています/],
+    [
+      "ja",
+      "invalid_state",
+      /invalid_state.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+    ],
   ] as const)(
-    "names the reason and the Worker that holds the working set (%s, %s)",
+    "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
     async (language, reason, body) => {
       mockApi.get.mockResolvedValue(failed(reason));
       setLanguage(language);
@@ -1332,6 +1345,87 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
         renderPage();
         await screen.findByText("survival");
         expect(notice()).toBeInTheDocument();
+        expect(screen.getByText(body)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
+  // A failed answer does not prove the save failed: the data plane may still
+  // have published the upload (#4493). The title and the reason say only that
+  // the save could not be confirmed.
+  it.each([
+    [
+      "en",
+      "The final save could not be confirmed",
+      /Reason: the host could not confirm that the save reached storage \(transfer_failed\)\./,
+    ],
+    [
+      "ja",
+      "最終スナップショットの保存を確認できませんでした",
+      /理由: ホストは、スナップショットがストレージに届いたことを確認できませんでした \(transfer_failed\)。/,
+    ],
+  ] as const)(
+    "says a transfer_failed save could not be confirmed, not that it failed (%s)",
+    async (language, title, reason) => {
+      mockApi.get.mockResolvedValue(failed("transfer_failed"));
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(screen.getByText(title)).toBeInTheDocument();
+        expect(screen.getByText(reason)).toBeInTheDocument();
+      } finally {
+        act(() => {
+          setLanguage("en");
+        });
+      }
+    },
+  );
+
+  // A stop still held whose final snapshot keeps meeting a session end has
+  // its own notice, which names the host to check (#4007). Any other reason
+  // keeps the notice above.
+  it.each([
+    [
+      "en",
+      "session_ended",
+      "serverDetail.snapshotFailed.sessionEnded.title",
+      /^Host 9d4adc8c lost its connection.*Check host 9d4adc8c/,
+    ],
+    [
+      "ja",
+      "session_ended",
+      "serverDetail.snapshotFailed.sessionEnded.title",
+      /^ホスト 9d4adc8c は.*ホスト 9d4adc8c を確認してください/,
+    ],
+    [
+      "en",
+      "transfer_failed",
+      "serverDetail.snapshotFailed.title",
+      /transfer_failed.*Host 9d4adc8c still holds/,
+    ],
+  ] as const)(
+    "shows the notice of a held server's reason (%s, %s)",
+    async (language, reason, title, body) => {
+      mockApi.get.mockResolvedValue(
+        server({
+          observed_state: "stopped",
+          desired_state: "stopped",
+          assigned_worker_id: "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+          final_snapshot_failure: reason,
+          final_snapshot_failed_worker_id:
+            "9d4adc8c-99f8-43bf-8ebf-dd1104d6fd10",
+        }),
+      );
+      setLanguage(language);
+      try {
+        renderPage();
+        await screen.findByText("survival");
+        expect(screen.getByText(t(title))).toBeInTheDocument();
         expect(screen.getByText(body)).toBeInTheDocument();
       } finally {
         act(() => {
@@ -1393,6 +1487,16 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       desired_state: "stopped",
       assigned_worker_id: "worker-a",
       final_snapshot_refusal: refusal,
+    });
+  }
+
+  // Held by final snapshots that kept meeting the end of the host's session
+  // (#4007), with ``refusal`` recorded too, or none.
+  function sessionEndedHold(refusal: string | null) {
+    return server({
+      ...held(refusal),
+      final_snapshot_failure: "session_ended",
+      final_snapshot_failed_worker_id: "worker-a",
     });
   }
 
@@ -1487,6 +1591,61 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     ).toEqual([t("serverDetail.stopGraceful"), t("serverDetail.stopForce")]);
   });
 
+  // A hold whose final snapshot keeps meeting the end of the host's session
+  // has no bound either, so it is released the same way (#4007).
+  it("offers the release of a server held by session ends, through the same dialog", async () => {
+    mockApi.get.mockResolvedValue(sessionEndedHold(null));
+    mockApi.post.mockResolvedValue(
+      server({
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+      }),
+    );
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.getByText(t("serverDetail.snapshotFailed.sessionEnded.title")),
+    ).toBeInTheDocument();
+    const dialog = await openRelease();
+    expect(
+      within(dialog).getByText(t("serverDetail.release.dialogBody")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: t("common.cancel") }),
+    ).toHaveFocus();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: t("serverDetail.release.confirm"),
+      }),
+    );
+    await waitFor(() =>
+      expect(mockApi.post).toHaveBeenCalledWith(
+        `/api/communities/${CID}/servers/${SID}/release-without-snapshot`,
+      ),
+    );
+  });
+
+  // A refusal recorded beside the session ends, before or after them, holds
+  // the server while its host is away, so another stop does not release it
+  // (#4111) as the session-end notice says. The refusal's notice and its
+  // release stand alone (#4007).
+  it("shows the refusal's notice, not the session-end one, when both hold the server", async () => {
+    mockApi.get.mockResolvedValue(sessionEndedHold("busy"));
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(screen.getByText(t("serverDetail.held.busy"))).toBeInTheDocument();
+    expect(releaseButton()).toBeEnabled();
+    expect(
+      screen.queryByText(t("serverDetail.snapshotFailed.sessionEnded.title")),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverDetail.snapshotFailed.title")),
+    ).not.toBeInTheDocument();
+  });
+
   it("releases through its own dialog to the release endpoint", async () => {
     mockApi.get.mockResolvedValue(held("unavailable"));
     mockApi.post.mockResolvedValue(
@@ -1501,6 +1660,11 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
     const dialog = await openRelease();
     expect(
       within(dialog).getByText(t("serverDetail.release.dialogBody")),
+    ).toBeInTheDocument();
+    // A start on that same Worker loses the progression too while a
+    // player-group change is owed (#4311).
+    expect(
+      within(dialog).getByText(/start on the same host .*player groups/),
     ).toBeInTheDocument();
     // Cancel takes the default focus: the confirm gives up the progression
     // since the last snapshot, and cannot be undone.
@@ -1829,6 +1993,37 @@ describe("ServerDetailPage a server whose creation did not finish (#4068)", () =
     expect(start).toHaveAccessibleDescription(
       t("serverDetail.creationIncomplete.body"),
     );
+  });
+
+  // The API refuses the export as it does the start (409
+  // creation_incomplete, #4069): its archive would import as a whole server.
+  it("holds both Exports with the banner as their reason", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+        creation_incomplete: true,
+      },
+    });
+    renderPage();
+
+    await screen.findByText("survival");
+    const body = t("serverDetail.creationIncomplete.body");
+    expect(body).toMatch(/cannot be started or exported/);
+    const header = screen.getByRole("button", {
+      name: t("serverDetail.export"),
+    });
+    expect(header).toBeDisabled();
+    expect(header).toHaveAccessibleDescription(body);
+    fireEvent.click(
+      screen.getByRole("tab", { name: t("serverDetail.tab.settings") }),
+    );
+    const danger = screen.getByRole("button", {
+      name: t("serverDetail.danger.exportButton"),
+    });
+    expect(danger).toBeDisabled();
+    expect(danger).toHaveAccessibleDescription(body);
   });
 });
 
@@ -2838,6 +3033,31 @@ describe("ServerDetailPage settings", () => {
     expect(toast.textContent).toMatch(/blank/);
   });
 
+  // A name is at most 100 characters (#3915). A server stored with a longer
+  // name still saves its other settings, as the name is sent only when changed.
+  it("blocks the save of a changed name over 100 characters", async () => {
+    const stored = "s".repeat(101);
+    routeGet({ srv: { observed_state: "stopped", name: stored } });
+    renderPage();
+
+    await screen.findAllByText(stored);
+    openSettings();
+    const input = screen.getByDisplayValue(stored);
+    const save = screen.getByRole("button", {
+      name: t("serverDetail.settings.save"),
+    });
+    const tooLong = t("serverDetail.settings.nameTooLong", { max: 100 });
+    expect(save).toBeEnabled();
+    expect(screen.queryByText(tooLong)).toBeNull();
+
+    fireEvent.change(input, { target: { value: "a".repeat(101) } });
+    expect(screen.getByText(tooLong)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    await act(async () => {});
+    expect(mockApi.patch).not.toHaveBeenCalled();
+  });
+
   it("routes a save 403 through the permission glue, not the mapper", async () => {
     routeGet({ srv: { observed_state: "stopped" } });
     mockApi.patch.mockRejectedValue(
@@ -3670,6 +3890,31 @@ describe("ServerDetailPage delete (typed confirm)", () => {
     expect(remove).toBeDisabled();
     expect(remove).toHaveAccessibleDescription(
       t("serverDetail.danger.deleteAwaitsRelease"),
+    );
+  });
+
+  // A start the reconciler has yet to place: no Worker is assigned, but the
+  // running intent keeps the server from being at rest, and the API refuses a
+  // delete (409 server_not_stopped, #3876). Delete is shown disabled, with the
+  // reason.
+  it("holds Delete with the reason under a running intent with no Worker", async () => {
+    routeGet({
+      srv: {
+        observed_state: "stopped",
+        desired_state: "running",
+        assigned_worker_id: null,
+      },
+    });
+    renderPage();
+
+    await screen.findByText("survival");
+    openSettings();
+    const remove = screen.getByRole("button", {
+      name: t("serverDetail.danger.deleteButton"),
+    });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAccessibleDescription(
+      t("serverDetail.danger.deleteNotAtRest"),
     );
   });
 

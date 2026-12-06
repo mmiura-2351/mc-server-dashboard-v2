@@ -58,11 +58,13 @@ const generationHeader = "X-Working-Set-Generation"
 // then has no base to compare and the publish proceeds as before.
 const baseGenerationHeader = "X-Working-Set-Base-Generation"
 
-// workerIDHeader is the REQUEST header the Worker stamps on a snapshot publish with
-// its own id (issue #847 bug 3), recorded by the API alongside the generation so the
-// guard can tell a same-Worker re-publish (lost-response self-heal) from a
-// different-Worker stale-scratch publish (A->B->A). Omitted when empty (an
-// unconfigured Worker): the guard then treats the publisher as unknown and stays
+// workerIDHeader is the REQUEST header the Worker stamps with its own id. On a
+// snapshot publish (issue #847 bug 3) the API records it alongside the generation so
+// the guard can tell a same-Worker re-publish (lost-response self-heal) from a
+// different-Worker stale-scratch publish (A->B->A). On a hydrate (issue #4005) the
+// API serves the working set only to the Worker the server is assigned to, and
+// refuses a request without the header. Omitted when empty (an unconfigured
+// Worker): the publish guard then treats the publisher as unknown and stays
 // permissive.
 const workerIDHeader = "X-Worker-Id"
 
@@ -101,8 +103,9 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 	return c
 }
 
-// Hydrate downloads the working-set tar from url into destDir, REPLACING its
-// contents wholesale: the tar is unpacked into a fresh temp sibling that is then
+// Hydrate downloads the working-set tar from url into destDir, naming workerID as
+// the Worker it is for (issue #4005), REPLACING destDir's contents wholesale: the
+// tar is unpacked into a fresh temp sibling that is then
 // atomically swapped into destDir, so a retained stale working set is replaced
 // (not merged) and any symlink a previous run planted in destDir is never
 // traversed (issue #772). The generation marker — marker(gen), the caller's signed
@@ -115,12 +118,15 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 // escape destDir is rejected and aborts the transfer. An error from before the
 // swap's first rename wraps scratchformat.ErrBeforeSwap (issue #4041): destDir is
 // as it was.
-func (c *Client) Hydrate(ctx context.Context, url, token, destDir string, marker func(gen uint64) []byte) (uint64, error) {
+func (c *Client) Hydrate(ctx context.Context, url, token, destDir, workerID string, marker func(gen uint64) []byte) (uint64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, beforeSwap(fmt.Errorf("datatransfer: build hydrate request: %w", err))
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if workerID != "" {
+		req.Header.Set(workerIDHeader, workerID)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -418,7 +424,7 @@ func unpackAndSwap(r io.Reader, destDir string, marker []byte, log *slog.Logger)
 
 	// Everything below the temp dir is named relative to this descriptor, never by
 	// its joined path (issue #3341): the temp dir's own path can be of any length,
-	// and a member at the snapshot's path limit joined to it is longer than
+	// and a member at the snapshot's path limit joined to it can be longer than
 	// PATH_MAX.
 	var tmpFd int
 	if err := ignoringEINTR(func() (err error) {
@@ -818,12 +824,18 @@ func unpackTar(r io.Reader, destFd int) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
+			if err := checkMemberBounds(target, true); err != nil {
+				return err
+			}
 			dirFd, err := openDirAllAt(destFd, target)
 			if err != nil {
 				return err
 			}
 			_ = unix.Close(dirFd)
 		case tar.TypeReg:
+			if err := checkMemberBounds(target, false); err != nil {
+				return err
+			}
 			dirFd, err := openDirAllAt(destFd, path.Dir(target))
 			if err != nil {
 				return err
@@ -843,6 +855,29 @@ func unpackTar(r io.Reader, destFd int) error {
 			continue
 		}
 	}
+}
+
+// checkMemberBounds refuses a member the snapshot walk would refuse to pack (issue
+// #3976): one in a directory deeper than maxPackDepth, or one whose path is longer
+// than maxMemberPath. target is the member's clean path (safeRel) and isDir says
+// whether it is a directory. Depth is counted as the walk counts it: the root is
+// level 0 and only directories count, so a directory's last component is a level
+// and a file's is not. A tree the walk cannot pack would start and then never
+// snapshot, so the hydrate refuses it whole, before its swap.
+func checkMemberBounds(target string, isDir bool) error {
+	depth := strings.Count(target, "/")
+	if isDir {
+		depth++
+	}
+	if depth > maxPackDepth {
+		return fmt.Errorf("datatransfer: member %q is nested deeper than %d directories: %w",
+			target, maxPackDepth, scratchformat.ErrMemberNameRefused)
+	}
+	if scratchformat.PathBytes(target) > maxMemberPath {
+		return fmt.Errorf("datatransfer: member path is longer than %d bytes at %q: %w",
+			maxMemberPath, target, scratchformat.ErrMemberNameRefused)
+	}
+	return nil
 }
 
 // isRootGenerationMarkerMember reports whether a tar member lies at or under a
@@ -1017,18 +1052,22 @@ const (
 // snapshot (a Minecraft tree is around ten levels deep).
 const maxPackDepth = 128
 
-// maxMemberPath is the longest path a snapshot member may have, in bytes, relative
-// to the working-set root (issue #3341): PATH_MAX-1, the longest pathname one
-// system call takes. It is fixed rather than derived from a data root, because the
-// Worker that restores a snapshot need not be the one that packed it, and the
-// staging directory a hydrate unpacks into can lie under a root of any length. The
-// hydrate never joins a member's path to that directory's: it creates each member
-// one name at a time from that directory's descriptor (unpackTar), and its fsync
-// walk names each directory by its path relative to that descriptor (fsyncTree).
-// So the joined path never has to fit in PATH_MAX; the member's own path does, and
-// this limit is what guarantees it. It is no lower than what the walk accepted
-// before, PATH_MAX-2 less the length of the source root.
-const maxMemberPath = unix.PathMax - 1
+// maxMemberPath is the longest path a snapshot member may have relative to the
+// working-set root, counted by scratchformat.PathBytes: the member-name rule's
+// path bound (issue #3979), what a 1024-byte object key carries below the API's
+// longest key prefix. It is fixed rather than derived from a data root, because
+// the Worker that restores a snapshot need not be the one that packed it, and the
+// staging directory a hydrate unpacks into can lie under a root of any length
+// (issue #3341). The hydrate never joins a member's path to that directory's: it
+// creates each member one name at a time from that directory's descriptor
+// (unpackTar), and its fsync walk names each directory by its path relative to
+// that descriptor (fsyncTree). So the joined path never has to fit in PATH_MAX.
+const maxMemberPath = 847
+
+// maxComponentBytes is the longest name one snapshot member may have, in bytes:
+// NAME_MAX, the member-name rule's component bound (issue #3976). The walk checks
+// it itself rather than leave it to the scratch filesystem's own limit.
+const maxComponentBytes = unix.NAME_MAX
 
 // statAt lstats the entry name of the directory behind dirFd (the walk's hint),
 // and openAt opens it. Both act relative to a descriptor only. They are variables
@@ -1047,6 +1086,11 @@ var (
 		}
 	}
 )
+
+// readDirNames lists a directory the walk has open. It is a variable so a test can
+// list a name no filesystem it runs on can hold (issue #3976); production never
+// reassigns it.
+var readDirNames = func(dir *os.File) ([]string, error) { return dir.Readdirnames(-1) }
 
 // packTar writes a tar of srcDir's contents (entries relative to srcDir) into w,
 // in a deterministic (lexicographic) order. The Worker-private generation marker
@@ -1097,7 +1141,7 @@ func packTar(ctx context.Context, srcDir string, w io.Writer, log *slog.Logger) 
 func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth int, log *slog.Logger) error {
 	dir := os.NewFile(uintptr(dirFd), rel)
 	defer func() { _ = dir.Close() }()
-	names, err := dir.Readdirnames(-1)
+	names, err := readDirNames(dir)
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: rel, Err: err}
 	}
@@ -1122,7 +1166,11 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 		if rel != "" {
 			entryRel = rel + "/" + name
 		}
-		if len(entryRel) > maxMemberPath {
+		if len(name) > maxComponentBytes {
+			return fmt.Errorf("datatransfer: snapshot member name is longer than %d bytes at %q: %w",
+				maxComponentBytes, entryRel, scratchformat.ErrMemberNameRefused)
+		}
+		if scratchformat.PathBytes(entryRel) > maxMemberPath {
 			return fmt.Errorf("datatransfer: snapshot member path is longer than %d bytes at %q: %w",
 				maxMemberPath, entryRel, unix.ENAMETOOLONG)
 		}

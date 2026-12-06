@@ -135,14 +135,16 @@ Python API, proving the tar conventions, status codes, and auth header line up
 end to end. CI runs it in `.github/workflows/e2e.yml`; to dry-run it locally,
 boot the API and point the test at it.
 
-The data-plane endpoints need only Storage and the Worker credential, so the
-control plane can stay disabled. The hydrate path's resolved-JAR lookup reads the
-`servers` table, so the API needs a database at migration head — point it at a local
-Postgres (`api/tests/integration/README.md` shows how to start a scratch one in
-Docker).
+The data-plane endpoints need Storage, the Worker credential and the database, so
+the control plane can stay disabled. A hydrate reads the server's row for its
+resolved JAR and for the Worker it is assigned to, the only Worker it is served to,
+so the API needs a database at migration head that holds the round trip's server:
+`test/e2e/seed.sql` inserts it, assigned to the test's Worker. Point the API at a
+local Postgres (`api/tests/integration/README.md` shows how to start a scratch one
+in Docker).
 
 ```sh
-# 1. From api/: migrate, then boot uvicorn with the data-plane config.
+# 1. From api/: migrate, seed, then boot uvicorn with the data-plane config.
 export MCD_API_DATABASE__URL=postgresql+asyncpg://mcsd:mcsd@localhost:5432/mcsd
 export MCD_API_CONTROL__ENABLED=false
 export MCD_API_CONTROL__WORKER_CREDENTIAL=dev-secret
@@ -150,6 +152,8 @@ export MCD_API_AUTH__TOKEN__SIGNING_KEY=dev-signing-key-0123456789abcdef0123
 export MCD_API_STORAGE__BACKEND=fs
 export MCD_API_STORAGE__FS__ROOT=/tmp/mcsd-e2e-storage
 uv run alembic upgrade head
+psql postgresql://mcsd:mcsd@localhost:5432/mcsd -v ON_ERROR_STOP=1 \
+  -f ../worker/test/e2e/seed.sql
 uv run uvicorn mc_server_dashboard_api.app:create_app --factory \
   --host 127.0.0.1 --port 8000 &
 

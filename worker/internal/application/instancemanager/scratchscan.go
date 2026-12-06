@@ -169,8 +169,11 @@ func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.
 // rewriteTornMarker is the marker write heldGeneration persists a torn verdict with —
 // writeGeneration, indirected through a package var (mirroring readSweptTree) so a test
 // can fail it without a chmod fixture, which root ignores. Production always uses
-// writeGeneration.
-var rewriteTornMarker = writeGeneration
+// writeGeneration, with the random temp suffix: ScanHeldServers has no Manager to
+// draw one from.
+var rewriteTornMarker = func(key *GenerationKey, workingDir, serverID string, gen uint64) error {
+	return writeGeneration(key, workingDir, serverID, gen, randomMarkerTempSuffix)
+}
 
 // heldGeneration returns the generation to advertise for a held working set: the
 // recorded marker generation when the set is structurally sound, or 0 when a region

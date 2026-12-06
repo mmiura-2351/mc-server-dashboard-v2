@@ -8,37 +8,43 @@ the in-memory S3 stub with an outage injected at a chosen call:
    store outage as :class:`ServerFileStorageUnavailableError`.
 
 2. **What an interrupted write leaves behind, and what a repeat then does.** The
-   seam only names the outage; whether a route may answer it 503 — "retry this
-   unchanged" — depends on the repeat converging on the state a first-time
-   success would have produced. The tests below pin, per operation, the
-   aftermath that decision rests on:
+   seam only names the outage; a route answers it 503 because the repeat
+   converges: it finishes the change, or answers a 404 or a 409 that shows what
+   stands (issue #3317). The tests below pin, per operation, the aftermath that
+   decision rests on:
 
    - ``write_file`` / ``make_dir`` / ``retain_if_changed`` converge: the repeat
      finishes the job, generation bump included — with the file's version ring
      full as well as empty. Their routes answer 503.
-   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do NOT
-     once the mutation itself has landed: the repeat finds the source gone (a
-     miss) or the destination occupied, and the generation the interrupted
-     attempt never bumped stays unbumped. Their routes keep the 500.
-   - ``rollback`` does NOT either, once the ring is full: capturing the file it
-     replaces evicts the oldest version, which may be the one being rolled back
-     to, so the repeat is a miss. Its route keeps the 500.
+   - ``delete_file`` / ``delete_dir`` / ``rename_file`` / ``rename_dir`` do
+     not finish once the mutation itself has landed: the repeat finds the
+     source gone (a miss) or the destination occupied, and says so. Their
+     routes answer 503 too (issue #3317).
+   - ``rollback`` converges, with the ring full as well: the write it makes
+     prunes the ring only once it has landed (issue #4475), so an interrupted
+     one never evicts the version being rolled back to. Its route answers 503
+     (issue #3317).
 
-The ``write_file`` case where the file is replaced but the generation is not
-bumped is the window issue #3279 describes. It is pinned here as the aftermath
-it is, not fixed.
+Every edit bumps the generation before it changes the working set (issue
+#3279), so whatever an interrupted edit left live is live at an advanced
+generation: a Worker still holding the old one hydrates instead of booting it.
+The edit's last step, the pointer rewrite, is where these tests interrupt it
+after its mutation has landed.
 
-The fs backend is not driven: it raises the same storage outage type for a
-device fault (issue #3316, pinned for every Port method in
-``tests/storage/test_outage_contract.py``), and only the object stub can fail
-one exact call of a multi-call operation.
+The fs backend is driven only for a rollback that fails at its bump (issue
+#4475), with its generation-marker write failing. Elsewhere it is not: it raises
+the same storage outage type for a device fault (issue #3316, pinned for every
+Port method in ``tests/storage/test_outage_contract.py``), and only the object
+stub can fail one exact call of a multi-call operation.
 """
 
 from __future__ import annotations
 
 import asyncio
+import errno
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -57,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
@@ -70,12 +77,20 @@ from tests.storage.helpers import drain, tar_stream
 
 
 class _Rig:
-    """One published server behind the seam, with the outage switch exposed."""
+    """One published server behind the seam, with the outage switch exposed.
 
-    def __init__(self) -> None:
+    On the object stub unless ``fs_root`` is given; ``faults`` drives only the
+    object backend.
+    """
+
+    def __init__(self, fs_root: Path | None = None) -> None:
         self.backing = FakeS3Store()
         self.faults = Faults()
-        self.storage = ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+        self.storage: ObjectStorage | FsStorage = (
+            ObjectStorage(faulty_s3_factory(self.backing, self.faults))
+            if fs_root is None
+            else FsStorage(fs_root)
+        )
         self.seam = StorageFileStoreAdapter(storage=self.storage)
         self.community = CommunityId(uuid.uuid4())
         self.server = ServerId(uuid.uuid4())
@@ -108,13 +123,25 @@ class _Rig:
 
 
 def _generation_bump(op: str, key: str) -> bool:
-    """The last step of every authoritative edit: rewriting the generation marker."""
+    """The first write of every authoritative edit: the generation marker's."""
 
     return op == "put_object" and key.endswith("/generation")
 
 
-async def _published() -> _Rig:
-    rig = _Rig()
+def _pointer_rewrite(op: str, key: str) -> bool:
+    """The pointer write: an in-place edit's last step, a first publish's flip."""
+
+    return op == "put_object" and key.endswith("/current.json")
+
+
+def _file_put(op: str, key: str) -> bool:
+    """The write's own PUT of ``server.properties``."""
+
+    return op == "put_object" and key.endswith("/server.properties")
+
+
+async def _published(fs_root: Path | None = None) -> _Rig:
+    rig = _Rig(fs_root)
     await rig.publish(
         {
             "server.properties": b"motd=old\n",
@@ -200,52 +227,73 @@ async def test_dir_zip_outage_while_listing_a_subdirectory_aborts_the_zip() -> N
 # --- 2a. writes a repeat converges for (their routes answer 503) ------------
 
 
-async def test_write_interrupted_before_the_file_is_replaced_changes_nothing() -> None:
+async def test_write_interrupted_before_the_file_is_replaced_keeps_the_old_bytes() -> (
+    None
+):
+    """The generation is bumped before the file is replaced (issue #3279), so it
+    is one ahead of bytes that did not change: a Worker holding the old
+    generation hydrates the same world again, and nothing is booted stale."""
+
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = lambda op, key: (
-        op == "put_object" and key.endswith("/server.properties")
-    )
+    rig.faults.when = _file_put
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["write_file"](rig)
 
     rig.faults.clear()
     assert await rig.read("server.properties") == b"motd=old\n"
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
 
-async def test_write_interrupted_at_the_generation_bump_is_finished_by_a_repeat() -> (
-    None
-):
-    """The window of issue #3279: the file is already replaced when the write
-    reports the outage, and the generation is not bumped. Repeating the same
-    write is what closes it — same bytes, and this time the bump lands."""
+@pytest.mark.parametrize(
+    ("fail", "lose", "live", "advanced"),
+    [
+        pytest.param(_pointer_rewrite, None, b"motd=new\n", 1, id="pointer-fails"),
+        pytest.param(None, _file_put, b"motd=new\n", 1, id="put-answer-lost"),
+        pytest.param(_generation_bump, None, b"motd=old\n", 0, id="bump-fails"),
+        pytest.param(None, _generation_bump, b"motd=old\n", 1, id="bump-answer-lost"),
+    ],
+)
+async def test_a_write_failing_late_never_leaves_its_bytes_at_the_old_generation(
+    fail: Callable[[str, str], bool] | None,
+    lose: Callable[[str, str], bool] | None,
+    live: bytes,
+    advanced: int,
+) -> None:
+    """Issue #3279: a write may have been applied when it reports the outage,
+    and whenever its bytes are live the generation is already past the one a
+    Worker may hold, so that Worker hydrates them instead of booting the old
+    file. Repeating the same write finishes the job."""
 
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    if fail is not None:
+        rig.faults.when = fail
+    if lose is not None:
+        rig.faults.lose_response = lose
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["write_file"](rig)
 
     rig.faults.clear()
-    assert await rig.read("server.properties") == b"motd=new\n"
-    assert await rig.generation() == before
+    assert await rig.read("server.properties") == live
+    assert await rig.generation() == before + advanced
 
     await _CALLS["write_file"](rig)
 
     assert await rig.read("server.properties") == b"motd=new\n"
-    assert await rig.generation() == before + 1
+    assert await rig.generation() == before + advanced + 1
 
 
 async def test_first_write_of_an_unpublished_server_is_finished_by_a_repeat() -> None:
     """A never-published server takes the publish path instead of the in-place
-    edit. Interrupted at the same last step, it has published the file at
-    generation 0; the repeat edits it in place and bumps."""
+    edit. Its flip lands but its answer is lost: the file is published, and at
+    generation 1, as the bump comes before the flip (issue #3279). The repeat
+    edits it in place and bumps again."""
 
     rig = _Rig()
-    rig.faults.when = _generation_bump
+    rig.faults.lose_response = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await rig.seam.write_file(
@@ -253,32 +301,33 @@ async def test_first_write_of_an_unpublished_server_is_finished_by_a_repeat() ->
         )
 
     rig.faults.clear()
-    assert await rig.generation() == 0
+    assert await rig.read("eula.txt") == b"eula=true\n"
+    assert await rig.generation() == 1
 
     await rig.seam.write_file(**rig.scope, rel_path="eula.txt", content=b"eula=true\n")
 
     assert await rig.read("eula.txt") == b"eula=true\n"
-    assert await rig.generation() == 1
+    assert await rig.generation() == 2
 
 
-async def test_make_dir_interrupted_at_its_generation_bump_is_finished_by_repeat() -> (
-    None
-):
+async def test_make_dir_whose_marker_answer_is_lost_is_finished_by_a_repeat() -> None:
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.lose_response = lambda op, key: (
+        op == "put_object" and key.endswith("/plugins/.dir")
+    )
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["make_dir"](rig)
 
     rig.faults.clear()
     assert "plugins" in await rig.names()
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
     await _CALLS["make_dir"](rig)
 
     assert await rig.seam.list_dir(**rig.scope, rel_path="plugins") == []
-    assert await rig.generation() == before + 1
+    assert await rig.generation() == before + 2
 
 
 async def test_retain_interrupted_after_its_capture_is_a_no_op_on_repeat() -> None:
@@ -309,17 +358,17 @@ async def test_retain_interrupted_after_its_capture_is_a_no_op_on_repeat() -> No
     assert await rig.read("server.properties") == b"motd=old\n"
 
 
-# --- 2b. writes a repeat does NOT converge for (their routes keep the 500) --
+# --- 2b. writes whose repeat answers what stands (a 404 or a 409) -----------
 
 
 async def test_delete_file_interrupted_after_the_delete_is_a_miss_on_repeat() -> None:
-    """The file is gone and the generation unbumped. The repeat cannot finish
-    that: it finds nothing to delete and reports the miss — a 404 at the route —
-    leaving the generation where the interrupted attempt left it."""
+    """The file is gone, at the generation the interrupted attempt bumped first.
+    The repeat finds nothing to delete and reports the miss — a 404 at the route
+    — leaving the generation where the interrupted attempt left it."""
 
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["delete_file"](rig)
@@ -329,7 +378,7 @@ async def test_delete_file_interrupted_after_the_delete_is_a_miss_on_repeat() ->
 
     with pytest.raises(ServerFileNotFoundError):
         await _CALLS["delete_file"](rig)
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
 
 async def test_delete_dir_interrupted_after_its_last_object_is_a_miss_on_repeat() -> (
@@ -337,7 +386,7 @@ async def test_delete_dir_interrupted_after_its_last_object_is_a_miss_on_repeat(
 ):
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["delete_dir"](rig)
@@ -345,7 +394,7 @@ async def test_delete_dir_interrupted_after_its_last_object_is_a_miss_on_repeat(
     rig.faults.clear()
     with pytest.raises(ServerFileNotFoundError):
         await _CALLS["delete_dir"](rig)
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
 
 async def test_rename_file_interrupted_between_copy_and_delete_leaves_both_names() -> (
@@ -369,7 +418,7 @@ async def test_rename_file_interrupted_between_copy_and_delete_leaves_both_names
 async def test_rename_file_interrupted_after_the_delete_is_a_miss_on_repeat() -> None:
     rig = await _published()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["rename_file"](rig)
@@ -377,7 +426,7 @@ async def test_rename_file_interrupted_after_the_delete_is_a_miss_on_repeat() ->
     rig.faults.clear()
     with pytest.raises(ServerFileNotFoundError):
         await _CALLS["rename_file"](rig)
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
 
 async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees() -> (
@@ -396,15 +445,18 @@ async def test_rename_dir_interrupted_between_copy_and_delete_leaves_both_trees(
 
 # --- 2c. the same writes with the file's version ring full -------------------
 
-# The adapter's default retention: a full ring evicts its oldest entry on every
-# further capture, which is the state-dependent half of each write's aftermath.
+# The adapter's default retention: a full ring evicts its oldest entry once each
+# further edit that captured a version has landed (issue #4475), which is the
+# state-dependent half of each write's aftermath.
 _RING = 10
 
 
-async def _with_a_full_ring() -> tuple[_Rig, list[str]]:
+async def _with_a_full_ring(
+    fs_root: Path | None = None,
+) -> tuple[_Rig, list[str]]:
     """A published server whose ``server.properties`` ring is full, newest first."""
 
-    rig = await _published()
+    rig = await _published(fs_root)
     for n in range(_RING):
         await rig.seam.write_file(
             **rig.scope, rel_path="server.properties", content=b"motd=%d\n" % n
@@ -422,7 +474,7 @@ async def test_write_with_a_full_ring_is_still_finished_by_a_repeat() -> None:
 
     rig, versions = await _with_a_full_ring()
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     with pytest.raises(ServerFileStorageUnavailableError):
         await _CALLS["write_file"](rig)
@@ -431,7 +483,7 @@ async def test_write_with_a_full_ring_is_still_finished_by_a_repeat() -> None:
     await _CALLS["write_file"](rig)
 
     assert await rig.read("server.properties") == b"motd=new\n"
-    assert await rig.generation() == before + 1
+    assert await rig.generation() == before + 2
     after = await rig.seam.list_versions(**rig.scope, rel_path="server.properties")
     assert len(after) == _RING
     # Two captures for one logical write: the two oldest versions are gone.
@@ -472,14 +524,15 @@ async def test_retain_with_a_full_ring_is_still_a_no_op_on_repeat() -> None:
     assert set(versions) <= set(interrupted)
 
 
-async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat() -> (
+async def test_rollback_to_the_oldest_version_of_a_full_ring_converges_on_repeat() -> (
     None
 ):
-    """Why the rollback keeps its 500. It reads the target version, then writes
-    it — and that write first captures the current file, which with a full ring
-    evicts the oldest version: the target. Interrupted at the generation bump,
-    the restored bytes are readable, the generation is unchanged, and the same
-    rollback again finds no such version."""
+    """The rollback reads the target version, then writes it, and that write
+    first captures the current file. With a full ring, the prune after the write
+    would evict the target, but the write is interrupted at its pointer rewrite,
+    after its bytes landed and before the prune (issue #4475). The restored bytes
+    are readable at the bumped generation, and the same rollback again finds the
+    version and restores it."""
 
     rig, versions = await _with_a_full_ring()
     oldest = versions[-1]
@@ -487,7 +540,7 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat
         **rig.scope, rel_path="server.properties", version_id=oldest
     )
     before = await rig.generation()
-    rig.faults.when = _generation_bump
+    rig.faults.when = _pointer_rewrite
 
     async def _rollback() -> None:
         await rig.seam.rollback(
@@ -499,11 +552,63 @@ async def test_rollback_to_the_oldest_version_of_a_full_ring_is_a_miss_on_repeat
 
     rig.faults.clear()
     assert await rig.read("server.properties") == restored
-    assert await rig.generation() == before
+    assert await rig.generation() == before + 1
 
-    with pytest.raises(ServerFileNotFoundError):
+    await _rollback()
+
+    assert await rig.read("server.properties") == restored
+    assert await rig.generation() == before + 2
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "object",
+        # 77 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+        pytest.param("fs", marks=pytest.mark.timeout(77 * 10 + 30)),
+    ],
+)
+async def test_rollback_interrupted_at_its_bump_keeps_the_version_it_restores(
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #4475: the rollback's write captures the current file, then fails
+    at the generation bump, before anything changes. The ring is pruned only
+    once an edit has landed, so the version being rolled back to is still
+    there, and the repeat restores it."""
+
+    rig, versions = await _with_a_full_ring(tmp_path if backend == "fs" else None)
+    oldest = versions[-1]
+    unchanged = await rig.read("server.properties")
+    restored = await rig.seam.read_version(
+        **rig.scope, rel_path="server.properties", version_id=oldest
+    )
+    if backend == "fs":
+
+        def _write_marker(*_: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(rig.storage, "_write_marker", _write_marker)
+    else:
+        rig.faults.when = _generation_bump
+
+    async def _rollback() -> None:
+        await rig.seam.rollback(
+            **rig.scope, rel_path="server.properties", version_id=oldest
+        )
+
+    with pytest.raises(ServerFileStorageUnavailableError):
         await _rollback()
-    assert await rig.generation() == before
+
+    monkeypatch.undo()
+    rig.faults.clear()
+    assert await rig.read("server.properties") == unchanged
+    assert oldest in await rig.seam.list_versions(
+        **rig.scope, rel_path="server.properties"
+    )
+
+    await _rollback()
+
+    assert await rig.read("server.properties") == restored
 
 
 # --- 3. a closed stream holds nothing (issue #3234) --------------------------

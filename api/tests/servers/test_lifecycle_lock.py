@@ -82,6 +82,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupRestoreIncompleteError,
     LifecycleLockLostError,
+    ServerDeleteIncompleteError,
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.groups import (
@@ -1025,9 +1026,17 @@ async def test_delete_server_that_loses_the_lock_stops_before_the_next_write(
     server, repo, archive, delete, lock = _delete_server_case()
     lock.checks_before_loss = checks_before_loss
 
-    with pytest.raises(LifecycleLockLostError):
+    with pytest.raises(
+        (LifecycleLockLostError, ServerDeleteIncompleteError)
+    ) as exc_info:
         await delete(community_id=_COMMUNITY, server_id=server.id)
 
+    lost: Exception = exc_info.value
+    if pruned:
+        # Past the prune's fence, the delete changed Storage (issue #3961).
+        assert isinstance(lost, ServerDeleteIncompleteError)
+        lost = lost.cause
+    assert isinstance(lost, LifecycleLockLostError)
     assert (archive.pruned == [server.id]) is pruned
     assert archive.archives == archives_left
     assert server.id in repo.by_id
@@ -1501,9 +1510,10 @@ async def test_group_sync_that_lost_the_lock_writes_nothing() -> None:
     group = _seed_group(uow)
     lock.checks_before_loss = 0
 
-    with pytest.raises(LifecycleLockLostError):
-        await AttachGroup(uow=uow, file_store=store, lifecycle_lock=lock)(
-            community_id=_COMMUNITY, group_id=group.id, server_id=server.id
-        )
+    # The attach has committed by then, and its file sync is best-effort, so the
+    # loss is logged rather than raised; the next start writes the file (#3317).
+    await AttachGroup(uow=uow, file_store=store, lifecycle_lock=lock)(
+        community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+    )
 
     assert (server.id, "write-file") not in lock.events

@@ -186,7 +186,7 @@ player        relay              api                worker            mc server
   │            │                  │    tls}           │                  │
   │            │◄────── ④ TLS dial-back + token ──────┤                  │
   │            │   (tunnel listener)                  ├── ⑤ TCP dial ───►│
-  │            │                  │                   │   127.0.0.1:port │
+  │            │                  │                   │   game port      │
   │            ├─ ⑥ replay buffered bytes ───────────►├─────────────────►│
   │◄═══════════╪═ ⑦ byte splice ═════════════════════╪═════════════════►│
   │            ├─ ⑧ SessionStart ►│                   │                  │
@@ -197,7 +197,7 @@ player        relay              api                worker            mc server
 1. The player's client connects (wildcard DNS lands on the relay). The relay
    reads the handshake packet and, for logins, the Login Start packet —
    both are always plaintext and uncompressed (Section 7) — and buffers the
-   raw bytes. Read caps: 5 s, 1 KiB.
+   raw bytes. Read caps: 5 s, and 1 KiB per packet.
 2. The relay calls `ResolveJoin(slug, player_ip, intent)` on the API.
 3. The API validates: slug exists → server `observed_state = running` →
    assigned Worker online. On success it mints a **single-use token**
@@ -210,9 +210,15 @@ player        relay              api                worker            mc server
    and presents the token (Section 5). The relay matches it to the waiting
    player connection. If no dial-back arrives within 10 s, the relay
    disconnects the player with an in-protocol reason.
-5. The Worker connects its other end to the server container's published game
-   port on loopback (`127.0.0.1:<game_port>`; when `driver.container.game_bind_ip`
-   is `0.0.0.0` the loopback dial still works).
+5. The Worker connects its other end to the server's game port, the one its
+   container was published with at launch. It never reads the port from
+   `server.properties` at the dial: the server's own code can rewrite that
+   file while it runs (issue #4513). With `driver.container.network` set, as
+   under compose, it dials the container by name over that network
+   (`<container>:<port>`, issue #979). Without one, it dials that port on
+   loopback (`127.0.0.1:<port>`; when `driver.container.game_bind_ip` is
+   `0.0.0.0` the loopback dial still works, and a specific bind IP is dialed
+   itself).
 6. The relay replays the buffered handshake + Login Start bytes into the
    tunnel, so the Minecraft server sees a pristine client byte stream.
 7. From here both directions are spliced verbatim. Minecraft's own encryption
@@ -250,7 +256,7 @@ stream (CONTROL_PLANE.md Section 5):
 
 | Field | Meaning |
 |---|---|
-| `server_id` | Which local server the session is for. The Worker resolves it to the running instance's published loopback game port; if the server is not running locally, it returns a `CommandResult` error. |
+| `server_id` | Which local server the session is for. The Worker resolves it to the running instance's game port, the one its container was published with at launch, reached as Section 4 step 5 says (issue #4513); if the server is not running locally, it returns a `CommandResult` error. |
 | `endpoint` | The relay tunnel endpoint to dial, `host:port` (from the relay's registration, Section 6). |
 | `token` | The single-use session token to present. |
 | `tls_ca_pem` | Optional PEM bundle to verify the relay's tunnel certificate against; empty means system roots (public CA). Delivered in-band so the **Worker needs zero relay configuration** — it already trusts the API over the authenticated control channel. |
@@ -349,7 +355,7 @@ compression/encryption is negotiated):
 | Status Request / Response (`0x00`, status state), Ping/Pong (`0x01`) | speak | server-list pings |
 | Login Disconnect (`0x00`, login state): JSON text reason | write | friendly errors |
 
-Parsing is hardened: ≤1 KiB total before a routing decision, 5 s read
+Parsing is hardened: ≤1 KiB per packet before a routing decision, 5 s read
 deadline, VarInt bounds checks; anything malformed is dropped without a
 response.
 
@@ -492,8 +498,8 @@ The two paths are not mutually exclusive at the protocol level (a server can
 be reachable both ways while a deployment switches from one to the other);
 `relay.enabled` governs whether the relay control surface (RelayService, slug
 display in the UI) is active. `game_port` allocation (`ports.py`) is the same in
-both modes — the relay path uses it as the container's published loopback port
-that the Worker dials.
+both modes — the relay path dials that port too, by container name over
+`driver.container.network` or on loopback without one (Section 4, step 5).
 
 **Single-host caveat:** the relay's `0.0.0.0:25565` bind overlaps the default
 game-port range (`25565..25664`). This is handled automatically: when
@@ -617,7 +623,9 @@ A blank (empty or whitespace-only) value of a required key or of
 the command.
 
 **Compose**: the `relay` service (image `mcsd-relay:dev`) joins the
-`mcsd` network and publishes `25565` and `25665`; like the object-store profile,
+`mcsd` network and publishes `25565/tcp`, `25675/udp` and `19132-19231/udp` on
+every interface and `25665/tcp` on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`
+([`SECURITY.md`](SECURITY.md) Section 6); like the object-store profile,
 it is gated behind the `relay` compose profile so default bring-up does not start
 it (DEPLOYMENT.md Section 12).
 

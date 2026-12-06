@@ -44,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     DesiredState,
+    FinalSnapshotRefusal,
     ObservedState,
     ServerId,
     ServerName,
@@ -86,6 +87,7 @@ def _server(
     desired: DesiredState = DesiredState.RUNNING,
     observed: ObservedState = ObservedState.RUNNING,
     worker: WorkerId | None = None,
+    refusal: FinalSnapshotRefusal | None = None,
 ) -> Server:
     return Server(
         id=ServerId(uuid.uuid4()),
@@ -101,6 +103,7 @@ def _server(
         assigned_worker_id=worker,
         created_at=_NOW,
         updated_at=_NOW,
+        final_snapshot_refusal=refusal,
     )
 
 
@@ -141,7 +144,14 @@ def _admin() -> User:
     return make_user(username="root", email="root@example.com", is_platform_admin=True)
 
 
-_CLEANUP_FIELDS = {"id", "name", "desired_state", "observed_state", "worker_assigned"}
+_CLEANUP_FIELDS = {
+    "id",
+    "name",
+    "desired_state",
+    "observed_state",
+    "worker_assigned",
+    "final_snapshot_refusal",
+}
 
 
 def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only() -> (
@@ -149,13 +159,16 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
 ):
     community = uuid.uuid4()
     running = _server(community, name="survival", worker=WorkerId(uuid.uuid4()))
-    stopped = _server(
+    # Held by its Worker's refused final snapshot (#4344).
+    held = _server(
         community,
         name="creative",
         desired=DesiredState.STOPPED,
         observed=ObservedState.STOPPED,
+        worker=WorkerId(uuid.uuid4()),
+        refusal=FinalSnapshotRefusal.BUSY,
     )
-    list_ = _FakeUseCase(result=[running, stopped])
+    list_ = _FakeUseCase(result=[running, held])
 
     resp = _client(_admin(), list_=list_).get(
         f"/api/admin/communities/{community}/servers"
@@ -169,13 +182,15 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
             "desired_state": "running",
             "observed_state": "running",
             "worker_assigned": True,
+            "final_snapshot_refusal": None,
         },
         {
-            "id": str(stopped.id.value),
+            "id": str(held.id.value),
             "name": "creative",
             "desired_state": "stopped",
             "observed_state": "stopped",
-            "worker_assigned": False,
+            "worker_assigned": True,
+            "final_snapshot_refusal": "busy",
         },
     ]
     assert all(set(row) == _CLEANUP_FIELDS for row in resp.json())

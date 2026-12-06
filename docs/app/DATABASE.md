@@ -65,13 +65,23 @@ concurrency and feature fit, not scale. The API is a single instance
 (NFR-SCALE-1), but it serves concurrent requests and a long-lived Worker control
 stream that writes observed state (FR-SRV-4) while user requests mutate desired
 state; SQLite's single-writer lock makes that contention awkward. PostgreSQL also
-gives first-class `timestamptz`, native `uuid`, partial/expression indexes (used
-for the refresh-token and audit-query paths), and `ON DELETE` cascade semantics
+gives first-class `timestamptz`, native `uuid`, partial/expression indexes (partial
+ones on the refresh-token and schedule paths, an expression one on
+`lower(username)`), and `ON DELETE` cascade semantics
 the model relies on. The operational cost is one managed process, acceptable at
 this scale and implied in any case by a server-side deployment. Because
 everything is behind the persistence Port, a deployment that genuinely wants a
 single file can provide a SQLite adapter later without a domain change — the
 Port shape does not assume small scale (REQUIREMENTS.md Section 1.1).
+
+**One PostgreSQL server, with no failover.** The API assumes a single
+PostgreSQL server that is always the primary, as the bundled `compose.yaml`
+runs it. So it does not count SQLSTATE `25006` (`read_only_sql_transaction`),
+which a connection meets on a standby during a failover, as an outage (issue
+#4115): such a request answers `500 internal_error`, not `503
+database_unavailable` ([`AUTH_API.md`](AUTH_API.md) Section 2), and no retry
+path waits it out. A deployment that fails over to a standby is outside this
+assumption.
 
 The concrete migration toolchain is **Alembic**, with the migrations under
 `api/migrations/`.
@@ -107,13 +117,22 @@ once, at startup, so stop it before replacing its database.
 - **Primary keys** are `uuid` (application-generated), not auto-increment
   integers. UUIDs are stable across environments, do not leak counts, and let an
   entity be referenced (e.g. in an `AuditLog` target) without a round-trip.
-- **Timestamps** are `timestamptz` (UTC). Every entity carries `created_at`;
-  mutable entities also carry `updated_at`.
+  Some tables are keyed otherwise: a join table by the pair it joins
+  (`membership_role`, `server_group`), `server_group_sync_pending` by
+  `(server_id, kind)`, `server_resource_pack_assignments` by `server_id`,
+  `worker_drain` by the Worker's id, and the one `installation` row by a
+  `boolean` (Section 1.1).
+- **Timestamps** are `timestamptz` (UTC). Most entities carry `created_at`, and
+  most mutable ones also `updated_at`; each table below lists the ones it has.
+  Some carry none (`player_group`, `group_player`, `membership_role`,
+  `server_group`, `server_group_sync_pending`), or only the times of the event
+  they record (`refresh_token`, `game_session`, `schedule_run`, `worker_drain`).
 - **Soft vs hard delete.** Rows are hard-deleted. The audit trail (Section 9) is the
   record of what happened; entities themselves are removed on delete, with
   cascades (Section 10) keeping the graph consistent. `AuditLog` rows are
   retained even when their referenced actors/targets are gone (Section 9).
-- **Naming.** Tables are singular (`user`, `server`), snake_case columns. Foreign
+- **Naming.** Tables are singular (`user`, `server`), except `resource_packs` and
+  `server_resource_pack_assignments`, with snake_case columns. Foreign
   keys are `<entity>_id`. This is a logical model; exact DDL is owned by the
   Alembic migrations (`api/migrations/`).
 - **Enums** are stored as short text with a `CHECK` constraint (or a native enum
@@ -194,14 +213,15 @@ table.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
-| `username` | text | unique; case-insensitive uniqueness recommended; at most 64 characters on write |
+| `username` | text | unique, and unique on `lower(username)` too (`uq_user_username_lower`); at most 64 characters on write |
 | `email` | text | unique; at most 254 characters on write |
 | `password_hash` | text | bcrypt/argon2 output incl. per-user salt (FR-AUTH-3) |
 | `is_platform_admin` | bool | the admin axis (FR-AUTH-6, FR-AUTHZ-5); default false, **except** the first user created on an empty table, which is auto-granted true at registration to bootstrap the platform admin — no manual DB step |
 | `active` | bool | account lifecycle flag; default true. A deactivated account keeps its row but cannot authenticate: login refuses it with the uniform 401, and an outstanding access token is rejected on its next request |
 | `created_at` / `updated_at` | timestamptz | |
 
-Constraints: `UNIQUE(username)`, `UNIQUE(email)`.
+Constraints: `UNIQUE(username)`, a unique index on `lower(username)`
+(`uq_user_username_lower`), `UNIQUE(email)`.
 
 The length caps (issue #3689) are application-level: the domain enforces them
 on a value being created or changed, and the API schemas declare them on
@@ -451,14 +471,13 @@ member per resource (its `permissions` set is amended in place). FK
 ### `server`
 
 The authoritative record of a Minecraft server (FR-SRV-3): identity, Community,
-config, **desired** state, last-known **observed** state, execution backend, and
-assigned Worker.
+config, **desired** state, last-known **observed** state, and assigned Worker.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE RESTRICT` — a Community that holds a server cannot be deleted (Section 10) |
-| `name` | text | unique within the Community |
+| `name` | text | unique within the Community. The API stores it trimmed and writes at most 100 characters (code points, #3915); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `mc_edition` | text | e.g. `java` |
 | `mc_version` | text | e.g. `1.21.1` (FR-SRV-1) |
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` (CHECK enum). All are resolvable by the version catalog (forge resolves to the installer JAR — the worker runs `--installServer` on first start) |
@@ -466,18 +485,18 @@ assigned Worker.
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
 | `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
-| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). `NULL` means no retention — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
+| `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
 | `observed_state` | text | last state reported by the Worker: `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
 | `assigned_worker_id` | uuid nullable | the assigned Worker (FR-WRK-3); **no FK** — there is no `worker` table (Section 7). A soft reference to the in-memory fleet registry; kept when the Worker disconnects, and cleared when a stop releases the server or a failed start is undone (FR-WRK-4) |
 | `crash_reason` | text nullable | the last crash's reason as the Worker classified it: `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` for a crash of the Forge install, `java_incompatible` / `out_of_memory` for a crash of the server process (CHECK enum, mirroring the control-plane `CrashReason`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 6). `NULL` for an unclassified crash, and whenever `observed_state` is not `crashed` |
 | `crash_detail` | text nullable | the last crash's free-text detail from the Worker, bounded to **4 KiB** of UTF-8: a longer one is cut on a character boundary and ends ` … [truncated]`, and NUL is dropped. `NULL` when the Worker sent none, and whenever `observed_state` is not `crashed` |
-| `awaiting_hydrate` | boolean, default `false` | whether the assigned Worker is not known to hold the store's working set (issue #3890). Set by the write that places the server on a Worker for a start, and by a start re-sent to that Worker before it hydrates it (issue #4024), which puts back the value it found when that hydrate cannot have replaced the Worker's working set: it was refused before the pull, its transfer failed before the swap, as the Worker said (issue #4041), or it was never sent (best effort when a stop or drain withdrew the start: the stop may read the mark first). Cleared by that start once that Worker holds the store's working set (its hydrate succeeded, or the generation it holds is at least the store's), guarded on the placement it read so a newer placement keeps its own mark, when it reports the server `running`, and with the assignment by every release. While set, nothing publishes a snapshot from that Worker ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Existing rows read `false`, what the API assumed of an assigned Worker before the column |
-| `final_snapshot_refusal` | text nullable | why the assigned Worker refused the stop's final snapshot: `busy` / `unavailable` (CHECK enum, the control-plane `BUSY` / `UNAVAILABLE`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7; issue #4054). Written only while the row is `desired_state = stopped` and still assigned to the Worker that answered. A retry left unanswered (a timeout or a session end) keeps it, since the snapshot it records is still owed (issue #4111); only a release sets it back to `NULL`. Every write that clears the assignment does so: a lifecycle write that changes the assignment, a confirmed stop's unassign, the release after a final snapshot and the release of a stop left holding its Worker. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Written only by a stop's final snapshot, from its answer or its late result, under the per-server stop exclusion: a refusal holds the Worker assigned and the reconciler retries the snapshot (issue #3697, [`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6). Existing rows read `NULL` |
-| `final_snapshot_failure` | text nullable | why the last stop was released without its final snapshot (issue #3977): the status the Worker answered (a control-plane code in lower case, such as `transfer_failed`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7), or one of two the API gives where no Worker answered: `not_connected` (the Worker was gone when the server was released) and `not_sent` (the API has no data-plane URL or Worker credential). The Worker's own message is only in the API log. **No CHECK**: the codes are the control plane's, and a value refused here would fail the release. Written in the transaction of the release, so a release that fails records nothing, keeps the server assigned, and the reconciler takes the snapshot again. These releases write it: after a final snapshot the Worker failed, in time or late, or that could not be sent, and a disconnected Worker's, except of a row `awaiting_hydrate`, which owes no snapshot. Not written: a refusal (`final_snapshot_refusal`), the Worker's "holds no working set" answer, and the release an operator makes without the snapshot. Set back to `NULL` by the write that records the server `running`, so by the next start once the server runs (a start that fails first keeps it), and by the next snapshot of the server that publishes: a stop's final one, in time or late, a periodic one, or a running backup's. Nothing else clears it. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Existing rows read `NULL` |
+| `awaiting_hydrate` | boolean, default `false` | whether the assigned Worker is not known to hold the store's working set (issue #3890). Set by the write that places the server on a Worker for a start, and by a start re-sent to that Worker before it hydrates it (issue #4024), which puts back the value it found when that hydrate cannot have replaced the Worker's working set: it was refused before the pull, its transfer failed before the swap, as the Worker said (issue #4041), or it was never sent (best effort when a stop or drain withdrew the start: the stop may read the mark first). Cleared by that start once that Worker holds the store's working set (its hydrate succeeded, or the generation it holds is at least the store's or the base of its own publish of the store's, issue #4005), guarded on the placement it read so a newer placement keeps its own mark, when it reports the server `running`, and with the assignment by every release. While set, nothing publishes a snapshot from that Worker ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Existing rows read `false`, what the API assumed of an assigned Worker before the column |
+| `final_snapshot_refusal` | text nullable | why the assigned Worker refused the stop's final snapshot: `busy` / `unavailable` (CHECK enum, the control-plane `BUSY` / `UNAVAILABLE`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7; issue #4054). Written only while the row is `desired_state = stopped` and still assigned to the Worker that answered. A retry left unanswered (a timeout or a session end) keeps it, since the snapshot it records is still owed (issue #4111); only a release sets it back to `NULL`. Every write that clears the assignment does so: a lifecycle write that changes the assignment, a confirmed stop's unassign, the release after a final snapshot and the release of a stop left holding its Worker. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Written only by a stop's final snapshot, from its answer or its late result, and by a stop the Worker refuses `UNAVAILABLE` because it cannot end a container of the server it does not track, which records `unavailable`, the refusal that snapshot would draw (issue #4596), all under the per-server stop exclusion: a refusal holds the Worker assigned and the reconciler retries the snapshot, or the stop (issue #3697, [`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6). Existing rows read `NULL` |
+| `final_snapshot_failure` | text nullable | why the last stop was released without its final snapshot (issue #3977): the status the Worker answered (a control-plane code in lower case, such as `transfer_failed`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7), or one of two the API gives where no Worker answered: `not_connected` (the Worker was gone when the server was released) and `not_sent` (the API has no data-plane URL or Worker credential). One more is written on a server still held: `session_ended` (issue #4007), once three final snapshots in a row of one hold met the end of the assigned Worker's session, written only while the server is `desired_state=stopped` and still assigned to that Worker. The API counts those in memory, so an API restart starts the count again. The Worker's own message is only in the API log. **No CHECK**: the codes are the control plane's, and a value refused here would fail the release. A release's record is written in the transaction of the release, so a release that fails records nothing, keeps the server assigned, and the reconciler takes the snapshot again. These releases write it: after a final snapshot the Worker failed, in time or late, or that could not be sent, and a disconnected Worker's, except of a row `awaiting_hydrate`, which owes no snapshot, or of one whose Worker the API knows holds nothing for it: a periodic snapshot of it published while it was crashed, or that Worker answered that it holds no working set, with no report of the server and no start of it since (issue #4312). The API keeps that in memory, so after an API restart such a release records `not_connected`. Not written: a refusal (`final_snapshot_refusal`), the Worker's "holds no working set" answer, and the release an operator makes without the snapshot. Set back to `NULL` by the write that records the server `running`, so by the next start once the server runs (a start that fails first keeps it), and by the next snapshot of the server that publishes: a stop's final one, in time or late, a periodic one, or a running backup's. Every release of a held server also ends `session_ended`: a release that records a failure replaces it, and any other release clears it, the release without the snapshot included. Nothing else clears it. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Existing rows read `NULL` |
 | `final_snapshot_failed_worker_id` | uuid nullable | the Worker that still holds the working set of that stop; written and cleared with `final_snapshot_failure`. **No FK**, as `assigned_worker_id` |
-| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once the last write of the working set has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the archive's publish but before the plugin rows for an import. That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2), so the write can keep the lock held and the request open for about 30 s on a pool that stays exhausted, about 3 min when every attempt runs out of the statement timeout, and up to about 6 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. The doors that start nothing stay open: delete, the files API, export and backups. Nothing else clears it: the remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
+| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once the last write of the working set has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the archive's publish but before the plugin rows for an import. That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2), so the write can keep the lock held and the request open for about 30 s on a pool that stays exhausted, about 3 min when every attempt runs out of the statement timeout, and up to about 6 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. An export answers `409 creation_incomplete` too, and so does its download grant (issue #4069): the archive would import as a whole server that can start. Delete, the files API and backups stay open, so the files stay readable and can be downloaded or backed up. Nothing clears the flag, an edit of the files included: the only remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
 | `created_at` / `updated_at` | timestamptz | |
 
 Constraints: `UNIQUE(community_id, name)`, `UNIQUE(game_port)` (deployment-wide,
@@ -515,14 +534,32 @@ can tell the operator what to change. Both limits are constants in the servers
 domain (`MAX_CONFIG_BYTES`, `MAX_CONFIG_DEPTH`) and are stated here only — the
 two routes' rows in [`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.3 name
 the reasons and point back here rather than restating the numbers, which the Web
-UI's own messages already quote.
+UI's own messages already quote. A key or value carrying an unpaired surrogate
+(a `"\ud800"` escape), which no UTF-8 encoder accepts, never reaches these
+rules: the request rule refuses it, like a NUL, as `422 validation_error`
+(issue #4520, [`AUTH_API.md`](AUTH_API.md) Section 2).
 
 | Reason | Rule | To satisfy it |
 |---|---|---|
 | `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted | Send an object rather than an array or a scalar; flatten the value that nests deeper |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
-| `config_lone_surrogate` | No key or value anywhere in the blob may carry an unpaired surrogate code point (a `"\ud800"` escape), which no UTF-8 encoder accepts and the column therefore cannot store. Checked before the size ceiling, so a blob breaking both is refused as a lone surrogate | Retype or remove the broken text — typically half of an emoji left behind by a copy-paste |
 | `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted | Shorten or remove values until the blob fits |
+
+**A `null` `config`, and how to clear one (issue #3063).** The two routes read
+a top-level `"config": null` differently, by owner decision. The update PATCH
+is a partial edit, and every one of its fields (`name`, `config`, `game_port`,
+`slug` and `memory_limit_mb`) reads `null` as not sent. So `"config": null`
+there is read as if `config` were left out, and the stored config is
+unchanged. The one place a caller sees this is the `memory_limit_mb` alias:
+sent beside a `null` `config`, it is refused with `422`
+`memory_limit_requires_config`, as it is when `config` is left out. Create's
+`config` is `{}` when left out, and whatever is sent is checked as the blob, so
+a `null` there is refused with `422` `config_invalid_shape`. A `null` therefore
+clears nothing. The PATCH replaces the stored config with the one it sends, so
+a caller clears it with `"config": {}`, and removes one key by sending the
+stored config without that key. Clearing removes every key except the
+system-written `resolved_jar_sha256` and `resolved_jar_source`, which the
+update puts back from the row.
 
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated
@@ -791,10 +828,17 @@ file from the then-current union before it decides whether to hydrate:
 - A file whose bytes already equal the union (the change was made at rest) is not
   rewritten.
 - A storage failure fails the start with 503 `seed_failed` before anything is
-  launched, and the row stays for the next attempt.
-- The rows are cleared in the transaction that commits the start, each only if
-  its `token` is still the one the start read, so a change committed meanwhile
-  stays owed for the start after.
+  launched, and the row stays for the next attempt. A directory at the file's
+  name fails it with 409 `launch_file_is_a_directory` instead, since no retry
+  clears it: the user deletes the directory (#4608).
+- The rows are cleared once the Worker answers that the launch succeeded, each
+  only if its `token` is still the one the start read, so a change committed
+  meanwhile stays owed for the start after.
+
+The write at the time of the change follows its commit and is best-effort, for
+one server (attach, detach) as for several: a failure there is logged and the
+change still succeeds, since failing it would not take it back. The row
+stands, so the server's next start writes the file (#3317).
 
 **The rule: a group change takes effect at the server's next start or restart
 of any kind, crash recovery included** (issue #3271). An admin enforces one on a
@@ -883,11 +927,13 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
 row per jar path per server. Indexes on `(server_id)` and `(checksum_sha512)`.
-Rows cascade away when their server is deleted, and with it when the server's
-Community is deleted (Section 10). The four manifest columns and
-`catalog_dependencies` are nullable: a row carries NULL for metadata its ingest
-did not produce, until it is re-ingested (a re-install picks the metadata up);
-the repository maps a NULL JSON column to an empty list.
+Rows cascade away when their server is deleted; a Community that holds a
+server is not deleted (Section 10). The four manifest columns and
+`catalog_dependencies` are nullable. An ingest writes NULL to `mod_identifier`
+when the jar carried no recognized manifest, and an empty list to a JSON column
+for metadata it did not produce; a JSON column holds NULL only on a row written
+before it was added (`0021`, `0023`), until it is re-ingested (a re-install
+picks the metadata up). The repository maps a NULL JSON column to an empty list.
 
 **The row and the jar's file change in one order** (issue #4001). Install,
 catalog install, update, enable, disable and side change each commit the row
@@ -895,19 +941,40 @@ first and then write, rename or delete the jar's file in the working set. A
 failed commit therefore leaves no file that no row describes (#1706, #1826).
 Whenever the write, or the rename or delete of the reconcile, raises, the same
 use case writes the row back as it was and commits that too, still under the
-server's lifecycle lock, before the error reaches the route. When the store
-applied the step before raising (on the object backend: a lost answer to the
-write, a failed generation bump after it, or a rename that fails after its copy
-and before its delete), the row and the file can then disagree (#4231). An
-update removes its old file after that step, outside the undo: a failure there
-leaves the new version recorded and the old file in place. A path the store
+server's lifecycle lock, before the error reaches the route. A store outage
+says nothing about whether the step was applied: on the object backend the
+write's answer can be lost after it landed, the pointer rewrite after the
+change can fail, or a rename can stop after its copy and before its delete. So
+on an outage the use case first reads the working set back (#4231). Install,
+catalog install and update check that the jar's path holds the new jar's bytes,
+as an update can keep its file's name. Enable, disable and side change check
+the clean path, the name the server loads, or the `.disabled` path when the
+step leaves the clean one alone. A step that landed keeps its row, and the
+request succeeds. One that did not, or whose read-back fails too, is written
+back as above, so a repeat converges, and the route answers the outage `503
+storage_unavailable` (#3317). An update removes its old file after that step,
+in an undo of its own (#4472): a failure there puts the row back on the old
+version and leaves the new file beside the old one, and a repeat writes the new
+file again and removes the old one. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
-is a regular file answers `409 destination_exists` on the fs backend (#4233).
+is a regular file answers `409 destination_exists` (#4233), on either backend
+(#4318). So does a directory at the name enable or disable renames the jar to,
+on either backend (#4351).
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
 Section 9).
+
+**A removal deletes the jar first, then the row** (#3317), the reverse of the
+order above, so it never leaves a jar that no row describes. A store outage on
+the delete is read back: when the read-back finds the jar gone the row is deleted
+and the removal succeeds; otherwise nothing is committed, and the route answers
+`503 storage_unavailable` with the row and the jar in place, or with the jar
+already gone when the delete landed and the read-back failed too; a repeat
+then finds the jar gone and deletes the row. A failed commit after
+the delete leaves the row without its jar until a repeat, which finds the jar
+gone and deletes the row.
 
 A server whose plugin set carries Geyser is what drives `server.bedrock_port`
 allocation (Section 7): the port is allocated on detection and released on
@@ -935,6 +1002,7 @@ this row only points at them.
 | `health` | text | `healthy` / `quarantined` / `unreadable` / `unknown` (CHECK enum). Health of the archive and its contents. A backup created through the integrity-gated create path is `healthy` by construction, as its row is recorded only once the gated archive is written; an `uploaded` archive (which bypasses that gate) is `unknown` until the operator-run integrity sweep (`integrity_sweep_cli`, STORAGE.md) classifies it; a row a check found structurally corrupt is `quarantined` (still restorable with the `?force=true` override); a row whose archive could not be read back at all, or is missing, is `unreadable` (not restorable). The sweep re-checks every row, so a later sound read returns `quarantined` / `unreadable` to `healthy`. NOT NULL, defaults `unknown` |
 | `created_by` | uuid nullable | the user who triggered the backup; **soft reference** (no FK) so the row survives the actor's deletion (Section 9) |
 | `created_at` | timestamptz | |
+| `generation` | bigint nullable | the store generation a `scheduled` backup read before it wrote its archive, so the archive holds at least that generation (issue #4083). A scheduled backup of a server at rest is skipped while the store is still at the generation of the server's newest `scheduled` row whose `health` is neither `unreadable` nor `quarantined` ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.14). NULL for every other source and for rows from before the column; a NULL never matches |
 
 Constraints: index on `(server_id, created_at)` for listing a server's backups
 newest-first. Deleting a backup row must also delete the archive in `Storage`;
@@ -966,16 +1034,17 @@ newest+oldest from these rows.
 > **Scheduled backups (FR-BAK-3)** need a schedule (cron-like) and execution
 > history. The schedule is a first-class `backup`-action row of the `schedule`
 > table (this Section) — the only cadence mechanism; `backup_interval_hours` is
-> not a `server.config` key (Section 7) — and each run produces a `backup` row
-> with `source = scheduled` — which
+> not a `server.config` key (Section 7) — and each run that writes an archive
+> produces a `backup` row with `source = scheduled` — which
 > *is* the archive history (a listing of scheduled rows with their
 > `created_at`), alongside the runner's `schedule_run` outcome rows.
 
 `source = scheduled` rows are additionally subject to the server's
 `backup_retention` policy (Section 7): after each successful
-scheduled backup run — and on every policy write — the rows the policy no
-longer keeps are pruned through the same archive-first/row-last delete path as
-a manual delete, each deletion audited as `backup:delete` with no actor.
+scheduled backup run — and on every policy write, in the background once the
+write has committed (issue #4168) — the rows the policy no longer keeps are
+pruned through the same archive-first/row-last delete path as a manual
+delete, each deletion audited as `backup:delete` with no actor.
 Each deletion stands alone (issue #4061): one that fails is logged at WARNING
 and audited as `backup:delete` with outcome `error`, its row stays for the next
 run, and the prune goes on with the next row. A lost lifecycle lock still stops
@@ -1012,9 +1081,14 @@ Before it ranks, the prune sizes each scheduled row whose `size_bytes` is NULL,
 as a listing does (issue #4107): a storage HEAD per row, with no unit of work
 open across it (the lifecycle lock's own connection stays held), and the sizes
 recorded in a short transaction of their own. A row whose archive the store
-reports missing stays NULL, so it ranks last. Any other store failure stops the
-prune before it selects or deletes anything, with a WARNING; the next run
-retries.
+reports missing stays NULL, so it ranks last. That pass does not delete it,
+even when the policy selects it (issue #4162): a NotFound that was false, from
+a store that flapped, would take the real archive with the row. The next pass
+sends its HEAD again. A row whose archive is truly gone therefore stays until
+the dangling-row repair removes it (STORAGE.md Section 7.3) or a user deletes
+it by hand: the archive delete is idempotent, so the row delete follows. Any
+other store failure stops the prune before it selects or deletes anything, with
+a WARNING; the next run retries.
 
 ### `file_edit_history` — Storage-layer only (no DB table)
 
@@ -1104,7 +1178,10 @@ polls `next_run_at` over enabled schedules. Scheduled backups (FR-BAK-3) are
 `action = backup` schedules; this table is the only backup-cadence mechanism
 (`backup_interval_hours` is not a config key, Section 7). A backup schedule
 with `only_when_running` (the default) records a `skipped` run instead of an
-archive when its server is stopped at fire time. A failed scheduled
+archive when its server is stopped at fire time. Of a server at rest, a backup
+schedule records a `skipped` run with the detail `unchanged` when the store is
+still at the `generation` of the server's newest scheduled backup (issue
+#4083). A failed scheduled
 backup does not retry every tick — it gets the runner's bounded retry (one,
 ~30 minutes) plus a notification, then waits for the next occurrence.
 
@@ -1177,11 +1254,18 @@ caller. Routes that follow this rule:
   (#3437);
 - a port change answering 409 `server_properties_missing` because the file
   vanished after the pre-commit check (#3448);
-- server create, import, and update answering 503 `seed_failed` (#3483).
+- server create, import, and update answering 503 `seed_failed` (#3483);
+- a resource-pack assign answering 503 `seed_failed` (#4496).
 
 A failure raised before the commit records no event, since nothing changed.
 A route that audits a busy lifecycle lock still records one there: `denied` for
 a busy lock and `error` for a lost one (Section 7, #3927).
+A mutating file route that answers 503 `storage_unavailable` (a file write,
+upload, make-dir, rename, delete or rollback; #3317, #4488) records no event,
+though the store may have applied the change in part or in whole before it
+stopped answering. The repeat of a
+delete that landed answers 404 and records nothing either, so that delete
+leaves no `file:delete` row of any outcome.
 Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503
@@ -1189,13 +1273,31 @@ That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `restore_incomplete` from a lifecycle lock lost after it (#3927), and an
 unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).
+Server delete is the other exception: its working-set prune and archive deletes
+come before the row delete's commit. A failure after the prune passed its
+lifecycle-lock check and before that commit records `error` as `server:delete`,
+or `server:admin_delete` on the admin route, and answers as the same failure
+does before the prune (#3961). The row stays, but the server's Storage changed.
+The row has no detail column, so the steps the delete completed are logged at
+`WARNING`.
+
+**A process killed between a commit and its audit records no event.** The
+event is written after the commit, so an API process killed in between leaves a
+change that stands with no row of any outcome. Server create and import make
+that window wide: they commit the server row before they write its working
+set, and the route audits only once that write has returned, so a process
+killed in between leaves a server with no `server:create` or `server:import`
+event (issue #4070). One killed before the creation finished also leaves the
+server's `creation_incomplete` set (Section 7). The window is accepted.
 
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes
 (deleting a user or Community must not erase the record of what they did, and must
 not be blocked by audit rows). The IDs are stored as plain values for forensic
-reference. This is the one place the model abandons referential integrity, by
-design.
+reference. The model abandons referential integrity by design here and in the
+other columns this document marks **no FK** or soft: the Worker ids (there is no
+`worker` table) and the user who installed, uploaded, assigned or created a
+row.
 
 Indexes: `(community_id, created_at)` for member-scoped, Community-bounded queries
 (FR-AUD-3); `(actor_id, created_at)` for "what did this user do"; `(created_at)`

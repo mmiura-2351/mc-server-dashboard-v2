@@ -14,11 +14,14 @@ import dataclasses
 import datetime as dt
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
 )
@@ -35,14 +38,21 @@ from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as Fleet
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
 )
+from mc_server_dashboard_api.servers.adapters.store_generation import (
+    StorageGenerationReader,
+)
 from mc_server_dashboard_api.servers.application.lifecycle import (
     RestartServer,
     SendServerCommand,
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.nothing_held import NothingHeld
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
+)
+from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
+    RunSnapshotCadenceTick,
 )
 from mc_server_dashboard_api.servers.application.stop_convergence import (
     StopConvergenceGuard,
@@ -83,6 +93,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotRunningError,
 )
 from mc_server_dashboard_api.servers.domain.jar_provisioner import JarProvisioningError
+from mc_server_dashboard_api.servers.domain.server_properties import (
+    new_server_properties,
+)
+from mc_server_dashboard_api.servers.domain.store_generation import StoreStamp
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
@@ -97,6 +111,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     CommitAnswerLostUnitOfWork,
@@ -111,9 +127,11 @@ from tests.servers.fakes import (
     FakeStoreGenerationReader,
     FakeUnitOfWork,
     PlacementSequenceControlPlane,
+    RefusalExitFailsUnitOfWork,
     RefusalWriteFailsRepository,
     session_ends_as_step_a_exits,
 )
+from tests.servers.test_stop_convergence import _ReleasedThenLost, _Worker
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -992,13 +1010,13 @@ async def test_start_survives_a_generation_read_failure_before_the_hydrate() -> 
             super().__init__(generation=6)
             self.reads = 0
 
-        async def current_generation(
+        async def current_stamp(
             self, *, community_id: CommunityId, server_id: ServerId
-        ) -> int:
+        ) -> StoreStamp:
             self.reads += 1
             if self.reads == 2:
                 raise OSError("storage hiccup")
-            return await super().current_generation(
+            return await super().current_stamp(
                 community_id=community_id, server_id=server_id
             )
 
@@ -1034,9 +1052,9 @@ async def test_start_generation_read_failure_compensates_without_dispatching() -
     community, server_id, worker = _ids()
 
     class _FailingStoreGeneration(FakeStoreGenerationReader):
-        async def current_generation(
+        async def current_stamp(
             self, *, community_id: CommunityId, server_id: ServerId
-        ) -> int:
+        ) -> StoreStamp:
             raise OSError("storage hiccup")
 
     uow = FakeUnitOfWork()
@@ -1134,53 +1152,27 @@ async def test_start_failure_after_successful_hydrate_compensates() -> None:
     assert cp.decremented == [WorkerId(worker)]
 
 
-async def test_expired_start_compensates() -> None:
-    # Issue #3305: the start outwaited its budget on the Worker and was answered
-    # EXPIRED without being applied. Unlike a timeout, that is a definite "not
-    # started", so the committed intent compensates as for any refused start.
-    community, server_id, worker = _ids()
-    uow = FakeUnitOfWork()
-    uow.servers.seed(_server(community_id=community, server_id=server_id))
-    expired = CommandOutcome(
-        status=worker_status("StartServer", "command_expired"), message="expired"
-    )
-    cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": expired})
-    use_case = StartServer(
-        uow=uow,
-        control_plane=cp,
-        clock=FakeClock(_NOW),
-        jar_provisioner=FakeJarProvisioner(),
-        store_generation=FakeStoreGenerationReader(),
-        file_store=FakeFileStore(seed_eula=True),
-    )
-
-    with pytest.raises(CommandDispatchError) as excinfo:
-        await use_case(
-            community_id=CommunityId(community), server_id=ServerId(server_id)
-        )
-
-    assert excinfo.value.status is CommandStatus.EXPIRED
-    # Its own reason at the edge: not run, unlike command_failed's "may have".
-    assert excinfo.value.reason == "command_expired"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
-
-
-async def test_unavailable_start_compensates_and_renders_worker_unavailable() -> None:
-    # The driver's create/start timed out, or it could not remove a leftover
-    # container of the server (issue #3673): the start itself was refused, so the
-    # committed intent compensates as for any refused start. The reason is the
-    # transient ``worker_unavailable``, not the catch-all ``command_failed`` nor
-    # the contention ``worker_busy``. A hydrate refused the same way keeps the
-    # server on its Worker instead (issue #3890), pinned below.
+@pytest.mark.parametrize(
+    ("precondition", "reason"),
+    [
+        ("command_expired", "command_expired"),
+        ("backend_unavailable", "worker_unavailable"),
+    ],
+)
+async def test_a_start_refused_expired_or_unavailable_keeps_its_worker(
+    precondition: str, reason: str
+) -> None:
+    # Issue #3923: neither answer proves that nothing of the server runs on the
+    # Worker. An EXPIRED start may have waited behind a restart of the server, and
+    # an UNAVAILABLE one may have left a container the driver could not end
+    # (issue #3673). So the start keeps desired=running and the assignment, as
+    # place_and_start does, and the reconciler retries it on that Worker. Each
+    # keeps its own reason at the edge (issue #3305).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     refused = CommandOutcome(
-        status=worker_status("StartServer", "backend_unavailable"),
-        message="backend unavailable",
+        status=worker_status("StartServer", precondition), message="refused"
     )
     cp = FakeControlPlane(place_to=WorkerId(worker), outcomes={"start": refused})
     use_case = StartServer(
@@ -1197,11 +1189,13 @@ async def test_unavailable_start_compensates_and_renders_worker_unavailable() ->
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
 
-    assert excinfo.value.reason == "worker_unavailable"
-    reverted = uow.servers.by_id[ServerId(server_id)]
-    assert reverted.desired_state is DesiredState.STOPPED
-    assert reverted.assigned_worker_id is None
-    assert cp.decremented == [WorkerId(worker)]
+    assert excinfo.value.reason == reason
+    kept = uow.servers.by_id[ServerId(server_id)]
+    assert (kept.desired_state, kept.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
 
 
 async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
@@ -1242,10 +1236,11 @@ async def test_start_lost_response_after_dispatch_keeps_assignment() -> None:
 
 
 async def test_start_pre_dispatch_unavailable_compensates() -> None:
-    # A WorkerUnavailableError BEFORE the start was sent (here a failed hydrate)
-    # means the start never reached the Worker, so __call__ must compensate the
-    # committed intent it created: revert desired->stopped, unassign, and
-    # decrement the load (#773). Mirrors the pre-dispatch leg of place_and_start.
+    # A WorkerUnavailableError BEFORE the start was sent (here a hydrate the Worker
+    # was not connected for, so it was never sent) means the start never reached
+    # the Worker, so __call__ must compensate the committed intent it created:
+    # revert desired->stopped, unassign, and decrement the load (#773). Mirrors
+    # the pre-dispatch leg of place_and_start.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
@@ -1440,9 +1435,12 @@ async def test_a_stop_after_the_start_kept_the_server_stops_that_instance() -> N
         await start(community_id=CommunityId(community), server_id=ServerId(server_id))
     clock.set(_NOW + dt.timedelta(minutes=1))
 
-    await StopServer(uow=uow, control_plane=cp, clock=clock)(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=clock,
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert cp.dispatched == [
         ("hydrate", WorkerId(worker), ServerId(server_id)),
@@ -1862,11 +1860,11 @@ class _GenerationReadHook(FakeStoreGenerationReader):
         self._during = during
         self.waited = 0
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
+    ) -> StoreStamp:
         self._during()
-        return await super().current_generation(
+        return await super().current_stamp(
             community_id=community_id, server_id=server_id
         )
 
@@ -2059,7 +2057,12 @@ async def _keep_on_refused_hydrate(
 
 def _stop_use_case(uow: FakeUnitOfWork, cp: FakeControlPlane) -> StopServer:
     # A minute after the keep, so its observed writes are newer than the keep's.
-    return StopServer(uow=uow, control_plane=cp, clock=FakeClock(_LATER))
+    return StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_LATER),
+    )
 
 
 _NOT_FOUND = CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND, message="gone")
@@ -2415,7 +2418,12 @@ async def test_stop_failure_logs_warning_with_server_and_kind(
     )
     busy = CommandOutcome(status=CommandStatus.INTERNAL, message="stop refused")
     cp = FakeControlPlane(outcomes={"stop": busy})
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with (
         caplog.at_level(logging.WARNING),
@@ -2834,7 +2842,12 @@ async def test_stop_sets_stopped_dispatches_and_decrements() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -2867,7 +2880,12 @@ async def test_stop_force_forwards_force_to_control_plane() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     await use_case(
         community_id=CommunityId(community),
@@ -2894,7 +2912,12 @@ async def test_stop_graceful_success_unassigns_and_records_stopped() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -2926,9 +2949,12 @@ async def test_stop_then_start_succeeds() -> None:
             worker_id=worker,
         )
     )
-    await StopServer(uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     started = await StartServer(
         uow=uow,
@@ -2971,6 +2997,7 @@ async def test_stop_holds_assignment_until_final_snapshot_settles() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # At snapshot time the row is observed=stopped but STILL assigned, so a
             # racing start's unassigned-only CAS cannot re-place it.
@@ -2982,12 +3009,16 @@ async def test_stop_holds_assignment_until_final_snapshot_settles() -> None:
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _AssertsHeldDuringSnapshot()
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert cp.observed_at_snapshot is ObservedState.STOPPED
     assert cp.assignment_at_snapshot == WorkerId(worker)
@@ -3024,6 +3055,7 @@ async def test_stop_start_race_cannot_replace_until_final_snapshot_settles() -> 
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             # A user start lands mid-snapshot. It must conflict (assignment still
             # held), NOT re-place on next_worker.
@@ -3041,12 +3073,16 @@ async def test_stop_start_race_cannot_replace_until_final_snapshot_settles() -> 
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _StartsDuringSnapshot()
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     # The mid-snapshot start was rejected; the row is stopped+unassigned afterward.
     stored = uow.servers.by_id[ServerId(server_id)]
@@ -3084,6 +3120,7 @@ async def test_stop_cancelled_mid_snapshot_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             # The client disconnects: the request task is cancelled at this await.
@@ -3091,9 +3128,12 @@ async def test_stop_cancelled_mid_snapshot_holds_assignment() -> None:
 
     cp = _SnapshotCancelled()
     with pytest.raises(asyncio.CancelledError):
-        await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-            community_id=CommunityId(community), server_id=ServerId(server_id)
-        )
+        await StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     # The CancelledError propagated and the assignment was deliberately HELD — the
     # upload is still live, so the stale-stop reconciler arm (not an immediate clear)
@@ -3133,6 +3173,7 @@ async def test_stop_final_snapshot_timeout_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             # Mirror the adapter's wrap of a CommandTimedOutError: a
@@ -3145,9 +3186,12 @@ async def test_stop_final_snapshot_timeout_holds_assignment() -> None:
                 ) from exc
 
     cp = _SnapshotTimesOut()
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     # The timeout is caught inside _final_snapshot (the stop succeeded), but the
     # assignment is deliberately HELD — the upload may still be live, so the
@@ -3187,6 +3231,7 @@ async def test_stop_final_snapshot_disconnect_holds_assignment() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -3200,9 +3245,12 @@ async def test_stop_final_snapshot_disconnect_holds_assignment() -> None:
                 ) from exc
 
     cp = _SnapshotDisconnects()
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert result.observed_state is ObservedState.STOPPED
     assert result.assigned_worker_id == WorkerId(worker)
@@ -3228,7 +3276,10 @@ async def test_late_failed_snapshot_clears_held_assignment() -> None:
     )
 
     await StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     ).clear_assignment_after_late_snapshot(
         server_id=ServerId(server_id),
         worker_id=WorkerId(worker),
@@ -3243,6 +3294,47 @@ async def test_late_failed_snapshot_clears_held_assignment() -> None:
     assert stored.final_snapshot_failure == FinalSnapshotFailure(
         reason="transfer_failed", worker_id=WorkerId(worker)
     )
+
+
+async def test_a_late_failed_final_snapshot_releases_nothing_while_its_upload_is_in_flight(  # noqa: E501 - the name the issue fixes
+    tmp_path: Path,
+) -> None:
+    # Issue #4004: the late TRANSFER_FAILED arrives while the data plane still
+    # commits the snapshot's upload. Released now, the server would be open to
+    # an at-rest edit that the commit then loses to. It stays held, with nothing
+    # recorded, until the stale-stop arm takes the snapshot again.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+            worker_id=worker,
+        )
+    )
+    uploads = SnapshotUploads()
+
+    async with uploads.track(server_id, str(worker)):
+        await StopServer(
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
+            store_generation=StorageGenerationReader(
+                storage=FsStorage(tmp_path), uploads=uploads
+            ),
+        ).clear_assignment_after_late_snapshot(
+            server_id=ServerId(server_id),
+            worker_id=WorkerId(worker),
+            outcome=CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED, message="transfer_failed"
+            ),
+        )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id == WorkerId(worker)
+    assert stored.final_snapshot_failure is None
 
 
 async def test_late_failed_snapshot_logs_the_worker_message(
@@ -3271,7 +3363,10 @@ async def test_late_failed_snapshot_logs_the_worker_message(
 
     with caplog.at_level(logging.WARNING):
         await StopServer(
-            uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
         ).clear_assignment_after_late_snapshot(
             server_id=ServerId(server_id),
             worker_id=WorkerId(worker),
@@ -3305,7 +3400,10 @@ async def test_late_failed_snapshot_logs_publication_as_unconfirmed(
 
     with caplog.at_level(logging.WARNING):
         await StopServer(
-            uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
         ).clear_assignment_after_late_snapshot(
             server_id=ServerId(server_id),
             worker_id=WorkerId(worker),
@@ -3347,7 +3445,10 @@ async def test_late_failed_snapshot_does_not_assert_an_unobserved_cause(
 
     with caplog.at_level(logging.WARNING):
         await StopServer(
-            uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
         ).clear_assignment_after_late_snapshot(
             server_id=ServerId(server_id),
             worker_id=WorkerId(worker),
@@ -3377,7 +3478,10 @@ async def test_late_successful_snapshot_clears_held_assignment() -> None:
     )
 
     await StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     ).clear_assignment_after_late_snapshot(
         server_id=ServerId(server_id),
         worker_id=WorkerId(worker),
@@ -3385,6 +3489,43 @@ async def test_late_successful_snapshot_clears_held_assignment() -> None:
     )
 
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
+
+
+async def test_a_late_successful_final_snapshot_forgets_the_held_entry() -> None:
+    # Issue #4005: a final snapshot that published deleted the Worker's scratch,
+    # so the entry recorded earlier in the session no longer describes it. The
+    # store's stamp records the base the publish declared, which is that entry,
+    # so a start on this Worker would skip the hydrate over a scratch that is
+    # gone. The on-time result forgets it in the control-plane adapter; a late one
+    # forgets it here.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+            worker_id=worker,
+        )
+    )
+    cp = FakeControlPlane(held={(WorkerId(worker), ServerId(server_id)): 1})
+
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).clear_assignment_after_late_snapshot(
+        server_id=ServerId(server_id),
+        worker_id=WorkerId(worker),
+        outcome=CommandOutcome(status=CommandStatus.OK),
+    )
+
+    assert (
+        cp.held_generation(worker_id=WorkerId(worker), server_id=ServerId(server_id))
+        is None
+    )
 
 
 async def test_late_snapshot_clears_held_crashed_release() -> None:
@@ -3407,7 +3548,10 @@ async def test_late_snapshot_clears_held_crashed_release() -> None:
     )
 
     await StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     ).clear_assignment_after_late_snapshot(
         server_id=ServerId(server_id),
         worker_id=WorkerId(worker),
@@ -3439,7 +3583,10 @@ async def test_late_snapshot_from_non_owning_worker_does_not_clear() -> None:
     )
 
     await StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     ).clear_assignment_after_late_snapshot(
         server_id=ServerId(server_id),
         worker_id=WorkerId(other_worker),
@@ -3468,7 +3615,10 @@ async def test_late_snapshot_on_replaced_row_does_not_clear() -> None:
     )
 
     await StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     ).clear_assignment_after_late_snapshot(
         server_id=ServerId(server_id),
         worker_id=WorkerId(worker),
@@ -3478,6 +3628,109 @@ async def test_late_snapshot_on_replaced_row_does_not_clear() -> None:
     )
 
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id == WorkerId(worker)
+
+
+async def test_a_held_retry_of_a_late_result_keeps_a_newer_hold_on_the_same_worker() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #4081: the first attempt of a late final-snapshot result released the
+    # row, and its answer was lost, so the servicer holds the result for a retry.
+    # Before the retry, a start places the server on the same Worker again, and a
+    # stop holds it there: its final snapshot timed out unsent. The retry answers
+    # the older hold, so it must leave this newer one to its own convergence.
+    community, server_id, worker = _ids()
+    clock = FakeClock(_NOW)
+    repo = _ReleasedThenLost()
+    repo.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+    fleet = _Worker(
+        repo, repo.by_id[ServerId(server_id)], snapshot_timeout_seconds=0.05
+    )
+    failed = pb.CommandResult(
+        success=False,
+        error=pb.CommandError(code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED),
+    )
+
+    async def answer(
+        command_id: str,
+        result: pb.CommandResult | None = None,
+        *,
+        retry: bool = False,
+    ) -> None:
+        await fleet.state.resolve(
+            command_id,
+            fleet.fleet_id,
+            pb.CommandResult(success=True) if result is None else result,
+            received_at=clock.now(),
+            retry=retry,
+        )
+
+    def row() -> Server:
+        return repo.by_id[ServerId(server_id)]
+
+    def stop() -> Coroutine[Any, Any, Server]:
+        return StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=FakeUnitOfWork(servers=repo),
+            control_plane=fleet.cp,
+            clock=clock,
+            stop_convergence=fleet.guard,
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    # 1. A stop's final snapshot times out, and the row is held.
+    stopping = asyncio.create_task(stop())
+    await answer(await fleet.next_command())  # the stop
+    abandoned = await fleet.next_command()  # its final snapshot, never answered
+    await asyncio.wait_for(stopping, timeout=1)
+    assert row().assigned_worker_id == WorkerId(worker)
+
+    # 2. Its late result releases the row, and the answer is lost.
+    clock.set(_NOW + dt.timedelta(minutes=1))
+    with pytest.raises(ConnectionResetError):
+        await answer(abandoned, failed)
+    assert row().assigned_worker_id is None
+
+    # 3. A start places the server on the same Worker.
+    clock.set(_NOW + dt.timedelta(minutes=2))
+    starting = asyncio.create_task(
+        StartServer(
+            uow=FakeUnitOfWork(servers=repo),
+            control_plane=fleet.cp,
+            clock=clock,
+            jar_provisioner=FakeJarProvisioner(),
+            store_generation=FakeStoreGenerationReader(),
+            file_store=FakeFileStore(seed_eula=True),
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
+    )
+    await answer(await fleet.next_command())  # the hydrate
+    await answer(await fleet.next_command())  # the start
+    await asyncio.wait_for(starting, timeout=1)
+
+    # 4. A stop holds it there. Its final snapshot times out while still queued,
+    # so the session drops it unsent, as stale.
+    clock.set(_NOW + dt.timedelta(minutes=3))
+    stopping = asyncio.create_task(stop())
+    await answer(await fleet.next_command())  # the stop
+    await asyncio.wait_for(stopping, timeout=1)
+    assert fleet.state.discard_if_stale(fleet.queue.get_nowait().correlation_id)
+    assert row().desired_state is DesiredState.STOPPED
+    assert row().observed_state is ObservedState.STOPPED
+    assert row().assigned_worker_id == WorkerId(worker)
+    assert row().final_snapshot_failure is None
+    assert not fleet.guard.in_flight(ServerId(server_id))
+
+    # 5. The held retry of the late result.
+    await answer(abandoned, failed, retry=True)
+
+    assert row().assigned_worker_id == WorkerId(worker)
+    assert row().final_snapshot_failure is None
 
 
 async def test_stop_unassigns_even_when_final_snapshot_fails() -> None:
@@ -3504,6 +3757,7 @@ async def test_stop_unassigns_even_when_final_snapshot_fails() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3511,9 +3765,12 @@ async def test_stop_unassigns_even_when_final_snapshot_fails() -> None:
             )
 
     cp = _SnapshotFails()
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert result.observed_state is ObservedState.STOPPED
     assert result.assigned_worker_id is None
@@ -3537,7 +3794,12 @@ async def test_stop_failed_dispatch_keeps_assignment() -> None:
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.INTERNAL, message="boom")}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(CommandDispatchError):
         await use_case(
@@ -3578,7 +3840,12 @@ async def test_stop_failed_dispatch_does_not_compensate_desired_stopped(
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=status, message="boom")}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(CommandDispatchError):
         await use_case(
@@ -3627,7 +3894,11 @@ async def test_refused_stop_dispatch_is_recorded_for_the_reconciler() -> None:
     )
     refusals = StopDispatchRefusals()
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     )
 
     await _stop_expecting_failure(use_case, community, server_id)
@@ -3652,7 +3923,11 @@ async def test_expired_stop_dispatch_is_recorded_as_a_refusal() -> None:
     )
     refusals = StopDispatchRefusals()
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     )
 
     with pytest.raises(CommandDispatchError) as excinfo:
@@ -3696,7 +3971,11 @@ async def test_expired_stop_replay_is_recorded_as_expired() -> None:
     )
     refusals = StopDispatchRefusals()
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     )
 
     with pytest.raises(CommandDispatchError):
@@ -3740,6 +4019,7 @@ async def test_stale_assignment_clear_forgets_the_refusal_before_its_snapshot() 
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             seen_at_snapshot.append(refusals.refused_at(server_id))
             return await super().snapshot(
@@ -3747,11 +4027,16 @@ async def test_stale_assignment_clear_forgets_the_refusal_before_its_snapshot() 
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _SnapshotReadsJournal()
     await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -3774,7 +4059,11 @@ async def test_busy_stop_dispatch_records_no_refusal() -> None:
     )
     refusals = StopDispatchRefusals()
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     )
 
     await _stop_expecting_failure(use_case, community, server_id)
@@ -3798,7 +4087,11 @@ async def test_timed_out_stop_dispatch_clears_any_earlier_refusal() -> None:
     )
     cp = FakeControlPlane(unavailable_kinds={"stop"})
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_refusals=refusals
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_refusals=refusals,
     )
 
     await _stop_expecting_failure(use_case, community, server_id)
@@ -3829,12 +4122,18 @@ async def test_stop_succeeds_even_when_final_snapshot_fails() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(status=CommandStatus.TRANSFER_FAILED, message="boom")
 
     cp = _SnapshotFails()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -3872,6 +4171,7 @@ async def test_stop_final_snapshot_failure_logs_error(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3879,7 +4179,10 @@ async def test_stop_final_snapshot_failure_logs_error(
             )
 
     use_case = StopServer(
-        uow=uow, control_plane=_SnapshotFails(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=_SnapshotFails(),
+        clock=FakeClock(_NOW),
     )
 
     with caplog.at_level(logging.ERROR):
@@ -3923,6 +4226,7 @@ async def test_stop_final_snapshot_failure_logs_publication_as_unconfirmed(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -3932,7 +4236,10 @@ async def test_stop_final_snapshot_failure_logs_publication_as_unconfirmed(
 
     with caplog.at_level(logging.ERROR):
         await StopServer(
-            uow=uow, control_plane=_SnapshotFails(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=_SnapshotFails(),
+            clock=FakeClock(_NOW),
         )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert any(
@@ -3975,6 +4282,7 @@ class _SnapshotServerNotFound(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         return CommandOutcome(
@@ -4008,7 +4316,12 @@ async def test_stop_final_snapshot_benign_duplicate_refusal_logs_info_not_error(
         )
     )
     cp = _SnapshotServerNotFound(_WORKING_SET_ABSENT_MESSAGE)
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with caplog.at_level(logging.INFO):
         result = await use_case(
@@ -4051,7 +4364,12 @@ async def test_stop_final_snapshot_genuine_server_not_found_still_logs_error(
         )
     )
     cp = _SnapshotServerNotFound("instancemanager: server unknown to this worker")
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with caplog.at_level(logging.INFO):
         await use_case(
@@ -4087,7 +4405,10 @@ async def test_late_failed_snapshot_logs_one_error(
 
     with caplog.at_level(logging.INFO):
         await StopServer(
-            uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
         ).clear_assignment_after_late_snapshot(
             server_id=ServerId(server_id),
             worker_id=WorkerId(worker),
@@ -4124,7 +4445,10 @@ async def test_late_working_set_absent_refusal_logs_info_not_error(
 
     with caplog.at_level(logging.INFO):
         await StopServer(
-            uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=FakeControlPlane(),
+            clock=FakeClock(_NOW),
         ).clear_assignment_after_late_snapshot(
             server_id=ServerId(server_id),
             worker_id=WorkerId(worker),
@@ -4178,6 +4502,7 @@ async def test_only_a_published_final_snapshot_clears_the_recorded_failure(
     uow = FakeUnitOfWork()
     uow.servers.seed(server)
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=FakeControlPlane(outcomes={"snapshot": snapshot}),
         clock=FakeClock(_NOW),
@@ -4203,7 +4528,10 @@ async def test_stop_when_already_stopped_is_conflict() -> None:
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     use_case = StopServer(
-        uow=uow, control_plane=FakeControlPlane(), clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=FakeControlPlane(),
+        clock=FakeClock(_NOW),
     )
     with pytest.raises(InvalidLifecycleTransitionError):
         await use_case(
@@ -4233,7 +4561,12 @@ async def test_stop_desired_stopped_still_running_dispatches_stop_now() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id), force=True
@@ -4268,7 +4601,12 @@ async def test_stop_desired_stopped_unknown_connected_converges_via_release() ->
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -4297,7 +4635,12 @@ async def test_stop_desired_stopped_stopped_assigned_takes_the_release_leg() -> 
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -4310,6 +4653,8 @@ async def test_stop_desired_stopped_stopped_assigned_takes_the_release_leg() -> 
 
 async def test_stop_desired_stopped_unknown_disconnected_releases_offline() -> None:
     # The Worker is gone: nobody to command, so the reconciler's DB-only release.
+    # A full grace after the listener started, a Worker that has not registered
+    # since is released too (issue #3966).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -4322,7 +4667,14 @@ async def test_stop_desired_stopped_unknown_disconnected_releases_offline() -> N
         )
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        listener_started_at=_NOW - dt.timedelta(seconds=660),
+        grace_seconds=660,
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -4350,7 +4702,12 @@ async def test_stop_desired_stopped_running_on_disconnected_worker_is_conflict()
         )
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(InvalidLifecycleTransitionError):
         await use_case(
@@ -4371,7 +4728,12 @@ async def test_stop_desired_stopped_running_unassigned_is_conflict() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(InvalidLifecycleTransitionError):
         await use_case(
@@ -4405,7 +4767,11 @@ async def test_stop_of_an_unplaced_start_intent_withdraws_it_without_a_worker(
     cp = FakeControlPlane()
     intents = StopIntentCounter()
     use_case = StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_intents=intents
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_intents=intents,
     )
 
     result = await use_case(
@@ -4446,7 +4812,12 @@ async def test_stop_lost_race_is_conflict_without_dispatch_or_count() -> None:
         )
     )
     cp = FakeControlPlane()
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(LifecycleTransitionConflictError):
         await use_case(
@@ -4486,7 +4857,12 @@ async def test_stop_server_not_found_on_crashed_snapshots_and_keeps_crashed() ->
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -4539,7 +4915,12 @@ async def test_stop_server_not_found_converges_to_stopped() -> None:
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     result = await use_case(
         community_id=CommunityId(community), server_id=ServerId(server_id)
@@ -4584,6 +4965,7 @@ async def test_stop_server_not_found_snapshot_timeout_holds_assignment() -> None
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -4596,9 +4978,12 @@ async def test_stop_server_not_found_snapshot_timeout_holds_assignment() -> None
     cp = _SnapshotTimesOut(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert result.assigned_worker_id == WorkerId(worker)
     stored = uow.servers.by_id[ServerId(server_id)]
@@ -4632,9 +5017,12 @@ async def test_stop_server_not_found_releases_even_when_final_snapshot_fails() -
         }
     )
 
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert result.desired_state is DesiredState.STOPPED
     assert result.assigned_worker_id is None
@@ -4675,9 +5063,12 @@ async def test_stop_server_not_found_returned_entity_honest_when_write_dropped()
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
 
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     stored = uow.servers.by_id[ServerId(server_id)]
     # The guard dropped the write, so the row keeps its observed cache and assignment.
@@ -4704,6 +5095,7 @@ async def test_stop_server_not_found_then_start_succeeds() -> None:
         )
     )
     await StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=FakeControlPlane(
             outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
@@ -4767,9 +5159,12 @@ async def test_stop_server_not_found_does_not_unassign_re_placed_server() -> Non
             "stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND),
         }
     )
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=sid
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=sid)
 
     stored = uow.servers.by_id[sid]
     # The new placement to worker B must survive in the persisted row:
@@ -4807,7 +5202,12 @@ async def test_stop_other_failure_still_surfaces_command_error(
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=status, message="boom")}
     )
-    use_case = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
 
     with pytest.raises(CommandDispatchError):
         await use_case(
@@ -5493,6 +5893,47 @@ async def test_start_sends_zero_cpu_millis_when_unset() -> None:
     assert cp.start_cpu_millis == 0
 
 
+@pytest.mark.parametrize(
+    ("game_port", "seed"),
+    [
+        (
+            30001,
+            new_server_properties(game_port=30001, rcon_password="injected"),
+        ),
+        # A row with no assigned port (#310) has nothing to seed.
+        (None, b""),
+    ],
+    ids=["assigned port", "no port"],
+)
+async def test_start_sends_the_new_server_seed_for_the_row_port(
+    game_port: int | None, seed: bytes
+) -> None:
+    # The Worker writes the seed when the working set has no server.properties,
+    # so the server binds its assigned port with RCON on (issue #2826).
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        dataclasses.replace(
+            _server(
+                community_id=community,
+                server_id=server_id,
+                desired=DesiredState.RUNNING,
+                observed=ObservedState.UNKNOWN,
+                worker_id=None,
+            ),
+            game_port=game_port,
+        )
+    )
+    cp = FakeControlPlane(place_to=WorkerId(worker))
+    use_case = dataclasses.replace(
+        _start_server(uow, cp), token_generator=lambda: "injected"
+    )
+    await use_case.place_and_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    assert cp.start_server_properties_seed == seed
+
+
 async def test_place_and_start_always_hydrates_even_if_worker_holds_working_set() -> (
     None
 ):
@@ -5731,6 +6172,81 @@ async def test_place_and_start_whose_hydrate_may_meet_an_instance_keeps_it(
     assert cp.decremented == []
 
 
+class _HydrateGetsNoAnswer(FakeControlPlane):
+    """The hydrate reached the Worker, and no answer came back (issue #3923)."""
+
+    def __init__(self, error: WorkerUnavailableError, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._error = error
+
+    async def hydrate(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        timeout_seconds: float | None = None,
+    ) -> CommandOutcome:
+        self.dispatched.append(("hydrate", worker_id, server_id))
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                upload_may_be_live=True,
+                worker_state=UnavailableWorkerState.NO_ANSWER,
+            ),
+            id="timeout",
+        ),
+        pytest.param(
+            WorkerUnavailableError(
+                "w",
+                session_ended_in_flight=True,
+                worker_state=UnavailableWorkerState.NOT_CONNECTED,
+            ),
+            id="session-ended",
+        ),
+    ],
+)
+@pytest.mark.parametrize("entry", ["start", "placement"])
+async def test_a_hydrate_that_gets_no_answer_keeps_the_worker(
+    entry: str, error: WorkerUnavailableError
+) -> None:
+    # Issue #3923. A hydrate that timed out, or whose session ended while it
+    # waited, may have met an instance of the server on the Worker, whose answer
+    # was lost. Nothing proves that none runs there, so the start or placement
+    # keeps the Worker, as for a hydrate refused BUSY (issue #3890), and the
+    # reconciler retries the start there.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.STOPPED if entry == "start" else DesiredState.RUNNING,
+            observed=ObservedState.STOPPED,
+            worker_id=None,
+        )
+    )
+    cp = _HydrateGetsNoAnswer(error, place_to=WorkerId(worker))
+    use_case = _start_server(uow, cp)
+    run = use_case if entry == "start" else use_case.place_and_start
+
+    with pytest.raises(WorkerUnavailableError):
+        await run(community_id=CommunityId(community), server_id=ServerId(server_id))
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        WorkerId(worker),
+    )
+    assert cp.decremented == []
+
+
 async def test_place_and_start_records_no_unknown_on_a_row_released_meanwhile() -> None:
     # Issue #3890. The write of observed=unknown asserts the Worker it is about:
     # once a stop released the row, that row names no Worker, and its observed
@@ -5950,6 +6466,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         outcome = await super().start(
             worker_id=worker_id,
@@ -5960,6 +6477,7 @@ class _RefusesFirstStartControlPlane(FakeControlPlane):
             memory_limit_bytes=memory_limit_bytes,
             cpu_millis=cpu_millis,
             edits=edits,
+            server_properties_seed=server_properties_seed,
         )
         self.starts += 1
         if self.starts > 1:
@@ -6105,11 +6623,11 @@ class _GenerationReadRunsHook(FakeStoreGenerationReader):
         super().__init__(generation=generation)
         self._during_read = during_read
 
-    async def current_generation(
+    async def current_stamp(
         self, *, community_id: CommunityId, server_id: ServerId
-    ) -> int:
+    ) -> StoreStamp:
         self._during_read()
-        return await super().current_generation(
+        return await super().current_stamp(
             community_id=community_id, server_id=server_id
         )
 
@@ -6469,6 +6987,7 @@ class _LaneWorker(FakeControlPlane):
         memory_limit_bytes: int,
         cpu_millis: int,
         edits: Sequence[FileEdit] = (),
+        server_properties_seed: bytes = b"",
     ) -> CommandOutcome:
         async with self._lane:
             self.live.add(server_id)
@@ -6487,6 +7006,7 @@ class _LaneWorker(FakeControlPlane):
                 memory_limit_bytes=memory_limit_bytes,
                 cpu_millis=cpu_millis,
                 edits=edits,
+                server_properties_seed=server_properties_seed,
             )
 
     async def snapshot(
@@ -6496,6 +7016,7 @@ class _LaneWorker(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         async with self._lane:
             return await super().snapshot(
@@ -6503,6 +7024,7 @@ class _LaneWorker(FakeControlPlane):
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
 
@@ -6523,9 +7045,12 @@ async def test_operator_stop_during_the_start_hydrate_leaves_nothing_running() -
     )
     await cp.hydrating.wait()
     stop = asyncio.create_task(
-        StopServer(uow=uow, control_plane=cp, clock=clock)(
-            community_id=CommunityId(community), server_id=ServerId(server_id)
-        )
+        StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=clock,
+        )(community_id=CommunityId(community), server_id=ServerId(server_id))
     )
     await cp.stop_sent.wait()
     cp.release_hydrate.set()
@@ -6711,9 +7236,12 @@ async def _stop_confirmed(
         ),
     )
     cp = FakeControlPlane()
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
     return uow, result
 
 
@@ -6750,9 +7278,12 @@ async def _stop_released_after_a_reconnect(
     cp = _Reconnected(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
     return uow, result
 
 
@@ -6775,7 +7306,10 @@ async def _stale_stopping_released(
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -6853,9 +7387,12 @@ async def test_stop_of_a_crash_landed_in_flight_returns_the_crash() -> None:
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
 
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert (
         result.observed_state,
@@ -6971,7 +7508,12 @@ async def test_redispatch_stop_replays_stop_without_decrement() -> None:
         )
     )
     cp = FakeControlPlane()
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW)).redispatch_stop(
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
     # A confirmed stop takes the same post-stop final snapshot as StopServer.__call__
@@ -7006,7 +7548,12 @@ async def test_redispatch_stop_server_not_found_unassigns() -> None:
     cp = FakeControlPlane(
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW)).redispatch_stop(
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
     stored = uow.servers.by_id[ServerId(server_id)]
@@ -7037,7 +7584,10 @@ async def test_redispatch_stop_server_not_found_on_crashed_keeps_crashed() -> No
         outcomes={"stop": CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND)}
     )
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
@@ -7094,9 +7644,12 @@ async def test_redispatch_stop_snf_does_not_unassign_re_placed() -> None:
             ),
         }
     )
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW)).redispatch_stop(
-        community_id=CommunityId(community), server_id=sid
-    )
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).redispatch_stop(community_id=CommunityId(community), server_id=sid)
 
     stored = uow.servers.by_id[sid]
     # The new placement to worker B must survive in the persisted row.
@@ -7128,6 +7681,7 @@ async def test_redispatch_stop_takes_final_snapshot_on_success() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.snapshot_scope = (worker_id, community_id, server_id)
             return await super().snapshot(
@@ -7135,10 +7689,16 @@ async def test_redispatch_stop_takes_final_snapshot_on_success() -> None:
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _RecordsScope()
-    await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW)).redispatch_stop(
+    await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
 
@@ -7175,6 +7735,7 @@ async def test_redispatch_stop_holds_assignment_until_final_snapshot_settles() -
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             row = uow.servers.by_id[server_id]
             self.assignment_at_snapshot = row.assigned_worker_id
@@ -7183,11 +7744,15 @@ async def test_redispatch_stop_holds_assignment_until_final_snapshot_settles() -
                 community_id=community_id,
                 server_id=server_id,
                 final=final,
+                hold=hold,
             )
 
     cp = _AssertsHeldDuringSnapshot()
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
@@ -7224,6 +7789,7 @@ async def test_redispatch_stop_final_snapshot_failure_logs_error_and_converges(
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             return CommandOutcome(
@@ -7233,7 +7799,10 @@ async def test_redispatch_stop_final_snapshot_failure_logs_error_and_converges(
     cp = _SnapshotFails()
     with caplog.at_level(logging.ERROR):
         result = await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).redispatch_stop(
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
@@ -7278,7 +7847,10 @@ async def test_redispatch_stop_returned_entity_honest_when_observed_write_droppe
     cp = FakeControlPlane()
 
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).redispatch_stop(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
@@ -7313,7 +7885,10 @@ async def test_redispatch_stop_failure_keeps_assignment() -> None:
     )
     with pytest.raises(CommandDispatchError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).redispatch_stop(
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
@@ -7341,7 +7916,12 @@ async def test_a_final_snapshot_lost_to_a_session_end_is_recorded_by_its_release
         )
     )
     cp = _ScriptedSnapshots([_session_ended(worker)])
-    stop = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
     c, s = CommunityId(community), ServerId(server_id)
 
     await stop(community_id=c, server_id=s)
@@ -7381,7 +7961,10 @@ async def test_clear_stale_assignment_stopped_unknown_disconnected_clears() -> N
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7408,7 +7991,10 @@ async def test_clear_stale_assignment_stopped_unknown_connected_raises() -> None
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     with pytest.raises(InvalidLifecycleTransitionError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7436,7 +8022,10 @@ async def test_clear_stale_assignment_stopped_stopped_still_works() -> None:
     )
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7465,7 +8054,10 @@ async def test_clear_stale_assignment_stopped_stopped_disconnected_skips_snapsho
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7479,6 +8071,121 @@ async def test_clear_stale_assignment_stopped_stopped_disconnected_skips_snapsho
     ].final_snapshot_failure == FinalSnapshotFailure(
         reason="not_connected", worker_id=WorkerId(worker)
     )
+
+
+async def _crash_captured(
+    community: uuid.UUID, server_id: uuid.UUID, worker: uuid.UUID
+) -> tuple[FakeUnitOfWork, FakeControlPlane, NothingHeld]:
+    """A server crashed under a running intent, and its crash-time capture published.
+
+    The Worker took the at-rest branch, which drops the scratch after the publish
+    (issue #2480), so it holds nothing for the server. The stop is refused as a
+    Worker that is gone refuses it.
+    """
+
+    uow = FakeUnitOfWork()
+    crashed = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.CRASHED,
+        worker_id=worker,
+    )
+    crashed.observed_at = _NOW
+    uow.servers.seed(crashed)
+    cp = FakeControlPlane(unavailable_kinds={"stop"})
+    nothing_held = NothingHeld()
+    clock = FakeClock(_NOW)
+    scheduler = RunSnapshotCadenceTick(
+        uow=uow,
+        control_plane=cp,
+        clock=clock,
+        default_interval_seconds=3600,
+        min_interval_seconds=300,
+        nothing_held=nothing_held,
+    )
+    await scheduler.tick()
+    clock.set(_NOW + dt.timedelta(hours=2))
+    await scheduler.tick()
+    assert cp.dispatched == [("snapshot", WorkerId(worker), ServerId(server_id))]
+    return uow, cp, nothing_held
+
+
+async def _stop_after_the_worker_drops(
+    uow: FakeUnitOfWork,
+    cp: FakeControlPlane,
+    nothing_held: NothingHeld,
+    *,
+    community: uuid.UUID,
+    server_id: uuid.UUID,
+    worker: uuid.UUID,
+) -> Server:
+    """The Worker drops, then an operator stops the server until it is released.
+
+    The first stop finds no Worker to send the stop to; the second runs the
+    release at once (issue #3491).
+    """
+
+    dropped_at = _NOW + dt.timedelta(hours=3)
+    cp.end_session(WorkerId(worker), at=dropped_at)
+    # The teardown leaves a crashed row under a running intent as it is.
+    await uow.servers.mark_worker_servers_unknown(WorkerId(worker), dropped_at)
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(dropped_at),
+        nothing_held=nothing_held,
+    )
+    c, s = CommunityId(community), ServerId(server_id)
+    with pytest.raises(WorkerUnavailableError):
+        await stop(community_id=c, server_id=s)
+    return await stop(community_id=c, server_id=s)
+
+
+async def test_a_worker_gone_stale_stop_after_a_published_crash_capture_records_no_failure() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # Issue #4312: the Worker holds nothing the store lacks, so the release made
+    # without it owes no "final save could not be confirmed" record.
+    community, server_id, worker = _ids()
+    uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
+
+    released = await _stop_after_the_worker_drops(
+        uow, cp, nothing_held, community=community, server_id=server_id, worker=worker
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.observed_state, stored.assigned_worker_id) == (
+        DesiredState.STOPPED,
+        ObservedState.CRASHED,
+        None,
+    )
+    assert stored.final_snapshot_failure is None
+    assert released.final_snapshot_failure is None
+
+
+async def test_a_start_since_the_crash_capture_keeps_the_worker_gone_record() -> None:
+    # Issue #4312: a start sent since the capture may have put a working set back
+    # on the Worker before it could report it, so the release records the failure.
+    community, server_id, worker = _ids()
+    uow, cp, nothing_held = await _crash_captured(community, server_id, worker)
+    start = dataclasses.replace(_start_server(uow, cp), nothing_held=nothing_held)
+    await start.redispatch_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+    assert cp.dispatched[-1] == ("start", WorkerId(worker), ServerId(server_id))
+    # The row reads as it did at the capture: no report, and the hydrate landed.
+    row = uow.servers.by_id[ServerId(server_id)]
+    assert (row.observed_at, row.awaiting_hydrate) == (_NOW, False)
+
+    released = await _stop_after_the_worker_drops(
+        uow, cp, nothing_held, community=community, server_id=server_id, worker=worker
+    )
+
+    recorded = FinalSnapshotFailure(reason="not_connected", worker_id=WorkerId(worker))
+    assert uow.servers.by_id[ServerId(server_id)].final_snapshot_failure == recorded
+    assert released.final_snapshot_failure == recorded
 
 
 async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:
@@ -7504,6 +8211,7 @@ async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             try:
@@ -7516,7 +8224,10 @@ async def test_clear_stale_assignment_snapshot_timeout_holds() -> None:
     cp = _SnapshotTimesOut(connected={WorkerId(worker): True})
     with pytest.raises(WorkerUnavailableError) as excinfo:
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7550,7 +8261,10 @@ async def test_clear_stale_assignment_snapshot_failure_still_clears() -> None:
         ),
     )
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7592,7 +8306,10 @@ async def test_clear_stale_assignment_benign_duplicate_clears(
     )
     with caplog.at_level(logging.INFO):
         result = await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7631,7 +8348,10 @@ async def test_clear_stale_assignment_crashed_connected_snapshots_then_clears() 
     )
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7661,7 +8381,10 @@ async def test_clear_stale_assignment_stopped_crashed_disconnected_skips_snapsho
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7689,7 +8412,10 @@ async def test_clear_stale_assignment_stopped_crashed_keeps_observed_crashed() -
     )
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7721,7 +8447,10 @@ async def test_clear_stale_assignment_crashed_warn_says_snapshot_was_redriven(
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     with caplog.at_level(logging.WARNING):
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7754,7 +8483,10 @@ async def test_clear_stale_assignment_crashed_warn_names_lost_crash_window(
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     with caplog.at_level(logging.WARNING):
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7788,7 +8520,10 @@ async def test_clear_stale_assignment_stopping_disconnected_skips_snapshot() -> 
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7822,7 +8557,10 @@ async def test_clear_stale_assignment_stopping_converges_observed_to_unknown() -
     )
     cp = FakeControlPlane(connected={WorkerId(worker): False})
     result = await StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
     ).clear_stale_assignment(
         community_id=CommunityId(community),
         server_id=ServerId(server_id),
@@ -7855,7 +8593,10 @@ async def test_clear_stale_assignment_stopping_reconnected_worker_bails() -> Non
     cp = FakeControlPlane(connected={WorkerId(worker): True})
     with pytest.raises(InvalidLifecycleTransitionError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=FakeClock(_NOW)
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=FakeClock(_NOW),
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -7877,7 +8618,11 @@ def _stale_clear(
     uow: FakeUnitOfWork, cp: FakeControlPlane, stop_intents: StopIntentCounter
 ) -> StopServer:
     return StopServer(
-        uow=uow, control_plane=cp, clock=FakeClock(_NOW), stop_intents=stop_intents
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        stop_intents=stop_intents,
     )
 
 
@@ -8010,6 +8755,7 @@ class _SessionGoneAtSnapshot(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         if self._ending != "back":
@@ -8071,6 +8817,7 @@ async def test_a_snapshot_the_api_could_not_send_still_releases() -> None:
             community_id: CommunityId,
             server_id: ServerId,
             final: bool = False,
+            hold: dt.datetime | None = None,
         ) -> CommandOutcome:
             self.dispatched.append(("snapshot", worker_id, server_id))
             raise WorkerUnavailableError("data-plane transfer requested but ... unset")
@@ -8179,6 +8926,83 @@ async def test_an_operator_stop_releases_a_worker_already_gone_at_once(
     assert uow.servers.by_id[ServerId(server_id)].assigned_worker_id is None
 
 
+def _gone_with_an_upload(
+    tmp_path: Path, observed: ObservedState
+) -> tuple[FakeUnitOfWork, StopServer, SnapshotUploads, Server]:
+    """A stopped-intent row whose Worker is gone, and the data plane's count of
+    uploads, which a test fills with one from that Worker (issue #4483)."""
+
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    server = _server(
+        community_id=community,
+        server_id=server_id,
+        observed=observed,
+        worker_id=worker,
+    )
+    uow.servers.seed(server)
+    uploads = SnapshotUploads()
+    stop = StopServer(
+        store_generation=StorageGenerationReader(
+            storage=FsStorage(tmp_path), uploads=uploads
+        ),
+        uow=uow,
+        control_plane=FakeControlPlane(connected={WorkerId(worker): False}),
+        clock=FakeClock(_NOW),
+    )
+    return uow, stop, uploads, dataclasses.replace(server)
+
+
+@pytest.mark.parametrize(
+    "observed", [ObservedState.STOPPED, ObservedState.UNKNOWN], ids=lambda s: s.value
+)
+async def test_an_operator_stop_keeps_a_gone_workers_row_while_its_upload_commits(
+    tmp_path: Path, observed: ObservedState
+) -> None:
+    # Issue #4483: the data plane goes on committing an upload whose body it
+    # holds after the Worker's session has ended. Released under it, the server
+    # is open to a write the commit then loses to, with the world it was saving.
+    uow, stop, uploads, before = _gone_with_an_upload(tmp_path, observed)
+    assert before.assigned_worker_id is not None
+    c, s = before.community_id, before.id
+
+    async with uploads.track(s.value, str(before.assigned_worker_id.value)):
+        with pytest.raises(LifecycleTransitionConflictError):
+            await stop(community_id=c, server_id=s)
+
+        assert uow.servers.by_id[s] == before
+        assert uow.commits == 0
+
+    # Once the upload has settled, the same stop releases the server.
+    released = await stop(community_id=c, server_id=s)
+
+    assert released.assigned_worker_id is None
+    assert uow.servers.by_id[s].final_snapshot_failure == FinalSnapshotFailure(
+        reason="not_connected", worker_id=before.assigned_worker_id
+    )
+
+
+@pytest.mark.parametrize(
+    "observed", [ObservedState.STOPPED, ObservedState.UNKNOWN], ids=lambda s: s.value
+)
+async def test_the_reconciler_keeps_a_gone_workers_row_while_its_upload_commits(
+    tmp_path: Path, observed: ObservedState
+) -> None:
+    # Issue #4483: the reconciler's release after the grace from the drop.
+    uow, stop, uploads, before = _gone_with_an_upload(tmp_path, observed)
+    assert before.assigned_worker_id is not None
+    c, s = before.community_id, before.id
+
+    async with uploads.track(s.value, str(before.assigned_worker_id.value)):
+        with pytest.raises(LifecycleTransitionConflictError):
+            await stop.clear_stale_assignment(
+                community_id=c, server_id=s, worker_connected=False
+            )
+
+        assert uow.servers.by_id[s] == before
+        assert uow.commits == 0
+
+
 # --- a stop answered before its final snapshot meets a session end (#3981) --
 #
 # Once the Worker has answered a stop, the final snapshot is the last step
@@ -8215,9 +9039,12 @@ async def test_a_stop_whose_final_snapshot_meets_a_session_end_keeps_the_row(
         )
     )
 
-    result = await StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))(
-        community_id=CommunityId(community), server_id=ServerId(server_id)
-    )
+    result = await StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )(community_id=CommunityId(community), server_id=ServerId(server_id))
 
     assert [kind for kind, _, _ in cp.dispatched] == ["stop", "snapshot"]
     assert result.observed_state is ObservedState.STOPPED
@@ -8391,6 +9218,7 @@ class _ScriptedSnapshots(FakeControlPlane):
         community_id: CommunityId,
         server_id: ServerId,
         final: bool = False,
+        hold: dt.datetime | None = None,
     ) -> CommandOutcome:
         self.dispatched.append(("snapshot", worker_id, server_id))
         if self._clock is not None and self._answered_at is not None:
@@ -8505,6 +9333,58 @@ async def test_a_refused_final_snapshot_holds_the_row_and_records_the_refusal(
         assert raised.status is code
 
 
+@pytest.mark.parametrize("entry", ["operator-stop", "reconciler-replay"])
+async def test_a_stop_refused_over_a_leftover_records_the_refusal(entry: str) -> None:
+    # Issue #4596. A Worker that tracks no instance of the server and cannot end
+    # a container it left refuses the stop UNAVAILABLE (issue #3923), for the
+    # reason it would refuse the final snapshot. An unknown row is sent the stop
+    # again on every tick and never the snapshot, so the stop records the
+    # refusal, and the operator can release the server without the snapshot.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=(
+                DesiredState.RUNNING
+                if entry == "operator-stop"
+                else DesiredState.STOPPED
+            ),
+            observed=ObservedState.UNKNOWN,
+            worker_id=worker,
+        )
+    )
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": CommandOutcome(
+                status=worker_status("StopServer", "untracked_container"),
+                message="refused",
+            )
+        }
+    )
+    stop = _stale_clear(uow, cp, StopIntentCounter())
+    c, s = CommunityId(community), ServerId(server_id)
+
+    with pytest.raises(CommandDispatchError):
+        if entry == "operator-stop":
+            await stop(community_id=c, server_id=s)
+        else:
+            await stop.redispatch_stop(community_id=c, server_id=s)
+
+    stored = uow.servers.by_id[s]
+    assert [kind for kind, _, _ in cp.dispatched] == ["stop"]
+    assert stored.assigned_worker_id == WorkerId(worker)
+    assert stored.final_snapshot_refusal is FinalSnapshotRefusal.UNAVAILABLE
+    released = await ReleaseHeldServer(
+        uow=uow,
+        stop_convergence=StopConvergenceGuard(),
+        unannounced_refusals=UnannouncedRefusals(),
+        store_generation=FakeStoreGenerationReader(),
+    )(community_id=c, server_id=s)
+    assert released.assigned_worker_id is None
+
+
 @pytest.mark.parametrize("code", list(_REFUSALS), ids=lambda c: c.value)
 async def test_a_refusal_is_recorded_for_the_reconciler_once_it_is_answered(
     code: CommandStatus,
@@ -8523,7 +9403,11 @@ async def test_a_refusal_is_recorded_for_the_reconciler_once_it_is_answered(
 
     with pytest.raises(FinalSnapshotRefusedError):
         await StopServer(
-            uow=uow, control_plane=cp, clock=clock, unrecorded_stops=unrecorded
+            store_generation=FakeStoreGenerationReader(),
+            uow=uow,
+            control_plane=cp,
+            clock=clock,
+            unrecorded_stops=unrecorded,
         ).clear_stale_assignment(
             community_id=CommunityId(community),
             server_id=ServerId(server_id),
@@ -8541,10 +9425,14 @@ async def test_a_retry_left_unanswered_keeps_the_row_and_the_refusal(
     # whose session ended may be back with the working set. The refusal stays
     # recorded (issue #4111): the retry did not settle the snapshot it holds the
     # row for, so only a release or a new refusal changes it. Nothing records a
-    # refusal for the short grace either.
+    # refusal for the short grace either: the session ends at the snapshot, a
+    # real drop, unlike a reconnect that retires it (issue #4007).
     community, server_id, worker = _ids()
-    unanswered = _timed_out(worker) if answer == "timed-out" else _session_ended(worker)
-    cp = _ScriptedSnapshots([unanswered])
+    cp = (
+        _ScriptedSnapshots([_timed_out(worker)])
+        if answer == "timed-out"
+        else _SessionGoneAtSnapshot(ending="in-flight")
+    )
     uow = FakeUnitOfWork()
     uow.servers.seed(
         _held(community, server_id, worker, refusal=FinalSnapshotRefusal.BUSY)
@@ -8553,6 +9441,7 @@ async def test_a_retry_left_unanswered_keeps_the_row_and_the_refusal(
 
     with pytest.raises(WorkerUnavailableError):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=cp,
             clock=FakeClock(_NOW),
@@ -8711,6 +9600,7 @@ async def test_a_late_refused_final_snapshot_holds_the_row(
 
     with caplog.at_level(logging.INFO):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=FakeControlPlane(),
             clock=FakeClock(_NOW),
@@ -8738,6 +9628,7 @@ async def test_a_late_refusal_left_unapplied_records_nothing() -> None:
     uow.servers.seed(_held(community, server_id, worker, refusal=None))
 
     await StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=FakeControlPlane(),
         clock=FakeClock(_NOW),
@@ -8770,6 +9661,7 @@ async def test_a_held_retry_of_a_late_refusal_leaves_a_released_row_alone(
 
     with caplog.at_level(logging.INFO):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=FakeControlPlane(),
             clock=FakeClock(_NOW),
@@ -8823,6 +9715,7 @@ async def test_a_refusal_whose_commit_answer_was_lost_is_announced_by_the_next_r
     uow.lost_answer = DatabaseOutageError("connection closed mid-operation")
     refusals = UnannouncedRefusals()
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_ScriptedSnapshots([_refused(code)] * 3),
         clock=FakeClock(_NOW),
@@ -8848,6 +9741,7 @@ async def test_a_stop_cancelled_at_the_refusal_s_commit_owes_its_frame() -> None
     uow.lost_answer = asyncio.CancelledError()
     refusals = UnannouncedRefusals()
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_ScriptedSnapshots([_refused(CommandStatus.BUSY)] * 2),
         clock=FakeClock(_NOW),
@@ -8871,6 +9765,7 @@ async def test_a_refusal_write_that_fails_before_its_commit_is_not_retried() -> 
     repo.seed(_held(community, server_id, worker, refusal=FinalSnapshotRefusal.BUSY))
     refusals = UnannouncedRefusals()
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=_ScriptedSnapshots(
             [_refused(CommandStatus.UNAVAILABLE), _refused(CommandStatus.BUSY)]
@@ -8902,6 +9797,7 @@ async def test_a_retry_left_unanswered_keeps_the_announcement_owed(
     uow.lost_answer = DatabaseOutageError("connection closed mid-operation")
     refusals = UnannouncedRefusals()
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_ScriptedSnapshots(
             [_refused(CommandStatus.BUSY), unanswered, _refused(CommandStatus.BUSY)]
@@ -8958,6 +9854,7 @@ async def test_a_release_forgets_the_refusal_owed_its_frame(release: str) -> Non
     refusals = UnannouncedRefusals()
     refusals.record(ServerId(server_id))
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=_ScriptedSnapshots(
             [CommandOutcome(status=CommandStatus.OK)],
@@ -8973,6 +9870,7 @@ async def test_a_release_forgets_the_refusal_owed_its_frame(release: str) -> Non
             uow=uow,
             stop_convergence=StopConvergenceGuard(),
             unannounced_refusals=refusals,
+            store_generation=FakeStoreGenerationReader(),
         )(community_id=c, server_id=s)
     elif release == "stale-stop":
         await stop.clear_stale_assignment(
@@ -9003,6 +9901,7 @@ async def test_a_late_refusal_announces_a_refusal_whose_commit_answer_was_lost()
     refusals = UnannouncedRefusals()
     refusals.record(ServerId(server_id))
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=FakeControlPlane(),
         clock=FakeClock(_NOW),
@@ -9020,6 +9919,80 @@ async def test_a_late_refusal_announces_a_refusal_whose_commit_answer_was_lost()
     assert not refusals.pending(ServerId(server_id))
 
 
+async def test_a_late_refusal_whose_commit_answer_was_lost_is_announced_by_the_next_refusal() -> (  # noqa: E501 - the name the issue fixes
+    None
+):
+    # The late write of the refusal commits, and its answer is lost: the row
+    # holds the refusal, and no frame was published. The servicer's held retry
+    # would announce it, but a session that ends first drops that retry. The
+    # next refused attempt, here the stale-stop arm's, announces it (issue
+    # #4216).
+    community, server_id, worker = _ids()
+    s = ServerId(server_id)
+    repo = RefusalWriteFailsRepository()
+    repo.seed(_held(community, server_id, worker, refusal=None))
+    uow = CommitAnswerLostUnitOfWork(servers=repo)
+    uow.lost_answer = DatabaseOutageError("connection closed mid-operation")
+    refusals = UnannouncedRefusals()
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=_ScriptedSnapshots([_refused(CommandStatus.BUSY)]),
+        clock=FakeClock(_NOW),
+        unannounced_refusals=refusals,
+    )
+
+    with pytest.raises(DatabaseOutageError):
+        await stop.clear_assignment_after_late_snapshot(
+            server_id=s,
+            worker_id=WorkerId(worker),
+            outcome=_refused(CommandStatus.BUSY),
+        )
+    assert refusals.pending(s)
+
+    await _refused_stale_stops(stop, community, server_id, FinalSnapshotRefusedError)
+
+    assert repo.refusal_retries == [False, True]
+    assert not refusals.pending(s)
+
+
+@pytest.mark.parametrize("answer", ["in-time", "late"])
+async def test_a_refusal_write_whose_exit_raises_after_its_commit_leaves_no_entry(
+    answer: str,
+) -> None:
+    # The write's COMMIT returned, so its frame was published, and then the
+    # block's exit raises. The entry is forgotten once the COMMIT returns, so
+    # the next refused attempt repeats no frame (issue #4216).
+    community, server_id, worker = _ids()
+    s = ServerId(server_id)
+    repo = RefusalWriteFailsRepository()
+    repo.seed(_held(community, server_id, worker, refusal=None))
+    refusals = UnannouncedRefusals()
+    refusals.record(s)
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=RefusalExitFailsUnitOfWork(servers=repo),
+        control_plane=_ScriptedSnapshots([_refused(CommandStatus.BUSY)]),
+        clock=FakeClock(_NOW),
+        unannounced_refusals=refusals,
+    )
+
+    if answer == "in-time":
+        await _refused_stale_stops(
+            stop, community, server_id, FinalSnapshotRefusedError
+        )
+    else:
+        with pytest.raises(DatabaseOutageError):
+            await stop.clear_assignment_after_late_snapshot(
+                server_id=s,
+                worker_id=WorkerId(worker),
+                outcome=_refused(CommandStatus.BUSY),
+            )
+
+    assert repo.refusal_retries == [True]
+    assert not refusals.pending(s)
+
+
 class _StaleReleaseFailsOnce(RefusalWriteFailsRepository):
     """The stale-stop arm's release fails once, as an outage."""
 
@@ -9033,12 +10006,16 @@ class _StaleReleaseFailsOnce(RefusalWriteFailsRepository):
         worker_id: WorkerId,
         *,
         observed_at: dt.datetime | None,
+        observe_unknown_at: dt.datetime | None = None,
     ) -> bool:
         if not self._failed:
             self._failed = True
             raise DatabaseOutageError("connection closed mid-operation")
         return await super().clear_stale_assignment(
-            server_id, worker_id, observed_at=observed_at
+            server_id,
+            worker_id,
+            observed_at=observed_at,
+            observe_unknown_at=observe_unknown_at,
         )
 
 
@@ -9055,6 +10032,7 @@ async def test_a_snapshot_whose_release_fails_keeps_the_refusal_owed_its_frame()
     refusals = UnannouncedRefusals()
     refusals.record(ServerId(server_id))
     stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=FakeUnitOfWork(servers=repo),
         control_plane=_ScriptedSnapshots(
             [CommandOutcome(status=CommandStatus.OK), _refused(CommandStatus.BUSY)],
@@ -9089,6 +10067,7 @@ async def test_an_owed_refusal_does_not_make_a_late_result_a_retry(
 
     with caplog.at_level(logging.INFO):
         await StopServer(
+            store_generation=FakeStoreGenerationReader(),
             uow=uow,
             control_plane=FakeControlPlane(),
             clock=FakeClock(_NOW),
@@ -9163,6 +10142,175 @@ async def test_a_held_row_whose_retry_meets_a_drop_stays_held_against_a_stop() -
     assert stored.observed_state is ObservedState.UNKNOWN
     assert stored.assigned_worker_id == WorkerId(worker)
     assert stored.final_snapshot_refusal is FinalSnapshotRefusal.UNAVAILABLE
+
+
+# --- a hold whose final snapshot keeps meeting a session end (#4007) ---------
+
+
+class _HeldFailureWrites(FakeServerRepository):
+    """Counts the writes of a held stop's failure that land: the real adapter
+    stages one status frame for each (issue #4007)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held_failure_writes = 0
+
+    async def record_held_final_snapshot_failure(
+        self, server_id: ServerId, failure: FinalSnapshotFailure
+    ) -> bool:
+        written = await super().record_held_final_snapshot_failure(server_id, failure)
+        self.held_failure_writes += written
+        return written
+
+
+class _HoldOverReconnects:
+    """A stop whose final snapshot meets ``answers``, each retried after a reconnect.
+
+    The operator's stop is answered OK and its final snapshot meets the first
+    answer. Each :meth:`retry` is the route the reconciler takes once the Worker
+    drops and comes back: the drop marks the held row ``unknown``, so the retry
+    re-sends the stop, the Worker answers ``SERVER_NOT_FOUND``, and its release
+    takes the final snapshot again.
+    """
+
+    def __init__(
+        self,
+        ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID],
+        answers: list[CommandOutcome | Exception],
+    ) -> None:
+        self.community, server_id, worker = ids
+        self.server_id, self.worker = ServerId(server_id), WorkerId(worker)
+        self.repo = _HeldFailureWrites()
+        self.uow = FakeUnitOfWork(servers=self.repo)
+        self.uow.servers.seed(
+            _server(
+                community_id=self.community,
+                server_id=server_id,
+                desired=DesiredState.RUNNING,
+                observed=ObservedState.RUNNING,
+                worker_id=worker,
+            )
+        )
+        self.clock = FakeClock(_NOW)
+        self.cp = _ScriptedSnapshots(
+            answers, stop=CommandOutcome(status=CommandStatus.OK)
+        )
+        self.stop = StopServer(
+            store_generation=FakeStoreGenerationReader(),
+            uow=self.uow,
+            control_plane=self.cp,
+            clock=self.clock,
+        )
+
+    @property
+    def row(self) -> Server:
+        return self.uow.servers.by_id[self.server_id]
+
+    async def stop_it(self) -> None:
+        await self.stop(
+            community_id=CommunityId(self.community), server_id=self.server_id
+        )
+        self.cp._outcomes["stop"] = CommandOutcome(
+            status=CommandStatus.SERVER_NOT_FOUND
+        )
+
+    async def retry(self) -> Server | None:
+        """Drop the Worker, bring it back, and re-send the stop; ``None`` if held."""
+
+        self.clock.set(self.clock.now() + dt.timedelta(seconds=1))
+        self.cp.end_session(self.worker, at=self.clock.now())
+        await self.uow.servers.mark_worker_servers_unknown(
+            self.worker, self.clock.now()
+        )
+        self.cp._connected[self.worker] = True
+        del self.cp.offline_since[self.worker]
+        self.clock.set(self.clock.now() + dt.timedelta(seconds=1))
+        with suppress(WorkerUnavailableError, FinalSnapshotRefusedError):
+            return await self.stop.redispatch_stop(
+                community_id=CommunityId(self.community), server_id=self.server_id
+            )
+        return None
+
+
+async def test_a_hold_whose_final_snapshot_keeps_meeting_a_session_end_says_so() -> (
+    None
+):
+    # Issue #4007 item 2: the row stays held with no bound (#3701), so the third
+    # session end in a row records it on the row, once, for the operator.
+    ids = _ids()
+    hold = _HoldOverReconnects(ids, [_session_ended(ids[2]) for _ in range(4)])
+    await hold.stop_it()
+    await hold.retry()
+    assert hold.row.final_snapshot_failure is None
+
+    await hold.retry()
+    await hold.retry()
+
+    assert hold.row.assigned_worker_id == hold.worker
+    assert hold.row.final_snapshot_failure == FinalSnapshotFailure(
+        reason="session_ended", worker_id=hold.worker
+    )
+    assert hold.repo.held_failure_writes == 1
+    assert [kind for kind, _, _ in hold.cp.dispatched] == ["stop", "snapshot"] * 4
+
+
+@pytest.mark.parametrize("between", ["timed-out", "refused"])
+async def test_another_final_snapshot_outcome_restarts_the_session_end_count(
+    between: str,
+) -> None:
+    ids = _ids()
+    other = (
+        _timed_out(ids[2]) if between == "timed-out" else _refused(CommandStatus.BUSY)
+    )
+    ended = [_session_ended(ids[2]) for _ in range(4)]
+    hold = _HoldOverReconnects(ids, [ended[0], other, *ended[1:]])
+    await hold.stop_it()
+    for _ in range(3):
+        await hold.retry()
+    assert hold.row.final_snapshot_failure is None
+
+    await hold.retry()
+
+    assert hold.row.final_snapshot_failure == FinalSnapshotFailure(
+        reason="session_ended", worker_id=hold.worker
+    )
+
+
+@pytest.mark.parametrize("end", ["published", "working-set-absent", "released"])
+async def test_the_session_end_notice_ends_with_the_hold(end: str) -> None:
+    # Issue #4007: the notice describes a held row, so the release ends it. A
+    # snapshot that publishes clears it, and so does one that finds nothing
+    # to capture, and the operator's release of a row a refusal then held.
+    answer = {
+        "published": CommandOutcome(status=CommandStatus.OK),
+        "working-set-absent": CommandOutcome(
+            status=CommandStatus.SERVER_NOT_FOUND, message=_WORKING_SET_ABSENT_MESSAGE
+        ),
+        "released": _refused(CommandStatus.BUSY),
+    }[end]
+    ids = _ids()
+    hold = _HoldOverReconnects(
+        ids, [*(_session_ended(ids[2]) for _ in range(3)), answer]
+    )
+    await hold.stop_it()
+    await hold.retry()
+    await hold.retry()
+    assert hold.row.final_snapshot_failure is not None
+
+    released = await hold.retry()
+    if end == "released":
+        assert hold.row.assigned_worker_id == hold.worker
+        released = await ReleaseHeldServer(
+            uow=hold.uow,
+            stop_convergence=StopConvergenceGuard(),
+            unannounced_refusals=UnannouncedRefusals(),
+            store_generation=FakeStoreGenerationReader(),
+        )(community_id=CommunityId(hold.community), server_id=hold.server_id)
+
+    assert released is not None
+    assert hold.row.assigned_worker_id is None
+    assert hold.row.final_snapshot_failure is None
+    assert released.final_snapshot_failure is None
 
 
 # --- bedrock tunnel sync (issue #1602) --------------------------------------
@@ -9379,6 +10527,7 @@ async def test_stop_server_not_found_syncs_bedrock_tunnel_close() -> None:
     cp = FakeControlPlane(outcome=CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND))
     tunnel_sync = FakeBedrockTunnelSync()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
@@ -9413,6 +10562,7 @@ async def test_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
     cp = FakeControlPlane()
     tunnel_sync = FakeBedrockTunnelSync()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
@@ -9447,6 +10597,7 @@ async def test_redispatch_stop_server_not_found_syncs_bedrock_tunnel_close() -> 
     cp = FakeControlPlane(outcome=CommandOutcome(status=CommandStatus.SERVER_NOT_FOUND))
     tunnel_sync = FakeBedrockTunnelSync()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
@@ -9481,6 +10632,7 @@ async def test_redispatch_stop_confirmed_syncs_bedrock_tunnel_close() -> None:
     cp = FakeControlPlane()
     tunnel_sync = FakeBedrockTunnelSync()
     use_case = StopServer(
+        store_generation=FakeStoreGenerationReader(),
         uow=uow,
         control_plane=cp,
         clock=FakeClock(_NOW),
@@ -9629,7 +10781,12 @@ async def _converge(
     server_id: uuid.UUID,
 ) -> None:
     c, s = CommunityId(community), ServerId(server_id)
-    stop = StopServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+    stop = StopServer(
+        store_generation=FakeStoreGenerationReader(),
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+    )
     start = _start_server(uow, cp)
     if entry.startswith("redispatch-stop"):
         await stop.redispatch_stop(community_id=c, server_id=s)

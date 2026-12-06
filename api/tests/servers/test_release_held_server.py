@@ -5,7 +5,8 @@ Worker refuses the snapshot ``BUSY`` or ``UNAVAILABLE``, the row records the
 refusal (``final_snapshot_refusal``) and stays held. The release is the
 operator's explicit way out: it drops the assignment as the stop would have,
 without the snapshot and without any command to the Worker. It is scoped to that
-hold, so every other row is ``invalid_transition``, and it never lands while a
+hold, and to one whose final snapshot keeps meeting a session end (issue #4007),
+so every other row is ``invalid_transition``, and it never lands while a
 stop convergence or a final snapshot of the server is in flight
 (``transition_conflict``).
 """
@@ -16,6 +17,7 @@ import asyncio
 import dataclasses
 import datetime as dt
 import logging
+import pathlib
 import uuid
 
 import pytest
@@ -23,6 +25,7 @@ from fastapi import FastAPI, Request
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from mc_server_dashboard_api import dependencies
+from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.dependencies import get_release_held_server
 from mc_server_dashboard_api.fleet.adapters.control_plane import (
     ControlPlaneState,
@@ -35,6 +38,9 @@ from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegist
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.store_generation import (
+    StorageGenerationReader,
 )
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
@@ -51,9 +57,13 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     ServerNotFoundError,
 )
+from mc_server_dashboard_api.servers.domain.store_generation import (
+    StoreGenerationReader,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
+    FinalSnapshotFailure,
     FinalSnapshotRefusal,
     ObservedState,
     ServerId,
@@ -61,10 +71,15 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.fleet.fakes import make_worker
-from tests.servers.fakes import FakeServerRepository, FakeUnitOfWork
+from tests.servers.fakes import (
+    FakeServerRepository,
+    FakeStoreGenerationReader,
+    FakeUnitOfWork,
+)
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _LONG_AGO = _NOW - dt.timedelta(hours=1)
@@ -94,12 +109,15 @@ def _held(**changes: object) -> Server:
 
 
 def _release(
-    repo: FakeServerRepository, guard: StopConvergenceGuard | None = None
+    repo: FakeServerRepository,
+    guard: StopConvergenceGuard | None = None,
+    store_generation: StoreGenerationReader | None = None,
 ) -> ReleaseHeldServer:
     return ReleaseHeldServer(
         uow=FakeUnitOfWork(servers=repo),
         stop_convergence=guard or StopConvergenceGuard(),
         unannounced_refusals=UnannouncedRefusals(),
+        store_generation=store_generation or FakeStoreGenerationReader(),
     )
 
 
@@ -147,6 +165,28 @@ async def test_a_held_server_is_released_without_its_final_snapshot(
     assert released.final_snapshot_refusal is None
     assert released.awaiting_hydrate is False
     assert released.observed_state is observed
+
+
+async def test_a_server_held_by_session_ends_is_released() -> None:
+    # Issue #4007: a hold whose final snapshot keeps meeting the end of the
+    # Worker's session records no refusal, but has no bound either (#3701).
+    server = _held(final_snapshot_refusal=None)
+    assert server.assigned_worker_id is not None
+    server.final_snapshot_failure = FinalSnapshotFailure(
+        reason="session_ended", worker_id=server.assigned_worker_id
+    )
+    repo = _seeded(server)
+    release = _release(repo)
+
+    released = await release(community_id=server.community_id, server_id=server.id)
+
+    assert _commits(release) == 1
+    row = repo.by_id[server.id]
+    assert row.assigned_worker_id is None
+    # The record of the hold ends with it.
+    assert row.final_snapshot_failure is None
+    assert released.assigned_worker_id is None
+    assert released.final_snapshot_failure is None
 
 
 async def test_a_release_is_logged_as_a_warning(
@@ -342,8 +382,40 @@ async def test_a_release_refuses_while_a_final_snapshot_is_outstanding() -> None
     assert worker.queue.empty()
 
 
+async def test_release_without_saving_is_refused_while_an_upload_is_committing(
+    tmp_path: pathlib.Path,
+) -> None:
+    # A held row whose final snapshot then failed while the data plane still
+    # commits its upload (issue #4478, #4004). Released under that commit, the
+    # server is open to a write the commit then loses to, with the world it was
+    # about to save.
+    server = _held()
+    assert server.assigned_worker_id is not None
+    repo = _seeded(server)
+    before = dataclasses.replace(repo.by_id[server.id])
+    uploads = SnapshotUploads()
+    release = _release(
+        repo,
+        store_generation=StorageGenerationReader(
+            storage=FsStorage(tmp_path), uploads=uploads
+        ),
+    )
+
+    async with uploads.track(server.id.value, str(server.assigned_worker_id.value)):
+        with pytest.raises(LifecycleTransitionConflictError):
+            await release(community_id=server.community_id, server_id=server.id)
+
+        assert repo.by_id[server.id] == before
+        assert _commits(release) == 0
+
+    # Once the upload has settled, the same release lands.
+    await release(community_id=server.community_id, server_id=server.id)
+
+    assert repo.by_id[server.id].assigned_worker_id is None
+
+
 async def test_the_http_release_shares_the_app_guard_bus_and_record(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     # The in-flight check and the release frame only work on the app's guard and
     # bus; a construction site left on a private default fails silently.
@@ -359,6 +431,8 @@ async def test_the_http_release_shares_the_app_guard_bus_and_record(
     app.state.real_time_events = InProcessRealTimeEvents()
     app.state.stop_convergence = StopConvergenceGuard()
     app.state.unannounced_refusals = UnannouncedRefusals()
+    app.state.storage = FsStorage(tmp_path)
+    app.state.snapshot_uploads = SnapshotUploads()
     request = Request(scope={"type": "http", "app": app})
 
     try:
@@ -370,4 +444,7 @@ async def test_the_http_release_shares_the_app_guard_bus_and_record(
     # The stops' record of a refusal written unannounced, which the release
     # forgets (issue #4152).
     assert release.unannounced_refusals is app.state.unannounced_refusals
+    # The data plane's count of uploads in flight (issue #4478).
+    assert isinstance(release.store_generation, StorageGenerationReader)
+    assert release.store_generation.uploads is app.state.snapshot_uploads
     assert buses == [app.state.real_time_events]

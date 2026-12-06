@@ -183,15 +183,26 @@ def _rank(backup: Backup) -> int:
 
 
 def _window_days(now_date: dt.date, days: int) -> set[dt.date]:
+    # No date lies before 1 January of year 1, so a longer window holds no other
+    # day. The clamp keeps a stored huge count, from before the API bounded it,
+    # from stepping past it and raising OverflowError (issue #4524).
+    days = min(days, now_date.toordinal())
     return {now_date - dt.timedelta(days=i) for i in range(days)}
 
 
 def _window_weeks(now_date: dt.date, weeks: int) -> set[tuple[int, int]]:
     monday = now_date - dt.timedelta(days=now_date.isoweekday() - 1)
+    # 1 January of year 1 is a Monday and the earliest date, so the window stops
+    # at its week, as _window_days stops at its day (issue #4524).
+    weeks = min(weeks, (monday.toordinal() - 1) // 7 + 1)
     return {(monday - dt.timedelta(weeks=i)).isocalendar()[:2] for i in range(weeks)}
 
 
 def _window_months(now_date: dt.date, months: int) -> set[tuple[int, int]]:
+    # No date lies before January of year 1, so a longer window holds no other
+    # month. The clamp keeps a stored huge count, from before the API bounded
+    # it, from counting down for ever (issue #4519).
+    months = min(months, (now_date.year - 1) * 12 + now_date.month)
     year, month = now_date.year, now_date.month
     window: set[tuple[int, int]] = set()
     for _ in range(months):
