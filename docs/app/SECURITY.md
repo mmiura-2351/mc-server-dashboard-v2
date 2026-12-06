@@ -863,7 +863,13 @@ the API sends an edit to the worker only while it reads the server `running`,
 a walk runs only before a container is created, as the server starts, and an
 edit sent as a restart begins, before its first report, waits behind the whole
 restart in the server's command order
-([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). The gap is accepted. The
+([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2). Off that path, one known
+route reaches the walk. A start the worker refuses `INVALID_STATE`, at its
+hydrate or its launch, because an instance of the server is already live there,
+makes the API record the server `running` without a report from the worker.
+When that instance is a Forge server whose install is still running, an edit
+sent then can meet the walk the install's supervisor runs before a retry
+installer or the launch container. The gap is accepted. The
 walk a Forge install runs in the background before its retry and before its
 launch container is ended by a stop of that server. The lock is never taken
 from a writer or a walk that is still running. Its limits are these. It exists
