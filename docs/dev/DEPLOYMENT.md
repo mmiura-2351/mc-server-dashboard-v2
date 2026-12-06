@@ -1013,7 +1013,9 @@ add up.
   513 MiB for a files upload, a server import or a plugin, and 257 MiB for a
   resource pack. It is written for any caller with a valid access token, before
   the route checks the caller's permission (a 403 or 404 comes after the whole
-  part) and before an archive upload takes its slot (a 503 `upload_busy` too).
+  part) and before an archive, plugin or resource-pack upload takes its slot (a
+  503 `upload_busy` too). The plugin and resource-pack uploads share four slots
+  of their own, apart from the archive uploads' four (issue #3917).
   A resource pack the upload repacks, to move its `pack.mcmeta` to the root, is
   written there as well, and so is a pack nested in the uploaded zip: up to four
   such files at once for one upload, each of up to 512 MiB.
