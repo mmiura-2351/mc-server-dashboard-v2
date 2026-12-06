@@ -1669,13 +1669,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # object-store probe, the claim, the startup sweep) and released only
         # after all of it is torn down, a failed startup included, so another
         # API process never overlaps this one's claim, sweeps or drain. The
-        # watcher shares the lock's one connection, so it stops just before the
-        # release.
+        # watcher is stopped first, so a check cannot stop this process mid-drain.
         api_process_lock = await take_api_process_lock(settings.database)
         lock_watch_task = asyncio.create_task(api_process_lock.watch())
         try:
             async with serve(app):
-                yield
+                try:
+                    yield
+                finally:
+                    lock_watch_task.cancel()
         finally:
             lock_watch_task.cancel()
             with suppress(asyncio.CancelledError):
