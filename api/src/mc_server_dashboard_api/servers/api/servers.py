@@ -357,17 +357,18 @@ class MissingRegionDirectoryResponse(BaseModel):
 
 
 class WorkingSetConditionResponse(BaseModel):
-    """The snapshot publish the data plane last refused for the server's working
-    set (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).
+    """The snapshot last refused for the server's working set (issue #900).
 
-    ``directories`` names the lost region files, both lists capped by the data
-    plane, and ``truncated`` says a cap dropped some.
+    ``working_set_incomplete`` carries the body of the data plane's ``422``
+    (STORAGE.md Section 4.5): ``directories`` names the lost region files, both
+    lists capped by the data plane, and ``truncated`` says a cap dropped some.
+    ``working_set_corrupt`` names no files, so those three are ``None``.
     """
 
     reason: str
-    affected_count: int
-    directories: list[MissingRegionDirectoryResponse]
-    truncated: bool
+    affected_count: int | None
+    directories: list[MissingRegionDirectoryResponse] | None
+    truncated: bool | None
 
 
 class ServerResponse(BaseModel):
@@ -435,8 +436,8 @@ class ServerResponse(BaseModel):
     # ``session_ended`` (issue #4007).
     final_snapshot_failure: str | None
     final_snapshot_failed_worker_id: str | None
-    # The snapshot publish the data plane last refused for the server's working
-    # set (issue #900), ``None`` once a publish commits.
+    # The snapshot last refused for the server's working set (issue #900),
+    # ``None`` once a publish commits.
     working_set_condition: WorkingSetConditionResponse | None
     # Whether the server's create seed or import has yet to finish (issue
     # #4065): ``True`` while the creation runs, and for good once it failed or

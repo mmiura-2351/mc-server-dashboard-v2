@@ -406,11 +406,13 @@ stop was released without its final snapshot, or `session_ended` for a stop
 still held whose final snapshot keeps meeting the end of its Worker's session,
 and the Worker that still holds the working set, both null otherwise;
 DATABASE.md Section 7),
-`working_set_condition` (the snapshot publish the data plane last refused for
-the server's working set, as its `422` said it: `{reason, affected_count,
-directories: [{directory, missing}], truncated}`, `reason` being
-`working_set_incomplete`, null otherwise; DATABASE.md Section 7, STORAGE.md
-Section 4.5),
+`working_set_condition` (the snapshot last refused for the server's working
+set: `{reason, affected_count, directories: [{directory, missing}],
+truncated}`. With `reason` `working_set_incomplete` the rest is what the data
+plane's `422` said, each path and name escaped as the Files tab lists it; with
+`working_set_corrupt`, a region check that found corrupt region files, the
+other three are null. Null otherwise; DATABASE.md Section 7, STORAGE.md
+Sections 4.5 and 8),
 `creation_incomplete` (whether the server's create seed or import has yet to
 finish: true while it runs, and for good once it failed or was interrupted,
 when a start or an export is `409 creation_incomplete`; DATABASE.md Section 7),
@@ -563,9 +565,10 @@ committed unpublished (#4314): a retried `running` carries both `null`, and the
 retry of a late final-snapshot result that finds the server already released
 follows the release's frame with the record the server holds.
 
-A snapshot publish the data plane refuses `422 working_set_incomplete`
-publishes a `status` frame `{working_set_condition}` too, after the write that
-records the refusal commits (#900). The next publish that commits clears it
+A snapshot publish the data plane refuses `422 working_set_incomplete` or
+`422 working_set_corrupt`, and a periodic or final snapshot the Worker refuses
+over corrupt region files, publish a `status` frame `{working_set_condition}`
+too, after the write that records the refusal commits (#900). The next publish that commits clears it
 and publishes the frame with `null`. The same refusal again, naming the same
 files, writes nothing and publishes nothing.
 
@@ -1159,6 +1162,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   once a snapshot publish commits. A reason this client does not word shows no
   notice. When the refused snapshot was a stop's final one, the "could not be
   confirmed" notice shows too: both are true.
+- A server whose last snapshot was refused because a region check found
+  corrupt region files in the Worker's world (`working_set_condition` with
+  `reason` `working_set_corrupt`: the Worker's check before it packs, or the
+  data plane's) shows the same kind of notice, titled "Snapshots are refused:
+  region files are damaged" (#900). It says the latest snapshot was not saved
+  and why, that the stored copy is unchanged and each snapshot is refused until
+  this is resolved, and the recovery of [`STORAGE.md`](../app/STORAGE.md)
+  Section 8: stop the server and restore a backup; the next start loads the
+  restored world, so changes since that backup are lost. The refusal names no
+  files, so the notice lists none. It is cleared, and shown beside the "could
+  not be confirmed" notice, as the one above.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
 - Log tail: last ~200 lines, link to Console tab.

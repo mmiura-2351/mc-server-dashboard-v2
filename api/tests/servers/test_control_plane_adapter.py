@@ -156,26 +156,44 @@ async def test_hydrate_outcome_carries_whether_its_swap_began(
     assert (outcome.status, outcome.swap_began) == (CommandStatus.TRANSFER_FAILED, said)
 
 
-async def test_hydrate_outcome_carries_its_named_transfer_failure() -> None:
-    # Issue #3976: the start answers a member-name refusal with its reason.
+@pytest.mark.parametrize(
+    ("dispatch", "said", "read"),
+    [
+        # Issue #3976: the start answers a member-name refusal with its reason.
+        (
+            "hydrate",
+            FleetTransferFailureReason.MEMBER_NAME_REFUSED,
+            OutcomeTransferFailureReason.MEMBER_NAME_REFUSED,
+        ),
+        # Issue #900: a snapshot refused over corrupt region files is recorded on
+        # the server.
+        (
+            "snapshot",
+            FleetTransferFailureReason.WORKING_SET_CORRUPT,
+            OutcomeTransferFailureReason.WORKING_SET_CORRUPT,
+        ),
+    ],
+)
+async def test_transfer_outcome_carries_its_named_transfer_failure(
+    dispatch: str,
+    said: FleetTransferFailureReason,
+    read: OutcomeTransferFailureReason,
+) -> None:
     fleet = _CapturingFleetControlPlane(
         result=CommandResult(
             code=CommandResultCode.TRANSFER_FAILED,
             message="x",
-            transfer_failure_reason=FleetTransferFailureReason.MEMBER_NAME_REFUSED,
+            transfer_failure_reason=said,
         )
     )
 
-    outcome = await _adapter(fleet).hydrate(
+    outcome = await getattr(_adapter(fleet), dispatch)(
         worker_id=WorkerId(uuid.uuid4()),
         community_id=CommunityId(uuid.uuid4()),
         server_id=ServerId(uuid.uuid4()),
     )
 
-    assert (
-        outcome.transfer_failure_reason
-        is OutcomeTransferFailureReason.MEMBER_NAME_REFUSED
-    )
+    assert outcome.transfer_failure_reason is read
 
 
 async def test_hydrate_carries_the_hydrate_timeout_override() -> None:

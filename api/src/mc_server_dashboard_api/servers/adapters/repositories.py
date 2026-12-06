@@ -110,13 +110,20 @@ def _to_server(row: ServerModel) -> Server:
 
 
 def _to_working_set_condition(row: ServerModel) -> WorkingSetCondition | None:
-    """The row's working-set condition (issue #900), or ``None``."""
+    """The row's working-set condition (issue #900), or ``None``.
 
-    if row.working_set_condition is None or row.working_set_missing_regions is None:
+    A refusal that named no files, as a corrupt set's does, has no
+    ``working_set_missing_regions``.
+    """
+
+    if row.working_set_condition is None:
         return None
+    reason = WorkingSetConditionReason(row.working_set_condition)
     missing = row.working_set_missing_regions
+    if missing is None:
+        return WorkingSetCondition(reason=reason)
     return WorkingSetCondition(
-        reason=WorkingSetConditionReason(row.working_set_condition),
+        reason=reason,
         affected_count=cast("int", missing["affected_count"]),
         directories=tuple(
             MissingRegionDirectory(
@@ -132,14 +139,16 @@ def _working_set_condition_columns(
     condition: WorkingSetCondition | None,
 ) -> dict[str, Any]:
     """The two columns of a working-set condition (issue #900): the reason, and
-    what the refusal named of the lost region files."""
+    what the refusal named of the lost region files, if it named any."""
 
     if condition is None:
         return {"working_set_condition": None, "working_set_missing_regions": None}
     named = condition.to_json()
     return {
         "working_set_condition": named.pop("reason"),
-        "working_set_missing_regions": named,
+        "working_set_missing_regions": (
+            None if condition.directories is None else named
+        ),
     }
 
 

@@ -1717,6 +1717,10 @@ class ServerRepositoryContract:
             ("refusal", "none", True),
             ("none", "none", False),
             ("refusal", "refusal-of-another-community", False),
+            # A corrupt set's refusal names no files (issue #900).
+            ("refusal", "corrupt", True),
+            ("corrupt", "corrupt", False),
+            ("corrupt", "refusal", True),
         ],
     )
     async def test_a_working_set_condition_write_changes_only_a_row_that_differs(
@@ -1757,6 +1761,7 @@ class ServerRepositoryContract:
             "refusal": refusal,
             "other-names": other_names,
             "refusal-of-another-community": None,
+            "corrupt": WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
         }
         item = server(contract_community_id)
         item.working_set_condition = condition[held]

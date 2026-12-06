@@ -4431,26 +4431,47 @@
         "type": "object"
       },
       "WorkingSetConditionResponse": {
-        "description": "The snapshot publish the data plane last refused for the server's working\nset (issue #900): the reason and body of its ``422`` (STORAGE.md Section 4.5).\n\n``directories`` names the lost region files, both lists capped by the data\nplane, and ``truncated`` says a cap dropped some.",
+        "description": "The snapshot last refused for the server's working set (issue #900).\n\n``working_set_incomplete`` carries the body of the data plane's ``422``\n(STORAGE.md Section 4.5): ``directories`` names the lost region files, both\nlists capped by the data plane, and ``truncated`` says a cap dropped some.\n``working_set_corrupt`` names no files, so those three are ``None``.",
         "properties": {
           "affected_count": {
-            "title": "Affected Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected Count"
           },
           "directories": {
-            "items": {
-              "$ref": "#/components/schemas/MissingRegionDirectoryResponse"
-            },
-            "title": "Directories",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MissingRegionDirectoryResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directories"
           },
           "reason": {
             "title": "Reason",
             "type": "string"
           },
           "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
           }
         },
         "required": [

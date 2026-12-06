@@ -24,6 +24,7 @@ from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
+    TransferFailureReason,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -39,6 +40,8 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
@@ -156,6 +159,31 @@ async def test_failed_dispatch_advances_next_due() -> None:
     clock.set(_NOW + dt.timedelta(seconds=3600 + 4000))  # > interval after failure
     await scheduler.tick()  # retried on its own interval
     assert len(cp.dispatched) == 2
+
+
+async def test_a_snapshot_refused_over_corrupt_region_files_is_recorded() -> None:
+    # Issue #900: a crashed server's world fails the Worker's at-rest check
+    # (#2484), and only this tick captures it, so the server's page shows why.
+    uow = FakeUnitOfWork()
+    server = _running_server(observed=ObservedState.CRASHED)
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        outcome=CommandOutcome(
+            status=CommandStatus.TRANSFER_FAILED,
+            message="snapshot refused: 1/1 region files corrupt",
+            transfer_failure_reason=TransferFailureReason.WORKING_SET_CORRUPT,
+        )
+    )
+    clock = FakeClock(_NOW)
+    scheduler = _scheduler(uow, cp, clock)
+    await scheduler.tick()
+    clock.set(_NOW + dt.timedelta(seconds=3600))
+    await scheduler.tick()
+
+    assert [k for k, _, _ in cp.dispatched] == ["snapshot"]
+    assert uow.servers.by_id[server.id].working_set_condition == WorkingSetCondition(
+        reason=WorkingSetConditionReason.CORRUPT
+    )
 
 
 async def test_unreachable_worker_advances_next_due() -> None:

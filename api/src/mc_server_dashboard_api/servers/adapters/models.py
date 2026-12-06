@@ -172,14 +172,16 @@ class ServerModel(Base):
     final_snapshot_failed_worker_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
-    # Why the data plane refused the server's last snapshot publish (issue
-    # #900): one of its 422 working-set reasons, written by the refused publish
-    # and cleared by the next publish that commits. NULL otherwise.
+    # Why the server's last snapshot was refused for its working set (issue
+    # #900): one of the data plane's 422 working-set reasons, written by the
+    # refused publish, or by the Worker's refusal over corrupt region files, and
+    # cleared by the next publish that commits. NULL otherwise.
     working_set_condition: Mapped[str | None] = mapped_column(String, nullable=True)
     # What that refusal named of an incomplete set: ``{affected_count,
     # directories: [{directory, missing}], truncated}``, bounded by the data
-    # plane's caps; NULL otherwise. ``none_as_null`` so that a cleared condition
-    # is a SQL NULL, not a JSON null.
+    # plane's caps; NULL otherwise, a corrupt set's refusal included.
+    # ``none_as_null`` so that a cleared condition is a SQL NULL, not a JSON
+    # null.
     working_set_missing_regions: Mapped[dict[str, object] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )

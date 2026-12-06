@@ -613,6 +613,14 @@ export const en = {
     "The latest snapshot of this server was not saved. The world on the server's host no longer has some region files that the saved copy has, listed below, and saving it would lose those parts of the world. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. If the files were lost by accident, restore a backup. If you removed them on purpose, delete the same files in the Files tab. The next start then loads the saved copy, so changes since the last successful snapshot are lost. This notice clears once a snapshot succeeds.",
   "serverDetail.workingSet.incomplete.truncated":
     "The list is shortened: more files are missing than it shows.",
+  // The last snapshot was refused because a region check found damaged region
+  // files in the host's world (#900): the Worker's before it packs, or the
+  // data plane's. A restore bumps the saved copy, so the next start loads it
+  // (STORAGE.md Section 8).
+  "serverDetail.workingSet.corrupt.title":
+    "Snapshots are refused: region files are damaged",
+  "serverDetail.workingSet.corrupt.body":
+    "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server and restore a backup. The next start then loads the restored world, so changes since that backup are lost. This notice clears once a snapshot succeeds.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and

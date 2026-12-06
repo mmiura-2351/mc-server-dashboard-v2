@@ -2077,9 +2077,12 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 			"server_id", cmd.ServerID, "error", err)
 	} else if !report.Healthy() {
 		first := report.Corrupt[0]
-		return fail(cmd.CommandID, session.CommandErrorTransferFailed,
+		res := fail(cmd.CommandID, session.CommandErrorTransferFailed,
 			fmt.Sprintf("instancemanager: snapshot refused: %d/%d region files corrupt (e.g. %s: %s)",
 				len(report.Corrupt), report.Scanned, filepath.Base(first.Path), first.Reason))
+		// Named, so the API shows the refusal on the server (issue #900).
+		res.TransferFailureReason = session.TransferFailureReasonWorkingSetCorrupt
+		return res
 	} else if report.Skipped > 0 {
 		m.logger.Info("snapshot pre-pack region fsck skipped entries that vanished or changed type mid-scan",
 			"server_id", cmd.ServerID, "skipped", report.Skipped, "scanned", report.Scanned)
