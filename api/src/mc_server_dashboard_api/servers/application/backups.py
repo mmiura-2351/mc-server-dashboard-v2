@@ -81,6 +81,7 @@ from mc_server_dashboard_api.archive_member import (
     GzipMemberLimitError,
     GzipReader,
     HeaderLimitError,
+    MemberPaths,
     unrestorable_reason,
     without_tar_root_prefix,
 )
@@ -2280,7 +2281,12 @@ def _validate_backup_archive(
     prefix, so a ``./``-prefixed archive and its ``./`` root entry are accepted.
     The rule runs here so an archive restore would refuse is refused BEFORE it
     lands in the store, rather than failing later as unreadable. A ``\\`` is an
-    ordinary name character, as restore reads it (issue #4274).
+    ordinary name character, as restore reads it (issue #4274). So is an archive
+    that names one path both as a file and as a directory, a file member and
+    another member at it or below it, in either order (issue #3989): no restore
+    can hold both. The gate keeps every member's path to find one
+    (:class:`~mc_server_dashboard_api.archive_member.MemberPaths`), so its memory
+    grows with the member count, up to 847 MiB at ``max_entries``' 1,000,000.
 
     ``content`` is read from its start and left open: the store reads it again
     (issue #3365).
@@ -2347,6 +2353,7 @@ def _validate_backup_archive(
         ):
             count = 0
             total = 0
+            paths = MemberPaths()
             for read in stream.members(tar):
                 count += 1
                 if count > max_entries:
@@ -2380,10 +2387,18 @@ def _validate_backup_archive(
                         f"unsafe member: {_echoed_name(read.name)} is refused by "
                         f"the member-name rule ({name_refusal})"
                     )
+                paths.add(member.name, is_dir=member.isdir())
                 if member.isfile():
                     handle = tar.extractfile(member)
                     if handle is not None:
                         total = _drain_capped(handle, total, max_decompressed_bytes)
+            if (collision := paths.collision()) is not None:
+                path, below = collision
+                raise InvalidBackupArchiveError(
+                    f"unsafe member: {_echoed_name(path)} is named both as a file "
+                    "and as a directory"
+                    + ("" if below is None else f" (above {_echoed_name(below)})")
+                )
             for _chunk in stream.read_past_end_marker():
                 pass
     except CapExceededError as exc:
@@ -2397,11 +2412,12 @@ def _validate_backup_archive(
         # own code in the loop too, and none of it raises one of these: the
         # helpers it calls (``without_tar_root_prefix``, ``unrestorable_reason``,
         # ``_echoed_name``, the two ``_refuse_*`` guards, ``member_name_refusal``,
-        # ``_drain_capped``) only slice, split and build ``PurePosixPath`` s, and
-        # refuse with ``ServerError`` s, none of which subclasses a member of the
-        # tuple. ``member_name_refusal`` encodes the name too, with
-        # ``surrogateescape``, which takes back every byte ``tarfile`` decoded with
-        # it, so it raises no ``UnicodeEncodeError`` (a ``ValueError``). The
+        # ``MemberPaths``, ``_drain_capped``) only slice, split, sort and build
+        # ``PurePosixPath`` s, and refuse with ``ServerError`` s, none of which
+        # subclasses a member of the tuple. ``member_name_refusal`` and
+        # ``MemberPaths`` encode the name too, with ``surrogateescape``, which
+        # takes back every byte ``tarfile`` decoded with it, so they raise no
+        # ``UnicodeEncodeError`` (a ``ValueError``). The
         # read past the end-of-archive marker raises them by design (#3778): a
         # ``ReadError`` for anything but zeros there, and the gzip layer's own
         # errors for its trailer. So does ``CappedReader`` for a seek back
