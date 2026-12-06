@@ -22,6 +22,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     ServerName,
     WorkerId,
+    WorkingSetCondition,
 )
 
 
@@ -484,6 +485,24 @@ class ServerRepository(abc.ABC):
         write lands only while the row still holds it, so a newer failure is kept.
         Returns ``True`` when the row changed, which is announced to live
         subscribers as a status event once the transaction commits.
+        """
+
+    @abc.abstractmethod
+    async def set_working_set_condition(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        condition: WorkingSetCondition | None,
+    ) -> bool:
+        """Record a snapshot publish refused for its working set, or clear it (#900).
+
+        ``condition`` is what the data plane's refusal said, or ``None`` once a
+        publish committed. A narrow write of the condition alone, like
+        :meth:`update_backup_retention`, that lands only on the server of
+        ``community_id`` and only when the row holds something else, so the same
+        refusal repeated by every snapshot writes nothing. Returns ``True`` when
+        the row changed, which is announced to live subscribers as a status
+        event once the transaction commits.
         """
 
     @abc.abstractmethod

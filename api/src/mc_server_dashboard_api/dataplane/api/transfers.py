@@ -53,12 +53,14 @@ from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.dependencies import (
     AssignedWorkerLookup,
     ResolvedJarLookup,
+    WorkingSetConditionWriter,
     get_assigned_worker_lookup,
     get_resolved_jar_lookup,
     get_snapshot_uploads,
     get_storage,
     get_transfer_semaphore,
     get_worker_credential,
+    get_working_set_condition_writer,
 )
 from mc_server_dashboard_api.fleet.domain.errors import InvalidWorkerIdError
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
@@ -67,6 +69,11 @@ from mc_server_dashboard_api.http_body_limit import (
     request_body_limit,
 )
 from mc_server_dashboard_api.http_problem import problem, validation_problem
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    MissingRegionDirectory,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
+)
 from mc_server_dashboard_api.storage.domain.errors import (
     IncompleteTransferError,
     IntegrityCheckError,
@@ -171,32 +178,60 @@ _BEARER_PREFIX = "Bearer "
 
 def _bounded_missing_regions(
     exc: MissingRegionsError,
-) -> tuple[list[dict[str, object]], bool]:
+) -> tuple[tuple[MissingRegionDirectory, ...], bool]:
     """Build a BOUNDED per-directory list of lost region names for the 422/log.
 
     Returns ``(directories, truncated)`` where ``directories`` is at most
-    ``_MISSING_REGION_DIR_CAP`` entries, each ``{"directory": <posix path>,
-    "missing": [<name>, ...]}`` with the name list capped at
-    ``_MISSING_REGION_NAME_CAP``. ``truncated`` is True when either cap dropped
-    findings, so the caller can flag the list as partial. The report's findings
-    are already sorted by directory (region.compare_region_name_sets), giving a
-    stable, deterministic prefix.
+    ``_MISSING_REGION_DIR_CAP`` entries, each a directory's posix path and its
+    lost names, the name list capped at ``_MISSING_REGION_NAME_CAP``.
+    ``truncated`` is True when either cap dropped findings, so the caller can
+    flag the list as partial. The report's findings are already sorted by
+    directory (region.compare_region_name_sets), giving a stable, deterministic
+    prefix.
     """
 
     truncated = False
     findings = exc.report.partial_loss
     if len(findings) > _MISSING_REGION_DIR_CAP:
         truncated = True
-    directories: list[dict[str, object]] = []
+    directories: list[MissingRegionDirectory] = []
     for finding in findings[:_MISSING_REGION_DIR_CAP]:
-        names = list(finding.lost)
+        names = tuple(finding.lost)
         if len(names) > _MISSING_REGION_NAME_CAP:
             truncated = True
             names = names[:_MISSING_REGION_NAME_CAP]
         directories.append(
-            {"directory": finding.directory.as_posix(), "missing": names}
+            MissingRegionDirectory(
+                directory=finding.directory.as_posix(), missing=names
+            )
         )
-    return directories, truncated
+    return tuple(directories), truncated
+
+
+async def _write_working_set_condition(
+    write: WorkingSetConditionWriter,
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    condition: WorkingSetCondition | None,
+) -> None:
+    """Record what the publish's refusal said for the server's page, or clear it
+    once a publish committed (issue #900).
+
+    A write that fails is logged and changes nothing of the publish's answer: a
+    committed publish answered 500 would have the Worker report a failure for a
+    world the store holds. The server's page then shows the condition the row
+    still holds until a later publish writes it.
+    """
+
+    try:
+        await write(community_id, server_id, condition)
+    except Exception:
+        _logger.warning(
+            "could not %s the working-set condition of server %s",
+            "clear" if condition is None else "record",
+            server_id,
+            exc_info=True,
+        )
 
 
 async def require_worker_credential(
@@ -465,6 +500,9 @@ async def publish_snapshot(
     ],
     transfer_semaphore: Annotated[asyncio.Semaphore, Depends(get_transfer_semaphore)],
     uploads: Annotated[SnapshotUploads, Depends(get_snapshot_uploads)],
+    working_set_condition: Annotated[
+        WorkingSetConditionWriter, Depends(get_working_set_condition_writer)
+    ],
     content_length: Annotated[int | None, Header()] = None,
     base_generation: Annotated[
         int | None, Header(alias=_BASE_GENERATION_HEADER)
@@ -922,22 +960,33 @@ async def publish_snapshot(
             # extensions and the log line (capped so a pathologically
             # corrupt set cannot produce an unbounded body, flagged when
             # truncated).
-            affected = len(exc.report.partial_loss)
             directories, truncated = _bounded_missing_regions(exc)
+            condition = WorkingSetCondition(
+                reason=WorkingSetConditionReason.INCOMPLETE,
+                affected_count=len(exc.report.partial_loss),
+                directories=directories,
+                truncated=truncated,
+            )
+            named = condition.to_json()
             _logger.warning(
                 "snapshot publish refused: incomplete working set for server %s "
                 "(%d dimension(s) lost region files; missing=%s%s)",
                 server_id,
-                affected,
-                directories,
+                condition.affected_count,
+                named["directories"],
                 " [truncated]" if truncated else "",
+            )
+            # The server's page shows the refusal and the names (issue #900):
+            # only this Worker reads the answer.
+            await _write_working_set_condition(
+                working_set_condition, community_id, server_id, condition
             )
             raise problem(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "working_set_incomplete",
                 extensions={
-                    "affected_count": affected,
-                    "directories": directories,
+                    "affected_count": condition.affected_count,
+                    "directories": named["directories"],
                     "truncated": truncated,
                 },
             ) from None
@@ -946,6 +995,11 @@ async def publish_snapshot(
             # staging; the authoritative copy is never touched.
             await storage.abort_snapshot(handle)
             raise
+        # The publish committed, so the refusal the server's page shows, if any,
+        # is over (issue #900).
+        await _write_working_set_condition(
+            working_set_condition, community_id, server_id, None
+        )
 
 
 def _assignment_fence(

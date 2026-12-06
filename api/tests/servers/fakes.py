@@ -165,6 +165,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
     bound_status_detail,
 )
 from mc_server_dashboard_api.servers.domain.version_validator import (
@@ -1264,6 +1265,24 @@ class FakeServerRepository(ServerRepository):
     async def announce_final_snapshot_failure(self, server_id: ServerId) -> None:
         # Writes nothing, and this fake stages no status events.
         return None
+
+    async def set_working_set_condition(
+        self,
+        community_id: CommunityId,
+        server_id: ServerId,
+        condition: WorkingSetCondition | None,
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #900): the community's server,
+        # holding something else.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.community_id != community_id
+            or server.working_set_condition == condition
+        ):
+            return False
+        server.working_set_condition = condition
+        return True
 
     async def mark_worker_servers_unknown(
         self, worker_id: WorkerId, observed_at: dt.datetime
