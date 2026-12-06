@@ -33,6 +33,13 @@ JAR_KEY_CONFIG_FIELD = "resolved_jar_sha256"
 # compared to this stored value; a mismatch triggers a re-download.
 JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 
+# The pool key of the JAR known to be on the Worker (issue #3891): recorded only
+# once a hydrate that carried the resolved JAR succeeds. ``JAR_KEY_CONFIG_FIELD``
+# is the JAR to serve, written before the dispatch; a start that skips the
+# hydrate, or whose hydrate fails, runs whatever ``server.jar`` the Worker's set
+# holds, so the #1676 JAR-change check compares against this key instead.
+JAR_DELIVERED_CONFIG_FIELD = "delivered_jar_sha256"
+
 # The longest server name a write accepts, in characters (code points) once
 # trimmed (issue #3915).
 MAX_SERVER_NAME_LENGTH = 100

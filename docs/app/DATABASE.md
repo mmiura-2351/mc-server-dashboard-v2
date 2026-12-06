@@ -514,6 +514,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 |---|---|---|
 | `resolved_jar_sha256` | string (JAR content hash) | **system** — written by the start use case when a JAR is resolved; hidden from the config-overrides editor and never operator-settable |
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
+| `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
 | `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor |
 | `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means no limit (the JVM heap stays at its default). The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
@@ -558,8 +559,8 @@ a `null` there is refused with `422` `config_invalid_shape`. A `null` therefore
 clears nothing. The PATCH replaces the stored config with the one it sends, so
 a caller clears it with `"config": {}`, and removes one key by sending the
 stored config without that key. Clearing removes every key except the
-system-written `resolved_jar_sha256` and `resolved_jar_source`, which the
-update puts back from the row.
+system-written `resolved_jar_sha256`, `resolved_jar_source` and
+`delivered_jar_sha256`, which the update puts back from the row.
 
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated

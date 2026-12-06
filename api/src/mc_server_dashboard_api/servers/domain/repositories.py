@@ -383,6 +383,24 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def record_delivered_jar(
+        self,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        key: str,
+        *,
+        updated_at: dt.datetime,
+    ) -> None:
+        """Record ``key`` as the JAR on the Worker (``config``, issue #3891).
+
+        A start records it once its hydrate, which carried that JAR, has landed.
+        Guarded as :meth:`clear_awaiting_hydrate` is. A narrow write of the one
+        ``config`` key: the caller does not hold the lifecycle lock, so writing
+        the whole ``config`` back would undo an edit committed since (issue
+        #3792). Not announced.
+        """
+
+    @abc.abstractmethod
     async def mark_awaiting_hydrate(
         self, server_id: ServerId, worker_id: WorkerId
     ) -> bool:
