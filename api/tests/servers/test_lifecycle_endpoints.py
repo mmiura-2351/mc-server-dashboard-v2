@@ -732,11 +732,11 @@ def test_a_stop_of_a_held_server_whose_worker_is_gone_is_503_and_names_the_exits
     assert body["reason"] == "worker_unavailable"
     assert body["worker_state"] == "not_connected"
     assert body["detail"] == (
-        "The server's Worker refused its final snapshot and is not connected, so "
-        "the stop released nothing and the server stays held. It is released when "
-        "the Worker returns and the snapshot is taken, when the Worker has stayed "
-        "away for the reconciler's full grace, or when someone allowed to stop it "
-        "releases it without the snapshot."
+        "The server's Worker refused the stop or its final snapshot and is not "
+        "connected, so the stop released nothing and the server stays held. It is "
+        "released when the Worker returns and the snapshot is taken, when the "
+        "Worker has stayed away for the reconciler's full grace, or when someone "
+        "allowed to stop it releases it without the snapshot."
     )
     assert cp.dispatched == []
     [event] = recorder.events

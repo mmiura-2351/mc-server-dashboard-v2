@@ -1,6 +1,8 @@
 // @vitest-environment node
 // DOM-free logic test; runs under Node to skip per-file jsdom setup (issue #1734).
 import { describe, expect, it } from "vitest";
+import { en } from "../i18n/en.ts";
+import { ja } from "../i18n/ja.ts";
 import {
   actionApplies,
   atRest,
@@ -345,6 +347,25 @@ describe("heldNoticeKey", () => {
     expect(heldNoticeKey("busy")).toBe("serverDetail.held.busy");
     expect(heldNoticeKey("unavailable")).toBe("serverDetail.held.unavailable");
   });
+
+  // A stop the Worker refuses over a leftover records `unavailable` too
+  // (#4596), and then the stop is retried, not the save. The value does not
+  // tell the two apart, so its notice names both and never the save alone.
+  it.each([
+    ["en", /could not complete the stop and its final save/, /save is retried/],
+    [
+      "ja",
+      /停止と最終スナップショットを完了できませんでした/,
+      /最終スナップショットは自動で再試行/,
+    ],
+  ] as const)(
+    "%s words the unavailable notice for a refused stop too",
+    (locale, names, savesOnly) => {
+      const notice = { en, ja }[locale][heldNoticeKey("unavailable")];
+      expect(notice).toMatch(names);
+      expect(notice).not.toMatch(savesOnly);
+    },
+  );
 });
 
 describe("converging", () => {
