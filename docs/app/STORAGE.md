@@ -639,9 +639,9 @@ writers' cap or stored past the platform, can cost up to about 5 GiB within the
 8 GiB cap: a 256-byte path in each 512-byte ustar header. That is for a tar
 with no global PAX record, as both backup writers write. One global PAX `path`
 record gives every header after it that path, so a backup stored past the
-platform with one of 847 bytes costs about 14 GiB: 895 bytes held a 512-byte
-header (measured over 200,000 members; the total is computed). The snapshot
-ingest has no entry cap either, and neither has the Worker's pack, so the cost
+platform with one of 847 bytes can cost up to about 14 GiB: 895 bytes held a
+512-byte header (measured over 200,000 members; the total is computed). The
+snapshot ingest has no entry cap either, and neither has the Worker's pack, so the cost
 grows with a working set's file count. Held to the member-name rule's path cap
 (issue #3975), a tar the Worker packs, which holds no global PAX record, costs
 at most about 29 GiB within the data plane's 50 GiB body cap: a 255-byte

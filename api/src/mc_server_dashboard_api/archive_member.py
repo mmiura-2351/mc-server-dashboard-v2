@@ -273,9 +273,9 @@ class MemberPaths:
     about 5 GiB within the 8 GiB decompressed-size cap, a 256-byte path in
     each 512-byte ustar header, for a tar with no global PAX record, as both
     backup writers write. One global PAX ``path`` record gives every header after
-    it that path, so a backup stored past the platform with one of 847 bytes costs
-    about 14 GiB: 895 bytes held a 512-byte header (measured over 200,000
-    members; the total is computed).
+    it that path, so a backup stored past the platform with one of 847 bytes can
+    cost up to about 14 GiB: 895 bytes held a 512-byte header (measured over
+    200,000 members; the total is computed).
     """
 
     def __init__(self) -> None:

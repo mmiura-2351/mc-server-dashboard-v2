@@ -2032,9 +2032,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   it names what does release the server: the host's return with the save, the
   full reconcile wait without it (about 11
   minutes by default), and the release without saving. The host's return
-  takes no save of a server the host has not hydrated under its assignment
-  (`awaiting_hydrate`, [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section
-  5): no final snapshot is taken of one. The client picks the message
+  takes no save of a server whose host is not known to hold the store's
+  working set (`awaiting_hydrate`,
+  [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5): no final snapshot
+  is taken of one. The client picks the message
   when it holds a refusal for the server or when the 503 carries a `detail`,
   which of the lifecycle 503s only the API's answer to a held stop does: a
   client that has yet to see the refusal still gets the `detail`, and a retry
