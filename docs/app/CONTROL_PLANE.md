@@ -407,10 +407,10 @@ launch no resync reported gets no such report, as before: on an unbroken session
 API settles it from the `CommandResult`. A reservation that changes no lifecycle
 state — a hydrate, a snapshot of a stopped server, the deleted-server scratch
 reclaim — is not reported. So a hydrate still in flight from the previous
-session leaves an assigned, `desired=running` server `unknown`. A row read
+session leaves an assigned, `desired=running` server `unknown`. A row that read
 `crashed` when the reconciler re-sent its start keeps `crashed` instead: the
 disconnect leaves a crashed row as it is (Section 4.4), and a re-sent start
-writes no state when its hydrate goes unanswered. The hydrate runs under its
+writes no observed state when its hydrate goes unanswered. The hydrate runs under its
 session's context, which the Worker cancels when that session ends, before it
 reconnects, so the hydrate holds the reservation only until its transfer
 notices. If it still holds it once the grace and any backoff have passed, the
