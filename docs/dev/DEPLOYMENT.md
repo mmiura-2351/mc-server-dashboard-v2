@@ -2080,6 +2080,20 @@ container was replaced, so the existing stamp still describes what is running.
 > For a verdict of BELOW, free space first (Section 5, "Recovery"). Once 5% is
 > free, writes resume up to about 65 seconds later (a minute until the next
 > check, plus a heartbeat), with no restart. See Section 5, "Disk headroom".
+>
+> Once the checkout holds issue #4204, `scripts/deploy_preflight.sh` (run by
+> `make deploy` and `make update`) makes the same check before each update,
+> against the minimum in origin/main's `compose.yaml`, while the `object`
+> profile is in use. It refuses (exit 1) when the filesystem is below that
+> minimum, and also when it cannot tell: the volume, `df` or the compose config
+> cannot be read. A volume that does not exist yet passes. The preflight runs
+> from the checkout as it stands before the pull, so the update that brings
+> #4204 still needs the manual check above. To update without the check, set
+> `MCSD_ALLOW_LOW_STORE_SPACE=1`:
+>
+> ```sh
+> MCSD_ALLOW_LOW_STORE_SPACE=1 make update
+> ```
 
 > **Caveat — `weed` now runs as the `seaweed` user, not as root.** The update
 > that brings issue #4206 recreates `seaweedfs`. Its entrypoint now starts
