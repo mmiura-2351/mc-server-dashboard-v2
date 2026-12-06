@@ -534,12 +534,17 @@ code (`archive_member.unrestorable_reason`) before it is stored, so an archive
 restore would refuse is a `422 invalid_archive` at upload, not a backup that
 fails later (issue #3579). The gate also refuses a member the member-name rule
 refuses (Section 6.2, issue #3973), as `422 invalid_archive` naming the member
-and the reason. Restore and the probe refuse a member whose path is past the
-rule's 847 bytes too, as `ArchiveUnreadableError` naming it (issue #4278): no
-object key holds it below a restore's staging prefix, so neither backend
-restores it, and a backup stored before the cap was lowered (issue #3979) can
-hold one. The restore answers `409 backup_unreadable` and the integrity sweep
-marks it `unreadable`. Like restore and the probe, the gate reads `\` as an ordinary
+and the reason. Restore and the probe refuse a member the rule refuses too, as
+`ArchiveUnreadableError` naming it and the bound it is past (issues #4278,
+#3975): more than 128 directory levels or a component past 255 bytes, a tree
+no hydrate takes and the Worker cannot snapshot, or a path past 847 bytes,
+which no object key holds below a restore's staging prefix. A backup stored
+before the rule or before the cap was lowered (issue #3979), or one written of
+a working set a snapshot ingest took before it held the rule, can hold one.
+Nothing migrates it. The restore answers `409 backup_unreadable` and the
+integrity sweep marks it `unreadable`, as for any archive nothing can be
+restored from. The answer does not say which; the restore's and the sweep's
+WARNING lines carry the store's reason. Like restore and the probe, the gate reads `\` as an ordinary
 name character, so `world\..\level.dat` is one name (issue #4274). Restore
 writes it under that name on both backends. On object that takes a store that
 keeps `\` in a key, which SeaweedFS does only when started with
@@ -586,8 +591,9 @@ upload where the request spooled it, a chunk at a time, and so does the store
 write (issue #3365): what an upload holds in memory does not grow with its size,
 but for a path a member (below, issue #3989).
 One exception is the member-name rule (Section 6.2), which the gate holds
-every member to: a working set's names come through the snapshot ingest,
-which checks only that rule's depth so far (issues #4607, #3975).
+every member to: the snapshot ingest holds a working set's names to it too
+(issues #4607, #3975), but a working set stored before then can hold a name
+past it, and so can a backup of it, which restore refuses as well.
 All three hold the walk to header limits (`EndCheckedReader`'s
 `header_limits`): they refuse more than 1 MiB of headers before a member,
 extended headers included, since `tarfile` holds those whole, and members that
@@ -610,9 +616,9 @@ name the fs writer reads from disk and the Worker packs. So every backup the
 fs writer writes passes, whatever its member count, and so does every archive
 the gate admits. The object writer's names are the snapshot's object keys, so
 its backups pass alike only while every key is at most 4095 bytes. The
-member-name rule holds every name the files API creates and every member the
-backup upload admits to that (Section 6.2); a snapshot's keys are bounded by
-the Worker's pack, and the ingest does not check them yet (issue #3975). No
+member-name rule holds every name the files API creates, every member the
+backup upload admits and every member a snapshot ingest takes to that
+(Section 6.2, issue #3975). No
 walk keeps a member it has walked past (issue #3931): `tarfile` keeps every
 member it reads, its PAX records included, unless the `TarFile` is opened
 with `stream=True`, as every walk's now is, and the fs snapshot ingest
@@ -633,15 +639,17 @@ can cost up to about 5 GiB within the 8 GiB cap: a 256-byte path in each
 512-byte ustar header. The fs restore and probe keep nothing: the filesystem
 holds what they extracted.
 Past any of these limits restore and the
-probe raise `ArchiveUnreadableError`. They take a member at any depth the path
-length allows, on fs as on object: the fs adapter creates a member's
-directories, and packs a working set for hydrate, backup create and prune, one
-level at a time (issue #3859). `tarfile.add` and `Path.mkdir` recursed once a
-level and raised `RecursionError` for a tree about 1,000 levels deep. The fs
-files API's writes still create directories that way, but the member-name rule
-bounds them at 128 levels (Section 6.2), and the snapshot ingest refuses a
-member past those levels before it creates any of its directories (issue
-#4607). A sparse member's map is not bounded yet (issue #3869). The
+probe raise `ArchiveUnreadableError`. They take a member no deeper than the
+member-name rule's 128 directory levels (above, issue #3975). The fs adapter
+creates a member's directories, and packs a working set for hydrate, backup
+create and prune, one level at a time (issue #3859), so a deeper working set
+stored before the rule still packs. `tarfile.add` and `Path.mkdir` recursed
+once a level and raised `RecursionError` for a tree about 1,000 levels deep.
+The fs files API's writes still create directories that way, but the
+member-name rule bounds them at 128 levels (Section 6.2), and the snapshot
+ingest refuses a member past those levels before it creates any of its
+directories (issue #4607). A sparse member's map is not bounded yet (issue
+#3869). The
 snapshot ingest reads a snapshot through the same reader stack and holds it to
 the same limits as restore (issue #3931, Section 8): its cap is the spool's
 own length, since the data plane bounds the body at 50 GiB. All three, and the
@@ -719,10 +727,10 @@ staging directory, a component past `NAME_MAX` (255 bytes) or a path past
 `PATH_MAX` once joined to it, is refused the same way: restore and the probe
 raise `ArchiveUnreadableError` naming the member and saying its name is too
 long for this filesystem, rather than a raw `OSError` (`ENAMETOOLONG`, issue
-#3931). The member-name rule's path cap (Section 6.2) keeps such a path out
-of a backup on both backends, and restore applies it too (above); a component
-past `NAME_MAX` in a backup stored before the rule still restores on object as
-a key until issue #3975.
+#3931). Restore applies the member-name rule first (above, issue #3975), so
+a component past 255 bytes is refused as past the rule on both backends, and
+only a path joined to a storage root longer than Section 6.2 allows still
+reaches `PATH_MAX`.
 
 **A path is a file or a directory, never both** (issue #3989). An archive that
 names one path both ways, a file member and another member at its path or
@@ -781,9 +789,9 @@ only, so an upload stored before then can be the first too, as can a backup
 the platform wrote of a working set near 8 GiB. No backup the platform writes
 now is any of them while every object key is at most 4095 bytes: the writers
 stay under the cap, and within the header limits for names of that length.
-The member-name rule holds the names the files API creates and the members an
-upload admits to 847 bytes (Section 6.2). A key stored before it, or one a
-snapshot ingest took past it (issue #3975), can still make a backup the object
+The member-name rule holds the names the files API creates, the members an
+upload admits and the members a snapshot ingest takes to 847 bytes (Section
+6.2, issue #3975). A key stored before it can still make a backup the object
 writer packs pass the character limit and read as `ArchiveUnreadableError`.
 
 **Backups stored before the gate read headers as restore does.** Until issue
@@ -2260,8 +2268,20 @@ carry it as it is, and the platform's own export or backup must upload again.
 Reads, deletes and a rename *away* do not ask, so a name created before the
 rule, or by a running server, stays reachable: it can be listed, read,
 downloaded, deleted or renamed to one the rule admits. Restore and the health
-check ask only the path cap (Section 3.3, issue #4278), and the snapshot ingest
-only the depth bound (Section 8, issue #4607); the rest is issue #3975's.
+check ask the whole rule (Section 3.3, issues #4278, #3975), and so does the
+snapshot ingest (Section 8, issues #4607, #3975). The ingest is never stricter
+than the Worker's pack: both hold the contract's numbers.
+
+**Stored data past the rule** stays as it is, as stored before the rule, before
+the cap was lowered (issue #3979), or before the ingest held it: nothing
+migrates it (issue #3975). A working set that holds such a name keeps it
+reachable as above, and refuses to hydrate (below). A backup that holds one,
+uploaded before the gate or written of such a working set, is refused at
+restore, with nothing written and the live world kept, and marked `unreadable`
+by the integrity sweep, on both backends (Section 3.3). The user sees
+`409 backup_unreadable` and the `unreadable` health, as for any backup nothing
+can be restored from. The restore's and the sweep's WARNING lines name the
+member and the bound it is past.
 
 The Worker holds the same numbers (issue #3976). Its snapshot walk refuses a
 tree past any of them, and checks a name's 255 bytes itself rather than
@@ -2708,14 +2728,17 @@ file of 8 GiB or more. Even at a 4095-byte path, past its bound, a file of
 take every snapshot it packs, whatever its member count. On fs the ingest
 extracts a member by its path joined to the staging directory,
 `<root>/communities/<c>/servers/<s>/incoming/<transfer>/`, 137 bytes past the
-root, so a path another sender sends can join to past `PATH_MAX` there: such a
-member, or a component past `NAME_MAX`, is `422 invalid_archive` too, naming
-the member, rather than a raw `OSError` and a `500` (issue #3931). Which paths
-a snapshot may hold is the member-name rule's (Section 6.2). The ingest
-refuses a member past its 128 directory levels as `422 invalid_archive` on
-both backends (issue #4607): the fs extraction created a deeper member's
-missing directories recursively and raised `RecursionError` about 1,000
-levels down. Its other refusals of the rule are issue #3975's.
+root, so under a root longer than Section 6.2 allows a path can join to past
+`PATH_MAX` there: such a member is `422 invalid_archive` too, naming the
+member, rather than a raw `OSError` and a `500` (issue #3931). Which paths a
+snapshot may hold is the member-name rule's (Section 6.2). The ingest refuses
+a member the rule refuses as `422 invalid_archive` on both backends, naming
+the member and the bound, before it creates any of it. Past 128 directory
+levels (issue #4607), the fs extraction created a deeper member's missing
+directories recursively and raised `RecursionError` about 1,000 levels down.
+A path past 847 bytes, and on object a component past 255, were published
+(issue #3975). The Worker's pack refuses each of them by the same contract
+numbers, so the ingest refuses no snapshot the Worker packs.
 
 **Endpoints** (scoped by `(community_id, server_id)`). Like the rest of the HTTP
 API these are namespaced under `/api`; the API builds the full

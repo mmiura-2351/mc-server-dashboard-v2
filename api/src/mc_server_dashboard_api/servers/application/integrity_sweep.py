@@ -283,16 +283,19 @@ class IntegritySweep:
                 backup.id.value,
             )
             return _BackupOutcome.DANGLING
-        except BackupUnreadableError:
-            # The archive exists but the store cannot produce its bytes (#2371):
-            # UNREADABLE, not QUARANTINED (#2374) — "the bytes are gone" cannot
-            # be force-restored the way a corrupt world can, and it points at
-            # storage damage rather than at the world.
+        except BackupUnreadableError as exc:
+            # The archive exists but the store cannot produce its bytes (#2371),
+            # or they hold nothing a restore may take: a member the store will
+            # not extract, or more than the decompressed-size cap (#3237).
+            # UNREADABLE, not QUARANTINED (#2374) — neither can be force-restored
+            # the way a corrupt world can. The store's own words say which
+            # (#3975).
             await self._condemn(lock, server, backup, BackupHealth.UNREADABLE, actor_id)
             _LOG.warning(
-                "integrity sweep: backup %s archive could not be read back "
-                "(the store cannot produce its bytes); marking unreadable",
+                "integrity sweep: backup %s archive cannot be restored (%s); "
+                "marking unreadable",
                 backup.id.value,
+                exc.why,
             )
             return _BackupOutcome.UNREADABLE
         except BackupStorageUnavailableError:
