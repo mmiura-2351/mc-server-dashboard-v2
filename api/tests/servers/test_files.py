@@ -118,6 +118,12 @@ from tests.servers.executor_starvation import (
 )
 from tests.servers.fakes import FakeControlPlane, FakeUnitOfWork
 from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
+from tests.storage.helpers import (
+    INVALID_SPARSE_LAYOUTS,
+    SPARSE_EXTENSION_CUTS,
+    tar_cut_in_a_sparse_extension_block,
+    tar_with_an_invalid_sparse_layout,
+)
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -4022,6 +4028,47 @@ async def test_upload_extract_refuses_a_chain_of_extended_headers(
     assert store.writes == []
 
 
+@pytest.mark.parametrize(
+    "archive",
+    [
+        *(
+            pytest.param(
+                tar_cut_in_a_sparse_extension_block(cut, after={"a.txt": b"A"}),
+                id=cut,
+            )
+            for cut in SPARSE_EXTENSION_CUTS
+        ),
+        *(
+            pytest.param(
+                tar_with_an_invalid_sparse_layout(layout, after={"a.txt": b"A"}),
+                id=layout,
+            )
+            for layout in INVALID_SPARSE_LAYOUTS
+        ),
+    ],
+)
+async def test_upload_extract_refuses_an_unreadable_sparse_header(
+    archive: bytes,
+) -> None:
+    # The upload reads member headers as the storage walks do (issue #3828): a
+    # tar cut inside an old GNU sparse extension block raised IndexError, a
+    # 500, and a sparse header no file can have was extracted.
+    community, server_id = uuid.uuid4(), uuid.uuid4()
+    store = FakeFileStore()
+    use_case = UploadFile(uow=_stopped_uow(community, server_id), file_store=store)
+
+    with pytest.raises(UnreadableArchiveError):
+        await use_case(
+            community_id=CommunityId(community),
+            server_id=ServerId(server_id),
+            dir_path=".",
+            filename="pack.tar.gz",
+            content=io.BytesIO(gzip.compress(archive)),
+            extract=True,
+        )
+    assert store.writes == []
+
+
 @pytest.mark.parametrize("slack", [0, -1], ids=["at-the-cap", "one-byte-under"])
 async def test_upload_extract_holds_a_tar_gz_to_its_cap_to_the_byte(
     slack: int,
@@ -4282,7 +4329,8 @@ def _pax_tar_bytes(members: dict[str, bytes], **pax_headers: str) -> bytes:
 def _tar_gz_with_a_bad_sparse_field() -> bytes:
     """A gzip tar whose PAX ``GNU.sparse.size`` (a GNU sparse field) is not a number.
 
-    ``tarfile`` converts it with a bare ``int()``, so it fails as ``ValueError``.
+    ``tarfile`` converts it with a bare ``int()``, so it fails as ``ValueError``,
+    which the header read reports as ``ReadError`` (issue #3828).
     """
 
     return gzip.compress(_pax_tar_bytes({"a.txt": b"A"}, **{"GNU.sparse.size": "x"}))
@@ -4438,7 +4486,7 @@ _UNREADABLE_ARCHIVE_CAUSES: dict[str, tuple[type[Exception], str]] = {
     "garbage-tar-gz": (tarfile.ReadError, ""),
     "damaged-tar-gz": (zlib.error, ""),
     "bad-gzip-member": (tarfile.ReadError, ""),
-    "bad-sparse-tar-gz": (ValueError, ""),
+    "bad-sparse-tar-gz": (tarfile.ReadError, "unreadable member header"),
     "bad-crc": (zlib.error, ""),
     "bad-isize": (zlib.error, ""),
     "flipped-stored-byte": (zlib.error, ""),
