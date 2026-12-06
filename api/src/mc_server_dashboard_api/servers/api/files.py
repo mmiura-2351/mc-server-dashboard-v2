@@ -196,6 +196,7 @@ from mc_server_dashboard_api.servers.domain.upload_filename import (
     is_valid_upload_filename,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
+from mc_server_dashboard_api.storage.adapters.object_key import escape_key_name
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -280,7 +281,11 @@ class DirEntryResponse(BaseModel):
 
     @classmethod
     def from_entry(cls, entry: FileEntry) -> "DirEntryResponse":
-        return cls(name=entry.name, kind=entry.kind, size=entry.size)
+        # A name is bytes and JSON text must be UTF-8, so it is shown escaped as
+        # an object key holds it (issue #4586): a byte that is not UTF-8 as DEL
+        # and two hex digits, a DEL as DEL ``7f``. No request names it back: a
+        # path holding DEL is refused.
+        return cls(name=escape_key_name(entry.name), kind=entry.kind, size=entry.size)
 
 
 class DirListingResponse(BaseModel):

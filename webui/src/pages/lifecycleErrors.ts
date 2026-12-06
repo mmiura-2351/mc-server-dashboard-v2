@@ -17,8 +17,10 @@
  * its Worker refused again (issue #4056) — `server_assigned`, the export
  * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
- * (issue #4068) — and `member_name_refused`, a start whose stored files hold a
- * folder or path the host could not save (issue #3976).
+ * (issue #4068) — `member_name_refused`, a start whose stored files hold a
+ * folder or path the host could not save (issue #3976) — and
+ * `launch_file_is_a_directory`, a start or restart whose player-group file
+ * has a folder at its name (issue #3299).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -173,6 +175,12 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // message names the remedy: delete or move that folder while the server is
 // stopped.
 //
+// `launch_file_is_a_directory` is a start, or a restart's relaunch, that could
+// not write the server's ops.json or whitelist.json because a folder is at that
+// name (issue #3299). Nothing was launched, and a restart had already stopped
+// the server. No retry clears it, so the message names the remedy on both
+// verbs: delete that folder in the Files tab while the server is stopped.
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -193,6 +201,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   server_assigned: "common.serverAssigned",
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
   member_name_refused: "dashboard.lifecycle.memberNameRefused",
+  launch_file_is_a_directory: "dashboard.lifecycle.launchFileIsADirectory",
 };
 
 // Reasons whose honest message depends on the verb, consulted before

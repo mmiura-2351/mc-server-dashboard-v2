@@ -1896,6 +1896,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nested deeper than 128 levels or a path longer than 847 bytes, which the
   host cannot save, and to delete or move that folder in the Files tab while
   the server is stopped (#3976);
+  `launch_file_is_a_directory` on a start or a restart says the server's
+  `ops.json` or `whitelist.json` is a folder, so its player-group change
+  could not be written, and to stop the server if Stop is offered, then
+  delete that folder in the Files tab and start it again (#3299);
   `command_expired` says the host was busy with other work and did not get to
   the action in time, so it was not applied and the operator tries again
   (Section 2, "A command the host did not get to"). It is the same message on

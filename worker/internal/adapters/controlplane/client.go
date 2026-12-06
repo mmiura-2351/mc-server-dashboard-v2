@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -661,17 +662,40 @@ func toFileEdits(edits []*controlplanev1.EditFile) []session.FileEdit {
 	return out
 }
 
-// toFileListing maps the domain listing onto the wire FileListing message.
+// toFileListing maps the domain listing onto the wire FileListing message. Each
+// name is escaped first (escapeName): a name is bytes, and gRPC refuses to
+// marshal a proto string that is not valid UTF-8 and ends the stream (issue
+// #4586).
 func toFileListing(listing *session.FileListing) *controlplanev1.FileListing {
 	entries := make([]*controlplanev1.FileEntry, 0, len(listing.Entries))
 	for _, e := range listing.Entries {
 		entries = append(entries, &controlplanev1.FileEntry{
-			Name: e.Name,
+			Name: escapeName(e.Name),
 			Kind: mapFileEntryKind(e.Kind),
 			Size: e.Size,
 		})
 	}
 	return &controlplanev1.FileListing{Entries: entries, Truncated: listing.Truncated}
+}
+
+// escapeName returns name as valid UTF-8 that keeps every byte of it, in the
+// notation the API escapes a name into an object key with (STORAGE.md Section
+// 7.3): valid UTF-8 passes through, except DEL (0x7F), which becomes DEL "7f",
+// and each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase
+// hex digits, so the byte 0xFF becomes DEL "ff".
+func escapeName(name string) string {
+	var out strings.Builder
+	for i := 0; i < len(name); {
+		r, size := utf8.DecodeRuneInString(name[i:])
+		switch {
+		case r == utf8.RuneError && size == 1, r == 0x7f:
+			fmt.Fprintf(&out, "\x7f%02x", name[i])
+		default:
+			out.WriteString(name[i : i+size])
+		}
+		i += size
+	}
+	return out.String()
 }
 
 // mapFileEntryKind translates a domain entry kind to the wire enum; a value the
