@@ -444,7 +444,7 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 //             is owed only its final snapshot (issue #3983); one back after it
 //             keeps its instance, and nothing stops it. The message promises
 //             no outcome for that return, since the Worker may refuse the stop
-//             or the snapshot again and keep the server held, and names no
+//             or the snapshot and keep the server held, and names no
 //             final snapshot: none is taken of a server still awaiting its
 //             hydrate.
 // - restart — desired stays running, but an undelivered restart is never
