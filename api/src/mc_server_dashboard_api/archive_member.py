@@ -76,10 +76,13 @@ _HELD_CHARACTERS = 8 * 1024 * 1024
 # hands out in all (issue #3869). tarfile builds a map a region at a time, and
 # the 1 MiB budget lets one member's map have about 260,000 regions: 0.3 s of
 # CPU and 48 MiB to read and drain, again for each such member. GNU tar 1.35
-# writes 2 to 129 regions for real sparse files (disk images, a region file with
-# freed sectors), and up to 886 with ``--hole-detection=raw``, which maps every
-# zero block: so a member may have 11 times that. A walk of 1,000,000 regions
-# takes at most 5.7 s of CPU, in format 0.0.
+# writes 2 to 17 regions for disk images and a region file with freed sectors,
+# and one a write for a file written in places. ``--hole-detection=raw`` maps
+# every zero block, so there the count grows with the file: 886 for that 8.8 MiB
+# region file, a member's bound 11 times that. The regions counted take a walk
+# at most 5.7 s of CPU, in format 0.0. The map slots tarfile parses and drops,
+# an old-GNU slot of zeros or a 0.0 offset with no length, are not counted: they
+# cost no more than other header bytes do.
 _SPARSE_REGIONS_PER_MEMBER = 10_000
 _SPARSE_REGIONS_IN_ALL = 1_000_000
 

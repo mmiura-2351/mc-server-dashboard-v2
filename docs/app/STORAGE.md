@@ -644,14 +644,18 @@ member past those levels before it creates any of its directories (issue
 #4607). A GNU sparse member's map is bounded too (issue #3869): `tarfile`
 builds it a region at a time, so a map of more than 10,000 regions is refused
 as a header that does not read, and so are members whose maps have more than
-1,000,000 in all, as a header limit. GNU tar 1.35 writes 2 to 129 regions for
-real sparse files (disk images, a region file with freed sectors), and up to
-886 with `--hole-detection=raw`, which maps every zero block. Before, one
-member's map could have about 260,000 regions within the 1 MiB budget, at
-0.3 s of CPU and 48 MiB to read and drain, again for each such member. Now a
-walk takes at most 5.7 s of CPU for its maps, in format 0.0, and a member over
-the bound still costs what reading its map costs, once: up to 0.2 s and 28 MiB,
-since `tarfile` builds the map before it can be counted. The
+1,000,000 in all, as a header limit. GNU tar 1.35 writes 2 to 17 regions for
+disk images and a region file with freed sectors, and one a write for a file
+written in places. `--hole-detection=raw` maps every zero block, so there the
+count grows with the file: 886 for that 8.8 MiB region file, a member's bound
+11 times that. Before, one member's map could have about 260,000 regions
+within the 1 MiB budget, at 0.3 s of CPU and 48 MiB to read and drain, again
+for each such member. Now the regions a walk counts take it at most 5.7 s of
+CPU, in format 0.0, and a member over the bound still costs what reading its
+map costs, once: up to 0.2 s and 28 MiB, since `tarfile` builds the map before
+it can be counted. The map slots `tarfile` parses and drops, an old-GNU slot of
+zeros or a format 0.0 offset with no length, are not counted: they cost no more
+than other header bytes do. The
 snapshot ingest reads a snapshot through the same reader stack and holds it to
 the same limits as restore (issue #3931, Section 8): its cap is the spool's
 own length, since the data plane bounds the body at 50 GiB. All three, and the
