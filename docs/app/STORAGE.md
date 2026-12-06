@@ -641,7 +641,17 @@ level and raised `RecursionError` for a tree about 1,000 levels deep. The fs
 files API's writes still create directories that way, but the member-name rule
 bounds them at 128 levels (Section 6.2), and the snapshot ingest refuses a
 member past those levels before it creates any of its directories (issue
-#4607). A sparse member's map is not bounded yet (issue #3869). The
+#4607). A GNU sparse member's map is bounded too (issue #3869): `tarfile`
+builds it a region at a time, so a map of more than 10,000 regions is refused
+as a header that does not read, and so are members whose maps have more than
+1,000,000 in all, as a header limit. GNU tar 1.35 writes 2 to 129 regions for
+real sparse files (disk images, a region file with freed sectors), and up to
+886 with `--hole-detection=raw`, which maps every zero block. Before, one
+member's map could have about 260,000 regions within the 1 MiB budget, at
+0.3 s of CPU and 48 MiB to read and drain, again for each such member. Now a
+walk takes at most 5.7 s of CPU for its maps, in format 0.0, and a member over
+the bound still costs what reading its map costs, once: up to 0.2 s and 28 MiB,
+since `tarfile` builds the map before it can be counted. The
 snapshot ingest reads a snapshot through the same reader stack and holds it to
 the same limits as restore (issue #3931, Section 8): its cap is the spool's
 own length, since the data plane bounds the body at 50 GiB. All three, and the
@@ -797,6 +807,13 @@ the size `tarfile` read last), or a name other than its `GNU.sparse.name`
 `UNREADABLE`. No producer the platform
 runs writes a sparse member, and GNU tar writes a renamed one only in sparse
 format 0.1, for a long name.
+
+**Backups stored before sparse maps were bounded.** Until issue #3869 every
+walk took a GNU sparse map of any length. A stored backup with a member whose
+map has more than 10,000 regions, or whose members' maps have more than
+1,000,000 in all, now reads as `ArchiveUnreadableError`, and the next health
+sweep records it `UNREADABLE`. No producer the platform runs writes a sparse
+member.
 
 **Backup size impact of plugin/mod JARs.** Backups archive the
 entire authoritative `current/` working set, which includes all plugin and mod
@@ -2699,9 +2716,10 @@ with the next member's bytes (one that stays within the block's padding is
 accepted, as GNU tar accepts it, issue #3828). The walk is held to the header limits restore holds a backup's
 to (Section 3.3, issue #3931): more than 1 MiB of headers before a member, a
 member of more than 32 PAX records, members holding more than 8 Mi characters
-plus 16 Ki a member, and a chain of extended headers too long for `tarfile` to
-read are each `422 invalid_archive`. The Worker's pack gives a member header a
-name, a type, a mode and a size only, which Go's `archive/tar` writes as at
+plus 16 Ki a member, a GNU sparse map of more than 10,000 regions, members whose
+maps have more than 1,000,000 in all (issue #3869), and a chain of extended
+headers too long for `tarfile` to read are each `422 invalid_archive`. The
+Worker's pack gives a member header a name, a type, a mode and a size only, which Go's `archive/tar` writes as at
 most two PAX records, `path` for a name past the ustar fields and `size` for a
 file of 8 GiB or more. Even at a 4095-byte path, past its bound, a file of
 8 GiB or more holds 8,209 characters in 5,632 bytes of headers, so the limits

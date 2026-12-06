@@ -4915,9 +4915,10 @@ def _extract_tar_gz_into(archive: Path, dest: Path, max_bytes: int) -> int:
 
     The walk is held to the storage walks' header limits (issue #3859,
     ``STORAGE_HEADER_LIMITS``): at most 1 MiB of headers between two members,
-    32 PAX records a member, and 8 Mi characters of names, link names and PAX
-    records plus 16 Ki a member. Going past one, or a chain of extended headers
-    too long for ``tarfile`` to read, is :class:`ArchiveUnreadableError`.
+    32 PAX records a member, 8 Mi characters of names, link names and PAX
+    records plus 16 Ki a member, and 1,000,000 GNU sparse regions in all (issue
+    #3869). Going past one, or a chain of extended headers too long for
+    ``tarfile`` to read, is :class:`ArchiveUnreadableError`.
 
     ``tarfile`` is opened not to keep the members it reads (``stream=True``,
     issue #3931), so the walk holds one member at a time, however many.
