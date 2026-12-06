@@ -580,7 +580,9 @@ message FileEntry {
   reserved 2;
   reserved "is_dir";
 
-  // name is the entry's base name (no path separators).
+  // name is the entry's base name (no path separators), escaped to UTF-8: each
+  // byte outside a valid UTF-8 sequence is DEL (0x7F) and its two lowercase hex
+  // digits, and a DEL is DEL "7f" (issue #4586).
   string name = 1;
 
   // size is the entry's own size in bytes (a symlink's is the length of its
