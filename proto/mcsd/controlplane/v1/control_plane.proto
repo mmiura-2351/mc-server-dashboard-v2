@@ -533,7 +533,8 @@ message CommandResult {
 
   // result carries command-specific output, when the command produces any.
   oneof result {
-    // command_output is the console/RCON output for a ServerCommand.
+    // command_output is the console/RCON output for a ServerCommand, escaped to
+    // UTF-8 as FileEntry.name is.
     string command_output = 3;
     // file_content is the bytes read for a ReadFile.
     bytes file_content = 4;
@@ -614,7 +615,9 @@ enum FileEntryKind {
 message CommandError {
   // code classifies the failure for programmatic handling.
   CommandErrorCode code = 1;
-  // message is a human-readable explanation for logs and operators.
+  // message is a human-readable explanation for logs and operators, escaped to
+  // UTF-8 as FileEntry.name is: it can quote a name that is not UTF-8 (issue
+  // #4604).
   string message = 2;
   // file_access_reason refines a FILE_ACCESS_DENIED failure into the specific
   // condition the Worker hit (is-a-directory, symlink refusal, oversized
@@ -841,7 +844,8 @@ enum ServerState {
 
 // LogLine is a single line of a server's console output (FR-MON-2).
 message LogLine {
-  // line is the raw log text without a trailing newline.
+  // line is the raw log text without a trailing newline, escaped to UTF-8 as
+  // FileEntry.name is.
   string line = 1;
   // stream distinguishes stdout from stderr.
   LogStream stream = 2;

@@ -571,7 +571,7 @@ restore writes but nothing decompresses. Both backup writers count the same
 stream as they write it and write no backup past the cap (the
 `create_backup_from_current` row above).
 **Any backup the platform wrote can be uploaded again** (issue #3932), with
-one exception below. The writers count the members they write toward the
+two exceptions below. The writers count the members they write toward the
 backup upload gate's entry cap, 1,000,000 members, files and directories, and
 write no backup of more (the same row). The cap is the gate's alone: restore
 and the probe have none, so it bounds how many files an uploaded backup makes
@@ -582,8 +582,9 @@ the writers can write: 8 GiB plus 8 MiB compressed, past which an upload is
 incompressible data, as world region files are, 0.0305% longer than it is
 (2.5 MiB at 8 GiB), so the limit allows a 1,024th more. The gate reads the
 upload where the request spooled it, a chunk at a time, and so does the store
-write (issue #3365): what an upload holds in memory does not grow with its size.
-The exception is the member-name rule (Section 6.2), which the gate holds
+write (issue #3365): what an upload holds in memory does not grow with its size,
+but for a path a member (below, issue #3989).
+One exception is the member-name rule (Section 6.2), which the gate holds
 every member to: a working set's names come through the snapshot ingest,
 which checks only that rule's depth so far (issues #4607, #3975).
 All three hold the walk to header limits (`EndCheckedReader`'s
@@ -615,10 +616,22 @@ walk keeps a member it has walked past (issue #3931): `tarfile` keeps every
 member it reads, its PAX records included, unless the `TarFile` is opened
 with `stream=True`, as every walk's now is, and the fs snapshot ingest
 extracts each member as it reaches it rather than through `extractall`, which
-kept every directory member. So a walk's memory no longer grows with its member
-count: a walk of 1,000 members holding all the characters the limit allows, 8 Mi
+kept every directory member. So the members a walk reads no longer grow its
+memory: a walk of 1,000 members holding all the characters the limit allows, 8 Mi
 plus 16 Ki a member, peaked at 24 MiB with ASCII values and at 95 MiB with UCS-4
-ones, and peaks at 0.1 MiB and 0.9 MiB. Past any of these limits restore and the
+ones, and peaks at 0.1 MiB and 0.9 MiB. What does grow with the member count is
+the one thing the gate and the object backend's restore and probe keep of each
+member, its path, to find a path named both as a file and as a directory (below,
+issue #3989): measured, 847 MiB a walk for 1,000,000 members at the 847-byte
+path cap, and 97 MiB for 1,000,000 of 60 bytes. They are sorted once the walk
+has passed the last member, which holds the GIL: the event loop ran up to 1.2 s
+late, once, for 1,000,000 of 847 bytes, and 0.3 s for 60 bytes. The gate holds
+an upload to that many members. Restore and the probe have no entry cap, so a
+backup of more, written before the writers' cap or stored past the platform,
+can cost up to about 5 GiB within the 8 GiB cap: a 256-byte path in each
+512-byte ustar header. The fs restore and probe keep nothing: the filesystem
+holds what they extracted.
+Past any of these limits restore and the
 probe raise `ArchiveUnreadableError`. They take a member at any depth the path
 length allows, on fs as on object: the fs adapter creates a member's
 directories, and packs a working set for hydrate, backup create and prune, one
@@ -709,6 +722,26 @@ long for this filesystem, rather than a raw `OSError` (`ENAMETOOLONG`, issue
 of a backup on both backends, and restore applies it too (above); a component
 past `NAME_MAX` in a backup stored before the rule still restores on object as
 a key until issue #3975.
+
+**A path is a file or a directory, never both** (issue #3989). An archive that
+names one path both ways, a file member and another member at its path or
+below it, in either order (file `a` then directory `a` or file `a/b`, or
+either of those then file `a`), holds nothing a restore can publish. Restore
+and the probe raise `ArchiveUnreadableError` naming the path, whatever `force`
+says, with `current/` untouched, and the gate refuses it as
+`422 invalid_archive`. On fs the later member's extraction fails (`EEXIST`,
+`ENOTDIR` or `EISDIR`), and that is reported so, not as a raw `OSError` naming
+the staging directory. The object store would keep both keys, or the later one
+alone, so the object walk and the gate keep each member's path and look once
+they have passed the last (`archive_member.MemberPaths`, its cost above). Two
+members of one kind at one path are not refused: the later restores over the
+earlier, on both backends. No backup the platform writes names a path both
+ways, but for an object backup of a store that holds a file and a key below
+it: the files API could make one before issues #4318 and #4324 (Section 3.4),
+and the object snapshot ingest still publishes one from a tar that names a path
+both ways, which the Worker's pack never writes. Such a backup restored before,
+both keys and all, and is now unreadable: the next sweep records it
+`UNREADABLE`, and the gate refuses it too.
 
 **Backups stored before the read to the end.** Until PR #3800 (issue #3778)
 the upload gate read an archive with `tarfile`, which stops at the
@@ -1349,6 +1382,19 @@ This keeps a concurrent `read_file` from ever seeing a torn file. Capturing the
 prior version into `versions/` (Section 5) happens **before** the overwrite, so a
 crash mid-write leaves both the old `current/` content and the retained version
 consistent.
+
+**A crash can leave the fs temp sibling behind, and it is harmless** (issue
+#3989). A write that fails removes its temp, but a process that dies between the
+temp's creation and the rename leaves it beside the target in `current/`, named
+`.` plus 8 random characters plus `.tmp`. No sweep removes it, unlike the
+`versions/` capture temps (Section 5), and nothing hides it: the file listing
+shows it, a hydrate hands it to the Worker, which carries it into its next
+snapshot, and a backup holds it. It is still an ordinary file and nothing else:
+it holds part of the bytes of a write that never landed, while the target keeps
+its prior content; nothing in the platform reads it, and the game server has no
+use for a file of that name; and the Files API deletes it as it deletes any
+file. A file edit happens only on a stopped server, so a leftover takes a crash
+during one, and each costs at most the size of the write it was.
 
 Like a `commit_snapshot` or `restore_backup`, an authoritative file edit replaces
 the published world, so **every authoritative `current/` mutation bumps the

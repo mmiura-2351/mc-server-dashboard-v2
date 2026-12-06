@@ -153,10 +153,10 @@ a WARN that names the command kind and server id (never the payload):
 | `CommandResult.file_content` (`ReadFile`) | file cap + ~70 B | The command fails `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). |
 | `EditFile` command | file cap + path (≤ 4,096 B on Linux) + ~150 B | Not sent; the dispatch returns `FILE_ACCESS_DENIED` / `PAYLOAD_TOO_LARGE` (413 `file_too_large`). `ReadFile` / `ListFiles` with an oversized path are refused the same way. |
 | `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~785 B (a 255-byte name escapes to at most 765) ≈ 3.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
-| `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap) | The command fails `INTERNAL`. |
+| `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap), at most 3 MiB once escaped (Section 5) | The command fails `INTERNAL`. |
 | `ServerCommand` command (the console line) | 1,446 bytes (`max_console_line_bytes`, below) | Not sent; the dispatch returns `INTERNAL`. Every other command kind is refused the same way. |
 | `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
-| `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source) | The line is dropped. |
+| `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source), about 24 KiB once escaped (Section 5) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
 | `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
 | `Metrics`, `Heartbeat`, `StartServer`, `StopServer`, triggers, tunnel commands | fixed, well under 1 KiB (a tunnel CA bundle is operator configuration) | — |
@@ -851,6 +851,14 @@ Notes:
   #4586). History and rollback stay
   authoritative-only (versions exist only on the authoritative copy), so there is
   no live-version control-plane command.
+- **Error messages, console output and log lines are escaped the same way.** A
+  `CommandError.message` can quote a file name or a daemon's text, and a
+  `command_output` and a `LogLine.line` are the game server's text, so any of
+  them can hold bytes that are not UTF-8. The Worker escapes each in the
+  notation above, so that such a message never ends the stream (issue #4604).
+  The API only shows and logs these texts, so it does not turn them back. A
+  `StatusChange.detail` has each run of invalid bytes replaced with U+FFFD
+  instead.
 - **Delete and config edit are not control-plane commands.** Server delete and
   config editing (FR-SRV-2) are API/Storage-side operations: deleting a running
   server is stop-then-delete, and config edits on a running server go through the
@@ -1907,7 +1915,9 @@ code. The HTTP mapping lives at the file routes
 `IS_A_DIRECTORY` (Section 5) answers `409 launch_file_is_a_directory` instead
 (issue #3299): a directory is at the name of a player-group file, and the user
 deletes it while the server is stopped. Every other refusal of a launch's edit
-answers `409 command_failed`.
+answers `409 command_failed`. A start that meets that directory in the stored
+files, as it regenerates the file before the launch, answers the same 409
+(issue #4608; [`DATABASE.md`](DATABASE.md) Section 7, "Player groups").
 
 ---
 
