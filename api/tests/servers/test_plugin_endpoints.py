@@ -53,6 +53,7 @@ from mc_server_dashboard_api.dependencies import (
     get_list_plugins,
     get_membership_visibility,
     get_permission_checker,
+    get_plugin_and_pack_upload_admission,
     get_remove_plugin,
     get_set_plugin_side,
     get_toggle_plugin,
@@ -64,6 +65,9 @@ from mc_server_dashboard_api.servers.adapters.file_store import (
 )
 from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
     ObjectPluginCacheStore,
+)
+from mc_server_dashboard_api.servers.application.archive_validation import (
+    ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.catalog import (
     InstallFromCatalog,
@@ -604,6 +608,29 @@ def test_install_plugin_accepts_a_unicode_filename(filename: str) -> None:
     )
     assert resp.status_code == 201
     assert [call["filename"] for call in install.calls] == [filename]
+
+
+def test_install_while_every_plugin_and_pack_slot_is_held_is_503_upload_busy() -> None:
+    # The plugin and resource-pack uploads read their zips on the
+    # archive-validation pool, so they admit only a few at a time between them
+    # and refuse the rest at once (issue #3917).
+    install = _FakeInstall(result=_plugin())
+    admission = ArchiveUploadAdmission(limit=1)
+    app = _app(member=True, allow=True, install=install)
+    cast(FastAPI, app).dependency_overrides[get_plugin_and_pack_upload_admission] = (
+        lambda: admission
+    )
+
+    with admission.slot():
+        resp = _client(app).post(
+            _url(uuid.uuid4(), uuid.uuid4()),
+            data={"display_name": "Test"},
+            files={"file": ("test.jar", b"jar-bytes", "application/java-archive")},
+        )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "upload_busy"
+    assert install.calls == []
 
 
 # --- remove plugin ---------------------------------------------------------

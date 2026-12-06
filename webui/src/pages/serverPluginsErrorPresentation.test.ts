@@ -78,6 +78,12 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.bedrockPortRangeExhausted",
     ],
     [
+      // A 503 that blames no server agent (#3917).
+      "maps upload_busy",
+      new ApiError(503, { reason: "upload_busy" }),
+      "plugins.error.uploadBusy",
+    ],
+    [
       "maps bedrock_port_taken",
       new ApiError(409, { reason: "bedrock_port_taken" }),
       "plugins.error.bedrockPortTaken",

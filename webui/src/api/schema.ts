@@ -1313,8 +1313,10 @@ export interface paths {
          *     it reuses the file-read permission (and the per-resource grant) rather than a
          *     dedicated code -- the same permission the directory download uses. At rest only
          *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). The zip carries the working set plus an
-         *     ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     copy is only well-defined at rest). A server whose create seed or import did
+         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+         *     import as a whole server that can start. The zip carries the working set plus
+         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -1355,8 +1357,10 @@ export interface paths {
          *     it reuses the file-read permission (and the per-resource grant) rather than a
          *     dedicated code -- the same permission the directory download uses. At rest only
          *     (Section 6.9): a running server is 409 ``server_unsettled`` (the authoritative
-         *     copy is only well-defined at rest). The zip carries the working set plus an
-         *     ``export_metadata.json`` descriptor. Recorded under ``server:export``.
+         *     copy is only well-defined at rest). A server whose create seed or import did
+         *     not finish is 409 ``creation_incomplete`` (issue #4069): its archive would
+         *     import as a whole server that can start. The zip carries the working set plus
+         *     an ``export_metadata.json`` descriptor. Recorded under ``server:export``.
          *
          *     The zip is built incrementally, so it carries no ``Content-Length`` and a
          *     browser cannot cap it up front; a multi-GB export is therefore fetched as a
@@ -2025,6 +2029,13 @@ export interface paths {
          *     line or paragraph separator or a lone surrogate is 422
          *     ``invalid_display_name``. Both are refused before the upload is read
          *     (Starlette has spooled it by then, issue #3922), the filename first.
+         *
+         *     **Only a few at a time (issue #3917).** The jar's manifest is read on the
+         *     small pool the archive uploads validate on. This route and the resource-pack
+         *     upload admit at most four uploads at a time between them, apart from the
+         *     archive uploads' four. One past that is 503 ``upload_busy``, refused after
+         *     the two names are checked and before the upload is read, with nothing
+         *     installed; sending it again shortly is the remedy.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;
@@ -2938,6 +2949,13 @@ export interface paths {
          *     #4002), over 200 characters, or carries a control character, a line or
          *     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
          *     (issues #3922, #3988).
+         *
+         *     **Only a few at a time (issue #3917).** The pack is validated on the small
+         *     pool the archive uploads validate on. This route and the plugin upload admit
+         *     at most four uploads at a time between them, apart from the archive uploads'
+         *     four. One past that is 503 ``upload_busy``, refused after the filename and
+         *     the display name are checked and before the upload is read, with nothing
+         *     stored; sending it again shortly is the remedy.
          */
         post: operations["upload_resource_pack_api_resource_packs_post"];
         delete?: never;

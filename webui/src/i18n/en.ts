@@ -592,10 +592,11 @@ export const en = {
     "Host {worker} lost its connection to the dashboard during each of the last few attempts at this server's final save, so the latest world is not saved yet. The host still holds the latest files, and the server stays with it: until a save succeeds, the server cannot be started, edited, backed up or deleted. The save is retried automatically while the host is connected, and stopping the server again retries it at once. Check host {worker}: its connection ends while it takes the save. If the host is taken offline instead, the server is released without the save once the host has been away for the reconcile wait (about 11 minutes by default), or when someone stops it again once the dashboard has finished storing what the host already sent. This notice clears once a save succeeds or the server is released.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
-  // too. The body is also Start's reason (a dashboard card's tooltip).
+  // too. The body is also Start's reason (a dashboard card's tooltip), and
+  // both Exports' (#4069).
   "serverDetail.creationIncomplete.title": "Creation did not finish",
   "serverDetail.creationIncomplete.body":
-    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
+    "This server's creation or import failed, was interrupted, or is still running, so its files may be incomplete. Until it finishes, the server cannot be started or exported, and each scheduled start of it is recorded as a failure. If this does not clear shortly, delete the server and create or import it again.",
   // The release of a held server without its final snapshot (#4055, #4057).
   // Its own dialog, never the force-stop one: it names what the release gives
   // up (WEBUI_SPEC.md 2.3).
@@ -2264,6 +2265,8 @@ export const en = {
     "The server agent is disconnected. Please try again later.",
   "plugins.error.storageUnavailable":
     "Storage is unavailable right now, so the request could not be completed. Please try again shortly.",
+  "plugins.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was installed. Please try again shortly.",
   "plugins.error.downloadTooLarge":
     "The client modpack is too large to download in the browser ({size}). The limit is 512 MiB.",
   "plugins.error.generic": "Something went wrong. Please try again.",
@@ -2356,6 +2359,8 @@ export const en = {
   "resourcePacks.error.downloadFailed": "Could not download the resource pack.",
   "resourcePacks.error.storageUnavailable":
     "Resource pack storage is unavailable right now. Please try again shortly.",
+  "resourcePacks.error.uploadBusy":
+    "Too many uploads are being checked right now. Nothing was stored. Please try again shortly.",
 
   // Server resource pack assignment (issue #1179). Displayed as a card in the
   // server detail Settings tab.
