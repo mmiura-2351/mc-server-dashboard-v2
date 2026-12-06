@@ -419,7 +419,7 @@ export const en = {
   // stop releases nothing, so "stop again to release" is wrong there. The
   // copy names what does release it instead (#4057).
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move

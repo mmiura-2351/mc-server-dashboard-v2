@@ -343,10 +343,11 @@ describe("lifecycleErrorMessage", () => {
 
   // What the copy promises is the contract for these messages, so each claim
   // is pinned in both locales (issue #3820):
-  // - an offline stop completes on a host back in time, with the final
-  //   snapshot, and a retry once it is back does that at once (issue #3983);
-  //   a stop again while it is away releases the server without that snapshot,
-  //   and the release stops nothing on the host;
+  // - an offline stop completes on a host back in time, and a retry once it
+  //   is back does that at once (issue #3983); the copy names no final
+  //   snapshot for that return, since none is taken of a server awaiting its
+  //   hydrate; a stop again while it is away releases the server without a
+  //   final snapshot, and the release stops nothing on the host;
   // - an offline restart is never re-sent;
   // - moving the server is safe only once the old host is down, since nothing
   //   fences an instance still alive there (CONFIGURATION.md 5.6);
