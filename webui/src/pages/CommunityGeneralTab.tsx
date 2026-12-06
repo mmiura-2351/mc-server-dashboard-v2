@@ -80,10 +80,10 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
+      setCommunityId(null);
       // Drop the deleted community from the cached list before leaving for the
       // landing (#4640): until the refetch lands, the landing and the URL sync
       // read that list, and a stale entry sends the caller back to it.
-      setCommunityId(null);
       queryClient.setQueryData<CommunityResponse[]>(["communities"], (list) =>
         list?.filter((c) => c.id !== community.id),
       );
