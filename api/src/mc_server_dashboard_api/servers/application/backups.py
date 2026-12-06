@@ -56,7 +56,8 @@ The dangling-row repair (:class:`DeleteDanglingBackups`, issue #4158) does not
 follow this order. It deletes the row of a backup whose archive the store
 reports missing and sends the store no archive delete, so a NotFound that was
 false does delete a row while its archive lingers. The row-less archive reclaim
-deletes that archive once it is older than the grace (issue #4106).
+deletes that archive once the grace has passed since a pass first saw it with no
+row (issues #4106, #4171).
 """
 
 from __future__ import annotations
@@ -1582,8 +1583,8 @@ class DeleteDanglingBackups:
     and a NotFound that was false, from a store that flapped, would take the
     real archive with the row. A false one instead leaves the archive in the
     store with no row: no listing shows it, and the row-less archive reclaim
-    deletes it once it is older than the grace (issue #4106). The grace counts
-    from the archive's write, so an old backup's archive goes at the next pass.
+    deletes it once the grace has passed since a pass first saw it with no row
+    (issues #4106, #4171), however old the backup is.
     Each deletion is audited post-commit as ``backup:delete_dangling`` with
     ``actor_id``, ``None`` when run headless, as the sweep audits its verdicts.
 

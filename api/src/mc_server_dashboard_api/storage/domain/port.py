@@ -233,7 +233,8 @@ class BackupEntry:
 
     ``modified_at`` is when the store last wrote the archive, timezone-aware UTC:
     the file's mtime on fs, the object's ``LastModified`` on the object backend.
-    The row-less archive reclaim reads it as the archive's age.
+    The row-less archive reclaim ages a deleted server's archives by it; a live
+    server's it ages from when a pass first saw them with no row (issue #4171).
     """
 
     key: BackupKey
@@ -663,7 +664,7 @@ class BackupStore(abc.ABC):
         """Enumerate a server's backup archives with their store times (#4106).
 
         The archives :meth:`list_backups` lists, each with the time the
-        row-less archive reclaim ages it by.
+        row-less archive reclaim ages a deleted server's archive by.
         """
 
     @abc.abstractmethod

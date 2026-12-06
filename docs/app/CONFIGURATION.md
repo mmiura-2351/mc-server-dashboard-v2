@@ -1005,22 +1005,28 @@ backend only.
 After the startup sweep, and after each pass of the sweep loop, the API runs the
 **row-less backup archive reclaim** (STORAGE.md Section 4.3), on both backends.
 It deletes each live server's backup archives that no backup row names, once
-they are older than `storage_sweep.rowless_archive_grace_seconds`. Such an
-archive is what a crash, or a failed cleanup, leaves between a backup's archive
-write and its row. Each deletion runs under the server's lifecycle lock, after
-the rows are read again, and a busy server is skipped until the next pass. The
-grace must be longer than any backup, created or uploaded, takes to write: it
-is what spares the archive of a backup that lost its lifecycle lock mid-write
-and has not recorded its row yet. An archive's age is the API's clock minus the
-store's last-modified time, so the grace must also exceed how far the API's
-clock runs ahead of the store's. The 7-day default also spares, for a while,
-the archives a database restored to an earlier point no longer has rows for
-(STORAGE.md Section 4.3). A reclaim that fails at startup is logged and the
-API still starts. Under a deleted server, the reclaim deletes each archive past
-the same grace except the one `DeleteServer` kept, which its `kept-backup.json`
-record names (STORAGE.md Section 2.1). Such an archive is one a backup that
-lost its lifecycle lock wrote after the delete. A server deleted before the
-record existed is skipped, with an INFO line on each pass.
+`storage_sweep.rowless_archive_grace_seconds` has passed since the first pass
+that saw them with no row (issue #4171). Such an archive is what a crash, or a
+failed cleanup, leaves between a backup's archive write and its row. It is also
+what a false NotFound of the dangling-row repair leaves, and what a database
+restored to an earlier point has no row for. The time each was first seen is
+kept in the database (DATABASE.md Section 8), so a restart does not reset it,
+and an archive as old as its backup still gets the whole grace once it loses
+its row. A pass that finds a row naming the archive again drops that time, so
+the grace starts over if it loses the row again. Each deletion runs under the
+server's lifecycle lock, after the rows are read again, and a busy server is
+skipped until the next pass. The grace must be longer than any backup, created
+or uploaded, takes to write: it is what spares the archive of a backup that
+lost its lifecycle lock mid-write and has not recorded its row yet. A reclaim
+that fails at startup is logged and the API still starts. Under a deleted
+server, the reclaim deletes each archive except the one `DeleteServer` kept,
+which its `kept-backup.json` record names (STORAGE.md Section 2.1), once it is
+older than the same grace by the store's last-modified time. Such an archive is
+one a backup that lost its lifecycle lock wrote after the delete, so it never
+had a row to lose. Its age is the API's clock minus the store's time, so the
+grace must also exceed how far the API's clock runs ahead of the store's. A
+server deleted before the record existed is skipped, with an INFO line on each
+pass.
 
 The sweep loop's first pass comes one full interval after startup, because the
 one-shot startup sweep and reclaim have just run. The resource-pack GC's first
@@ -1031,7 +1037,7 @@ passes of both follow the interval.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `storage_sweep.interval_seconds` | `86400` | | Loop resolution: how often the sweep wakes to reclaim orphan staging/snapshot prefixes, abort orphan in-progress multipart uploads and reclaim row-less backup archives, and how often the resource-pack GC wakes to reclaim stored packs no row names. A daily default matches the sibling GC loops and bounds accumulation without a restart. Must be positive. |
-| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How old a backup archive no row names must be before the row-less archive reclaim deletes it, by the store's last-modified time (7 days by default). Under a deleted server, the same for every archive but the one its delete kept. The age counts from the archive's write, not from when it lost its row. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
+| `storage_sweep.rowless_archive_grace_seconds` | `604800` | | How long the row-less archive reclaim keeps a live server's backup archive that no row names, from the first pass that saw it with no row (7 days by default). The time is kept in the database, so a restart does not reset it; a row naming the archive again does. Under a deleted server, how old every archive but the one its delete kept must be, by the store's last-modified time. Must be longer than any backup takes to write, plus how far the API's clock runs ahead of the store's. Must be positive. |
 
 ---
 
