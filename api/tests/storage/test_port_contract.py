@@ -2387,6 +2387,13 @@ _ODD_MEMBERS: dict[str, tuple[str, bytes, str]] = {
     "dot_segment": ("world/./level.dat", tarfile.REGTYPE, ""),
     "dot_after_root_prefix": ("././extra.dat", tarfile.REGTYPE, ""),
     "empty_after_root_prefix": (".//extra.dat", tarfile.REGTYPE, ""),
+    # One byte past the member-name rule's path cap (issue #4278): no object key
+    # of 1024 bytes holds it below a restore's staging prefix.
+    "path_past_the_cap": (
+        "/".join(["p" * 200] * 4 + ["p" * 44]),
+        tarfile.REGTYPE,
+        "",
+    ),
 }
 
 
@@ -2475,8 +2482,9 @@ async def test_snapshot_ingest_takes_a_dot_rooted_tar_on_both_backends(
 async def test_archive_member_rule_refuses_the_same_members_on_both_backends(
     harness: StorageHarness, shape: str, force: bool
 ) -> None:
-    """A link, special, absolute or ``..`` member makes the archive
-    ``ArchiveUnreadableError`` on BOTH backends (issue #3550), for the restore —
+    """A link, special, absolute or ``..`` member, or one past the path cap (issue
+    #4278), makes the archive ``ArchiveUnreadableError`` on BOTH backends (issue
+    #3550), for the restore —
     ``force`` or not, the live snapshot untouched — and for the health probe."""
 
     community, server = new_scope()

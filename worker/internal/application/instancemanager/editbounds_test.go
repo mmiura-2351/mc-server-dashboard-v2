@@ -15,8 +15,8 @@ import (
 // count), or a path longer than maxEditPath. It creates no directory for it. A path
 // at both bounds is written.
 func TestEditFileRefusesAPathThePackWouldRefuse(t *testing.T) {
-	deepest := strings.Repeat("d/", maxEditDepth)            // a directory at the depth bound
-	long := strings.Repeat(strings.Repeat("p", 254)+"/", 16) // 4,080 bytes, 16 levels
+	deepest := strings.Repeat("d/", maxEditDepth)           // a directory at the depth bound
+	long := strings.Repeat(strings.Repeat("p", 254)+"/", 3) // 765 bytes, 3 levels
 	cases := []struct {
 		name    string
 		path    string

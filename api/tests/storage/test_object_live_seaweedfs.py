@@ -41,6 +41,7 @@ import aioboto3
 import pytest
 from botocore.exceptions import ClientError
 
+from mc_server_dashboard_api.member_name import MAX_PATH_BYTES, member_name_refusal
 from mc_server_dashboard_api.storage.adapters.object_client import (
     make_s3_client_factory,
 )
@@ -479,6 +480,31 @@ async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> N
     hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
     assert _name_bytes(hydrated) == _name_bytes(members)
     assert await storage.read_file(community, server, RelPath(longest)) == b"long"
+
+    await storage.prune_to_final_snapshot(community, server)
+
+
+async def test_a_backup_member_at_the_path_cap_restores() -> None:
+    # The longest path the member-name rule admits is what a 1024-byte key
+    # carries below a restore's 177-byte staging prefix (issue #4278): a backup
+    # the upload gate accepts restores. Components of 200 bytes stay under the
+    # filer's 255-byte segment limit.
+    storage = ObjectStorage(_factory())
+    community, server = _scope()
+    parts, left = [], MAX_PATH_BYTES
+    while left > 201:
+        parts.append("p" * 200)
+        left -= 201
+    longest = "/".join([*parts, "p" * left])
+    assert len(longest) == MAX_PATH_BYTES
+    assert member_name_refusal(longest, is_dir=False) is None
+    members = {"server.properties": b"x=1\n", longest: b"long"}
+    key = await _put_backup(storage, community, server, region_targz(members))
+
+    await storage.restore_backup(community, server, key)
+
+    hydrated = read_tar(await drain(storage.open_hydrate_source(community, server)))
+    assert hydrated == members
 
     await storage.prune_to_final_snapshot(community, server)
 

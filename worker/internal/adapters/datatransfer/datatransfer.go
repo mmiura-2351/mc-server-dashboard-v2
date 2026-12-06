@@ -873,7 +873,7 @@ func checkMemberBounds(target string, isDir bool) error {
 		return fmt.Errorf("datatransfer: member %q is nested deeper than %d directories: %w",
 			target, maxPackDepth, scratchformat.ErrMemberNameRefused)
 	}
-	if len(target) > maxMemberPath {
+	if scratchformat.PathBytes(target) > maxMemberPath {
 		return fmt.Errorf("datatransfer: member path is longer than %d bytes at %q: %w",
 			maxMemberPath, target, scratchformat.ErrMemberNameRefused)
 	}
@@ -1052,18 +1052,17 @@ const (
 // snapshot (a Minecraft tree is around ten levels deep).
 const maxPackDepth = 128
 
-// maxMemberPath is the longest path a snapshot member may have, in bytes, relative
-// to the working-set root (issue #3341): PATH_MAX-1, the longest pathname one
-// system call takes. It is fixed rather than derived from a data root, because the
-// Worker that restores a snapshot need not be the one that packed it, and the
-// staging directory a hydrate unpacks into can lie under a root of any length. The
-// hydrate never joins a member's path to that directory's: it creates each member
-// one name at a time from that directory's descriptor (unpackTar), and its fsync
-// walk names each directory by its path relative to that descriptor (fsyncTree).
-// So the joined path never has to fit in PATH_MAX; the member's own path does, and
-// this limit is what guarantees it. It is no lower than what the walk accepted
-// before, PATH_MAX-2 less the length of the source root.
-const maxMemberPath = unix.PathMax - 1
+// maxMemberPath is the longest path a snapshot member may have relative to the
+// working-set root, counted by scratchformat.PathBytes: the member-name rule's
+// path bound (issue #3979), what a 1024-byte object key carries below the API's
+// longest key prefix. It is fixed rather than derived from a data root, because
+// the Worker that restores a snapshot need not be the one that packed it, and the
+// staging directory a hydrate unpacks into can lie under a root of any length
+// (issue #3341). The hydrate never joins a member's path to that directory's: it
+// creates each member one name at a time from that directory's descriptor
+// (unpackTar), and its fsync walk names each directory by its path relative to
+// that descriptor (fsyncTree). So the joined path never has to fit in PATH_MAX.
+const maxMemberPath = 847
 
 // maxComponentBytes is the longest name one snapshot member may have, in bytes:
 // NAME_MAX, the member-name rule's component bound (issue #3976). The walk checks
@@ -1171,7 +1170,7 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 			return fmt.Errorf("datatransfer: snapshot member name is longer than %d bytes at %q: %w",
 				maxComponentBytes, entryRel, scratchformat.ErrMemberNameRefused)
 		}
-		if len(entryRel) > maxMemberPath {
+		if scratchformat.PathBytes(entryRel) > maxMemberPath {
 			return fmt.Errorf("datatransfer: snapshot member path is longer than %d bytes at %q: %w",
 				maxMemberPath, entryRel, unix.ENAMETOOLONG)
 		}
