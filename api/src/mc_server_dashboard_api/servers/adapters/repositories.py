@@ -20,11 +20,12 @@ from sqlalchemy import (
     bindparam,
     delete,
     func,
+    literal,
     or_,
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +44,7 @@ from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_from_config
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -833,6 +835,31 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
         result = await self._session.execute(stmt)
         return cast("CursorResult[Any]", result).rowcount == 1
+
+    async def record_delivered_jar(
+        self,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        key: str,
+        *,
+        updated_at: dt.datetime,
+    ) -> None:
+        # ``jsonb || jsonb`` sets the one key and keeps every other config key as
+        # the row holds it (issue #3891).
+        stmt = (
+            update(ServerModel)
+            .where(
+                ServerModel.id == server_id.value,
+                ServerModel.assigned_worker_id == worker_id.value,
+                ServerModel.updated_at == updated_at,
+            )
+            .values(
+                config=ServerModel.config.op("||")(
+                    literal({JAR_DELIVERED_CONFIG_FIELD: key}, JSONB)
+                )
+            )
+        )
+        await self._session.execute(stmt)
 
     async def mark_awaiting_hydrate(
         self, server_id: ServerId, worker_id: WorkerId
