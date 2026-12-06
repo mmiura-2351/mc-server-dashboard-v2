@@ -29,8 +29,9 @@ function renameErrorMessage(error: unknown): TranslationKey {
 
 // General tab (WEBUI_SPEC.md 6.10): rename (gated `community:update`) and delete
 // (typed-confirm with the community name, gated `community:delete`). On delete
-// the caller leaves the deleted community: the communities list is invalidated
-// and the active community is cleared so a stale id never stays selected.
+// the caller leaves the deleted community: it is dropped from the cached
+// communities list, the list is refetched, and the active community is cleared
+// so a stale id never stays selected.
 export function CommunityGeneralTab({
   community,
   can,
@@ -79,9 +80,13 @@ export function CommunityGeneralTab({
       ),
     onSuccess: () => {
       showToast(t("communitySettings.general.deleted"), "success");
-      // Clear the active community first so the landing never re-resolves to the
-      // now-deleted id, then refresh the list and leave for the landing.
+      // Drop the deleted community from the cached list before leaving for the
+      // landing (#4640): until the refetch lands, the landing and the URL sync
+      // read that list, and a stale entry sends the caller back to it.
       setCommunityId(null);
+      queryClient.setQueryData<CommunityResponse[]>(["communities"], (list) =>
+        list?.filter((c) => c.id !== community.id),
+      );
       queryClient.invalidateQueries({ queryKey: ["communities"] });
       navigate(LANDING_PATH);
     },
