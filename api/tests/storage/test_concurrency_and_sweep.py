@@ -555,7 +555,8 @@ async def test_check_current_health_survives_concurrent_publish_reclaim(
     """check_current_health must hold a lease so the walk sees a consistent dir.
 
     Without a lease, a concurrent publish deletes the snapshot directory
-    mid-walk, yielding a false-healthy report with scanned=0 (issue #1702).
+    mid-walk, yielding a false-healthy report with scanned=0 (issue #1702). The
+    walk then re-reads ``current`` and reports the snapshot it moved to (#3537).
     """
 
     import shutil
@@ -582,26 +583,31 @@ async def test_check_current_health_survives_concurrent_publish_reclaim(
     # Monkeypatch check_working_set in the fs module to simulate a concurrent
     # publish: flip the pointer to a new snapshot and rmtree the old one (only
     # if the old snapshot is not leased, mirroring the real publish reclaim logic).
+    survived: list[bool] = []
+
     def _racing_check(root: Path) -> WorkingSetReport:
-        # Create a new snapshot with healthy content and flip current to it.
-        new_snap = server_root / "snapshots" / "new-snap"
-        new_snap.mkdir(parents=True, exist_ok=True)
-        (new_snap / "f").write_bytes(b"HEALTHY")
-        link = server_root / "current"
-        tmp_link = server_root / ".current.race"
-        os.symlink(os.path.join("snapshots", "new-snap"), tmp_link)
-        os.replace(tmp_link, link)
-        # Reclaim the old snapshot only if not leased (mirrors real publish).
-        if not storage._is_leased(snap):
-            shutil.rmtree(snap)
+        if root == snap:
+            # Create a new snapshot with healthy content and flip current to it.
+            new_snap = server_root / "snapshots" / "new-snap"
+            new_snap.mkdir(parents=True, exist_ok=True)
+            (new_snap / "f").write_bytes(b"HEALTHY")
+            link = server_root / "current"
+            tmp_link = server_root / ".current.race"
+            os.symlink(os.path.join("snapshots", "new-snap"), tmp_link)
+            os.replace(tmp_link, link)
+            # Reclaim the old snapshot only if not leased (mirrors real publish).
+            if not storage._is_leased(snap):
+                shutil.rmtree(snap)
+            survived.append(snap.is_dir())
         return check_working_set(root)
 
     with patch.object(_fs_mod, "check_working_set", _racing_check):
         report = await storage.check_current_health(community, server)
 
-    # The report must reflect the OLD corrupt content (scanned >= 1, not healthy).
-    assert report.scanned >= 1
-    assert not report.healthy
+    # The lease kept the OLD snapshot whole while the walk read it.
+    assert survived == [True]
+    # The report is the new snapshot's, which holds no region.
+    assert report.scanned == 0
 
 
 # --- lock waiters under a saturated executor (issues #3552, #3569) ---------
