@@ -2536,6 +2536,70 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
     assert read_tar(blob) == _CLEAN_MEMBERS
 
 
+# An archive that names one path both as a file and as a directory, in each order
+# (issue #3989). fs raised the later member's raw OSError, and object restored
+# both keys or the later one.
+_NAMED_BOTH_WAYS = {
+    "file-then-below": (("a", tarfile.REGTYPE), ("a/b", tarfile.REGTYPE)),
+    "file-then-directory": (("a", tarfile.REGTYPE), ("a", tarfile.DIRTYPE)),
+    "below-then-file": (("a/b", tarfile.REGTYPE), ("a", tarfile.REGTYPE)),
+    "directory-then-file": (("a", tarfile.DIRTYPE), ("a", tarfile.REGTYPE)),
+}
+
+
+def _named_both_ways_targz(order: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, kind in _NAMED_BOTH_WAYS[order]:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            body = b"x" if kind == tarfile.REGTYPE else b""
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_restore_refuses_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """Restore raises ``ArchiveUnreadableError`` naming the cause on BOTH
+    backends, and the live world stays (issue #3989)."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.restore_backup(community, server, key)
+
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+
+@pytest.mark.parametrize("order", list(_NAMED_BOTH_WAYS))
+async def test_the_health_check_finds_a_path_named_both_as_a_file_and_a_directory(
+    harness: StorageHarness, order: str
+) -> None:
+    """The health probe raises ``ArchiveUnreadableError`` naming the cause on
+    BOTH backends, as restore does (issue #3989)."""
+
+    community, server = new_scope()
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_named_both_ways_targz(order))
+    )
+
+    with pytest.raises(
+        ArchiveUnreadableError, match="is named both as a file and as a directory"
+    ):
+        await harness.storage.check_backup_health(community, server, key)
+
+
 async def test_delete_backup_is_idempotent(harness: StorageHarness) -> None:
     community, server = new_scope()
     await harness.publish(community, server, {"f": b"x"})
