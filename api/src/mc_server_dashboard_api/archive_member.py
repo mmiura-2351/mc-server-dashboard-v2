@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import itertools
 import sys
 import tarfile
 import zlib
@@ -94,6 +95,11 @@ _ZERO_PIECE = bytes(_GZIP_PIECE_BYTES)
 
 # How much of its source a GzipReader reads at a time.
 _GZIP_SOURCE_BYTES = 1024 * 1024
+
+# How MemberPaths holds a path's bytes, so that they sort as its components do:
+# ``/`` becomes the lowest byte, and each byte below it moves up one.
+_PATH_ORDER = bytes.maketrans(bytes(range(0x30)), bytes(range(1, 0x30)) + b"\0")
+_PATH_ORDER_BACK = bytes.maketrans(bytes(range(1, 0x30)) + b"\0", bytes(range(0x30)))
 
 
 class HeaderLimitError(tarfile.ReadError):
@@ -211,6 +217,74 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     if not is_canonical_name(member.name, is_dir=member.isdir()):
         return "has an empty or '.' segment"
     return None
+
+
+class MemberPaths:
+    """The paths of the members a walk has passed, to find one path that the
+    archive names both as a file and as a directory (issue #3989).
+
+    No restore can hold both. On fs the later member's extraction fails, and on
+    object the later key wins or both keys stand. So an archive with a file
+    member and another member at its path or below it is one nothing can be
+    restored from, in either order: file ``a`` then directory ``a`` or file
+    ``a/b``, and either of those then file ``a``. Two members of one kind at one
+    path are not: the later restores over the earlier, on both backends.
+
+    The walk :meth:`add` s every member it restores, once the member rule and
+    the path cap (``member_name.MAX_PATH_BYTES``, 847 bytes) have taken it, and
+    asks :meth:`collision` once it has passed the last. Each member is held as
+    its path's bytes, and the directories above it not at all, so the walk's
+    memory grows with its member count: measured, 847 MiB for 1,000,000 members
+    of 847 bytes, and 97 MiB for 1,000,000 of 60. :meth:`collision` sorted
+    either in under a second. The backup upload gate holds an archive to
+    1,000,000 members, and the backup writers write no more. Restore and the
+    health probe have no entry cap, so a backup of more members, stored before
+    the writers' cap (issue #3932) or past the platform, costs more: at most
+    about 5 GiB within the 8 GiB decompressed-size cap, a 256-byte path in
+    each 512-byte ustar header.
+    """
+
+    def __init__(self) -> None:
+        self._keys: list[bytes] = []
+
+    def add(self, name: str, *, is_dir: bool) -> None:
+        key = (
+            name.removesuffix("/")
+            .encode("utf-8", "surrogateescape")
+            .translate(_PATH_ORDER)
+        )
+        # A directory sorts as its path and a ``/``, among the paths below it.
+        self._keys.append(key + b"\0" if is_dir else key)
+
+    def collision(self) -> tuple[str, str | None] | None:
+        """A path named both as a file and as a directory, with a member below
+        it, or ``None`` for the member when a directory member names the path
+        itself. ``None`` when the archive names no path both ways.
+
+        Sorted, the paths at or below a file's come straight after it and its
+        repeats, so a single pass over neighbours finds them.
+        """
+
+        self._keys.sort()
+        for key, after in itertools.pairwise(self._keys):
+            # A file's key never ends in the ``/`` byte, which a directory's does.
+            if (
+                not key.endswith(b"\0")
+                and len(after) > len(key)
+                and after[len(key)] == 0
+                and after.startswith(key)
+            ):
+                below = None if len(after) == len(key) + 1 else _member_path(after)
+                return _member_path(key), below
+        return None
+
+
+def _member_path(key: bytes) -> str:
+    return (
+        key.removesuffix(b"\0")
+        .translate(_PATH_ORDER_BACK)
+        .decode("utf-8", "surrogateescape")
+    )
 
 
 class EndCheckedReader(io.RawIOBase):

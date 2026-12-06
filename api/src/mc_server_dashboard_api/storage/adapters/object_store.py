@@ -69,6 +69,7 @@ from mc_server_dashboard_api.archive_member import (
     EndCheckedReader,
     GzipReader,
     HeaderLimits,
+    MemberPaths,
     is_canonical_name,
     without_tar_root_prefix,
 )
@@ -3280,7 +3281,11 @@ async def _archive_file_member_streams(
     member walk or from a member's chunk stream. So does one holding a member
     :func:`refuse_unrestorable_member` refuses — a link, special, absolute or
     ``..`` member, by the rule the fs extraction shares (issue #3550): it reads,
-    but nothing can be restored from it, override or not.
+    but nothing can be restored from it, override or not. So does one that names
+    one path both as a file and as a directory (issue #3989), which the store
+    would hold as two keys or as the later one alone: the walk keeps every
+    member's path it yields or passes as a directory (``MemberPaths``) and looks
+    once it has passed the last, so its memory grows with the member count.
 
     The archive is read to its end, as the upload gate reads it (issue #3798):
     the walk goes through :class:`EndCheckedReader` and must stop at the
@@ -3315,6 +3320,7 @@ async def _archive_file_member_streams(
             ),
         )
     jobs = _HandleJobs()
+    paths = MemberPaths()
     try:
         while True:
             with archive_read_errors_as_verdicts():
@@ -3338,8 +3344,17 @@ async def _archive_file_member_streams(
                     async for _chunk in parts:
                         pass
                 continue
+            paths.add(member.name, is_dir=member.isdir())
             if parts is not None:
                 yield member.name, parts
+        # Off the loop: a million paths take about a second to sort.
+        if (collision := await asyncio.to_thread(paths.collision)) is not None:
+            path, below = collision
+            raise ArchiveUnreadableError(
+                f"archive holds a member that cannot be restored: {path!r} is "
+                "named both as a file and as a directory"
+                + ("" if below is None else f" (above {below!r})")
+            )
         with archive_read_errors_as_verdicts():
             async for _zeros in archive.past_end_marker(jobs):
                 pass
