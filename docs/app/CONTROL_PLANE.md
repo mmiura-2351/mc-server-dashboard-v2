@@ -996,7 +996,8 @@ Notes:
   records `session_ended` (issue #4007) or awaits its hydrate and the API still
   remembers the failed write (the `awaiting_hydrate` note below, issue #4635),
   and a stop while its Worker is not connected releases it at once, once no
-  upload of it from that Worker is in flight (Section 5.1). A write whose COMMIT lands
+  upload of it from that Worker is in flight (Section 5.1). A write whose
+  COMMIT lands
   with its answer lost has recorded the refusal but published no
   `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
   failed, and the next refused retry, answered in time or late, writes the
