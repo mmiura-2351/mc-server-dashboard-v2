@@ -1016,9 +1016,10 @@ Notes:
   (Section 4.4). A stop of the held server while its Worker is not connected
   releases nothing and changes nothing: it answers `503 worker_unavailable`
   (`worker_state: "not_connected"`), with a `detail` naming what does release
-  the server (issue #4111). That is the Worker's return, whose retry takes the
-  snapshot, the full grace above, or the release without the snapshot (next
-  note).
+  the server (issue #4111). That is the Worker's return, once the retry there
+  completes the stop, the full grace above, or the release without the
+  snapshot (next note). The retry takes no snapshot of a server still
+  `awaiting_hydrate` (below).
 - **Releasing a held server without its final snapshot sends no command.** A
   stop holds its Worker until the final snapshot settles. When the Worker
   refuses that snapshot `BUSY` or `UNAVAILABLE`, the server records the refusal

@@ -413,13 +413,13 @@ export const en = {
   // nothing fences an instance still alive there. The copy carries the steps
   // and the precondition itself: not every reader has the repository docs.
   "dashboard.lifecycle.stopWorkerOffline":
-    "The server host is not reachable. The stop still stands: if the host comes back in time, the stop completes there with a final snapshot, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without that snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
+    "The server host is not reachable. The stop still stands: if the host comes back in time, the system resumes the stop there, and stopping again once it is back does that at once. If the host is down for good, stop the server again to release it without a final snapshot (if a save from the host is still being stored, stop again once it finishes), then start it to move it to another host. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // The same 503 for a stop of a server held by a refused final snapshot
   // (#4111), or by a stop the Worker refused over a leftover (#4596): the
   // stop releases nothing, so "stop again to release" is wrong there. The
   // copy names what does release it instead (#4057).
   "dashboard.lifecycle.stopHeldWorkerOffline":
-    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and takes the save, without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
+    "The server host is not reachable, and the server stays held: the host refused the stop or its final save, so stopping again releases nothing. It is released when the host comes back and the stop completes there, or without the save once the host has been away for the full reconcile wait (about 11 minutes by default), or when someone allowed to stop it releases it without saving.",
   "dashboard.lifecycle.restartWorkerOffline":
     "The server host is not reachable, so the system cannot restart the server. Restart it again once the host is back. To move it to another host instead, stop it, stop it again, then start it. Do this only once you know the old host is down; otherwise the same world may run on two hosts.",
   // 503 worker_not_yet_reconnected on stop (#3966): the second stop of the move
@@ -427,7 +427,7 @@ export const en = {
   // It released nothing, since the host may come back with the server running;
   // a stop once the reconcile wait since the restart has passed releases it.
   "dashboard.lifecycle.stopWorkerNotYetReconnected":
-    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the stop then completes there with a final snapshot. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without that snapshot. Move it to another host only once you know the old host is down.",
+    "The server host has not reconnected since the system restarted, so the stop released nothing: the host may still come back with the server running, and the system then resumes the stop there. If the host does not come back, stop the server again once the system has been up for the full reconcile wait (about 11 minutes by default) to release it without a final snapshot. Move it to another host only once you know the old host is down.",
   // Live-status degraded indicator: WS down, polling fallback (SPEC 6.2 / 7.2).
   "dashboard.liveDegraded": "Reconnecting — updates may lag",
   // Clickable join-hostname copy feedback (ServerAddressBadges, shared by the
