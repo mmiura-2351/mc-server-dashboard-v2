@@ -155,7 +155,7 @@ a WARN that names the command kind and server id (never the payload):
 | `CommandResult.file_listing` (`ListFiles`) | 4,096 entries × ≤ ~785 B (a 255-byte name escapes to at most 765) ≈ 3.1 MiB | The Worker halves the entries until the result fits and sets `truncated`. |
 | `CommandResult.command_output` (`ServerCommand`) | 1 MiB (the Worker's RCON reassembly cap), at most 3 MiB once escaped (Section 5) | The command fails `INTERNAL`. |
 | `ServerCommand` command (the console line) | 1,446 bytes (`max_console_line_bytes`, below) | Not sent; the dispatch returns `INTERNAL`. Every other command kind is refused the same way. |
-| `CommandError.message` | a short sentence, plus the command's quoted path | The failure keeps its code (and file-access reason); the text is replaced. |
+| `CommandError.message` | a short sentence, plus the command's quoted path, up to 3× that once escaped (Section 5) | The failure keeps its code (and file-access reason); the text is replaced. |
 | `Event{LogLine}` | 8 KiB + a truncation marker (capped at the source), about 24 KiB once escaped (Section 5) | The line is dropped. |
 | `Event{StatusChange}.detail` | a Worker-authored sentence or a daemon error (≤ a few KiB) | The transition is sent without its detail. |
 | `Register.held_servers`, `Register.unheld_scratch_server_ids`, `RegisterAck.unknown_held_server_ids` | 38–44 B per scratch directory on the Worker, at any generation below 2,097,152 | Not guarded — operator-scale, not tenant-sized: the lists reach the limit at about 97,000 to 112,000 scratch directories on one Worker. Past that, the over-limit `Register` ends the stream on every attempt, so that Worker cannot register: registration has no command to fail in its place (issue #3363). |
@@ -983,7 +983,11 @@ Notes:
   selects that shorter grace), then retries a `BUSY` one every tick and backs an
   `UNAVAILABLE` one off (CONFIGURATION.md Section 5.6). Nothing bounds the
   retries. A stop of the held server retries at once and answers
-  `409 final_snapshot_refused` when the Worker refuses again. A write of the
+  `409 final_snapshot_refused` when the Worker refuses again. A server held
+  because the Worker refused the stop itself `UNAVAILABLE` (Section 7, issue
+  #4596) is sent the stop again instead, not the snapshot, by the reconciler
+  and by a stop alike, and a stop the Worker refuses again answers
+  `503 worker_unavailable`. A write of the
   refusal that fails changes none of these answers: it is logged, the server
   stays assigned and so held, and the next refused retry records the refusal
   (issue #4103). Until then the server keeps the refusal it held before, unless
