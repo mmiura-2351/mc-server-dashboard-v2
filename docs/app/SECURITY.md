@@ -1304,7 +1304,9 @@ keeps the artifacts below.
    of the server it could not end (issue #4596), except that the retries send
    the stop again, not the snapshot, and a second stop the Worker refuses
    again answers `503 worker_unavailable`. Either is released when a retry
-   succeeds or, with the Worker gone, once the full grace lapses.
+   succeeds or, with the Worker gone, once the full grace lapses. While that
+   Worker is gone, a second stop of either releases nothing and answers
+   `503 worker_unavailable` (issue #4111).
    The release without the snapshot, the other way out, stays
    membership-scoped.
 3. Delete each server.
