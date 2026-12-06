@@ -98,7 +98,8 @@ across servers (FR-VER-3) and contain no Community data.
 │               ├── backups/
 │               │   ├── <backup-id>.<archive-ext>  # a retained, self-contained snapshot archive
 │               │   └── ...
-│               └── final.tar.gz                # post-delete retained working set (Section 2.1); no DB row
+│               ├── final.tar.gz                # post-delete retained working set (Section 2.1); no DB row
+│               └── kept-backup.json            # post-delete record of the backup archive DeleteServer kept (Section 2.1)
 ├── jars/                                     # shared, content-addressed server JARs (FR-VER-3)
 │   └── <sha256>.jar
 ├── plugin-cache/                             # object backend only: content-addressed plugin/mod JAR cache
@@ -268,12 +269,25 @@ state, `DeleteServer` retains **exactly two** artifacts under the server directo
    server must still be deletable, so torn regions are packed as-is.
 
 Everything else for the server is removed; after the prune the server directory
-holds only `backups/<newest-id>.tar.gz` (if any), `final.tar.gz` (if published)
-and the `generation` marker — no `snapshots/`, `incoming/`,
-`versions/`, or `current` pointer remain. Nothing removes the server directory
-after a successful delete, so the few-byte marker is retained with the archives
-until an operator reclaims the directory. The retained archives are unreferenced orphans by design (not the bug the
+holds only `backups/<newest-id>.tar.gz` (if any), `final.tar.gz` (if published),
+the `generation` marker and the `kept-backup.json` record (below) — no
+`snapshots/`, `incoming/`, `versions/`, or `current` pointer remain. Nothing
+removes the server directory after a successful delete, so the few-byte marker
+and record are retained with the archives until an operator reclaims the
+directory. The retained archives are unreferenced orphans by design (not the bug the
 `delete_backup` ordering guards against).
+
+**The kept-archive record** (issue #4165). Once the rows cascade, nothing in the
+database says which archive under the server was kept on purpose. So, after it
+deletes the older archives and before it deletes the row, `DeleteServer` writes
+`kept-backup.json` at the server root: `{"kept_backup": "<newest-id>"}`, or
+`{"kept_backup": null}` when the server had no backup. An archive can still land
+in `backups/` after the delete, from a backup that lost its lifecycle lock, and
+none of its rows can name it. The row-less archive reclaim (Section 4.3) deletes
+each archive under a deleted server that the record does not name, once that
+archive is older than the grace. It never touches `final.tar.gz` or the record.
+A server deleted before the record existed has none, and the reclaim leaves its
+directory alone.
 
 **Crash-retry safety.** A `DeleteServer` retry is the advertised recovery path, so
 the working-set prune is ordered to be idempotent: the pointer (object adapter) /
@@ -281,7 +295,10 @@ the working-set prune is ordered to be idempotent: the pointer (object adapter) 
 live and re-packable — is invalidated the instant `final.tar.gz` is durable, before
 any other GC. A retry that finds the pointer already gone treats the prune as done
 and finishes the GC without re-packing, so it can never overwrite a good
-`final.tar.gz` with an empty/partial pack built from a half-deleted source.
+`final.tar.gz` with an empty/partial pack built from a half-deleted source. Each
+attempt writes the kept-archive record again, replacing the last one, so a retry
+whose newest backup changed since the failed attempt records its own choice: the
+record the reclaim reads is the one the attempt whose row delete committed wrote.
 
 **Operator recovery / disk reclaim.** Both retained artifacts are plain `tar.gz`
 archives in the server's prior directory. To recover the data, an operator creates
@@ -484,6 +501,8 @@ depend on a Worker.
 | `create_backup_from_current(community_id, server_id) -> BackupKey` | Archive the authoritative `current/` into `backups/` | The **stopped-server** path (REQUIREMENTS.md Section 6.9). For a **running** server the Worker quiesces the live world (save-off → save-all → settle-wait, capped at 180 s: a save still writing then refuses the snapshot `quiesce_unavailable`) and commits an on-demand snapshot (`commit_snapshot`) → then the application calls this; `Storage` only ever archives the authoritative copy. The writer counts the tar it writes, every byte of the stream restore will decompress, and a working set whose tar would pass the decompressed-size cap (8 GiB) raises `ArchiveTooLargeError` with nothing written (issue #3859): restore and the upload gate count the same stream toward the same cap, so such a backup could be neither restored nor uploaded again. The writer also counts the members it writes, and a working set whose tar would hold more than 1,000,000 of them, the backup upload gate's entry cap, raises `ArchiveTooLargeError` the same way (issue #3932): the fs writer writes a member for each file and directory, the object writer one for each object. The servers seam answers `409 working_set_too_large`. |
 | `list_backups(community_id, server_id) -> [BackupKey]` | Enumerate a server's backups | Metadata (label, timestamp, size) lives in the DB (DATABASE.md); this returns the keys. |
 | `list_backup_entries(community_id, server_id) -> [BackupEntry]` | Enumerate a server's backup archives with their store times | The archives `list_backups` lists, each with `modified_at`: the file's mtime on fs, the object's `LastModified` on the object backend. The row-less archive reclaim (Section 4.3) ages each archive by it. |
+| `record_kept_backup(community_id, server_id, BackupKey \| None)` | Record the archive `DeleteServer` keeps | Writes `kept-backup.json` at the server root (Section 2.1) in one atomic step: a temp sibling and a rename on fs, one PUT on object. It replaces any earlier record. `None` records that no archive is kept. |
+| `list_stored_servers() -> [StoredServer]` | Enumerate every server the store holds data for, with its kept-archive record | One entry per `communities/<id>/servers/<id>/` directory or prefix. A name that is not an id is skipped. The record is `None` when the server has none, or one that does not read as a record. The row-less archive reclaim (Section 4.3) reads it for the servers with no row. |
 | `restore_backup(community_id, server_id, BackupKey, *, force=False, fence=None)` | Atomically republish a backup into `current/` | Atomic publish (Section 4). Caller must ensure the server is **stopped** (FR-BAK-4); `Storage` enforces atomicity, the application enforces the stop precondition. A restore replaces `current/`, so it **bumps the working-set generation** like a `commit_snapshot` — otherwise a same-Worker scratch with `held == store` would skip the post-restore hydrate on the next start and boot the PRE-restore world. The publisher is stamped with the `api-restore` sentinel (no producing Worker), so the publish-time guard (Section 8) treats an in-flight stale snapshot from a real Worker as a different-publisher publish and refuses it, closing the restore-clobber window. The extracted backup is validated through the integrity gate: a corrupt backup is refused with `IntegrityCheckError` (carrying the `WorkingSetReport`); `current/` is left untouched. Quarantining the backup is an application-layer concern — the caller receives the report and decides what to do. `force=True` (the `?force=true` API override, operator-only) publishes despite corruption and returns the `WorkingSetReport` so the caller can quarantine and audit. An archive whose bytes do not read back as a `tar.gz` at all — truncated, or damaged gzip/tar framing — raises `ArchiveUnreadableError` whatever `force` says, with `current/` untouched (Section 7.3, `UNREADABLE` vs. `QUARANTINED`). A restore **bypasses the missing-region gate (Section 4.5) by design**: that gate diffs a staged set against the prior `current/` to catch a Worker accidentally dropping live regions, but a backup is a **complete, self-consistent set captured as a whole** — it is the authoritative replacement, not an incremental delta over `current/`, so a backup that legitimately holds fewer regions than the current world (an older/smaller world being restored) is exactly the intended operation and must not be refused. The structural `.mca` integrity gate applies regardless (a backup cannot be *internally* corrupt); only the prior-set partial-loss comparison is skipped. **Restore marker↔flip window:** as in `commit_snapshot`, the generation/publisher marker is written *before* the `current` flip (Section 2 generation marker), so a failure between the two leaves the prior world live at the advanced generation with the `api-restore` publisher: holders of the old generation hydrate it again and an in-flight stale snapshot is refused. The accepted cost: a stopped Worker's unpublished scratch progress is displaced and lost by that hydrate on its next start. The per-server lock serializes the window so no concurrent publish can interleave. A failure *after* the flip — the fs parent-dir fsync, an object pointer write the store applied but whose response was lost — leaves the restored world live at the advanced generation and raises `RestorePartiallyPublishedError` carrying the `WorkingSetReport` and the failure as its `cause`. The caller treats it as a published restore whose later step failed: it quarantines a forced corrupt backup, runs its post-restore steps over the live working set, and audits a forced corrupt restore as published (#3564). On fs a replace of `current` that returned is a known flip, so a failure after it is reported as published with no re-read. A replace that raised may still have renamed (a remote filesystem such as NFS can apply a rename and report it failed), so one read of the link settles it: naming the restored snapshot, it published; naming the prior one, it did not and the failure is re-raised; anything else, or a failed read, is `RestorePublicationUnknownError`. On the object backend a failed pointer write is confirmed by re-reading the pointer (up to 3 reads with a short backoff); when no read answers, `RestorePublicationUnknownError` (same fields) says the restore may have published, and the caller handles it the same way. The copied snapshot is never deleted once its pointer write was attempted. On both backends a failed staging cleanup (on fs, its path probe can itself raise on a failing mount) is logged rather than raised over the outcome on its way out, and the sweep reclaims what is left. `fence` is the caller's async check that it still holds the exclusion it started under (`RestoreBackup` passes its lifecycle lock's, DATABASE.md Section 7), awaited once under the per-server lock after the lock-free extraction and copy and before the generation bump; what it raises propagates with nothing bumped or published. It runs while the lock is held, so it must not wait on anything that can wait on this server's lock; `None` skips it. |
 | `delete_backup(community_id, server_id, BackupKey)` | Remove a backup archive | Idempotent. |
 | `open_backup(community_id, server_id, BackupKey, byte_range=None) -> ReadStream` | Stream a stored archive (or one byte range of it) in its native format | Download: yields the archive bytes **verbatim** — the adapter-internal `tar.gz` (Section 2), no recompression. `NotFoundError` for an unknown key. `byte_range` is an **inclusive** `(first, last)` pair the caller has already resolved against `backup_size`, and the stream then yields exactly `last - first + 1` bytes — how a download interrupted mid-transfer resumes. It is a real ranged read (an object-store ranged GET; a filesystem seek), never a prefix discarded off the full stream: serving the tail of a multi-GB archive must not re-read its head. |
@@ -502,8 +521,9 @@ delete that failed, or an unconfirmed COMMIT that did not apply leaves is an
 archive with no row: no listing shows it, and the row-less archive reclaim
 (Section 4.3) deletes it once it is older than the grace. If the server is
 deleted first, `DeleteServer` deletes it with the server's other non-retained
-archives (Section 2.1). An archive that lands under a server after its delete
-stays there; issue #4165 tracks reclaiming it.
+archives (Section 2.1). An archive that lands under a server after its delete is
+not the one the delete's kept-archive record names, and the reclaim deletes it
+once it is older than the grace too (issue #4165).
 
 **One archive member rule.** Both backends judge a backup archive's members by
 one rule, shared code in both adapters (`refuse_unrestorable_member`), wherever
@@ -1121,15 +1141,30 @@ reads the backup rows. For each server row:
    with a WARNING, as in step 2. A database failure in the lock's own acquire
    is not caught: it propagates to the caller, which logs it at ERROR.
 
+Then the servers whose row is gone (issue #4165). `DeleteServer` keeps one of
+their archives on purpose, and its kept-archive record names it (Section 2.1).
+An archive that lands there after the delete, from a backup that lost its lock,
+has no row and is not the kept one.
+
+5. List every server the store holds, with its record (`list_stored_servers`).
+   The servers' rows were read before this listing, so a server with no row then
+   had its delete committed, and the record read here is the last one that
+   delete wrote. A listing that fails ends this part of the pass with a WARNING.
+6. Skip each server that has a row. Skip, with an INFO line, each server with no
+   row and no record that reads: one deleted before the record existed.
+7. For each other server, list its archives and delete each one the record does
+   not name, once it is older than the grace, as in step 3. No lifecycle lock is
+   taken: the writers that hold it read the row first, and `DeleteServer` writes
+   nothing after its commit. A listing or a delete that fails ends that server's
+   pass with a WARNING, and the pass goes on with the next server.
+   `final.tar.gz` and the record are not archives, and are never deleted.
+
 Each reclaimed archive is logged at INFO with its server, its ref and its age.
 The pass asks the owner marker first, as every GC does (below), and a refusal
 stops it before it lists anything. It runs once at API startup, after the
 startup sweep, and after each pass of the storage sweep loop
 (`storage_sweep.interval_seconds`). A failure at startup is logged and the API
-still starts. A deleted server has no rows and no lock, and `DeleteServer`
-keeps one of its archives on purpose (Section 2.1), so the reclaim leaves the
-servers whose row is gone alone. Telling a leftover there apart from the
-archive kept on purpose is issue #4165.
+still starts.
 
 **Store ownership** (issue #3870). A store (a bucket, or an fs root) must belong
 to exactly one database. The JAR-pool, plugin-cache and resource-pack GCs and the

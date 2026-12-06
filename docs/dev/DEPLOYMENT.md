@@ -738,9 +738,11 @@ no archive bytes and does not run the integrity sweep.
   unless the archive is younger than `storage_sweep.rowless_archive_grace_seconds`
   (7 days by default). The grace counts from when the store wrote the archive,
   not from the `--apply`, so the archive of a backup older than the grace gets
-  no window at all. One left under a server that has since been deleted is not
-  reclaimed; issue #4165 tracks those. Copying the archives of the rows the dry
-  run lists out of the store is the only way to keep them. Before the
+  no window at all. One left under a server that has since been deleted is
+  reclaimed the same way, unless that server was deleted before `DeleteServer`
+  recorded the archive it kept (STORAGE.md Section 2.1). Copying the archives
+  of the rows the dry run lists out of the store is the only way to keep them.
+  Before the
   `--apply`, do one of these:
   - copy them out of
     `communities/<community-id>/servers/<server-id>/backups/<storage_ref>.tar.gz`;
