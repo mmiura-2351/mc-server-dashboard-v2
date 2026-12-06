@@ -29,6 +29,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+    WorkingSetCondition,
 )
 
 
@@ -100,6 +101,10 @@ class Server:
     # snapshot, and clears it once a snapshot of the server publishes or the
     # server next runs. Nothing else clears it.
     final_snapshot_failure: FinalSnapshotFailure | None = None
+    # The snapshot publish the data plane last refused for its working set, or
+    # ``None`` (issue #900). The refused publish writes it, and the next publish
+    # that commits clears it. Nothing else writes it.
+    working_set_condition: WorkingSetCondition | None = None
     # Whether the server's creation has yet to finish (issue #4065). A create
     # adds the row with it set and clears it once the last write of the
     # working set has returned, so a create seed or import that failed or was

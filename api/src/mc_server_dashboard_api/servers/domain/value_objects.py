@@ -228,6 +228,55 @@ class FinalSnapshotFailure:
     worker_id: WorkerId
 
 
+class WorkingSetConditionReason(enum.Enum):
+    """Why the data plane refused a snapshot publish of the server (issue #900).
+
+    The reason of its ``422`` answer (STORAGE.md Section 4.5): the staged
+    working set dropped some, not all, region files of a dimension that still
+    exists, so Minecraft would regenerate the lost chunks as new terrain.
+    """
+
+    INCOMPLETE = "working_set_incomplete"
+
+
+@dataclass(frozen=True)
+class MissingRegionDirectory:
+    """The lost region files of one region directory, as a refusal named them."""
+
+    directory: str
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class WorkingSetCondition:
+    """The snapshot publish the data plane last refused for its working set (#900).
+
+    What the ``422 working_set_incomplete`` answer said: ``affected_count``
+    region directories lost region files, ``directories`` names the lost files
+    of each, both lists capped by the data plane, and ``truncated`` says a cap
+    dropped some. The operator needs the names for the recovery in STORAGE.md
+    Section 4.5.
+    """
+
+    reason: WorkingSetConditionReason
+    affected_count: int
+    directories: tuple[MissingRegionDirectory, ...]
+    truncated: bool
+
+    def to_json(self) -> dict[str, object]:
+        """The condition as the server read and the status frames carry it."""
+
+        return {
+            "reason": self.reason.value,
+            "affected_count": self.affected_count,
+            "directories": [
+                {"directory": entry.directory, "missing": list(entry.missing)}
+                for entry in self.directories
+            ],
+            "truncated": self.truncated,
+        }
+
+
 FINAL_SNAPSHOT_SESSION_ENDED = "session_ended"
 
 

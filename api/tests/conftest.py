@@ -27,6 +27,7 @@ from mc_server_dashboard_api.core.adapters import periodic_runner
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_enabled_backup_schedules,
+    get_working_set_condition_writer,
 )
 from mc_server_dashboard_api.identity.application.authenticate_request import (
     AuthenticateRequest,
@@ -355,6 +356,10 @@ class _BaselineOverrides(dict[Any, Any]):
 _noop_audit_recorder = _NoOpAuditRecorder()
 
 
+async def _noop_working_set_condition_writer(*_args: object) -> None:
+    """Writes no working-set condition (issue #900)."""
+
+
 @pytest.fixture
 def shared_app(_session_app: FastAPI) -> Iterator[FastAPI]:
     """The per-worker session app with ``dependency_overrides`` cleared each test.
@@ -369,12 +374,17 @@ def shared_app(_session_app: FastAPI) -> Iterator[FastAPI]:
     audit events override ``get_audit_recorder`` explicitly.  For the same
     reason it reads every server as having no enabled backup schedule (issue
     #4167); a test that needs one overrides ``get_enabled_backup_schedules``.
+    And a snapshot publish writes no working-set condition (issue #900); a test
+    that reads it overrides ``get_working_set_condition_writer``.
     """
     _session_app.dependency_overrides = _BaselineOverrides(
         {
             get_audit_recorder: lambda: _noop_audit_recorder,
             get_enabled_backup_schedules: lambda: EnabledBackupSchedules(
                 uow=ServersFakeUnitOfWork()
+            ),
+            get_working_set_condition_writer: lambda: (
+                _noop_working_set_condition_writer
             ),
         }
     )

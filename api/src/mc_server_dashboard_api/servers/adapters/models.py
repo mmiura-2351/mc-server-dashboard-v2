@@ -51,6 +51,7 @@ _CRASH_REASONS = (
     "out_of_memory",
 )
 _FINAL_SNAPSHOT_REFUSALS = ("busy", "unavailable")
+_WORKING_SET_CONDITIONS = ("working_set_incomplete", "working_set_corrupt")
 
 
 def _in_clause(column: str, values: tuple[str, ...]) -> str:
@@ -91,6 +92,10 @@ class ServerModel(Base):
         CheckConstraint(
             _in_clause("final_snapshot_refusal", _FINAL_SNAPSHOT_REFUSALS),
             name="ck_server_final_snapshot_refusal",
+        ),
+        CheckConstraint(
+            _in_clause("working_set_condition", _WORKING_SET_CONDITIONS),
+            name="ck_server_working_set_condition",
         ),
         # Index on (assigned_worker_id) for "all servers on Worker X" (FR-WRK-4).
         Index("ix_server_assigned_worker_id", "assigned_worker_id"),
@@ -166,6 +171,17 @@ class ServerModel(Base):
     final_snapshot_failure: Mapped[str | None] = mapped_column(String, nullable=True)
     final_snapshot_failed_worker_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
+    )
+    # Why the data plane refused the server's last snapshot publish (issue
+    # #900): one of its 422 working-set reasons, written by the refused publish
+    # and cleared by the next publish that commits. NULL otherwise.
+    working_set_condition: Mapped[str | None] = mapped_column(String, nullable=True)
+    # What that refusal named of an incomplete set: ``{affected_count,
+    # directories: [{directory, missing}], truncated}``, bounded by the data
+    # plane's caps; NULL otherwise. ``none_as_null`` so that a cleared condition
+    # is a SQL NULL, not a JSON null.
+    working_set_missing_regions: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
     )
     # Whether the server's creation has yet to finish (issue #4065): set by the
     # insert, cleared once the last write of the working set has returned. A

@@ -34,8 +34,11 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from fastapi import Request
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -45,6 +48,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
+from mc_server_dashboard_api.dependencies import get_working_set_condition_writer
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
@@ -98,10 +102,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CrashReason,
     DesiredState,
     FinalSnapshotRefusal,
+    MissingRegionDirectory,
     ObservedState,
     ServerId,
     ServerName,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
     bound_status_detail,
 )
 from tests.fleet.fakes import FakeClock as FleetFakeClock
@@ -267,7 +274,8 @@ class _World:
 
         The journal reads ``write`` (an UPDATE of ``observed_state``,
         ``desired_state``, ``assigned_worker_id``, ``final_snapshot_refusal``,
-        ``final_snapshot_failure`` or ``backup_retention``,
+        ``final_snapshot_failure``, ``working_set_condition`` or
+        ``backup_retention``,
         or the INSERT or DELETE of a server row), ``commit`` and ``publish`` in
         the order they happened; a ``publish``
         whose nearest earlier DB activity is a ``write`` announced a state no
@@ -311,6 +319,7 @@ async def world() -> AsyncIterator[_World]:
                 or "assigned_worker_id=" in statement
                 or "final_snapshot_refusal=" in statement
                 or "final_snapshot_failure=" in statement
+                or "working_set_condition=" in statement
                 or "backup_retention=" in statement
             )
         ) or statement.startswith(("INSERT INTO server ", "DELETE FROM server ")):
@@ -1404,6 +1413,57 @@ async def test_retention_writes_publish_after_commit_and_not_when_rolled_back(
     assert [event.payload for event in await _received(watching)] == [
         {"backup_retention": {"keep_last": 5}},
         {"backup_retention": None},
+    ]
+    world.assert_published_after_commit()
+
+
+# --- The working-set condition: the data plane's write (issue #900) ----------
+
+
+async def test_working_set_condition_writes_publish_after_commit(
+    world: _World,
+) -> None:
+    """The data plane's record and clear each announce the condition once
+    committed, and the same refusal again announces nothing."""
+
+    server = await world.server("survival")
+    condition = WorkingSetCondition(
+        reason=WorkingSetConditionReason.INCOMPLETE,
+        affected_count=1,
+        directories=(
+            MissingRegionDirectory(directory="world/region", missing=("r.0.1.mca",)),
+        ),
+        truncated=False,
+    )
+    write = get_working_set_condition_writer(
+        cast(
+            Request,
+            SimpleNamespace(
+                app=SimpleNamespace(
+                    state=SimpleNamespace(
+                        engine=world.engine, real_time_events=world.bus
+                    )
+                )
+            ),
+        )
+    )
+    watching = world.watch(server)
+
+    for written in (condition, condition, None):
+        await write(world.community.value, server.id.value, written)
+
+    assert [event.payload for event in await _received(watching)] == [
+        {
+            "working_set_condition": {
+                "reason": "working_set_incomplete",
+                "affected_count": 1,
+                "directories": [
+                    {"directory": "world/region", "missing": ["r.0.1.mca"]}
+                ],
+                "truncated": False,
+            }
+        },
+        {"working_set_condition": None},
     ]
     world.assert_published_after_commit()
 

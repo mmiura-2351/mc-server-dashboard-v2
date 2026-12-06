@@ -160,6 +160,7 @@ def _events_app() -> FastAPI:
         crash_detail = None
         final_snapshot_refusal = None
         final_snapshot_failure = None
+        working_set_condition = None
         backup_retention = None
         creation_incomplete = False
 

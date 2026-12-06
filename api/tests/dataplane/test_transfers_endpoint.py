@@ -40,9 +40,15 @@ from mc_server_dashboard_api.dependencies import (
     get_storage,
     get_transfer_semaphore,
     get_worker_credential,
+    get_working_set_condition_writer,
 )
 from mc_server_dashboard_api.http_body_limit import ANONYMOUS_MAX_REQUEST_BODY_BYTES
 from mc_server_dashboard_api.member_name import MAX_COMPONENT_BYTES, MAX_PATH_BYTES
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    MissingRegionDirectory,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
+)
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage, _FsSnapshotHandle
 from mc_server_dashboard_api.storage.adapters.object_store import (
     _POINTER,
@@ -169,6 +175,23 @@ def _setup(
 
 def _auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {_CREDENTIAL}"}
+
+
+_ConditionWrite = tuple[uuid.UUID, uuid.UUID, WorkingSetCondition | None]
+
+
+def _record_conditions() -> list[_ConditionWrite]:
+    """Record each working-set condition the snapshot publish writes (#900)."""
+
+    written: list[_ConditionWrite] = []
+
+    async def _write(
+        community: uuid.UUID, server: uuid.UUID, condition: WorkingSetCondition | None
+    ) -> None:
+        written.append((community, server, condition))
+
+    _shared_app.dependency_overrides[get_working_set_condition_writer] = lambda: _write
+    return written
 
 
 def _hydrating() -> dict[str, str]:
@@ -1837,6 +1860,7 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
     import asyncio
 
     client, storage = _setup(tmp_path)
+    written = _record_conditions()
     community, server = _scope()
     healthy_mca = bytes(2 * 4096)  # a structurally valid empty region.
     asyncio.run(
@@ -1870,6 +1894,24 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
         {"directory": "world/region", "missing": ["r.0.1.mca"]}
     ]
     assert payload["truncated"] is False
+    # The refusal is recorded on the server with the same names (issue #900),
+    # for its page to show.
+    assert written == [
+        (
+            community,
+            server,
+            WorkingSetCondition(
+                reason=WorkingSetConditionReason.INCOMPLETE,
+                affected_count=1,
+                directories=(
+                    MissingRegionDirectory(
+                        directory="world/region", missing=("r.0.1.mca",)
+                    ),
+                ),
+                truncated=False,
+            ),
+        )
+    ]
 
     async def _read() -> bytes:
         return b"".join(
@@ -1886,6 +1928,94 @@ def test_snapshot_partial_region_loss_is_refused_with_machine_readable_reason(
         "world/region/r.0.0.mca": healthy_mca,
         "world/region/r.0.1.mca": healthy_mca,
     }
+
+
+def test_a_committed_snapshot_publish_clears_the_working_set_condition(
+    tmp_path: Path,
+) -> None:
+    # Issue #900: a refused publish records the condition, and the next publish
+    # that commits clears it.
+    client, _ = _setup(tmp_path)
+    written = _record_conditions()
+    community, server = _scope()
+    healthy_mca = bytes(2 * 4096)  # a structurally valid empty region.
+    full = {
+        "world/region/r.0.0.mca": healthy_mca,
+        "world/region/r.0.1.mca": healthy_mca,
+    }
+    with client:
+        first = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes(full),
+            headers=_auth(),
+        )
+        refused = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes({"world/region/r.0.0.mca": healthy_mca}),
+            headers=_auth(),
+        )
+        committed = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes(full),
+            headers=_auth(),
+        )
+    assert [first.status_code, refused.status_code, committed.status_code] == [
+        204,
+        422,
+        204,
+    ]
+    assert [(c, s, condition is None) for c, s, condition in written] == [
+        (community, server, True),
+        (community, server, False),
+        (community, server, True),
+    ]
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["committed", "refused"])
+def test_a_failed_working_set_condition_write_leaves_the_publish_answer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, refused: bool
+) -> None:
+    # Issue #900: the write is the server page's, not the publish's. A committed
+    # publish answered 500 would have the Worker report a failure for a world
+    # the store holds.
+    client, _ = _setup(tmp_path)
+    community, server = _scope()
+    healthy_mca = bytes(2 * 4096)  # a structurally valid empty region.
+    full = {
+        "world/region/r.0.0.mca": healthy_mca,
+        "world/region/r.0.1.mca": healthy_mca,
+    }
+    with client:
+        assert (
+            client.post(
+                _url(community, server, "snapshot"),
+                content=_tar_bytes(full),
+                headers=_auth(),
+            ).status_code
+            == 204
+        )
+
+        async def _fail(*_args: object) -> None:
+            raise ConnectionError("database unreachable")
+
+        _shared_app.dependency_overrides[get_working_set_condition_writer] = lambda: (
+            _fail
+        )
+        with caplog.at_level(logging.WARNING):
+            resp = client.post(
+                _url(community, server, "snapshot"),
+                content=_tar_bytes(
+                    {"world/region/r.0.0.mca": healthy_mca} if refused else full
+                ),
+                headers=_auth(),
+            )
+    if refused:
+        assert resp.status_code == 422
+        assert resp.json()["reason"] == "working_set_incomplete"
+    else:
+        assert resp.status_code == 204
+        assert resp.headers["X-Working-Set-Generation"] == "2"
+    assert "working-set condition" in caplog.text
 
 
 # 36 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).

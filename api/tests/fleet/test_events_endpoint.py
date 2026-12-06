@@ -71,8 +71,11 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     DesiredState,
     FinalSnapshotFailure,
     FinalSnapshotRefusal,
+    MissingRegionDirectory,
     ObservedState,
     WorkerId,
+    WorkingSetCondition,
+    WorkingSetConditionReason,
 )
 from tests.client_utils import enter_client
 from tests.core.fakes import server_error
@@ -110,6 +113,7 @@ class _FakeServer:
     not_restarted: bool = False
     final_snapshot_refusal: FinalSnapshotRefusal | None = None
     final_snapshot_failure: FinalSnapshotFailure | None = None
+    working_set_condition: WorkingSetCondition | None = None
     backup_retention: dict[str, int] | None = None
     creation_incomplete: bool = False
 
@@ -123,10 +127,11 @@ class _FakeReadServer:
     ``found`` decides the ownership check (cross-community -> not found); a found
     server reports ``state`` as its observed state, ``desired`` as its desired
     state, ``assigned`` as its Worker, ``crash`` as its last crash's reason
-    and detail, ``refusal`` as its final-snapshot refusal, ``retention`` as
-    its backup retention policy and ``creation_incomplete`` as whether its
-    creation has yet to finish, which the on-subscribe snapshot frame carries
-    (#1795, #3428, #3818, #3281, #4054, #4169, #4068).
+    and detail, ``refusal`` as its final-snapshot refusal, ``condition`` as
+    its working-set condition, ``retention`` as its backup retention policy
+    and ``creation_incomplete`` as whether its creation has yet to finish,
+    which the on-subscribe snapshot frame carries (#1795, #3428, #3818, #3281,
+    #4054, #900, #4169, #4068).
     """
 
     def __init__(
@@ -139,6 +144,7 @@ class _FakeReadServer:
         crash: tuple[CrashReason | None, str | None] = (None, None),
         not_restarted: bool = False,
         refusal: FinalSnapshotRefusal | None = None,
+        condition: WorkingSetCondition | None = None,
         retention: dict[str, int] | None = None,
         creation_incomplete: bool = False,
     ) -> None:
@@ -149,6 +155,7 @@ class _FakeReadServer:
         self.crash = crash
         self.not_restarted = not_restarted
         self.refusal = refusal
+        self.condition = condition
         self.retention = retention
         self.creation_incomplete = creation_incomplete
 
@@ -163,6 +170,7 @@ class _FakeReadServer:
             crash_detail=self.crash[1],
             not_restarted=self.not_restarted,
             final_snapshot_refusal=self.refusal,
+            working_set_condition=self.condition,
             backup_retention=self.retention,
             creation_incomplete=self.creation_incomplete,
         )
@@ -426,6 +434,7 @@ def test_slow_consumer_receives_a_gap_frame_then_a_fresh_snapshot() -> None:
         "final_snapshot_refusal": None,
         "final_snapshot_failure": None,
         "final_snapshot_failed_worker_id": None,
+        "working_set_condition": None,
         "backup_retention": None,
         "creation_incomplete": False,
         "has_enabled_backup_schedule": False,
@@ -571,11 +580,12 @@ def _await_subscribers(bus: InProcessRealTimeEvents, server: str, count: int) ->
 
 def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() -> None:
     # The desired state (#3428), the assigned Worker (#3818), the last crash
-    # (#3281), the final-snapshot refusal (#4054), the backup retention policy
-    # (#4169) and whether the creation has yet to finish (#4068) ride the
-    # snapshot beside the observed state, so a client that missed an intent
-    # change, a release, the crash's own frame, the refusal's, the policy's or
-    # the creation's end converges on it too.
+    # (#3281), the final-snapshot refusal (#4054), the working-set condition
+    # (#900), the backup retention policy (#4169) and whether the creation has
+    # yet to finish (#4068) ride the snapshot beside the observed state, so a
+    # client that missed an intent change, a release, the crash's own frame,
+    # the refusal's, the condition's, the policy's or the creation's end
+    # converges on it too.
     bus = InProcessRealTimeEvents()
     community, server, worker = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     read_server = _FakeReadServer(
@@ -586,6 +596,16 @@ def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() ->
         crash=(CrashReason.FORGE_INSTALL_OUT_OF_MEMORY, "installer ran out of memory"),
         not_restarted=True,
         refusal=FinalSnapshotRefusal.UNAVAILABLE,
+        condition=WorkingSetCondition(
+            reason=WorkingSetConditionReason.INCOMPLETE,
+            affected_count=1,
+            directories=(
+                MissingRegionDirectory(
+                    directory="world/region", missing=("r.0.1.mca",)
+                ),
+            ),
+            truncated=False,
+        ),
         retention={"keep_last": 7},
         creation_incomplete=True,
     )
@@ -604,6 +624,12 @@ def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() ->
         "final_snapshot_refusal": "unavailable",
         "final_snapshot_failure": None,
         "final_snapshot_failed_worker_id": None,
+        "working_set_condition": {
+            "reason": "working_set_incomplete",
+            "affected_count": 1,
+            "directories": [{"directory": "world/region", "missing": ["r.0.1.mca"]}],
+            "truncated": False,
+        },
         "backup_retention": {"keep_last": 7},
         "creation_incomplete": True,
         "has_enabled_backup_schedule": False,
@@ -625,6 +651,7 @@ def test_snapshot_wire_text_is_the_compact_frame_shape() -> None:
         '"assigned_worker_id":null,"crash_reason":null,"crash_detail":null,'
         '"crash_not_restarted":false,"final_snapshot_refusal":null,'
         '"final_snapshot_failure":null,"final_snapshot_failed_worker_id":null,'
+        '"working_set_condition":null,'
         '"backup_retention":null,"creation_incomplete":false,'
         '"has_enabled_backup_schedule":false}}'
     )
