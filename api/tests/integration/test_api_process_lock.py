@@ -103,8 +103,6 @@ async def test_a_second_api_refuses_to_start_and_the_cli_runs_alongside(
         first = create_app()
         async with first.router.lifespan_context(first):
             staging.mkdir(parents=True)
-            first_pid = await _holder_pid(admin)
-            assert first_pid is not None
 
             second = create_app()
             with caplog.at_level(logging.ERROR, logger=api_process_lock.__name__):
@@ -113,6 +111,8 @@ async def test_a_second_api_refuses_to_start_and_the_cli_runs_alongside(
                         pass
 
             assert staging.is_dir()
+            first_pid = await _holder_pid(admin)
+            assert first_pid is not None
             [error] = [
                 r
                 for r in caplog.records
