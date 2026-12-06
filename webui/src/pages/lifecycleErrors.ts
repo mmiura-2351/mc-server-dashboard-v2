@@ -439,10 +439,12 @@ const VERB_SPECIFIC_503_MESSAGE: Record<
 //             places it on another Worker. While an upload of the server from
 //             that Worker is still being committed, neither releases it, and
 //             that second stop answers 409 (issue #4483). A Worker back before
-//             the release gets the stop and the final snapshot, which a retried
-//             stop takes at once, including for a server whose process is
-//             already gone and is owed only that snapshot (issue #3983); one
-//             back after it keeps its instance, and nothing stops it.
+//             the release completes the stop, which a retried stop does at
+//             once, including for a server whose process is already gone and
+//             is owed only its final snapshot (issue #3983); one back after it
+//             keeps its instance, and nothing stops it. The message names no
+//             final snapshot for that return: none is taken of a server still
+//             awaiting its hydrate.
 // - restart — desired stays running, but an undelivered restart is never
 //             re-sent, so the operator restarts it once the Worker is back, or
 //             moves it (stop, stop again, start).
@@ -472,9 +474,10 @@ const WORKER_NOT_CONNECTED_503_MESSAGE: Record<
 // held by a refused final snapshot (issue #4111). The API keeps such a server
 // held through a stop while its Worker is gone: the stop releases nothing, so
 // "stop again to release it now" is wrong for it. It is released by the
-// Worker's return with the snapshot, by the reconciler's full grace without
-// it, or by the release without the snapshot, and the message names those
-// three (issue #4057).
+// Worker's return once the stop completes there, by the reconciler's full
+// grace without the snapshot, or by the release without it, and the message
+// names those three (issue #4057). It names no snapshot for the return: none
+// is taken of a server still awaiting its hydrate.
 //
 // It keys on the caller's held state or on the response, whichever shows the
 // server held. Of the lifecycle 503s, only the API's answer to a held stop

@@ -2015,9 +2015,9 @@ def _lifecycle_classification(exc: Exception) -> tuple[Outcome, str]:
 HELD_SERVER_WORKER_NOT_CONNECTED_DETAIL = (
     "The server's Worker refused the stop or its final snapshot and is not "
     "connected, so the stop released nothing and the server stays held. It is "
-    "released when the Worker returns and the snapshot is taken, when the Worker "
-    "has stayed away for the reconciler's full grace, or when someone allowed to "
-    "stop it releases it without the snapshot."
+    "released when the Worker returns and the stop completes there, when the "
+    "Worker has stayed away for the reconciler's full grace, or when someone "
+    "allowed to stop it releases it without the snapshot."
 )
 
 
