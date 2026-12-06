@@ -3428,7 +3428,10 @@ class StopServer:
         answers, a convergence raises it, and the reconciler classifies it), and
         the database error would otherwise replace it. The row is held all the
         same, since it stays assigned, and keeps ``recorded`` until the next
-        refused retry writes the refusal. The entity keeps ``recorded`` too.
+        refused retry writes the refusal. The entity keeps ``recorded`` too. A
+        row awaiting its hydrate takes no final snapshot, so after a stop
+        refused over a leftover, this process's record of that refusal
+        (``stop_refusals``) holds it while its Worker is connected (issue #4627).
 
         A COMMIT that fails, or whose caller is cancelled at its await, may
         have landed with its answer unread, and then the row holds the refusal
@@ -3740,7 +3743,10 @@ class StopServer:
         failed start left. So when the row records a refusal, which a stop the
         Worker refused over such a container records (issue #4596), a connected
         Worker is sent the stop again, the same way, and this releases the row
-        only once the Worker confirms that stop (issue #4621).
+        only once the Worker confirms that stop (issue #4621). The same holds
+        when this process saw the Worker refuse the row's last stop
+        ``UNAVAILABLE`` (``stop_refusals``) and the row records no refusal, as
+        when the write of it failed (issues #4103, #4627).
 
         A Worker that drops while this runs keeps the row (issue #3963). When the
         caller (``worker_connected``) or Step A found the Worker connected, it is
@@ -3826,10 +3832,18 @@ class StopServer:
         # the next tick would send that one a stop anyway. A row awaiting its
         # hydrate that records a refusal is sent the stop too (issue #4621): Step
         # B takes no final snapshot of it, so nothing else would ask the Worker
-        # about the leftover it refused the stop over (issue #4596).
+        # about the leftover it refused the stop over (issue #4596). So is one
+        # whose last stop this process saw refused over a leftover, as the write
+        # of that refusal may have failed (issues #4103, #4627).
         if connected and (
             start_may_be_running
-            or (server.awaiting_hydrate and server.final_snapshot_refusal is not None)
+            or (
+                server.awaiting_hydrate
+                and (
+                    server.final_snapshot_refusal is not None
+                    or self.stop_refusals.unavailable(server_id)
+                )
+            )
         ):
             return await self._redispatch_stop(
                 community_id=community_id, server_id=server_id, force=force
