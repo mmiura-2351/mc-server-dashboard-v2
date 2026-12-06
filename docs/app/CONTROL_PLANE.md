@@ -993,9 +993,11 @@ Notes:
   (issue #4103). Until then the server keeps the refusal it held before, unless
   the write landed. If the failed write was the server's first refusal, it
   held none, so the release without the snapshot refuses it unless the server
-  records `session_ended` (issue #4007), and a stop while its Worker is not
-  connected releases it at once, once no upload of it from that Worker is in
-  flight (Section 5.1). A write whose COMMIT lands
+  records `session_ended` (issue #4007) or awaits its hydrate and the API still
+  remembers the failed write (the `awaiting_hydrate` note below, issue #4635),
+  and a stop while its Worker is not connected releases it at once, once no
+  upload of it from that Worker is in flight (Section 5.1). A write whose
+  COMMIT lands
   with its answer lost has recorded the refusal but published no
   `{final_snapshot_refusal}` frame. So the API remembers a write whose COMMIT
   failed, and the next refused retry, answered in time or late, writes the
@@ -1036,7 +1038,9 @@ Notes:
   `409 transition_conflict` and writes nothing: an upload that may still
   publish is never released under (issue #847). It releases
   only a server still `desired=stopped`, at rest, assigned and holding a
-  refusal or `session_ended`, and answers any other `409 invalid_transition`.
+  refusal or `session_ended`, or awaiting its hydrate with a refusal whose
+  write failed that the API still remembers (the `awaiting_hydrate` note
+  below, issue #4635), and answers any other `409 invalid_transition`.
   A server held for another reason, with neither recorded (a snapshot not
   answered yet, a failed one whose upload the data plane still commits, a
   session end not yet recorded, a disconnected Worker's grace), may still get
@@ -1181,11 +1185,16 @@ Notes:
     even to a server that reads `stopped` or `crashed`, and releases it only
     once the Worker confirms that stop (issue #4621). When the write of that
     refusal fails (issue #4103), the API remembers the failed write until a
-    later write of the refusal lands or the server is released, and while the
-    Worker is connected the server is held the same way. An API restart
-    forgets it. After a restart, and while the Worker is not connected, a
-    stop releases such a server that reads `stopped` or `crashed` with
-    nothing sent, and after a restart the reconciler does too (issue #4627);
+    later write of the refusal lands or the server is released. While the
+    Worker is connected the server is held the same way, and the release
+    without the snapshot frees it the same way (issue #4635). An API restart
+    forgets it. Without a restart, a stop while the Worker is not connected
+    releases such a server that reads `stopped` or `crashed` with nothing
+    sent. After a restart, once the Worker has registered with the new
+    process, a stop or the reconciler releases it with nothing sent; before
+    that, within a grace of the listener's start, the stop answers
+    `503 worker_not_yet_reconnected` and releases nothing (issues #4627,
+    #3966; CONFIGURATION.md Section 5.6);
   - the data plane refuses every publish from that Worker, although it is the
     assigned one, whatever base the publish declares, or none (STORAGE.md
     Section 8). That includes a late final snapshot of the Worker's previous
