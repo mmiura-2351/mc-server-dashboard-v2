@@ -105,7 +105,9 @@ class WorkingSetSeedFailedError(ServerError):
 
     A start raises it too, when it cannot regenerate a player file a group change
     left stale (issue #3223). Nothing has committed there: the start is refused
-    before its desired-state flip, and retrying it makes the write again.
+    before its desired-state flip, and retrying it makes the write again. A
+    directory at the file's name is :class:`LaunchFileIsADirectoryError` instead
+    (issue #4608).
 
     ``server_id`` names the server the failed write was for, so the create and
     import edges can audit the row they committed but never got back (issue
@@ -115,6 +117,18 @@ class WorkingSetSeedFailedError(ServerError):
     def __init__(self, server_id: str) -> None:
         super().__init__(server_id)
         self.server_id = server_id
+
+
+class LaunchFileIsADirectoryError(ServerError):
+    """A start could not regenerate a player-group file: a directory is at its name.
+
+    The at-rest half of issue #3299 (issue #4608): the start's regeneration of
+    ``ops.json`` or ``whitelist.json`` met a directory in the stored files, where
+    :class:`WorkingSetSeedFailedError` would invite a retry that cannot succeed.
+    The edge maps it to the 409 ``launch_file_is_a_directory`` the Worker's refusal
+    of the same write answers. Nothing has started; the user deletes the directory
+    and starts again.
+    """
 
 
 class InvalidSnapshotIntervalError(ServerError):
@@ -451,6 +465,15 @@ class InvalidFilePathError(ServerError):
     def __init__(self, message: str = "", *, reason: str = "invalid_path") -> None:
         super().__init__(message)
         self.reason = reason
+
+
+class FileIsADirectoryError(InvalidFilePathError):
+    """An at-rest write's target names a directory (issue #4608).
+
+    The Storage ``PathIsADirectoryError``. A subclass, so the file routes still
+    answer it 422 ``invalid_path``; a start that regenerates a player-group file
+    tells it apart (:class:`LaunchFileIsADirectoryError`).
+    """
 
 
 class PlatformManagedKeyError(ServerError):

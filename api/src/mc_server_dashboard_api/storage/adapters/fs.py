@@ -83,6 +83,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     MissingRegionsError,
     NameTooLongError,
     NotFoundError,
+    PathIsADirectoryError,
     PathOccupiedError,
     PathTraversalError,
     PrunedStoreError,
@@ -2964,7 +2965,7 @@ class FsStorage(Storage):
             # atomic rename onto an existing directory raises IsADirectoryError, so
             # reject it as an invalid path rather than crashing.
             if target.is_dir():
-                raise PathTraversalError(
+                raise PathIsADirectoryError(
                     f"rel_path names a directory, not a file: {rel_path.value!r}"
                 )
             # Capture the prior version BEFORE overwriting (Section 4.4/5), so a

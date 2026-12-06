@@ -1029,6 +1029,9 @@ class FileStore(abc.ABC):
         ``data`` is the file's bytes, or a binary file read once, from where it
         stands to its end, a chunk at a time (issue #3365): an upload hands over
         the part its request spooled, so the file is never all in memory.
+
+        Raises :class:`~.errors.PathIsADirectoryError` when ``rel_path`` names a
+        directory (issues #542, #4608).
         """
 
     @abc.abstractmethod

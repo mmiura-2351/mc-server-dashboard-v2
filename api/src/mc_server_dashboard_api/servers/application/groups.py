@@ -87,10 +87,12 @@ from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.domain.control_plane import FileEdit
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileIsADirectoryError,
     GroupAttachmentNotFoundError,
     GroupNameAlreadyExistsError,
     GroupNotFoundError,
     InvalidGroupKindError,
+    LaunchFileIsADirectoryError,
     ServerFileNotFoundError,
     ServerNotFoundError,
     WorkingSetSeedFailedError,
@@ -564,7 +566,9 @@ async def regenerate_pending_group_files(
     generation and retain a duplicate version for nothing.
 
     A storage failure raises :class:`WorkingSetSeedFailedError`, so the start
-    fails rather than launching with a file known to be stale.
+    fails rather than launching with a file known to be stale. A directory at the
+    file's name raises :class:`LaunchFileIsADirectoryError` instead, since no
+    retry clears it (issue #4608).
     """
 
     pending, edits = await render_pending_group_files(uow, server_id)
@@ -587,6 +591,8 @@ async def regenerate_pending_group_files(
                     rel_path=edit.rel_path,
                     content=edit.content,
                 )
+        except FileIsADirectoryError as exc:
+            raise LaunchFileIsADirectoryError(str(server_id.value)) from exc
         except Exception as exc:
             _logger.warning(
                 "regenerating a group-derived player file before start failed; "
