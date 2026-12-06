@@ -40,6 +40,7 @@ import gzip
 import hashlib
 import inspect
 import io
+import json
 import logging
 import os
 import posixpath
@@ -106,9 +107,11 @@ from mc_server_dashboard_api.storage.domain.port import (
     HydrateSource,
     JarPoolEntry,
     JarPoolStats,
+    KeptBackup,
     PublisherFence,
     SnapshotHandle,
     Storage,
+    StoredServer,
     SubtreeExtent,
     WorkingSetView,
 )
@@ -2339,6 +2342,17 @@ class FsStorage(Storage):
         backups = self._server_root(community_id, server_id) / "backups"
         return await asyncio.to_thread(_list_backup_entries, backups)
 
+    async def record_kept_backup(
+        self, community_id: CommunityId, server_id: ServerId, key: BackupKey | None
+    ) -> None:
+        server_root = self._server_root(community_id, server_id)
+        await asyncio.to_thread(
+            _write_kept_backup, server_root, _format_kept_backup(key)
+        )
+
+    async def list_stored_servers(self) -> list[StoredServer]:
+        return await asyncio.to_thread(_list_stored_servers, self._root / "communities")
+
     async def restore_backup(
         self,
         community_id: CommunityId,
@@ -3537,6 +3551,52 @@ def _list_backup_entries(backups: Path) -> list[BackupEntry]:
     return entries
 
 
+def _write_kept_backup(server_root: Path, body: bytes) -> None:
+    """Replace the server's ``kept-backup.json`` record (issue #4165): a
+    temp sibling, fsynced, then an atomic rename, as the generation marker."""
+
+    server_root.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(server_root), prefix=".kept-backup.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(body)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, server_root / KEPT_BACKUP_RECORD)
+        _fsync_dir(server_root)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _list_stored_servers(communities: Path) -> list[StoredServer]:
+    """Every ``communities/<id>/servers/<id>/`` directory, with its kept-backup
+    record (issue #4165)."""
+
+    if not communities.is_dir():
+        return []
+    found: list[StoredServer] = []
+    for community in sorted(communities.iterdir(), key=lambda p: p.name):
+        servers = community / "servers"
+        if not servers.is_dir():
+            continue
+        for server in sorted(servers.iterdir(), key=lambda p: p.name):
+            scope = _stored_server_scope(community.name, server.name)
+            if scope is None:
+                continue
+            try:
+                raw = (server / KEPT_BACKUP_RECORD).read_bytes()
+            except FileNotFoundError:
+                kept = None
+            else:
+                kept = _parse_kept_backup(raw)
+            found.append(StoredServer(*scope, kept=kept))
+    return found
+
+
 def _is_stale_spool(path: Path) -> bool:
     """True if a spool temp file is older than the sweep age threshold (issue #903).
 
@@ -3608,6 +3668,48 @@ def _parse_generation_marker(raw: str) -> GenerationStamp:
     except ValueError:
         base = None
     return GenerationStamp(generation, publisher, base)
+
+
+# The record ``DeleteServer`` writes at a server's root naming the backup archive
+# it kept there (issue #4165). Both backends share the name and the format.
+KEPT_BACKUP_RECORD = "kept-backup.json"
+
+
+def _format_kept_backup(key: BackupKey | None) -> bytes:
+    """The ``kept-backup.json`` body: ``null`` when no archive was kept."""
+
+    kept = None if key is None else key.value
+    return json.dumps({"kept_backup": kept}).encode()
+
+
+def _parse_kept_backup(raw: bytes) -> KeptBackup | None:
+    """Read a ``kept-backup.json`` body. One that does not read as a record
+    reads as none, never as a record that kept nothing."""
+
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or "kept_backup" not in body:
+        return None
+    kept = body["kept_backup"]
+    if kept is None:
+        return KeptBackup(None)
+    if isinstance(kept, str) and kept:
+        return KeptBackup(BackupKey(kept))
+    return None
+
+
+def _stored_server_scope(
+    community: str, server: str
+) -> tuple[CommunityId, ServerId] | None:
+    """The ids a server's ``communities/<c>/servers/<s>`` names, or ``None`` for
+    a name that is not an id."""
+
+    try:
+        return CommunityId(uuid.UUID(community)), ServerId(uuid.UUID(server))
+    except ValueError:
+        return None
 
 
 def _format_generation_marker(

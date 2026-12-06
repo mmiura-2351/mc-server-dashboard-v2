@@ -254,13 +254,16 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
     ),
     BackupArchiveStore: (
         frozenset({"restore", "prune_to_final_snapshot"}),
-        # Reads of current, and writes to the archives only.
+        # Reads of current, and writes to the archives and the kept-archive
+        # record only.
         frozenset(
             {
                 "current_generation",
                 "create_from_current",
                 "list_archive_refs",
                 "list_archives",
+                "record_kept_archive",
+                "list_stored_servers",
                 "check_backup_health",
                 "check_current_health",
                 "delete",
@@ -285,8 +288,8 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "commit_snapshot",
             }
         ),
-        # Reads; staging, which commit_snapshot publishes; the version ring; JARs
-        # and archives.
+        # Reads; staging, which commit_snapshot publishes; the version ring; JARs,
+        # archives and the kept-backup record.
         frozenset(
             {
                 "open_hydrate_source",
@@ -307,6 +310,8 @@ _PORT_METHODS: dict[abc.ABCMeta, tuple[frozenset[str], frozenset[str]]] = {
                 "create_backup_from_current",
                 "list_backups",
                 "list_backup_entries",
+                "record_kept_backup",
+                "list_stored_servers",
                 "check_backup_health",
                 "delete_backup",
                 "open_backup",
