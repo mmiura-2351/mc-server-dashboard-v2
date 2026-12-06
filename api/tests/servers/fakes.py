@@ -151,6 +151,7 @@ from mc_server_dashboard_api.servers.domain.store_generation import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -1161,6 +1162,25 @@ class FakeServerRepository(ServerRepository):
             return False
         server.awaiting_hydrate = False
         return True
+
+    async def record_delivered_jar(
+        self,
+        server_id: ServerId,
+        worker_id: WorkerId,
+        key: str,
+        *,
+        updated_at: dt.datetime,
+    ) -> None:
+        # Mirror the real adapter (issue #3891): guarded as clear_awaiting_hydrate
+        # is, and only the one config key changes.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.assigned_worker_id != worker_id
+            or server.updated_at != updated_at
+        ):
+            return
+        server.config = {**server.config, JAR_DELIVERED_CONFIG_FIELD: key}
 
     async def mark_awaiting_hydrate(
         self, server_id: ServerId, worker_id: WorkerId

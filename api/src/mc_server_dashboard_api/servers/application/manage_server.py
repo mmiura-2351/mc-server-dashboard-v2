@@ -96,6 +96,7 @@ from mc_server_dashboard_api.servers.domain.snapshot_cadence import (
 )
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
     CommunityId,
@@ -161,10 +162,12 @@ _RESERVED_CONFIG_KEYS = (
             MEMORY_LIMIT_CONFIG_KEY,
             CPU_ALLOCATION_CONFIG_KEY,
             SNAPSHOT_INTERVAL_CONFIG_KEY,
-            # System-written JAR keys (issues #118, #1676). Written by the start
-            # path; never operator-settable, hidden from the overrides editor.
+            # System-written JAR keys (issues #118, #1676, #3891). Written by the
+            # start path; never operator-settable, hidden from the overrides
+            # editor.
             JAR_KEY_CONFIG_FIELD,
             JAR_SOURCE_CONFIG_FIELD,
+            JAR_DELIVERED_CONFIG_FIELD,
         }
     )
     # Platform-managed server.properties keys (issues #1243, #1253): set by
@@ -181,7 +184,9 @@ _RESERVED_CONFIG_KEYS = (
 # independently). A client-supplied value could pin an arbitrary pooled JAR,
 # bypassing version validation; silently stripped following the
 # Kubernetes/Stripe round-trip convention.
-_SYSTEM_MANAGED_JAR_KEYS = frozenset({JAR_KEY_CONFIG_FIELD, JAR_SOURCE_CONFIG_FIELD})
+_SYSTEM_MANAGED_JAR_KEYS = frozenset(
+    {JAR_KEY_CONFIG_FIELD, JAR_SOURCE_CONFIG_FIELD, JAR_DELIVERED_CONFIG_FIELD}
+)
 
 # The permission code the update gate evaluates. Kept as a bare string so this
 # application module stays free of community-context value objects; the edge maps

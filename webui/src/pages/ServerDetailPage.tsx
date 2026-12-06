@@ -1555,11 +1555,13 @@ function Console({
 // overrides editor (issue #645) so they can't be edited or deleted, but their
 // values are preserved across a save (see `Settings`) since the PATCH replaces
 // the whole `config` blob. `resolved_jar_sha256` is the resolved-JAR content
-// address and `resolved_jar_source` is the source fingerprint for auto-update
-// detection (issue #1676), both written by the start path.
+// address, `resolved_jar_source` is the source fingerprint for auto-update
+// detection (issue #1676), and `delivered_jar_sha256` is the JAR last delivered
+// to the Worker (issue #3891), all written by the start path.
 const SYSTEM_MANAGED_CONFIG_KEYS = new Set([
   "resolved_jar_sha256",
   "resolved_jar_source",
+  "delivered_jar_sha256",
 ]);
 
 // The per-server memory limit (issue #709) rides the `config` blob as a reserved
