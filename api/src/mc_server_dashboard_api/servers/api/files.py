@@ -1598,7 +1598,12 @@ async def search_files(
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     await _record_file(recorder, ops.FILE_SEARCH, authorized, community_id, server_id)
-    return SearchResponse(paths=result.paths, truncated=result.truncated)
+    # Each path is shown as the listing shows a name (issue #4603): escaped as an
+    # object key holds it, since JSON text must be UTF-8. ``/`` is never escaped.
+    return SearchResponse(
+        paths=[escape_key_name(path) for path in result.paths],
+        truncated=result.truncated,
+    )
 
 
 async def _record_file(
