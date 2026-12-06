@@ -41,21 +41,32 @@ func TestCommandErrorCarriesWhetherTheHydratesSwapBegan(t *testing.T) {
 	}
 }
 
-// A failed hydrate's named reason reaches the wire (issue #3976): the API answers the
-// start with it.
+// A failed transfer's named reason reaches the wire: the API answers a hydrate's
+// start with it (issue #3976), and shows a snapshot's on the server (issue #900).
 func TestCommandErrorCarriesTheTransferFailureReason(t *testing.T) {
-	tr, stream := newCapturingTransport()
-
-	if err := tr.SendCommandResult(context.Background(), session.CommandResult{
-		CommandID: "h1", ErrorCode: session.CommandErrorTransferFailed,
-		TransferFailureReason: session.TransferFailureReasonMemberNameRefused,
-	}); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		reason session.TransferFailureReason
+		want   controlplanev1.TransferFailureReason
+	}{
+		{session.TransferFailureReasonMemberNameRefused, controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED},
+		{session.TransferFailureReasonWorkingSetCorrupt, controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT},
 	}
+	for _, tc := range cases {
+		t.Run(tc.want.String(), func(t *testing.T) {
+			tr, stream := newCapturingTransport()
 
-	got := sentCommandResult(t, stream).GetError().GetTransferFailureReason()
-	if got != controlplanev1.TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED {
-		t.Fatalf("transfer_failure_reason = %v on the wire, want MEMBER_NAME_REFUSED", got)
+			if err := tr.SendCommandResult(context.Background(), session.CommandResult{
+				CommandID: "h1", ErrorCode: session.CommandErrorTransferFailed,
+				TransferFailureReason: tc.reason,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			got := sentCommandResult(t, stream).GetError().GetTransferFailureReason()
+			if got != tc.want {
+				t.Fatalf("transfer_failure_reason = %v on the wire, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

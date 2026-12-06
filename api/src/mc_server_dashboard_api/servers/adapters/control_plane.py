@@ -130,6 +130,9 @@ _TRANSFER_REASON_BY_FLEET_REASON: dict[
     FleetTransferFailureReason.MEMBER_NAME_REFUSED: (
         OutcomeTransferFailureReason.MEMBER_NAME_REFUSED
     ),
+    FleetTransferFailureReason.WORKING_SET_CORRUPT: (
+        OutcomeTransferFailureReason.WORKING_SET_CORRUPT
+    ),
 }
 
 _KIND_BY_FLEET_KIND: dict[FleetFileEntryKind, FileEntryKind] = {

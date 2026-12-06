@@ -200,6 +200,9 @@ class TransferFailureReason(enum.Enum):
     # snapshot walk would refuse to pack, past the member-name rule's depth or
     # path bound.
     MEMBER_NAME_REFUSED = "member_name_refused"
+    # A snapshot refused the working set: the Worker's pre-pack region check
+    # found corrupt region files (issue #900).
+    WORKING_SET_CORRUPT = "working_set_corrupt"
 
 
 @dataclass(frozen=True)
