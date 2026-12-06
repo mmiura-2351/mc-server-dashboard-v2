@@ -236,7 +236,9 @@ func TestLoadRejectsInvalidValue(t *testing.T) {
 		{name: "unlimited container log size", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE": "-1"}, wantKeys: []string{"driver.container.log_max_size"}},
 		{name: "container log size with unknown unit", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE": "50mb"}, wantKeys: []string{"driver.container.log_max_size"}},
 		{name: "overflowing container log size", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE": "99999999999999999999g"}, wantKeys: []string{"driver.container.log_max_size"}},
+		{name: "container log size below 1m", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_SIZE": "999k"}, wantKeys: []string{"driver.container.log_max_size"}},
 		{name: "malformed container log file count", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE": "five"}, wantKeys: []string{"driver.container.log_max_file", "LOG_MAX_FILE"}},
+		{name: "single container log file", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE": "1"}, wantKeys: []string{"driver.container.log_max_file"}},
 		{name: "container log file count of zero", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE": "0"}, wantKeys: []string{"driver.container.log_max_file"}},
 		{name: "negative container log file count", env: map[string]string{"MCD_WORKER_DRIVER_CONTAINER_LOG_MAX_FILE": "-1"}, wantKeys: []string{"driver.container.log_max_file"}},
 	}

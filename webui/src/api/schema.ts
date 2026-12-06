@@ -2029,6 +2029,13 @@ export interface paths {
          *     line or paragraph separator or a lone surrogate is 422
          *     ``invalid_display_name``. Both are refused before the upload is read
          *     (Starlette has spooled it by then, issue #3922), the filename first.
+         *
+         *     **Only a few at a time (issue #3917).** The jar's manifest is read on the
+         *     small pool the archive uploads validate on. This route and the resource-pack
+         *     upload admit at most four uploads at a time between them, apart from the
+         *     archive uploads' four. One past that is 503 ``upload_busy``, refused after
+         *     the two names are checked and before the upload is read, with nothing
+         *     installed; sending it again shortly is the remedy.
          */
         post: operations["install_plugin_api_communities__community_id__servers__server_id__plugins_post"];
         delete?: never;
@@ -2942,6 +2949,13 @@ export interface paths {
          *     #4002), over 200 characters, or carries a control character, a line or
          *     paragraph separator or a lone surrogate is 422 ``invalid_display_name``
          *     (issues #3922, #3988).
+         *
+         *     **Only a few at a time (issue #3917).** The pack is validated on the small
+         *     pool the archive uploads validate on. This route and the plugin upload admit
+         *     at most four uploads at a time between them, apart from the archive uploads'
+         *     four. One past that is 503 ``upload_busy``, refused after the filename and
+         *     the display name are checked and before the upload is read, with nothing
+         *     stored; sending it again shortly is the remedy.
          */
         post: operations["upload_resource_pack_api_resource_packs_post"];
         delete?: never;
