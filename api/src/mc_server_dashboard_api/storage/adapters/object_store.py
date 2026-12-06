@@ -72,7 +72,11 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
-from mc_server_dashboard_api.member_name import key_bytes
+from mc_server_dashboard_api.member_name import (
+    MAX_DIRECTORY_DEPTH,
+    key_bytes,
+    path_size,
+)
 from mc_server_dashboard_api.shielded_cleanup import shielded_cleanup
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
@@ -3139,8 +3143,10 @@ async def _snapshot_file_members(
     member at an absolute or ``..`` name is refused (the tar-side traversal
     defence, matching the fs adapter's ``filter="data"`` posture) so a hostile
     archive cannot place objects outside the server's key prefix, and so is any
-    member at a non-canonical name (issue #3574): :class:`PathTraversalError`. A
-    link or other special member is left out, its target never looked up.
+    member at a non-canonical name (issue #3574) or past the member-name rule's
+    :data:`MAX_DIRECTORY_DEPTH` directory levels, as the fs ingest refuses one
+    (issue #4607): :class:`PathTraversalError`. A link or other special member is
+    left out, its target never looked up.
 
     The walk must end at the end-of-archive marker, with only zeros after it, or
     it raises ``ReadError`` (issue #3798): ``tarfile`` takes a header it cannot
@@ -3181,6 +3187,12 @@ async def _snapshot_file_members(
             if not is_canonical_name(member.name, is_dir=member.isdir()):
                 raise PathTraversalError(
                     f"tar member name is not canonical: {member.name!r}"
+                )
+            components, _ = path_size(member.name)
+            if components - (0 if member.isdir() else 1) > MAX_DIRECTORY_DEPTH:
+                raise PathTraversalError(
+                    f"tar member is deeper than {MAX_DIRECTORY_DEPTH} directory "
+                    f"levels: {member.name!r}"
                 )
             if member.isfile():
                 yield (

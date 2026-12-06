@@ -71,7 +71,11 @@ from mc_server_dashboard_api.archive_member import (
     is_canonical_name,
     without_tar_root_prefix,
 )
-from mc_server_dashboard_api.member_name import key_bytes
+from mc_server_dashboard_api.member_name import (
+    MAX_DIRECTORY_DEPTH,
+    key_bytes,
+    path_size,
+)
 from mc_server_dashboard_api.storage.adapters.failure_seam import (
     FailureSeam,
     PublishPhase,
@@ -4662,10 +4666,23 @@ def _name_too_long_refused(name: str) -> Iterator[None]:
 
 def _ingest_member_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     """:func:`_plain_member_filter` on the member read without the tar root
-    prefix (issue #3574); the ``./`` root entry itself is skipped."""
+    prefix (issue #3574); the ``./`` root entry itself is skipped.
+
+    A member past the member-name rule's :data:`MAX_DIRECTORY_DEPTH` directory
+    levels is refused first (issue #4607), as the Worker packs none: ``tarfile``
+    creates a member's missing parents with the recursive ``os.makedirs``, which
+    raised ``RecursionError`` about 1,000 levels down.
+    """
 
     plain = without_tar_root_prefix(member)
-    return None if plain is None else _plain_member_filter(plain, dest)
+    if plain is None:
+        return None
+    components, _ = path_size(plain.name)
+    if components - (0 if plain.isdir() else 1) > MAX_DIRECTORY_DEPTH:
+        raise tarfile.FilterError(
+            f"{plain.name!r} is deeper than {MAX_DIRECTORY_DEPTH} directory levels"
+        )
+    return _plain_member_filter(plain, dest)
 
 
 def _add_plain(tar: tarfile.TarFile, directory: Path, child: Path) -> None:

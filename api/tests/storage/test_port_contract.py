@@ -26,6 +26,10 @@ from pathlib import Path
 
 import pytest
 
+from mc_server_dashboard_api.storage.adapters import fs as fs_adapter
+from mc_server_dashboard_api.storage.adapters import (
+    object_store as object_store_adapter,
+)
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.errors import (
@@ -2142,12 +2146,16 @@ async def test_a_member_1100_levels_deep_is_published_and_packed_again(
     ``tarfile.add`` recursed once a level and raised ``RecursionError``. Its
     path is past the member-name rule's 847 bytes, so restore and the health
     probe refuse a backup of it (issue #4278), and it is published as a
-    snapshot, with a member for each directory as a pack writes it: the
-    snapshot ingest does not ask the rule yet (issue #3975)."""
+    snapshot, with a member for each directory as a pack writes it. The
+    snapshot ingest refuses a member past the rule's 128 directory levels (issue
+    #4607), so the ingest's bound is lifted here: a store written before that
+    refusal can hold such a tree."""
 
     # The fs publish syncs each of the 1,100 directories, which this does not
     # pin, and which would hold a gate under I/O load (issue #3651).
     monkeypatch.setattr(os, "fsync", lambda fd: None)
+    for adapter in (fs_adapter, object_store_adapter):
+        monkeypatch.setattr(adapter, "MAX_DIRECTORY_DEPTH", 1100)
     files = _files_levels_deep(1100)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:

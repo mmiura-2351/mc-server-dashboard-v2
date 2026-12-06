@@ -3397,7 +3397,8 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
     # there. That raised a raw ``OSError``
     # (ENAMETOOLONG) and answered 500 (issue #3931); it is a refusal naming the
     # member. Here the joined path is 4096 bytes, one past what a path may be.
-    # The ingest's refusals of the member-name rule (issue #3973) are issue #3975's.
+    # The ingest's refusals of the member-name rule's lengths (issue #3973) are
+    # issue #3975's.
     staging = FsStorage(tmp_path)._staging_dir(
         CommunityId(uuid.uuid4()), ServerId(uuid.uuid4()), uuid.uuid4().hex
     )
@@ -3405,6 +3406,22 @@ def test_snapshot_whose_member_path_the_fs_staging_cannot_hold_is_refused(
     body = _tar_bytes({member: b"long"})
 
     assert _post_snapshot_over_a_prior(tmp_path, _fs_storage, body) == _REFUSED
+
+
+@pytest.mark.parametrize(
+    "make_storage", [_fs_storage, _object_storage], ids=["fs", "object"]
+)
+def test_snapshot_whose_member_is_too_deep_is_refused(
+    tmp_path: Path, make_storage: Callable[[Path], Storage]
+) -> None:
+    # A file 1,100 levels deep sent with no directory members: the fs extraction
+    # created its parents with the recursive ``os.makedirs`` and raised a raw
+    # ``RecursionError``, a 500, and the object backend published it (issue
+    # #4607). The ingest refuses a member past the member-name rule's 128
+    # directory levels, as the Worker refuses to pack one.
+    body = _tar_bytes({"/".join(["d"] * 1099 + ["f"]): b"deep"})
+
+    assert _post_snapshot_over_a_prior(tmp_path, make_storage, body) == _REFUSED
 
 
 def test_snapshot_disconnect_mid_upload_is_a_warning_and_leaves_no_staging(

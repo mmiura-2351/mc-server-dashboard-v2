@@ -140,7 +140,8 @@ _MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024 * 1024  # 50 GiB
 # header, headers past the storage walks' limits or a chain of extended headers
 # too long to read (issue #3931), a member the fs extraction refuses), or the
 # ``PathTraversalError`` the object backend's member listing raises for an
-# escaping or non-canonical member name, its only source inside the handler.
+# escaping, non-canonical or too deep member name (issue #4607), its only source
+# inside the handler.
 # Both backends read the body as a plain tar, never through a decompressor, so
 # no decompressor error can reach here. A plain ``OSError`` is deliberately not
 # here: the read shares this handler with the staging's disk and object-store

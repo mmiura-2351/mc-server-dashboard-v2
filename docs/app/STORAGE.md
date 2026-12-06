@@ -585,7 +585,7 @@ upload where the request spooled it, a chunk at a time, and so does the store
 write (issue #3365): what an upload holds in memory does not grow with its size.
 The exception is the member-name rule (Section 6.2), which the gate holds
 every member to: a working set's names come through the snapshot ingest,
-which does not check that rule yet (issue #3975).
+which checks only that rule's depth yet (issues #4607, #3975).
 All three hold the walk to header limits (`EndCheckedReader`'s
 `header_limits`): they refuse more than 1 MiB of headers before a member,
 extended headers included, since `tarfile` holds those whole, and members that
@@ -625,8 +625,9 @@ directories, and packs a working set for hydrate, backup create and prune, one
 level at a time (issue #3859). `tarfile.add` and `Path.mkdir` recursed once a
 level and raised `RecursionError` for a tree about 1,000 levels deep. The fs
 files API's writes still create directories that way, but the member-name rule
-bounds them at 128 levels (Section 6.2); the snapshot ingest's depth is issue
-#3975's. A sparse member's map is not bounded yet (issue #3869). The
+bounds them at 128 levels (Section 6.2), and the snapshot ingest refuses a
+member past those levels before it creates any of its directories (issue
+#4607). A sparse member's map is not bounded yet (issue #3869). The
 snapshot ingest reads a snapshot through the same reader stack and holds it to
 the same limits as restore (issue #3931, Section 8): its cap is the spool's
 own length, since the data plane bounds the body at 50 GiB. All three, and the
@@ -2201,7 +2202,7 @@ Reads, deletes and a rename *away* do not ask, so a name created before the
 rule, or by a running server, stays reachable: it can be listed, read,
 downloaded, deleted or renamed to one the rule admits. Restore and the health
 check ask only the path cap (Section 3.3, issue #4278), and the snapshot ingest
-does not ask yet (issue #3975).
+only the depth bound (Section 8, issue #4607); the rest is issue #3975's.
 
 The Worker holds the same numbers (issue #3976). Its snapshot walk refuses a
 tree past any of them, and checks a name's 255 bytes itself rather than
@@ -2649,8 +2650,11 @@ extracts a member by its path joined to the staging directory,
 root, so a path another sender sends can join to past `PATH_MAX` there: such a
 member, or a component past `NAME_MAX`, is `422 invalid_archive` too, naming
 the member, rather than a raw `OSError` and a `500` (issue #3931). Which paths
-a snapshot may hold is the member-name rule's (Section 6.2); the ingest's
-refusals of it are issue #3975's.
+a snapshot may hold is the member-name rule's (Section 6.2). The ingest
+refuses a member past its 128 directory levels as `422 invalid_archive` on
+both backends (issue #4607): the fs extraction created a deeper member's
+missing directories recursively and raised `RecursionError` about 1,000
+levels down. Its other refusals of the rule are issue #3975's.
 
 **Endpoints** (scoped by `(community_id, server_id)`). Like the rest of the HTTP
 API these are namespaced under `/api`; the API builds the full
