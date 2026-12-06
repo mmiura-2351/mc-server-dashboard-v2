@@ -30,12 +30,13 @@ does, the shell that agents write: words, ``'...'`` and ``"..."`` quotes,
 ``$(...)``, backticks in double quotes, ``#`` comments, line continuations
 that split no word or operator, and here-documents, when each ``<<`` in the
 command opens one. Of a here-document it reads a delimiter of letters, digits
-and ``_``, bare or in quotes; the rest of its line, when that has no
-continuation and opens no string that runs past the line's end; and a body
-that ends at the first line that is exactly the delimiter, with no line before
-it that holds only the delimiter and blanks. It reads the ``$(...)`` and
-backticks in an unquoted body too, but not a line continuation there. Of
-several here-documents on one line, it may misread all but the first.
+and ``_``, bare or in quotes, on the same line as the ``<<``; the rest of that
+line, when it has no continuation and opens no string that runs past its end;
+and a body that ends at the first line that is exactly the delimiter, with no
+line before it that holds only the delimiter and blanks. It reads the
+``$(...)`` and backticks in an unquoted body too, but not a line continuation
+there. Of several here-documents on one line, it may misread all but the
+first.
 
 Other, rarer shell syntax is out of scope: the guard may misread it either
 way, letting through a call that a shell makes, or refusing a command that
