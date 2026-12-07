@@ -466,9 +466,9 @@ async def test_a_backup_member_named_with_a_backslash_restores_at_that_name() ->
 async def test_names_that_are_not_utf8_restore_and_hydrate_byte_identical() -> None:
     # A backup may hold DEL and a name byte that is not UTF-8, which botocore
     # cannot send in a key (issue #4503). The adapter escapes both into its keys.
-    # The byte takes three bytes there, so 85 of them make a 255-byte key
-    # segment, the longest SeaweedFS's filer holds by default: a longer one
-    # fails as "entry name too long".
+    # The byte takes three bytes there, so 85 of them make a 255-byte last key
+    # segment, the longest SeaweedFS's filer holds there by default: a longer
+    # one fails as "entry name too long".
     storage = ObjectStorage(_factory())
     community, server = _scope()
     longest = "world/" + "\udcff" * 85
@@ -488,7 +488,8 @@ async def test_a_backup_member_at_the_path_cap_restores() -> None:
     # The longest path the member-name rule admits is what a 1024-byte key
     # carries below a restore's 177-byte staging prefix (issue #4278): a backup
     # the upload gate accepts restores. Components of 200 bytes stay under the
-    # filer's 255-byte segment limit.
+    # rule's 255-byte component bound and the filer's 255-byte limit on a key's
+    # last segment.
     storage = ObjectStorage(_factory())
     community, server = _scope()
     parts, left = [], MAX_PATH_BYTES

@@ -2268,12 +2268,17 @@ carry:
 
 - SeaweedFS refuses an object key over 1,024 bytes (`KeyTooLongError`), S3's
   limit too: a probe of 4.54 found the accepted maximum exactly 1,024 (issue
-  #4278). The longest prefix the object store puts before a name is a
-  restore's staging prefix,
+  #4278). Measured on 4.41, 4.53 and 4.55 alike (issue #3979), a key of
+  1,024 bytes passes PutObject, a multipart upload, HeadObject, ListObjectsV2,
+  GetObject, CopyObject from and to it, and DeleteObject, and a key of 1,025
+  bytes is refused as `400 KeyTooLongError`. The count is UTF-8 bytes, not
+  characters: a key of 392 characters in 1,025 bytes is refused. The longest
+  prefix the object store puts before a name is a restore's staging prefix,
   `communities/<c>/servers/<s>/incoming/restore-<backup key>-<hex>/`, 177 bytes.
   The live snapshot's `snapshots/e1-<id>/` is 140, a snapshot's, an extract's
   or a write's staging 136, and a file version's `versions/<name>/<id>` 133
-  around the name. So 1,024 − 177 = 847 is the longest path every key carries.
+  around the name. So 1,024 − 177 = 847 is the longest path every key carries,
+  with no margin: a prefix one byte longer would need a cap one byte lower.
 - The object store keeps a directory make-dir creates as a marker object,
   `<dir>/.dir` (issue #1125). A hydrate writes it to the Worker's disk as a
   file, and every later snapshot, backup and restore carries it as one, 5 bytes
@@ -2285,9 +2290,9 @@ carry:
   the storage root plus 178 bytes, then the member. Any storage root up to
   3,070 bytes keeps every path the rule admits within Linux's `PATH_MAX`
   (4,096 with its NUL). Nothing checks the root's length at startup.
-- The 255-byte component and SeaweedFS's 255-byte key segment differ once a
-  name is escaped: a component with more than 85 bytes that are not UTF-8 is
-  still refused by the store (Section 7.3).
+- The 255-byte component and SeaweedFS's 255-byte limit on a key's last
+  segment differ once a name is escaped: a file whose name has more than 85
+  bytes that are not UTF-8 is still refused by the store (Section 7.3).
 - Data stored under the earlier 4,095-byte bound keeps its paths. A working set
   with a path of 848 to 4,095 bytes refuses to hydrate (`409
   member_name_refused` at start, below) until a rename at rest shortens it. A
@@ -2441,7 +2446,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 | Path-traversal | The same canonicalization is applied to derive the **key** from `rel_path`; a `rel_path` that would escape the server's key prefix is rejected (Section 6). No symlinks exist, removing that vector. |
 | Key characters | Storage reads `\` in a name as an ordinary character (Section 3.3), and fs keeps it in a file name, so the store must keep it in a key. SeaweedFS rewrites it to `/` unless started with `-s3.allowBackslashInKey`, which `compose.yaml` passes (issues #4499, #4500). A key stored before the flag keeps its `/` ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-backslash-in-an-object-key)). |
 | Key escaping | A name is bytes and fs holds any, but a key must be UTF-8: botocore cannot send a surrogate escape (issue #4503). So the adapter escapes a name into its key. Valid UTF-8 passes through, except DEL (0x7F), which becomes DEL `7f`. Each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase hex digits. `/` is never escaped. Names are escaped below every `incoming/` prefix, below `versions/`, and below a snapshot prefix minted as `snapshots/e1-<id>/`. A snapshot prefix from before the escaping holds its names as they are, DEL included, and its keys read unchanged. A server moves to an `e1-` prefix at its next publish: a snapshot commit, a restore, or a never-published server's first write. Until then, a lookup or write of a name that is not UTF-8 raises `ObjectKeyUnencodableError`, which no seam translates, so the request answers 500. A key below an `e1-` prefix whose escapes are not the ones the adapter writes is left out of hydrate, archives and listings with a warning. An API from before the escaping reads an `e1-` prefix's escapes literally. |
-| Key segment length | SeaweedFS's filer refuses a key segment over 255 bytes (`max_file_name_length` in its `filer.toml`, default 255) as `entry name too long`. An escaped byte takes three, so a name component whose escaped form is longer, such as one with more than 85 bytes that are not UTF-8, cannot be stored: the upload fails as a store outage (`ObjectStoreUnavailableError`), and a restore answers 503 `storage_unavailable` (issue #3979). Measured on 4.55: a 765-byte escaped segment fails, and passes with `max_file_name_length = 1024`. |
+| Key segment length | SeaweedFS's filer refuses a key whose last segment, the object's own name, is over 255 bytes (`max_file_name_length` in its `filer.toml`, default 255, which `compose.yaml` does not set). A segment before the last is not held to it. Measured on 4.41, 4.53 and 4.55 alike (issue #3979): a last segment of 255 bytes passes and one of 256 fails, counted in bytes, not characters; an earlier segment of 256 bytes passes, and so does one of 845, the longest a 1,024-byte key holds below the 177-byte staging prefix. For a last segment over 255 bytes PutObject answers `400 KeyTooLongError`, CopyObject and CompleteMultipartUpload answer `500 InternalError`, the filer logs `entry name too long`, and nothing is stored. An escaped byte takes three, so a file whose escaped name is longer, such as one with more than 85 bytes that are not UTF-8, cannot be stored: the multipart upload fails as a store outage (`ObjectStoreUnavailableError`), and a restore answers 503 `storage_unavailable` (issue #3979). Measured on 4.55, such a name passes with `max_file_name_length = 1024` (PR #4584). |
 | Garbage collection | Orphaned prefixes (from aborted/crashed publishes, or old prefixes after a flip) are reclaimed by a sweep keyed off the live pointer (Section 4.3). |
 | Best for | Decoupling the authoritative store from any host filesystem; durability/scale beyond local disk. |
 | Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
