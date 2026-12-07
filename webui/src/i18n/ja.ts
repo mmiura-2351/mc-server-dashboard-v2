@@ -1291,6 +1291,8 @@ export const ja: Record<TranslationKey, string> = {
     "上書きのキーまたは値に壊れた文字（途中で欠けた絵文字など）が含まれています。該当の文字を入力し直すか削除してください。",
   "serverCreate.error.seed_failed":
     "サーバーは作成されましたが、作成が完了しなかったため起動できません。サーバーを削除してから、もう一度作成してください。",
+  "serverCreate.error.seed_failed_deleted":
+    "サーバーは作成されましたが、作成が完了する前に削除されたため、何も残っていません。もう一度作成してください。",
   "serverCreate.error.port_range_exhausted":
     "許可された範囲のゲームポートはすべて使用中です。不要なサーバーを削除するか、プラットフォーム管理者にポート範囲の拡大を依頼してください。",
   "serverCreate.error.retired_config_key":
@@ -1328,6 +1330,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在、確認中のアーカイブのアップロードが多すぎます。サーバーは作成されていません。しばらくしてから再度お試しください。",
   "serverCreate.import.error.seed_failed":
     "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
+  "serverCreate.import.error.seed_failed_deleted":
+    "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
     "そのアーカイブはインポートするには大きすぎます。",
 
