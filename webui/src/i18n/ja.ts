@@ -2039,8 +2039,6 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.busy": "別の操作が進行中です。しばらくお待ちください。",
   "plugins.error.invalidPath":
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",
-  "plugins.error.contentDirIsFile":
-    "サーバーの{nouns}用フォルダがあるべき場所に同名のファイルがあるため、{noun}を保存できません。",
   "plugins.error.inTheWay":
     "サーバーのファイルの中に、{noun}のファイルの妨げになっているものがあります。{noun}のファイルが置かれる名前にあるファイル・フォルダ・リンクか、{nouns}用フォルダがあるべき場所にあるファイルです。{nouns}用フォルダがあるべき場所にあるファイルの場合は、ファイルタブで移動または削除してから、もう一度お試しください。",
   "plugins.error.invalidFilename":
