@@ -60,6 +60,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
     SnapshotHandleError,
+    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
@@ -1824,6 +1825,39 @@ def test_snapshot_storage_fault_in_the_commit_is_503_storage_unavailable(
         return b"".join([chunk async for chunk in storage.open_hydrate_source(c, s)])
 
     assert _read_tar(asyncio.run(_read())) == {"keep.txt": b"prior"}
+
+
+@pytest.mark.parametrize(
+    "call", ["settled_generation", "current_publisher", "begin_snapshot"]
+)
+def test_snapshot_storage_fault_before_the_upload_is_503_storage_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    call: str,
+) -> None:
+    # The route's store calls before the upload answer an outage as the commit
+    # does (issue #4443). A base behind ``current`` makes the guard read the
+    # current publisher.
+    client, storage = _setup(tmp_path)
+    community, server = _scope()
+    asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
+
+    async def _down(*args: Any, **kwargs: Any) -> Any:
+        raise StorageUnavailableError("injected outage")
+
+    monkeypatch.setattr(storage, call, _down)
+
+    with client:
+        resp = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes({"world/level.dat": b"new-world"}),
+            headers={**_auth(), "X-Working-Set-Base-Generation": "0"},
+        )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
 
 
 def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
