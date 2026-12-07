@@ -2041,6 +2041,8 @@ export const ja: Record<TranslationKey, string> = {
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",
   "plugins.error.contentDirIsFile":
     "サーバーの{nouns}用フォルダがあるべき場所に同名のファイルがあるため、{noun}を保存できません。",
+  "plugins.error.inTheWay":
+    "サーバーのファイルの中に、{noun}のファイルの妨げになっているものがあります。{noun}のファイルが置かれる名前にあるファイル・フォルダ・リンクか、{nouns}用フォルダがあるべき場所にあるファイルです。{nouns}用フォルダがあるべき場所にあるファイルの場合は、ファイルタブで移動または削除してから、もう一度お試しください。",
   "plugins.error.invalidFilename":
     "このファイル名は{noun}に使用できません。制御文字や / \\ を含まず、長すぎない名前に変更して、再度アップロードしてください。",
   "plugins.error.catalogInvalidFilename":
