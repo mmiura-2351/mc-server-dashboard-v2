@@ -299,7 +299,10 @@ class FileStore(abc.ABC):
         but each ``(arcname, bytes)`` in ``extra`` is appended to the zip after the
         subtree's files. The whole-server export uses this to carry an
         ``export_metadata.json`` descriptor alongside the working set in one stream.
-        Raises the same errors as :meth:`download_dir`.
+        A member the import would refuse or never publish is left out, with a
+        warning logged (issue #4539): one at, or under, a working-set root name
+        carrying the Worker's generation-marker prefix, and one at the name of an
+        ``extra`` entry. Raises the same errors as :meth:`download_dir`.
         """
 
     @abc.abstractmethod

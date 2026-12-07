@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import posixpath
 import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import BinaryIO
@@ -69,7 +70,11 @@ from mc_server_dashboard_api.storage.domain.port import Storage, WorkingSetView
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
-from mc_server_dashboard_api.storage.domain.value_objects import RelPath, VersionId
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    RelPath,
+    VersionId,
+    is_reserved_root_member,
+)
 from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
@@ -142,6 +147,30 @@ def _is_utf8(name: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def _left_out_of_export(
+    rel_path: str, arcname: str, extra: list[tuple[str, bytes]]
+) -> str | None:
+    """Why an export leaves the walked member ``arcname`` out, or ``None`` (#4539).
+
+    An export is a working set for an import to publish as a new server, so it
+    carries no member that import refuses or never publishes:
+
+    - one at, or under, a root name carrying the Worker's generation-marker
+      prefix: the import refuses the whole archive over it, and a restore drops
+      it, as this does. The rule is the restore's, on the member's path from the
+      working-set root, so the same name deeper in the tree stays.
+    - one at the name of an ``extra`` entry, the export's own descriptor: the
+      zip would hold two members of that name, and the import reads the
+      descriptor and publishes neither.
+    """
+
+    if is_reserved_root_member(posixpath.join(rel_path, arcname)):
+        return "the reserved generation-marker name .mcsd_generation*"
+    if any(name == arcname for name, _content in extra):
+        return "the name of an entry the export writes itself"
+    return None
 
 
 def _scope(
@@ -500,6 +529,19 @@ class StorageFileStoreAdapter(FileStore):
                 )
                 owned.push_async_callback(_aclose, members)
                 async for arcname, member_stream in members:
+                    # Only an export passes ``extra``. Left out before its first
+                    # read, so a member it leaves out is never opened.
+                    if extra is not None and (
+                        reason := _left_out_of_export(rel_path, arcname, extra)
+                    ):
+                        _LOG.warning(
+                            "export: server %s: member %r is left out of the "
+                            "archive (%s)",
+                            server_id.value,
+                            arcname,
+                            reason,
+                        )
+                        continue
                     # A listing describes every dirent, including ones that name
                     # no readable file: a member deleted between the listing and
                     # its read is a miss. Skip that member rather than aborting

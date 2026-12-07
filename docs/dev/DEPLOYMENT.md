@@ -2774,7 +2774,10 @@ source server:
   `server.properties`);
 - schedules;
 - backups;
-- empty directories: the archive holds files only.
+- empty directories: the archive holds files only;
+- a root `export_metadata.json` of the working set's own. The descriptor takes
+  that name, so the export leaves the file out and logs a `WARNING` naming it
+  (issue #4539). Rename it before the export to keep it.
 
 ### Export format (`format: 1`)
 
