@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidPluginSideError,
@@ -135,7 +136,9 @@ async def _reconcile_working_set(
     member-name rule first, as a files-API door judges a name it creates (issue
     #4008). It is the stored ``rel_path`` with or without ``.disabled``, and not
     every door that records a row bounds that name: a restore's ghost jar keeps
-    the name it came with.
+    the name it came with. A rename, or the write that stands in for it, also
+    refuses a ``desired_path`` that anything but a copy of the jar occupies
+    (issue #4680).
     """
 
     if current_path == desired_path:
@@ -167,6 +170,39 @@ async def _reconcile_working_set(
             content=content,
         )
         return
+
+    # The name the jar moves to is taken by something that is not the jar: a
+    # file, a folder or a symlink (issue #4680). It is refused as the files
+    # routes refuse an existing destination, before the rename or the write
+    # below would replace it. A copy of the jar may stand there, left by a
+    # rename stopped between its copy and its delete, and the move goes on over
+    # it: a file that holds the jar the row records or, when the row records no
+    # hash or another one, the same bytes as the file being moved.
+    if await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path=desired_path
+    ):
+        try:
+            found = await _sha256_of(
+                file_store,
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=desired_path,
+            )
+        except InvalidFilePathError:
+            # A symlink: the read refuses it, and it is not the jar.
+            found = None
+        own_copy = found is not None and (
+            found == sha256
+            or found
+            == await _sha256_of(
+                file_store,
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=current_path,
+            )
+        )
+        if not own_copy:
+            raise FileAlreadyExistsError(desired_path)
 
     # Rename within the working set (issue #1164): use rename_file to avoid
     # reading the full JAR into memory and to skip version retention (a rename
@@ -300,8 +336,26 @@ async def holds_jar(
 
     The read-back of an install's or an update's write (issue #4231). It checks
     the bytes, not the name: an update can keep its file's name, and a file
-    already at the name is not the jar. Hashed a chunk at a time off the loop,
-    as ingest does, since a jar can be near the 512 MiB cap.
+    already at the name is not the jar.
+    """
+
+    found = await _sha256_of(
+        file_store, community_id=community_id, server_id=server_id, rel_path=rel_path
+    )
+    return found == sha256
+
+
+async def _sha256_of(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    rel_path: str,
+) -> str | None:
+    """The SHA-256 of the working set's file ``rel_path``, ``None`` with none there.
+
+    Hashed a chunk at a time off the loop, as ingest does, since a jar can be
+    near the 512 MiB cap.
     """
 
     hasher = hashlib.sha256()
@@ -316,8 +370,8 @@ async def holds_jar(
             async for chunk in stream:
                 await asyncio.to_thread(hasher.update, chunk)
     except ServerFileNotFoundError:
-        return False
-    return hasher.hexdigest() == sha256
+        return None
+    return hasher.hexdigest()
 
 
 async def reconciled(
