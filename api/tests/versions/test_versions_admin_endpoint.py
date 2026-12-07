@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import logging
+import os
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -32,10 +35,15 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
     UserId,
     Username,
 )
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
-from mc_server_dashboard_api.storage.adapters.ownership import ObjectStoreOwnership
+from mc_server_dashboard_api.storage.adapters.ownership import (
+    OWNER_MARKER,
+    FsStoreOwnership,
+    ObjectStoreOwnership,
+)
 from mc_server_dashboard_api.storage.domain.errors import ObjectStoreUnreachableError
-from mc_server_dashboard_api.storage.domain.port import JarPoolStats
+from mc_server_dashboard_api.storage.domain.port import JarPoolStats, JarStore
 from mc_server_dashboard_api.versions.adapters.clock import SystemClock
 from mc_server_dashboard_api.versions.adapters.storage_jar_pool import StorageJarPool
 from mc_server_dashboard_api.versions.application.jar_gc import (
@@ -48,6 +56,7 @@ from mc_server_dashboard_api.versions.domain.errors import (
     UnknownServerTypeError,
 )
 from mc_server_dashboard_api.versions.domain.jar_references import LiveJarReferences
+from mc_server_dashboard_api.versions.domain.store_ownership import StoreOwnership
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
@@ -108,13 +117,31 @@ class _NoReferences(LiveJarReferences):
         return set()
 
 
-def _store_down() -> tuple[ObjectStorage, ObjectStoreOwnership]:
+def _store_down() -> tuple[JarStore, StoreOwnership]:
     """The object store and its owner marker, over a bucket that answers nothing."""
 
     faults = Faults()
     faults.always()
     factory = faulty_s3_factory(FakeS3Store(), faults)
     return ObjectStorage(factory), ObjectStoreOwnership(factory, bucket="mcsd")
+
+
+def _fs_marker_down(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[JarStore, StoreOwnership]:
+    """The fs store and its owner marker, wired as the app wires them, whose
+    marker read fails with EIO, as on a mount whose device went away."""
+
+    read_bytes = Path.read_bytes
+
+    def _read_bytes(path: Path) -> bytes:
+        if path.name == OWNER_MARKER:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", _read_bytes)
+    ownership = FsStoreOwnership(root)
+    return FsStorage(root, ownership=ownership), ownership
 
 
 def _user(*, admin: bool) -> User:
@@ -288,11 +315,17 @@ def test_jar_pool_gc_refused_on_a_store_another_database_owns_is_409(
     )
 
 
-def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable() -> None:
+@pytest.mark.parametrize("backend", ["object", "fs"])
+def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable(
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # A pass first reads the store's owner marker, which the outage fails before
     # the JARs are listed: the real marker, as the app binds it, or the route is
     # never reached the way production reaches it (issue #4395).
-    jars, ownership = _store_down()
+    if backend == "object":
+        jars, ownership = _store_down()
+    else:
+        jars, ownership = _fs_marker_down(tmp_path, monkeypatch)
     gc = RunJarPoolGc(
         pool=StorageJarPool(jars=jars),
         references=_NoReferences(),
