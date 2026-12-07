@@ -39,8 +39,7 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   bytes in UTF-8 (write / upload / make_dir / a rename destination; issues #2433,
   #3973), on either backend: the member-name rule refuses it before Storage is
   asked. An over-long SOURCE (delete, rename-from) is a 404 miss instead, matching
-  a read of the same name. The version doors (history, version preview) refuse
-  an over-long path with this reason or ``path_too_long`` too (issue #4521).
+  a read of the same name.
 - ``path_too_deep`` (422) — a mutation's destination is more than 128 directory
   levels deep, counted as the Worker counts them: the root is level 0 and only
   directories count, so a file may have 129 components (issue #3973). A
@@ -71,8 +70,7 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
   never-clobber conflict a rename onto an existing destination returns.
 - ``invalid_version_id`` (422) — a malformed ``version_id`` (outside the
-  ``VersionId`` charset, or longer than the 29 characters an id is minted with,
-  issue #4521) on the rollback / version-preview routes.
+  ``VersionId`` charset) on the rollback / version-preview routes.
 - ``file_too_large`` (413) — a read result or an edit payload past the
   control-plane file cap (the edge ``MAX_EDIT_BYTES`` cap shares this reason).
 
@@ -583,9 +581,7 @@ async def list_file_history(
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except InvalidFilePathError as exc:
-        # exc.reason: a path past the member-name rule's lengths is
-        # name_too_long or path_too_long, as a write of it answers (issue #4521).
-        raise _unprocessable(exc.reason) from exc
+        raise _unprocessable("invalid_path") from exc
     except ServerFileStorageUnavailableError as exc:
         raise _storage_unavailable() from exc
     return FileVersionsResponse(path=path, versions=versions)
@@ -633,8 +629,7 @@ async def read_file_version(
     except ServerFileNotFoundError as exc:
         raise _not_found() from exc
     except InvalidFilePathError as exc:
-        # exc.reason, as on /history (issue #4521).
-        raise _unprocessable(exc.reason) from exc
+        raise _unprocessable("invalid_path") from exc
     except InvalidVersionIdError as exc:
         raise _unprocessable("invalid_version_id") from exc
     except ServerFileStorageUnavailableError as exc:

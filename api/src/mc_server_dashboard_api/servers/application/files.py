@@ -488,25 +488,6 @@ def _refuse_renamed(from_path: str, to_path: str, *, is_dir: bool) -> None:
     _refuse_refused_characters(to_path)
 
 
-def _refuse_over_long(file_store: FileStore, rel_path: str) -> None:
-    """Refuse a version door's path past the member-name rule's lengths (#4521).
-
-    A component past 255 bytes is ``name_too_long`` and a path past 847 bytes
-    ``path_too_long``, as a write of it answers. No door creates such a name, so
-    it has no versions, and fs raised ENAMETOOLONG when asked for them. Only the
-    lengths are asked, not the depth: a deleted name past 128 levels keeps its
-    versions, and a rollback judges creating it again. It judges a path the
-    traversal check accepted, as the rule needs.
-    """
-
-    file_store.validate_rel_path(rel_path)
-    reason = component_refusal(rel_path) or extent_refusal(
-        directories=0, path_bytes=path_size(rel_path)[1]
-    )
-    if reason is not None:
-        raise InvalidFilePathError(rel_path, reason=reason)
-
-
 def _refuse_lone_surrogate(rel_path: str) -> None:
     try:
         rel_path.encode("utf-8")
@@ -954,7 +935,6 @@ class ListFileVersions:
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> list[str]:
-        _refuse_over_long(self.file_store, rel_path)
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         return await self.file_store.list_versions(
@@ -983,7 +963,6 @@ class ReadFileVersion:
         rel_path: str,
         version_id: str,
     ) -> bytes:
-        _refuse_over_long(self.file_store, rel_path)
         async with self.uow:
             await _load(self.uow, community_id, server_id)
         return await self.file_store.read_version(
