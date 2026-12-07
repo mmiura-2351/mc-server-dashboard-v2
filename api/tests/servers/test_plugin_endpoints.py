@@ -2035,6 +2035,58 @@ async def test_a_copy_of_the_jar_at_the_name_it_moves_to_does_not_refuse_it(
     assert not await storage.path_exists(community, server, RelPath(source))
 
 
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("side", {"side": "client"}, "mods/old.jar", id="side"),
+        pytest.param("install", {"installed": False}, "mods/new.jar", id="install"),
+        pytest.param(
+            "catalog install",
+            {"installed": False},
+            "mods/new.jar",
+            id="catalog-install",
+        ),
+    ],
+)
+async def test_a_file_at_the_name_a_side_change_or_an_install_writes_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # A side change writes the jar from the cache, and an install writes the
+    # new jar, at a name a file that is not the jar may already hold (issue
+    # #4684): it is refused as an enable or a disable is (issue #4680), on
+    # either backend, with the rows and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    await storage.write_file(
+        StorageCommunityId(rig.server.community_id.value),
+        StorageServerId(rig.server.id.value),
+        RelPath(target),
+        b"not the jar",
+    )
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
 # --- the install reads the jar as a stream (issue #3365) --------------------
 #
 # The install reads the part where the request spooled it, a chunk at a time,
