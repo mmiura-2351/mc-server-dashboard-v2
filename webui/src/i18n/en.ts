@@ -1483,6 +1483,10 @@ export const en = {
   // finish, so the server exists and cannot start.
   "serverCreate.error.seed_failed":
     "The server was created, but its creation did not finish, so it cannot be started. Delete it and create it again.",
+  // 503 seed_failed with no server_id (#4416): a delete removed the server
+  // before its creation finished, so there is nothing to open or delete.
+  "serverCreate.error.seed_failed_deleted":
+    "The server was created, but it was deleted before its creation finished, so nothing is left. Create it again.",
   "serverCreate.error.port_range_exhausted":
     "Every game port in the allowed range is in use. Delete a server you no longer need, or ask a platform administrator to widen the port range.",
   "serverCreate.error.retired_config_key":
@@ -1538,6 +1542,10 @@ export const en = {
   // claims only that it is incomplete.
   "serverCreate.import.error.seed_failed":
     "The server was created, but the import did not finish, so the server is incomplete. Delete it and import it again.",
+  // 503 seed_failed with no server_id (#4416): a delete removed the server
+  // before the import finished, so there is nothing to open or delete.
+  "serverCreate.import.error.seed_failed_deleted":
+    "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   "serverCreate.import.tooLarge": "That archive is too large to import.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
