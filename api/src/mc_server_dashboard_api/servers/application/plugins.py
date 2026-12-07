@@ -136,7 +136,8 @@ async def _reconcile_working_set(
     member-name rule first, as a files-API door judges a name it creates (issue
     #4008). It is the stored ``rel_path`` with or without ``.disabled``, and not
     every door that records a row bounds that name: a restore's ghost jar keeps
-    the name it came with.
+    the name it came with. A rename, or the write that stands in for it, also
+    refuses a ``desired_path`` that anything but the jar occupies (issue #4680).
     """
 
     if current_path == desired_path:
@@ -169,24 +170,27 @@ async def _reconcile_working_set(
         )
         return
 
-    # The name the jar moves to is taken by something that is not the jar
-    # (issue #4680): refused as the files routes refuse an existing
-    # destination, before the rename or the write below would replace it. The
-    # jar itself may stand there, left by a rename stopped between its copy and
-    # its delete, and the move goes on over it.
+    # The name the jar moves to is taken by something that is not the jar: a
+    # file, a folder or a symlink (issue #4680). It is refused as the files
+    # routes refuse an existing destination, before the rename or the write
+    # below would replace it. The jar itself may stand there, left by a rename
+    # stopped between its copy and its delete, and the move goes on over it.
     if await file_store.path_exists(
         community_id=community_id, server_id=server_id, rel_path=desired_path
-    ) and (
-        sha256 is None
-        or not await holds_jar(
-            file_store,
-            community_id=community_id,
-            server_id=server_id,
-            rel_path=desired_path,
-            sha256=sha256,
-        )
     ):
-        raise FileAlreadyExistsError(desired_path)
+        try:
+            own_jar = sha256 is not None and await holds_jar(
+                file_store,
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=desired_path,
+                sha256=sha256,
+            )
+        except InvalidFilePathError:
+            # A symlink: the read refuses it, and it is not the jar.
+            own_jar = False
+        if not own_jar:
+            raise FileAlreadyExistsError(desired_path)
 
     # Rename within the working set (issue #1164): use rename_file to avoid
     # reading the full JAR into memory and to skip version retention (a rename
