@@ -2537,6 +2537,44 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
     assert read_tar(blob) == _CLEAN_MEMBERS
 
 
+def _nul_named_targz() -> bytes:
+    """One file member whose name carries a NUL (issue #4387). Only a PAX ``path``
+    record can carry one: a ustar name field ends at its first NUL."""
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("world/a")
+        info.pax_headers = {"path": "world/a\x00b.dat"}
+        info.size = len(b"nul")
+        tar.addfile(info, io.BytesIO(b"nul"))
+    return buf.getvalue()
+
+
+async def test_archive_member_rule_refuses_a_nul_in_a_name_on_both_backends(
+    harness: StorageHarness,
+) -> None:
+    """A member whose name carries a NUL makes the archive
+    ``ArchiveUnreadableError`` naming the cause on BOTH backends, for the restore
+    and the health probe, and the live world stays (issue #4387). No file system
+    holds such a name: fs raised the OS call's raw ``ValueError``, and object
+    restored it."""
+
+    community, server = new_scope()
+    live = {"world/region/r.0.0.mca": healthy_region_bytes()}
+    await harness.publish(community, server, live)
+    key = await harness.storage.put_backup(
+        community, server, stream_of(_nul_named_targz())
+    )
+
+    with pytest.raises(ArchiveUnreadableError, match="has a NUL character"):
+        await harness.storage.restore_backup(community, server, key)
+    with pytest.raises(ArchiveUnreadableError, match="has a NUL character"):
+        await harness.storage.check_backup_health(community, server, key)
+
+    blob = await drain(harness.storage.open_hydrate_source(community, server))
+    assert read_tar(blob) == live
+
+
 # An archive that names one path both as a file and as a directory, in each order
 # (issue #3989). fs raised the later member's raw OSError, and object restored
 # both keys or the later one.
