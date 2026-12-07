@@ -1463,9 +1463,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   still says the same. A row with servers offers **View servers** (#3275): a
   dialog listing them from `GET /admin/communities/{cid}/servers` (name, state
   pill) with Stop and Delete per server, offered where the member controls offer
-  them: Stop as on a dashboard row (`actionApplies`), Delete held while a Worker
-  is assigned, as in the server's danger zone (6.9), and a typed confirm on the
-  server name. A stop reads `stopping` until it answers. A refused stop shows
+  them: Stop as on a dashboard row (`actionApplies`), Delete held with the
+  reason until the server is at rest with no Worker assigned, as in the
+  server's danger zone (6.9), and a typed confirm on the server name. A stop reads `stopping` until it answers. A refused stop shows
   the member message (7.4), except `final_snapshot_refused`: a non-member admin
   cannot open the server's page, so the toast says the save is retried
   automatically, stopping again later retries it at once, and a community member
