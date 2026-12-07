@@ -33,8 +33,8 @@ import io
 import logging
 import tarfile
 import uuid
-from collections.abc import AsyncIterator
-from typing import Annotated
+from collections.abc import AsyncIterator, Awaitable
+from typing import Annotated, TypeVar
 
 from fastapi import (
     APIRouter,
@@ -73,7 +73,11 @@ from mc_server_dashboard_api.http_body_limit import (
     RequestBodyLimitRoute,
     request_body_limit,
 )
-from mc_server_dashboard_api.http_problem import problem, validation_problem
+from mc_server_dashboard_api.http_problem import (
+    ProblemException,
+    problem,
+    validation_problem,
+)
 from mc_server_dashboard_api.servers.domain.value_objects import (
     MissingRegionDirectory,
     WorkingSetCondition,
@@ -89,6 +93,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     PrunedStoreError,
     PublisherFencedError,
     StaleGenerationError,
+    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import PublisherFence, Storage
 from mc_server_dashboard_api.storage.domain.value_objects import (
@@ -133,6 +138,8 @@ _WORKER_ID_HEADER = "X-Worker-Id"
 router = APIRouter(prefix="/data-plane", route_class=RequestBodyLimitRoute)
 
 _logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 # Cap the per-directory missing-region list surfaced in the 422 extensions and log
 # line so a pathologically corrupt working set (every region of many dimensions
@@ -506,6 +513,35 @@ def _canonical_publisher(raw: str | None) -> str | None:
         ) from None
 
 
+def _storage_unavailable(
+    server_id: uuid.UUID, exc: StorageUnavailableError
+) -> ProblemException:
+    """Log a store outage under a snapshot publish and build its 503 (#4443).
+
+    The transient 503 the restore route answers: the store failed, not the body,
+    and a 500 would log it as an unhandled error.
+    """
+
+    _logger.warning(
+        "snapshot publish failed: storage unavailable for server %s (%s)",
+        server_id,
+        exc,
+    )
+    return problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable")
+
+
+async def _outage_as_503(call: Awaitable[_T], server_id: uuid.UUID) -> _T:
+    """Await a store call the snapshot publish makes before the upload (#4443).
+
+    Nothing is staged yet, so an outage needs no abort.
+    """
+
+    try:
+        return await call
+    except StorageUnavailableError as exc:
+        raise _storage_unavailable(server_id, exc) from None
+
+
 @router.post(
     "/communities/{community_id}/servers/{server_id}/snapshot",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -698,7 +734,7 @@ async def publish_snapshot(
         # refuses. An unlocked read could see a restore's or a commit's bump
         # without its flip, or an edit's bump without its write, and adopt a
         # base that still matches once that mutation finishes.
-        current = await storage.settled_generation(*scope)
+        current = await _outage_as_503(storage.settled_generation(*scope), server_id)
         expected_base: int | None = current
         if base_generation is not None:
             if base_generation < current:
@@ -723,7 +759,9 @@ async def publish_snapshot(
                 # stamp an API publisher. What stays uncovered is in
                 # CONTROL_PLANE.md Section 5. Nothing was staged yet, so a
                 # refused ``current/`` is untouched.
-                current_publisher = await storage.current_publisher(*scope)
+                current_publisher = await _outage_as_503(
+                    storage.current_publisher(*scope), server_id
+                )
                 if (
                     current_publisher is not None
                     and publisher is not None
@@ -770,7 +808,9 @@ async def publish_snapshot(
                                 "current": current,
                             },
                         )
-        handle = await storage.begin_snapshot(*scope)
+        # A begin that fails stages nothing: fs leases its staging only once the
+        # one mkdir that creates it returned, and the object backend calls no store.
+        handle = await _outage_as_503(storage.begin_snapshot(*scope), server_id)
         counter = _ByteCounter(request.stream(), declared=content_length)
         try:
             await storage.write_snapshot(
@@ -1036,6 +1076,20 @@ async def publish_snapshot(
                     "truncated": truncated,
                 },
             ) from None
+        except StorageUnavailableError as exc:
+            # The store failed under the upload or the commit (issue #4443). The
+            # same outage usually fails the abort too, which must not turn the
+            # answer back into a 500.
+            outage = _storage_unavailable(server_id, exc)
+            try:
+                await storage.abort_snapshot(handle)
+            except StorageUnavailableError as abort_exc:
+                _logger.warning(
+                    "could not discard the snapshot staging of server %s (%s)",
+                    server_id,
+                    abort_exc,
+                )
+            raise outage from None
         except BaseException:
             # Any failure mid-transfer (client disconnect, extraction error) discards
             # staging; the authoritative copy is never touched.

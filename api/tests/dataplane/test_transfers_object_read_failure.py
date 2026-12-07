@@ -1,9 +1,9 @@
 """The hydrate route over an object store whose bodies die mid-transfer (#2380).
 
 The object client reports any mid-body read failure as ``ObjectStoreUnavailableError``
-(``_iter_body``, issue #2375). The data plane maps no storage outage to a status
-of its own, so before the headers are written that type reaches the edge as the
-generic 500 — which the Worker treats like every other non-200/204 answer: the
+(``_iter_body``, issue #2375). The hydrate route maps no storage outage to a
+status of its own, so before the headers are written that type reaches the edge
+as the generic 500 — which the Worker treats like every other non-200/204 answer: the
 hydrate fails and the start is retried. After the headers it aborts the body.
 
 What these tests guard is that the failure is never answered as something it is
