@@ -179,7 +179,10 @@ export function ServerDetailPage() {
   if (cid === undefined || sid === undefined) {
     return null;
   }
-  return <Loaded communityId={cid} serverId={sid} />;
+  // Keyed by the server, so every tab's state belongs to one server: a direct
+  // jump to another cached server (a history jump) starts from that server,
+  // and a save still in flight answers into the server it was sent for (#4302).
+  return <Loaded key={`${cid}/${sid}`} communityId={cid} serverId={sid} />;
 }
 
 function Loaded({
