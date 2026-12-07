@@ -810,7 +810,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1.0,<26" },
     { name = "asyncpg", specifier = ">=0.32.0,<0.33" },
     { name = "bcrypt", specifier = ">=5.0.0,<6" },
-    { name = "cronsim", specifier = ">=2.8,<3" },
+    { name = "cronsim", specifier = ">=2.9,<3" },
     { name = "fastapi", specifier = ">=0.165.0,<0.166" },
     { name = "grpcio", specifier = ">=1.85.4,<1.86" },
     { name = "httpx2", specifier = ">=2.16.2,<3" },
