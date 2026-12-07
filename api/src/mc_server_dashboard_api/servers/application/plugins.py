@@ -45,12 +45,12 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
-    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidPluginSideError,
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
+    PluginJarNameTakenError,
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -342,7 +342,7 @@ async def refuse_what_is_in_the_way(
     """Refuse to put a jar at ``rel_path`` while something else stands there.
 
     A file, a folder or a symlink at the name is refused as the files routes
-    refuse an existing destination, with :class:`FileAlreadyExistsError`,
+    refuse an existing destination, with :class:`PluginJarNameTakenError`,
     before a write or a move would replace it (issues #4680, #4684). A copy of
     the jar is not in the way, and the write or the move goes on over it: a file
     that holds the jar ``sha256`` names or, when that is not its hash, the same
@@ -379,7 +379,7 @@ async def refuse_what_is_in_the_way(
         )
     )
     if not own_copy:
-        raise FileAlreadyExistsError(rel_path)
+        raise PluginJarNameTakenError(rel_path)
 
 
 async def _sha256_of(

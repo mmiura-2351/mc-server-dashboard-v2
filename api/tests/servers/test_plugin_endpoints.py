@@ -2047,30 +2047,31 @@ async def test_a_copy_of_the_jar_at_the_name_it_moves_to_does_not_refuse_it(
             "mods/new.jar",
             id="catalog-install",
         ),
+        pytest.param("update", {}, "mods/new.jar", id="update-to-a-new-name"),
     ],
 )
-async def test_a_file_at_the_name_a_side_change_or_an_install_writes_is_a_named_409(
+async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
     request_name: str,
     rig_args: dict[str, Any],
     target: str,
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # A side change writes the jar from the cache, and an install writes the
-    # new jar, at a name a file that is not the jar may already hold (issue
-    # #4684): it is refused as an enable or a disable is (issue #4680), on
-    # either backend, with the rows and the store unchanged.
+    # A side change writes the jar from the cache, and an install or an update
+    # to a new file name writes the new jar, at a name a file that is not the
+    # jar may already hold (issue #4684): it is refused as an enable or a
+    # disable is (issue #4680), on either backend, with the rows and the store
+    # unchanged.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
         FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
     )
-    await storage.write_file(
-        StorageCommunityId(rig.server.community_id.value),
-        StorageServerId(rig.server.id.value),
-        RelPath(target),
-        b"not the jar",
-    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    for rel_path, content in rig.file_store.files.items():
+        await storage.write_file(community, server, RelPath(rel_path), content)
+    await storage.write_file(community, server, RelPath(target), b"not the jar")
 
     def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
         if backend == "object":

@@ -794,6 +794,16 @@ class UpdatePlugin:
                     )
                     if existing is not None and existing.id != plugin_id:
                         raise PluginAlreadyExistsError(new_path)
+                    # A new name may hold a file that is not the new jar, which
+                    # the write would replace (issue #4684). Under the old name
+                    # the write replaces the plugin's own jar.
+                    await refuse_what_is_in_the_way(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=new_path,
+                        sha256=sha256,
+                    )
 
                 now = self.clock.now()
                 updated_plugin = ServerPlugin(

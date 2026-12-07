@@ -787,8 +787,7 @@ async def apply_plugin_resolution(
     except CatalogUpstreamFailedError as exc:
         raise _bad_gateway("catalog_upstream_failed") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or
-        # something that is not a dep's jar has its name (issue #4684): the
+        # The server's content directory is a regular file (issue #4233): the
         # files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:

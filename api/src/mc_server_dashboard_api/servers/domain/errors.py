@@ -584,6 +584,16 @@ class FileAlreadyExistsError(ServerError):
     """
 
 
+class PluginJarNameTakenError(FileAlreadyExistsError):
+    """Something that is not a plugin's jar has the name the jar is put at.
+
+    A file, a folder or a symlink (issues #4680, #4684), the same 409
+    ``destination_exists`` at the edge. It stands in the way of that one jar
+    only, so a dependency apply records the dep as failed and goes on, where a
+    content directory that is a regular file, in the way of every jar, ends it.
+    """
+
+
 class ServerFilesUnsettledError(ServerError):
     """A file operation hit a server in a transitional state (Section 6.9).
 
