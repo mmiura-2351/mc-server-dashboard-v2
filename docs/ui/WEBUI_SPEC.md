@@ -722,7 +722,7 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed plugin for a newer catalog version (`plugin:read`); catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. |
 | POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-import / unresolvable / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. |
-| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`; a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
+| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684); a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
 | DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`; a storage outage is 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}/updates` | Check a single plugin for a newer catalog version (`plugin:read`). |
@@ -777,7 +777,13 @@ file being moved. That is the copy a move stopped between the object backend's
 copy and its delete leaves, and the move goes on over it. A copy left before the
 plugin was updated under the same name matches neither, nor does one beside a
 row that records no hash when the file to move is missing from the working set,
-and either refuses the move. Enable, disable and side change ask the
+and either refuses the move. The same entries at the name a side change, an
+install or a catalog install writes the jar to, or an update to a new file name
+writes the new version to, are the same `409 destination_exists`, with the rows
+and the working set as they were (#4684), unless it is a file that holds the jar
+being written: the one the row records for a side change, the new one for an
+install or an update. An install whose write landed but was taken back, as its
+read-back failed too, leaves that copy, and the repeat goes on over it. Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
 refuses is the same `422` with the rule's reason (`path_too_deep`,
 `name_too_long` or `path_too_long`) on either storage backend (#4008).

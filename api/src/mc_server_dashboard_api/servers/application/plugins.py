@@ -45,12 +45,12 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
-    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidPluginSideError,
     PluginAlreadyExistsError,
     PluginCacheBlobNotFoundError,
+    PluginJarNameTakenError,
     PluginNotFoundError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
@@ -136,9 +136,9 @@ async def _reconcile_working_set(
     member-name rule first, as a files-API door judges a name it creates (issue
     #4008). It is the stored ``rel_path`` with or without ``.disabled``, and not
     every door that records a row bounds that name: a restore's ghost jar keeps
-    the name it came with. A rename, or the write that stands in for it, also
-    refuses a ``desired_path`` that anything but a copy of the jar occupies
-    (issue #4680).
+    the name it came with. A materialize, a rename, or the write that stands in
+    for it, also refuses a ``desired_path`` that anything but a copy of the jar
+    occupies (:func:`refuse_what_is_in_the_way`, issues #4680, #4684).
     """
 
     if current_path == desired_path:
@@ -162,6 +162,13 @@ async def _reconcile_working_set(
         # Materialize from the content-addressed cache.
         if sha256 is None:
             return
+        await refuse_what_is_in_the_way(
+            file_store,
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=desired_path,
+            sha256=sha256,
+        )
         content = b"".join([chunk async for chunk in cache.open(sha256)])
         await file_store.write_file(
             community_id=community_id,
@@ -171,38 +178,16 @@ async def _reconcile_working_set(
         )
         return
 
-    # The name the jar moves to is taken by something that is not the jar: a
-    # file, a folder or a symlink (issue #4680). It is refused as the files
-    # routes refuse an existing destination, before the rename or the write
-    # below would replace it. A copy of the jar may stand there, left by a
-    # rename stopped between its copy and its delete, and the move goes on over
-    # it: a file that holds the jar the row records or, when the row records no
-    # hash or another one, the same bytes as the file being moved.
-    if await file_store.path_exists(
-        community_id=community_id, server_id=server_id, rel_path=desired_path
-    ):
-        try:
-            found = await _sha256_of(
-                file_store,
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=desired_path,
-            )
-        except InvalidFilePathError:
-            # A symlink: the read refuses it, and it is not the jar.
-            found = None
-        own_copy = found is not None and (
-            found == sha256
-            or found
-            == await _sha256_of(
-                file_store,
-                community_id=community_id,
-                server_id=server_id,
-                rel_path=current_path,
-            )
-        )
-        if not own_copy:
-            raise FileAlreadyExistsError(desired_path)
+    # A copy of the jar at the name it moves to may also have been left by a
+    # rename stopped between its copy and its delete (issue #4680).
+    await refuse_what_is_in_the_way(
+        file_store,
+        community_id=community_id,
+        server_id=server_id,
+        rel_path=desired_path,
+        sha256=sha256,
+        moved_from=current_path,
+    )
 
     # Rename within the working set (issue #1164): use rename_file to avoid
     # reading the full JAR into memory and to skip version retention (a rename
@@ -343,6 +328,58 @@ async def holds_jar(
         file_store, community_id=community_id, server_id=server_id, rel_path=rel_path
     )
     return found == sha256
+
+
+async def refuse_what_is_in_the_way(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    rel_path: str,
+    sha256: str | None,
+    moved_from: str | None = None,
+) -> None:
+    """Refuse to put a jar at ``rel_path`` while something else stands there.
+
+    A file, a folder or a symlink at the name is refused as the files routes
+    refuse an existing destination, with :class:`PluginJarNameTakenError`,
+    before a write or a move would replace it (issues #4680, #4684). A copy of
+    the jar is not in the way, and the write or the move goes on over it: a file
+    that holds the jar ``sha256`` names or, when that is not its hash, the same
+    bytes as the file at ``moved_from`` that a move takes there. A write that
+    landed but was taken back, as its read-back failed too (issue #4231), leaves
+    such a copy, and so does a move stopped between its copy and its delete.
+    """
+
+    if not await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path=rel_path
+    ):
+        return
+    try:
+        found = await _sha256_of(
+            file_store,
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=rel_path,
+        )
+    except InvalidFilePathError:
+        # A symlink: the read refuses it, and it is not the jar.
+        found = None
+    own_copy = found is not None and (
+        found == sha256
+        or (
+            moved_from is not None
+            and found
+            == await _sha256_of(
+                file_store,
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=moved_from,
+            )
+        )
+    )
+    if not own_copy:
+        raise PluginJarNameTakenError(rel_path)
 
 
 async def _sha256_of(
@@ -564,6 +601,17 @@ class InstallPlugin:
                     side: PluginSide = "server"
                 else:
                     side = manifest.side
+
+                # A file that is not this jar at the name the jar is written to
+                # is refused before the row is added (issue #4684).
+                if working_set_present(enabled=True, side=side):
+                    await refuse_what_is_in_the_way(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=rel_path,
+                        sha256=sha256,
+                    )
 
                 checksum = await hexdigest_off_loop(content, "sha512")
                 now = self.clock.now()

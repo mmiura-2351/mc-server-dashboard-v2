@@ -554,8 +554,9 @@ async def install_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the jar has its name (issue #4684): the files
+        # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
         # A Geyser install found no free port in the Bedrock UDP window (issue
@@ -979,8 +980,9 @@ async def update_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the new jar has its new file name (issue
+        # #4684): the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1416,8 +1418,9 @@ async def set_plugin_side(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the jar has the name it is written to (issue
+        # #4684): the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(

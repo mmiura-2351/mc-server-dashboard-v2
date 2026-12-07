@@ -2275,11 +2275,10 @@ export const en = {
   "plugins.error.busy": "Another operation is in progress. Please wait.",
   "plugins.error.invalidPath":
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
-  "plugins.error.contentDirIsFile":
-    "A file stands where the server's {nouns} folder should be, so the {noun} cannot be stored there.",
-  // An enable or disable refused by what stands in the way of the jar's new
-  // name (#4419). The Files tab refuses to change anything at a jar's name, so
-  // only a file where the content folder should be has a remedy there.
+  // An enable, a disable, a side change, an install or an update refused by
+  // what stands in the way of the jar's file (#4419, #4684). The Files tab
+  // refuses to change anything at a jar's name, so only a file where the content
+  // folder should be has a remedy there.
   "plugins.error.inTheWay":
     "Something in the server's files is in the way of the {noun}'s file: a file, folder or link at the name the file takes, or a file where the {nouns} folder should be. If it is a file where the {nouns} folder should be, move or delete it in the Files tab, then try again.",
   "plugins.error.invalidFilename":
