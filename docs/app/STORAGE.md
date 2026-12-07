@@ -1095,7 +1095,15 @@ the flip that supersedes it.
 The registration is in process, like the `incoming/` staging pin, the hydrate
 reader leases and the per-server lock (Section 2), so it assumes the single API
 instance Section 1 targets: **one API process per store**. A sweep in a second
-process would not see it. A crash takes the process's registrations with it, together with the
+process would not see it. The API enforces the rule (issue #3903): at startup,
+before it touches the store, it takes an advisory lock in its database and holds
+it until it exits, and a second API process on that database refuses to start.
+The owner marker ties the store to that database, so this is one API per store,
+except for a database cloned from a dump and pointed at the same store, which
+the marker cannot tell apart and which is forbidden below. A lock lost with its
+session is checked every 10 s, so a second process can start in that window
+([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4, "One API process per
+database"). The operator commands take no lock and run alongside the API. A crash takes the process's registrations with it, together with the
 publishes they belonged to, so the snapshot an interrupted publish was filling is
 an ordinary orphan. The startup sweep reclaims it before the restarted API serves,
 when no publish can be in flight.
