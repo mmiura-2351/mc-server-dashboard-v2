@@ -47,6 +47,7 @@ from mc_server_dashboard_api.dependencies import (
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.storage.domain.errors import StorageUnavailableError
 from mc_server_dashboard_api.versions.application.catalog_refresh import CatalogRefresh
 from mc_server_dashboard_api.versions.application.jar_gc import RunJarPoolGc
 from mc_server_dashboard_api.versions.application.jar_pool_stats import GetJarPoolStats
@@ -56,6 +57,7 @@ from mc_server_dashboard_api.versions.application.list_versions import (
 )
 from mc_server_dashboard_api.versions.domain.errors import (
     CatalogUnavailableError,
+    JarPoolUnreachableError,
     StoreNotOwnedError,
     UnknownServerTypeError,
     UnknownVersionError,
@@ -156,7 +158,10 @@ async def jar_pool_stats(
 ) -> JarPoolStatsResponse:
     """Count + total bytes of the pooled JARs (platform admin, issue #286)."""
 
-    stats = await use_case()
+    try:
+        stats = await use_case()
+    except StorageUnavailableError as exc:
+        raise _storage_unavailable() from exc
     return JarPoolStatsResponse(count=stats.count, total_bytes=stats.total_bytes)
 
 
@@ -187,6 +192,16 @@ async def jar_pool_gc(
             "store_not_owned",
             extensions={"detail": str(exc)},
         ) from exc
+    except StorageUnavailableError as exc:
+        # The owner marker read or the JAR listing found the store down; the
+        # pass deleted nothing (issue #4395).
+        raise _storage_unavailable() from exc
+    except JarPoolUnreachableError as exc:
+        # A delete got no answer and ended the pass (issue #3871). The JARs it
+        # reclaimed before stay reclaimed, and a repeat goes on from there. A
+        # store that gave no answer is the same 503 as one that failed: no route
+        # answers it apart (issue #4395).
+        raise _storage_unavailable() from exc
     await recorder.record(
         AuditEvent(
             operation=ops.VERSION_JAR_GC,
@@ -237,3 +252,9 @@ def _unknown_type() -> ProblemException:
 
 def _service_unavailable() -> ProblemException:
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, "catalog_unavailable")
+
+
+def _storage_unavailable() -> ProblemException:
+    # The store holding the JAR pool did not answer: the same 503 every store
+    # read answers (issue #4395).
+    return problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable")
