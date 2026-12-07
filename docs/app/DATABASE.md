@@ -650,7 +650,9 @@ start racing the creation waits for it, and one still waiting when the acquire
 budget runs out, as behind a large import, is the `409 server_busy`. A creation
 that fails after its row commits (`503 seed_failed`) leaves the row and what was
 written, and the row's `creation_incomplete` set (issue #4065), so a start after
-it is refused `409 creation_incomplete` rather than hydrating that.
+it is refused `409 creation_incomplete` rather than hydrating that. A delete that
+takes the creation's lock once it is lost (below) can remove the row first; the
+503 then names no server (issue #4416).
 
 PostgreSQL releases the lock when its session ends (a dropped connection, a
 database restart, a terminated backend) and tells the holder nothing, so another

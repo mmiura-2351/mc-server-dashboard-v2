@@ -660,7 +660,7 @@ async def create_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _seed_failed_with_server(exc.server_id) from exc
+        raise _seed_failed_with_server(exc) from exc
     await _record(
         recorder, ops.SERVER_CREATE, authorized, community_id, server.id.value
     )
@@ -862,7 +862,7 @@ async def import_server(
         # mapped 503. Every raise of this error on import follows the create
         # commit, so the row was created and is audited as the success path does
         # (issue #3483). It stands, unless a delete that took a lost lifecycle
-        # lock removed it before the plugin rows (issue #3065).
+        # lock removed it (issues #3065, #4416).
         await _record(
             recorder,
             ops.SERVER_IMPORT,
@@ -870,7 +870,7 @@ async def import_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _seed_failed_with_server(exc.server_id) from exc
+        raise _seed_failed_with_server(exc) from exc
     await _record(
         recorder, ops.SERVER_IMPORT, authorized, community_id, server.id.value
     )
@@ -2153,14 +2153,17 @@ def _service_unavailable(reason: str) -> ProblemException:
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
 
 
-def _seed_failed_with_server(server_id: str) -> ProblemException:
+def _seed_failed_with_server(exc: WorkingSetSeedFailedError) -> ProblemException:
     # A create or import whose row committed (issue #4068): the 503 names the
     # server it created, which the caller can open and delete, as its 201 would
-    # have returned it.
+    # have returned it. A server a delete removed before the creation ended is
+    # not named: there is nothing left to open (issue #4416).
+    if exc.server_deleted:
+        return _service_unavailable("seed_failed")
     return problem(
         status.HTTP_503_SERVICE_UNAVAILABLE,
         "seed_failed",
-        extensions={"server_id": server_id},
+        extensions={"server_id": exc.server_id},
     )
 
 
