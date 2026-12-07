@@ -143,7 +143,7 @@ store_unchecked() {
 #
 # Returns 1 to refuse the deploy, 0 otherwise.
 check_store_free_space() {
-	local compose_json facts volumes df_out verdict
+	local compose_json facts parse_status volumes df_out verdict
 	local store_state="" store_image="" store_volume="" store_min=""
 
 	if [ "${MCSD_ALLOW_LOW_STORE_SPACE:-}" = "1" ]; then
@@ -167,16 +167,21 @@ check_store_free_space() {
 
 	# The rendered config holds only the services of the active profiles, so no
 	# seaweedfs service means the `object` profile is not in use. The parser says
-	# so explicitly: a parse that fails is a refusal, never "not in use". Comment
-	# lines of the entrypoint script quote the flag too, so they are dropped
-	# before the search, and the flag's position on the line does not matter.
-	if ! facts="$(printf '%s' "$compose_json" | python3 -c '
+	# which on its first line, before it reads anything else. Until it has, the
+	# profile is not known to be in use, so a python3 that cannot run or a render
+	# it cannot read is a skip. After `present`, a parse that fails is a refusal,
+	# never "not in use". Comment lines of the entrypoint script quote the flag
+	# too, so they are dropped before the search, and the flag's position on the
+	# line does not matter.
+	parse_status=0
+	facts="$(printf '%s' "$compose_json" | python3 -c '
 import json, re, sys
 cfg = json.load(sys.stdin)
 store = cfg["services"].get("seaweedfs")
 if store is None:
     print("absent")
     sys.exit(0)
+print("present", flush=True)
 words = []
 for key in ("entrypoint", "command"):
     value = store.get(key) or []
@@ -188,14 +193,10 @@ if len(values) != 1:
 value = values.pop()
 if not 0 <= float(value) <= 100:
     sys.exit(1)
-print("present")
 print(store["image"])
 print(cfg["volumes"]["seaweedfs-data"]["name"])
 print(value)
-' 2>/dev/null)"; then
-		store_unchecked "could not read one -volume.minFreeSpace percentage, the seaweedfs image and the seaweedfs-data volume from the compose config of ${incoming_revision}."
-		return 1
-	fi
+' 2>/dev/null)" || parse_status=$?
 	{
 		read -r store_state
 		read -r store_image
@@ -206,10 +207,14 @@ print(value)
 		absent) return 0 ;;
 		present) ;;
 		*)
-			store_unchecked "could not read the compose config of ${incoming_revision}."
-			return 1
+			store_skip "could not read the services from the compose config of ${incoming_revision}."
+			return 0
 			;;
 	esac
+	if [ "$parse_status" -ne 0 ]; then
+		store_unchecked "could not read one -volume.minFreeSpace percentage, the seaweedfs image and the seaweedfs-data volume from the compose config of ${incoming_revision}."
+		return 1
+	fi
 
 	# No volume yet = a fresh deployment, nothing to turn read-only. Listed, not
 	# inspected, so a daemon that cannot answer is not read as an absent volume
