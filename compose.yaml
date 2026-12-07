@@ -221,10 +221,10 @@ services:
     # traffic. cloudflared, which terminates the tunnel, is not on `mcsd`: it
     # reaches only the api, on `tunnel` (issue #4533). Accepted because each is a
     # first-party control-plane service and the only control that closes the
-    # surface is cluster-wide mTLS —
-    # `weed server` has no -jwt.* flags (JWT lives in security.toml), and
-    # security.toml's grpc.s3 mTLS cannot be scoped to one port, it escalates to
-    # the whole cluster (#2608). Long form: docs/app/SECURITY.md Section 6.
+    # surface is cluster-wide mTLS — `weed server` has no -jwt.* flags (JWT
+    # lives in security.toml), and security.toml's grpc.s3 mTLS cannot be scoped
+    # to one port, it escalates to the whole cluster (#2608). Long form:
+    # docs/app/SECURITY.md Section 6.
     entrypoint:
       - sh
       - -c
@@ -710,10 +710,11 @@ services:
       # path. The worker-id under it also survives container recreation this way.
       - ${MCSD_SCRATCH_DIR}:${MCSD_SCRATCH_DIR}
     # The only service on both `default` and `servers` (issue #2590), and it
-    # has to be: it dials api:50051 (control plane) and api:8000 (data-plane transfers) on `default`
-    # (mcsd), and resolves each MC container's name for its RCON and relay game
-    # dials on `servers` (mcsd-servers). Listing networks explicitly opts this
-    # service out of the implicit default-only attachment, so both must appear.
+    # has to be: it dials api:50051 (control plane) and api:8000 (data-plane
+    # transfers) on `default` (mcsd), and resolves each MC container's name for
+    # its RCON and relay game dials on `servers` (mcsd-servers). Listing networks
+    # explicitly opts this service out of the implicit default-only attachment,
+    # so both must appear.
     #
     # gw_priority pins which endpoint provides the worker's DEFAULT ROUTE. With
     # two attachments Docker picks one, and the choice is not a documented
