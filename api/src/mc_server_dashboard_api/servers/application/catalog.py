@@ -25,6 +25,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
     reconciled,
+    refuse_what_is_in_the_way,
     undo_on_failure,
     withdraw_install,
 )
@@ -473,6 +474,17 @@ class InstallFromCatalog:
                 )
                 if by_project is not None:
                     raise PluginAlreadyExistsError(project_id)
+
+                # A file that is not this jar at the name the jar is written to
+                # is refused before the row is added (issue #4684).
+                if working_set_present(enabled=True, side=side):
+                    await refuse_what_is_in_the_way(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=rel_path,
+                        sha256=sha256,
+                    )
 
                 now = self.clock.now()
                 plugin = ServerPlugin(
