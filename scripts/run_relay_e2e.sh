@@ -108,6 +108,9 @@ echo "==> writing the compose env file"
 # fs storage backend with no object profile: the stopped/unknown paths never boot
 # a server, so SeaweedFS and its credentials are unnecessary. The relay profile is
 # added on the compose command line (COMPOSE_PROFILES stays empty here).
+# MCSD_TUNNEL_SUBNET_PREFIX moves the tunnel network off the default
+# 10.61.47.0/29: a subnet is global to the Docker daemon, so this stack could
+# not create its network beside a running deployment's (compose.yaml).
 cat >"$ENV_FILE" <<EOF
 POSTGRES_USER=mcsd
 POSTGRES_DB=mcsd
@@ -119,6 +122,7 @@ MCD_API_CONTROL__WORKER_CREDENTIAL=relay-e2e-worker-credential
 MCD_API_STORAGE__OBJECT__ACCESS_KEY=
 MCD_API_STORAGE__OBJECT__SECRET_KEY=
 MCSD_SCRATCH_DIR=/tmp/mcsd-relay-e2e-scratch
+MCSD_TUNNEL_SUBNET_PREFIX=10.61.48
 MCD_WORKER_GAME_BIND_IP=127.0.0.1
 MCD_API_RELAY__ENABLED=true
 MCD_API_RELAY__CREDENTIAL=relay-e2e-relay-credential

@@ -322,6 +322,25 @@ the operator runs. The API therefore resolves the client IP as follows
 This denies an unauthenticated caller the ability to spoof its source IP and
 thereby evade or poison the per-IP brute-force counter.
 
+**The bundled Compose deployment trusts one address by default** (issue
+#4533). Behind the Cloudflare Tunnel every request arrives from `cloudflared`,
+so with the API's own defaults the per-IP counters saw one client for the whole
+site. `compose.yaml` pins `cloudflared` at a fixed address on `mcsd-tunnel`, a
+network it shares with the api alone (Section 6), and sets
+`trust_forwarded_headers` to true with that address as the only trusted proxy.
+It is one address, not a subnet, because a bridge gateway is the peer of every
+connection that reaches the API through a published port, from the host or
+from another container: a list that covers a bridge would honour the header
+from all of them. Docker assigns addresses on `mcsd-tunnel` only from a range
+that excludes it, so another container takes the address only when it is
+started with that address given explicitly (`--ip`), which needs access to the
+Docker API, and that access already owns the host. No other service is on that
+network, and a client through the published port arrives from a bridge gateway
+or from its own address. So a deployment without the tunnel accepts no forged
+header from a peer without that access. What stays trusted is `cloudflared` itself,
+which already terminates every user's traffic: a compromised `cloudflared` can
+write any client address.
+
 ---
 
 ## 5. Unauthenticated endpoints
@@ -358,7 +377,7 @@ whole public hostname to `api:8000`, path-scoped by nothing, so the loopback
 publish
 (`${API_HTTP_BIND_IP:-127.0.0.1}:${API_HTTP_PORT}:${MCD_API_SERVER__HTTP_PORT:-8000}`)
 constrains only *host* reachability — not the tunnel, which reaches the API over
-the `mcsd` network.
+the `mcsd-tunnel` network.
 Any statement of the form "Compose publishes only the API port, so X is not
 exposed" is therefore false for X on that port: the tunnel returns whatever is
 mounted there to an unauthenticated request.
@@ -395,8 +414,8 @@ main app.
 HTTP API app at all, so under the documented tunnel configuration the tunnel
 cannot reach it: the public hostname is mapped to `http://api:8000`, and the
 exposition is not on `:8000`. No API-side routing or middleware change can undo
-that — but it is not an absolute. `cloudflared` is a sibling container on the
-same network and would route to `api:9090` just as readily if an operator mapped
+that — but it is not an absolute. `cloudflared` is a sibling container on a
+network it shares with the api and would route to `api:9090` just as readily if an operator mapped
 a second public hostname to it. The repo cannot enforce that (the mapping lives
 in the Cloudflare Zero Trust dashboard), which is why "do not add one" is
 documented below. This is the same posture the relay takes for its own
@@ -423,7 +442,8 @@ any scraper. What keeps it private differs by deployment:
 
 - **Compose.** The metrics port is not in the `api` service's `ports:` list, so
   the bind happens inside the container's network namespace and the endpoint
-  exists only on the `mcsd` network; scrape it from a service on that network
+  exists only on the `mcsd` network and on `mcsd-tunnel`, which holds
+  `cloudflared` alone besides the api; scrape it from a service on `mcsd`
   (`http://api:9090/metrics`). Keep `metrics.host` at `0.0.0.0` here — narrowing
   it to loopback only makes the endpoint unscrapeable, and buys nothing, because
   the missing `ports:` entry is what confines it. `API_HTTP_BIND_IP` does not
@@ -439,8 +459,8 @@ any scraper. What keeps it private differs by deployment:
   plugin cannot read the exposition — see
   [Section 6](#6-minecraft-server-container-trust-model), which also states
   what that split does not cover. `mcsd` is first-party only: `db`,
-  `seaweedfs`, `relay`, `cloudflared` and the Worker. The `cloudflared` caveat
-  above is the live one — it would route a second public hostname to `api:9090`
+  `seaweedfs`, `relay` and the Worker. The `cloudflared` caveat above, from
+  `mcsd-tunnel`, is the live one — it would route a second public hostname to `api:9090`
   as readily as to `api:8000`.
 - **Non-compose runs** — bare metal, systemd, or any process started outside
   compose (DEPLOYMENT.md Section 8). Here `0.0.0.0` genuinely is a **second
@@ -532,17 +552,20 @@ who is on it. Statements in this repository about reachability should name the
 network, enumerate the ports, and say how and when that was established —
 rather than assert that something is safe.
 
-### The two networks
+### The networks
 
-`compose.yaml` ships **two** user-defined networks:
+`compose.yaml` ships **three** user-defined networks. The first two split the
+stack by trust; the third holds the tunnel:
 
 | Network | Members | What runs there |
 |---|---|---|
-| `mcsd` | `api`, `db`, `seaweedfs`, `migrate`, `seaweedfs-lifecycle`, `relay`, `cloudflared`, `worker` | first-party services only. **First-party is not authenticated** — see the residual below |
+| `mcsd` | `api`, `db`, `seaweedfs`, `migrate`, `seaweedfs-lifecycle`, `relay`, `worker` | first-party services only. **First-party is not authenticated** — see the residual below |
 | `mcsd-servers` | the Minecraft server containers (launch, and the supervised Forge install, first attempt or retry), `worker` | untrusted third-party code |
+| `mcsd-tunnel` | `cloudflared`, `api` | the tunnel's way in. `cloudflared` has a fixed address there, the one peer the API trusts for `X-Forwarded-For` (Section 4) |
 
-`worker` is the only service on both, and it has to be: it dials `api:50051`
-(control plane) and `api:8000` (data-plane transfers) on `mcsd`, and it resolves
+`worker` is the only service on both `mcsd` and `mcsd-servers`, and it has to
+be: it dials `api:50051` (control plane) and `api:8000` (data-plane transfers)
+on `mcsd`, and it resolves
 each MC container's name for its RCON and relay game dials on `mcsd-servers`. It
 binds no listening socket on either network — both of its sessions are outbound
 dials — so being adjacent to it grants no service to talk to.
@@ -585,17 +608,18 @@ gets the same result as one that resolves `api`.
 (†) **`cloudflared` `20241` — a loopback bind, independent of topology.** That
 listener carries cloudflared's own `/metrics`, `/debug/pprof/` and `/diag/*`,
 all unauthenticated, and with no `--metrics` argument cloudflared binds it on
-`0.0.0.0` — open to every peer on `mcsd`. `compose.yaml` passes
+`0.0.0.0` — open to every peer on its network: `mcsd` until issue #4533, the
+api on `mcsd-tunnel` since. `compose.yaml` passes
 `--metrics 127.0.0.1:20241` to the `tunnel` command, so the listener binds the
-container's own loopback interface and no peer on either network has a path to
-it. That is a control independent of topology: segmentation removes the
-`mcsd-servers` path, the loopback bind removes the `mcsd` path as well, and
-neither depends on the other holding. Probed 2026-08-25 on the canonical host
-after a deploy, from the `api` container — `docker compose exec api python -c
-"import urllib.request;
+container's own loopback interface and no peer has a path to it. That is a
+control independent of topology: segmentation removes the `mcsd-servers` path,
+the loopback bind removes the path from the peers `cloudflared` shares a network
+with, and neither depends on the other holding. Probed 2026-08-25 on the
+canonical host after a deploy, from the `api` container (then a peer on
+`mcsd`) — `docker compose exec api python -c "import urllib.request;
 urllib.request.urlopen('http://cloudflared:20241/metrics', timeout=3)"` — and
-refused (`Errno 111`). The same command re-checks it after any change to the
-`cloudflared` command line.
+refused (`Errno 111`). The api still shares a network with `cloudflared`, so the
+same command re-checks it after any change to the `cloudflared` command line.
 
 (‡) **`seaweedfs` `8181` and `9101` — disabled by flag.** `compose.yaml`'s
 `weed server` command passes `-s3.port.iceberg=0`, which `weed server -h` on
@@ -1122,13 +1146,14 @@ security model, and the following remain true:
   the compose healthcheck uses). The two catalog listeners, the Iceberg REST
   port (`8181`) and the Lance Namespace port (`9101`), do not bind — see the
   (‡) footnote above. Who reaches the remaining eight: the long-running
-  members of `mcsd` are `api`, `db`, `worker`, `relay` and `cloudflared`
+  members of `mcsd` are `api`, `db`, `worker` and `relay`
   (the table above names three more — `seaweedfs` itself, and the one-shots `migrate` and
   `seaweedfs-lifecycle`, which run to completion and exit). Membership of `mcsd`
-  is therefore equivalent to object-store admin for those five, two of which,
-  `relay` and `cloudflared`, terminate internet traffic.
+  is therefore equivalent to object-store admin for those four, one of which,
+  `relay`, terminates internet traffic. `cloudflared`, which terminates the
+  tunnel, has been on `mcsd-tunnel` with the api alone since issue #4533.
 
-  **That is accepted, not scheduled.** Each of the five is a first-party
+  **That is accepted, not scheduled.** Each of the four is a first-party
   control-plane service, and the only control that would close the surface is
   cluster-wide mTLS: `weed server` exposes no `-jwt.*` flags (SeaweedFS carries
   JWT in `security.toml`), and `security.toml`'s `grpc.s3` mTLS cannot be
@@ -1138,14 +1163,16 @@ security model, and the following remain true:
   and `-s3.port.lance=0`, above. So read "first-party" in the
   table above as a statement about *who is
   attached*, never about what an attached process would have to prove — a
-  compromise of `relay` or `cloudflared` lands on a network where every storage
+  compromise of `relay` lands on a network where every storage
   listener but the S3 gateway answers with no credential, and `18333`'s IAM RPCs
   mint an identity the gateway itself then accepts.
-- **Two members of `mcsd` terminate internet traffic.** `relay` accepts arbitrary
+- **A member of `mcsd` terminates internet traffic.** `relay` accepts arbitrary
   inbound connections — players on `25565` and `19132-19231/udp`, Worker
-  dial-back tunnels on `25665` and `25675/udp` — and `cloudflared` terminates a
-  public tunnel. Compromising either puts an attacker on `mcsd`, with the
-  unauthenticated storage surface above in reach. Segmentation raises the bar
+  dial-back tunnels on `25665` and `25675/udp`. Compromising it puts an attacker
+  on `mcsd`, with the unauthenticated storage surface above in reach.
+  `cloudflared`, which terminates the public tunnel, is not on `mcsd` (issue
+  #4533): compromising it reaches the api's listeners on `mcsd-tunnel`, and
+  Docker drops its packets to any other bridge, as it does an MC container's. Segmentation raises the bar
   for a hostile *plugin*; it does not raise it for a hostile *packet* arriving
   at the relay. And the relay is reachable from **both** directions: its player
   publications carry no host IP, so a Minecraft container reaches them through
