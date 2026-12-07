@@ -89,6 +89,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     PrunedStoreError,
     PublisherFencedError,
     StaleGenerationError,
+    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import PublisherFence, Storage
 from mc_server_dashboard_api.storage.domain.value_objects import (
@@ -1035,6 +1036,27 @@ async def publish_snapshot(
                     "directories": named["directories"],
                     "truncated": truncated,
                 },
+            ) from None
+        except StorageUnavailableError as exc:
+            # The store failed under the upload or the commit (issue #4443): the
+            # transient 503 the restore route answers, not the body's fault and
+            # not a 500. The same outage usually fails the abort too, which must
+            # not turn the answer back into a 500.
+            _logger.warning(
+                "snapshot publish failed: storage unavailable for server %s (%s)",
+                server_id,
+                exc,
+            )
+            try:
+                await storage.abort_snapshot(handle)
+            except StorageUnavailableError as abort_exc:
+                _logger.warning(
+                    "could not discard the snapshot staging of server %s (%s)",
+                    server_id,
+                    abort_exc,
+                )
+            raise problem(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable"
             ) from None
         except BaseException:
             # Any failure mid-transfer (client disconnect, extraction error) discards
