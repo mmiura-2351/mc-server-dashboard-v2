@@ -35,6 +35,7 @@ from mc_server_dashboard_api.dependencies import (
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_datetime import UtcDatetime
+from mc_server_dashboard_api.http_offset import QueryOffset
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.identity.api.problems import password_hasher_unavailable
 from mc_server_dashboard_api.identity.api.users import UserResponse
@@ -157,7 +158,7 @@ async def admin_create_user(
 async def list_users(
     use_case: Annotated[ListUsers, Depends(get_list_users)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: QueryOffset = 0,
 ) -> UserListResponse:
     page = await use_case(limit=limit, offset=offset)
     return UserListResponse(

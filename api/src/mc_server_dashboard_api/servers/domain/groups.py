@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from mc_server_dashboard_api.name_characters import (
+    MAX_NAME_LENGTH,
     has_visible_character,
     is_refused_name_character,
 )
@@ -80,10 +81,11 @@ class GroupName:
     """A group's name, unique within its community + kind (DATABASE.md).
 
     It follows the server-name rule (issue #4002): surrounding whitespace is
-    trimmed, and a name that is blank or shows as empty, or that carries a
-    control character, a line or paragraph separator or a lone surrogate, is
-    rejected (:class:`~.value_objects.ServerName`). Uniqueness is enforced by the
-    schema's ``UNIQUE(community_id, kind, name)``.
+    trimmed, and a name that is blank or shows as empty, that carries a control
+    character, a line or paragraph separator or a lone surrogate, or that is
+    longer than :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH`
+    characters (issue #4521), is rejected (:class:`~.value_objects.ServerName`).
+    Uniqueness is enforced by the schema's ``UNIQUE(community_id, kind, name)``.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -95,6 +97,10 @@ class GroupName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidGroupNameError("group name must not be blank")
+        if len(trimmed) > MAX_NAME_LENGTH:
+            raise InvalidGroupNameError(
+                f"group name must be at most {MAX_NAME_LENGTH} characters"
+            )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidGroupNameError(
                 "group name must carry no control character, line separator "

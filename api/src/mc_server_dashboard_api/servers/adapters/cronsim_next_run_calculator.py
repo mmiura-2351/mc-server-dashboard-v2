@@ -41,7 +41,9 @@ class CronsimNextRunCalculator(NextRunCalculator):
             raise InvalidCronExpressionError("expected a 5-field cron expression")
         try:
             CronSim(expr, _PARSE_PROBE)
-        except CronSimError as exc:
+        # A number of more than 4300 digits is a ValueError from ``int()``
+        # inside cronsim, not a CronSimError (issue #4521).
+        except (CronSimError, ValueError) as exc:
             raise InvalidCronExpressionError(str(exc)) from exc
 
     def next_after(self, expr: str, tz: str, after: dt.datetime) -> dt.datetime:
