@@ -331,11 +331,13 @@ network it shares with the api alone (Section 6), and sets
 It is one address, not a subnet, because a bridge gateway is the peer of every
 connection that reaches the API through a published port, from the host or
 from another container: a list that covers a bridge would honour the header
-from all of them. No other peer can hold the address. Docker assigns
-addresses on `mcsd-tunnel` only from a range that excludes it, no other
-service is on that network, and a client through the published port arrives
-from a bridge gateway or from its own address. So a deployment without the
-tunnel accepts no forged header. What stays trusted is `cloudflared` itself,
+from all of them. Docker assigns addresses on `mcsd-tunnel` only from a range
+that excludes it, so another container takes the address only when it is
+started with that address given explicitly (`--ip`), which needs access to the
+Docker API, and that access already owns the host. No other service is on that
+network, and a client through the published port arrives from a bridge gateway
+or from its own address. So a deployment without the tunnel accepts no forged
+header from a peer without that access. What stays trusted is `cloudflared` itself,
 which already terminates every user's traffic: a compromised `cloudflared` can
 write any client address.
 
