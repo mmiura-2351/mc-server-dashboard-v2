@@ -2146,7 +2146,8 @@ container was replaced, so the existing stamp still describes what is running.
 >   not exist yet.
 > - It is skipped, with a `SKIPPED` line and a mark on its last line, when it
 >   cannot tell whether the profile is in use: origin/main cannot be fetched,
->   `python3` is not installed, or the compose config cannot be rendered.
+>   `python3` is not installed or cannot run, or the compose config cannot be
+>   rendered or its services cannot be read.
 > - With the profile in use, it refuses (exit 1) when the filesystem is below
 >   the minimum. It also refuses when it cannot tell: the minimum, the volume
 >   list or `df` cannot be read.
