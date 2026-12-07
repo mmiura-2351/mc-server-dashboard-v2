@@ -24,19 +24,31 @@ from mc_server_dashboard_api.dependencies import (
     get_jar_pool_gc,
     get_jar_pool_stats,
 )
+from mc_server_dashboard_api.gc_pass import ResumePoint
 from mc_server_dashboard_api.identity.domain.entities import User
 from mc_server_dashboard_api.identity.domain.value_objects import (
     EmailAddress,
     UserId,
     Username,
 )
+from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
+from mc_server_dashboard_api.storage.adapters.ownership import ObjectStoreOwnership
 from mc_server_dashboard_api.storage.domain.port import JarPoolStats
-from mc_server_dashboard_api.versions.application.jar_gc import JarGcResult
+from mc_server_dashboard_api.versions.adapters.clock import SystemClock
+from mc_server_dashboard_api.versions.adapters.storage_jar_pool import StorageJarPool
+from mc_server_dashboard_api.versions.application.jar_gc import (
+    JarGcResult,
+    RunJarPoolGc,
+)
+from mc_server_dashboard_api.versions.application.jar_pool_stats import GetJarPoolStats
 from mc_server_dashboard_api.versions.domain.errors import (
     StoreNotOwnedError,
     UnknownServerTypeError,
 )
+from mc_server_dashboard_api.versions.domain.jar_references import LiveJarReferences
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
+from tests.storage.fake_s3 import FakeS3Store
+from tests.storage.faulty_s3 import Faults, faulty_s3_factory
 
 
 class _FakeRefresh:
@@ -86,6 +98,20 @@ class _RecordingRecorder:
 
     async def record(self, event: object) -> None:
         self.events.append(event)
+
+
+class _NoReferences(LiveJarReferences):
+    async def live(self) -> set[str]:
+        return set()
+
+
+def _store_down() -> tuple[ObjectStorage, ObjectStoreOwnership]:
+    """The object store and its owner marker, over a bucket that answers nothing."""
+
+    faults = Faults()
+    faults.always()
+    factory = faulty_s3_factory(FakeS3Store(), faults)
+    return ObjectStorage(factory), ObjectStoreOwnership(factory, bucket="mcsd")
 
 
 def _user(*, admin: bool) -> User:
@@ -192,6 +218,17 @@ def test_jar_pool_stats_requires_platform_admin() -> None:
     assert resp.status_code == 403
 
 
+def test_jar_pool_stats_during_a_store_outage_is_503_storage_unavailable() -> None:
+    # The stats read lists the store's JARs, so an outage answers the 503 every
+    # other store read answers, not a 500 (issue #4395).
+    jars, _ = _store_down()
+    client = _client(stats=GetJarPoolStats(pool=StorageJarPool(jars=jars)))
+    with client:
+        resp = client.get("/api/versions/jar-pool/stats")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+
+
 def test_jar_pool_gc_returns_scanned_deleted_freed_failed() -> None:
     # A pass skips a JAR whose delete failed and still answers 200, so the
     # response must count those, or the caller cannot tell (issue #3871).
@@ -246,3 +283,22 @@ def test_jar_pool_gc_refused_on_a_store_another_database_owns_is_409(
         rec.levelno == logging.ERROR and _REFUSAL in rec.getMessage()
         for rec in caplog.records
     )
+
+
+def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable() -> None:
+    # A pass first reads the store's owner marker, which the outage fails before
+    # the JARs are listed: the real marker, as the app binds it, or the route is
+    # never reached the way production reaches it (issue #4395).
+    jars, ownership = _store_down()
+    gc = RunJarPoolGc(
+        pool=StorageJarPool(jars=jars),
+        references=_NoReferences(),
+        clock=SystemClock(),
+        ownership=ownership,
+        resume_point=ResumePoint(),
+    )
+    client = _client(gc=gc, recorder=_RecordingRecorder())
+    with client:
+        resp = client.post("/api/versions/jar-pool/gc")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
