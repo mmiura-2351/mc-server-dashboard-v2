@@ -5,7 +5,12 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
 import { useToast } from "../components/Toast.tsx";
-import { heartbeatAge, humanizeBytes, statusPill } from "../format.ts";
+import {
+  heartbeatAge,
+  humanizeBytes,
+  statusPill,
+  workerLoad,
+} from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
@@ -150,7 +155,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
                     ))}
                   </td>
                   <td className="num">
-                    {w.assigned_count} / {w.capabilities.max_servers}
+                    {workerLoad(w.assigned_count, w.capabilities.max_servers)}
                   </td>
                   <td className="num">
                     {w.capabilities.resources.cpu_cores}

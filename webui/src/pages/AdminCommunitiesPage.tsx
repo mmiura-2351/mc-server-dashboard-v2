@@ -23,6 +23,7 @@ import { lifecycleErrorMessage } from "./lifecycleErrors.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
 import {
   actionApplies,
+  atRestWriteRefusal,
   type FinalSnapshotRefusal,
   finalSnapshotRefusal,
   normalizeState,
@@ -487,9 +488,14 @@ function AdminServerRow({
     server.desired_state,
     server.worker_assigned,
   );
-  // Held while a Worker is assigned, as on the server's own danger zone: the
-  // stop holds it until the final snapshot settles.
-  const deleteHeld = server.worker_assigned;
+  // The API deletes a server only at rest with no Worker assigned, so Delete is
+  // held wherever it refuses, with the reason, as on the server's own danger
+  // zone: a stop holds its Worker until the final snapshot settles (409
+  // server_assigned), and a running intent no Worker has taken is not at rest
+  // (409 server_not_stopped, #4428).
+  const deleteHeld =
+    atRestWriteRefusal(state, server.desired_state, server.worker_assigned) !==
+    null;
 
   return (
     <tr>
@@ -521,7 +527,11 @@ function AdminServerRow({
         </button>
         {deleteHeld && (
           <div className="field-hint" id={deleteHeldReasonId}>
-            {t("serverDetail.danger.deleteAwaitsRelease")}
+            {t(
+              server.worker_assigned
+                ? "serverDetail.danger.deleteAwaitsRelease"
+                : "serverDetail.danger.deleteNotAtRest",
+            )}
           </div>
         )}
       </td>

@@ -1,7 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
-import { heartbeatAge, humanizeBytes, statusPill } from "../format.ts";
+import {
+  heartbeatAge,
+  humanizeBytes,
+  statusPill,
+  workerLoad,
+} from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
@@ -149,7 +154,7 @@ function Loaded({ workers, backups, jarPool }: LoadedProps) {
                     </span>
                   </td>
                   <td className="num">
-                    {w.assigned_count} / {w.capabilities.max_servers}
+                    {workerLoad(w.assigned_count, w.capabilities.max_servers)}
                   </td>
                   <td>{heartbeatAge(w.last_heartbeat_at, t)}</td>
                 </tr>

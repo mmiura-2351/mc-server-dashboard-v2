@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -37,7 +37,8 @@ const ADMIN = {
 // assertion under parallel load, flaking "5s ago" into "6s ago".
 const NOW = new Date("2026-01-01T00:00:00Z");
 
-// worker-a: online (3 GiB / 4 cores, recent heartbeat). worker-b: draining.
+// worker-a: online (3 GiB / 4 cores, recent heartbeat), capped at 8.
+// worker-b: draining, with no cap (max_servers 0, #4540).
 const WORKERS = {
   workers: [
     {
@@ -62,7 +63,7 @@ const WORKERS = {
       registered_at: NOW.toISOString(),
       capabilities: {
         drivers: ["container"],
-        max_servers: 4,
+        max_servers: 0,
         resources: { cpu_cores: 2, memory_bytes: 1_073_741_824 },
       },
     },
@@ -139,6 +140,17 @@ describe("admin workers page", () => {
     // Heartbeat age is humanized (recent → seconds, older → minutes).
     expect(screen.getByText("5s ago")).toBeInTheDocument();
     expect(screen.getByText("2m ago")).toBeInTheDocument();
+
+    // Load: a capped worker shows assigned / max; max_servers 0 means no cap,
+    // so worker-b shows ∞ rather than "1 / 0" (#4540).
+    const rowOf = (id: string) => {
+      const row = screen.getByText(id).closest("tr");
+      if (row === null) throw new Error(`no row for ${id}`);
+      return within(row);
+    };
+    expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
+    expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
+    expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
   });
 
   it("drains an online worker after confirm with PUT /workers/{id}/drain", async () => {
