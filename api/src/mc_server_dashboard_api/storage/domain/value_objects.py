@@ -121,8 +121,12 @@ class SnapshotId:
 # Version ids are minted by _new_version_id (digits + hex), so only
 # alphanumerics, hyphens and underscores are legitimate.  Rejecting everything
 # else blocks path-traversal payloads (e.g. ``../../../etc/passwd``) before the
-# value reaches a filesystem or object-store path join.
-_VERSION_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]+\Z")
+# value reaches a filesystem or object-store path join.  None is longer than the
+# 29 characters minted (below), so a longer one names no version.  Refusing it
+# keeps a name past 255 bytes off the filesystem, which raised ENAMETOOLONG, and
+# keeps every version's object key within the 1,024 bytes the 847-byte path cap
+# leaves room for (issue #4521).
+_VERSION_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]{1,29}\Z")
 
 # The exact format minted by _new_version_id:
 # ``f"{time.time_ns():020d}-{uuid4().hex[:8]}"`` — always 29 chars, 20

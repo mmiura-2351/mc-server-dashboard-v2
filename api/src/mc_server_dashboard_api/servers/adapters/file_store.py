@@ -164,7 +164,8 @@ def _rel_path(raw: str) -> RelPath:
 
 def _version_id(raw: str) -> VersionId:
     # VersionId construction enforces the retained-version id charset
-    # ([a-zA-Z0-9_-]); a malformed id raises a plain ValueError, surfaced as the
+    # ([a-zA-Z0-9_-], at most 29 characters, issue #4521); a malformed id raises a
+    # plain ValueError, surfaced as the
     # servers file error so a bad client-supplied version id is a 422, not a 500.
     try:
         return VersionId(raw)
