@@ -89,8 +89,12 @@ class FabricCatalog(VersionCatalog):
             raise UnknownVersionError(f"fabric {version}") from exc
         if not _entries(loaders_for_game):
             raise UnknownVersionError(f"fabric {version}")
-        loaders = await self.fetcher.get_json(_LOADER_URL)
-        installers = await self.fetcher.get_json(_INSTALLER_URL)
+        try:
+            loaders = await self.fetcher.get_json(_LOADER_URL)
+            installers = await self.fetcher.get_json(_INSTALLER_URL)
+        except FetchNotFoundError as exc:
+            # A listing itself is missing: the source is unusable (#4378).
+            raise CatalogUnavailableError(str(exc)) from exc
         loader = _newest_stable(loaders, f"fabric {version}: no stable loader")
         installer = _newest_stable(installers, f"fabric {version}: no stable installer")
         return JarSource(
