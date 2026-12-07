@@ -1597,12 +1597,14 @@ its write last. The server then keeps the condition of the publish the store
 decided later under the per-server lock, judged by the generation each was
 decided at (issue #4639). A commit is later than a refusal judged at a lower
 generation than the one it made, and earlier than a refusal judged at that
-generation. Of two refusals at one generation, the later write wins. The
-`working_set_corrupt` refusal of Section 8 is decided before the lock, so it is
-placed by the generation its upload was based on: a commit that moved the store
-past that base supersedes it, even when the check finished after that commit.
-Had that body been clean, it would have been refused as stale. The API keeps
-this order in process, as it does the lock (Section 4.3).
+generation. Of two refusals at one generation, the later write wins, whichever
+was decided first. The data plane's `422 working_set_corrupt` (Section 8) is
+decided before the lock, so it is placed by the store generation the publish
+read before its upload: a commit that moved the store past that generation
+supersedes it, even when the check finished after that commit. Had that body
+been clean, it would have been refused as stale. The API keeps this order in
+process, as it does the lock (Section 4.3). The Worker's own refusal before it
+packs (Section 8) is recorded outside this order.
 
 The gate fires when a staged set dropped **some-but-not-all** region files of a
 dimension that still exists — Minecraft would silently regenerate the missing
