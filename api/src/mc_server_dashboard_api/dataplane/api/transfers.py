@@ -49,12 +49,17 @@ from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 from starlette.types import Message, Send
 
+from mc_server_dashboard_api.dataplane.api.condition_order import (
+    ConditionWriteOrder,
+    ConditionWrites,
+)
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.dependencies import (
     AssignedWorkerLookup,
     ResolvedJarLookup,
     WorkingSetConditionWriter,
     get_assigned_worker_lookup,
+    get_condition_write_order,
     get_resolved_jar_lookup,
     get_snapshot_uploads,
     get_storage,
@@ -215,13 +220,22 @@ def _bounded_missing_regions(
 
 
 async def _write_working_set_condition(
+    writes: ConditionWrites,
     write: WorkingSetConditionWriter,
     community_id: uuid.UUID,
     server_id: uuid.UUID,
     condition: WorkingSetCondition | None,
+    *,
+    generation: int,
 ) -> None:
     """Record what the publish's refusal said for the server's page, or clear it
     once a publish committed (issue #900).
+
+    ``generation`` is the store generation the publish was judged at: the one its
+    commit made, or the base it was refused against. Of two publishes of the
+    server that overlap, the row keeps the later one's condition: the earlier
+    one's write is not made once the later one's was (issue #4639,
+    ``condition_order.py``).
 
     A write that fails is logged and changes nothing of the publish's answer: a
     committed publish answered 500 would have the Worker report a failure for a
@@ -229,15 +243,18 @@ async def _write_working_set_condition(
     still holds until a later publish writes it.
     """
 
-    try:
-        await write(community_id, server_id, condition)
-    except Exception:
-        _logger.warning(
-            "could not %s the working-set condition of server %s",
-            "clear" if condition is None else "record",
-            server_id,
-            exc_info=True,
-        )
+    async def _write() -> None:
+        try:
+            await write(community_id, server_id, condition)
+        except Exception:
+            _logger.warning(
+                "could not %s the working-set condition of server %s",
+                "clear" if condition is None else "record",
+                server_id,
+                exc_info=True,
+            )
+
+    await writes.write(generation, refused=condition is not None, write=_write)
 
 
 async def require_worker_credential(
@@ -509,6 +526,7 @@ async def publish_snapshot(
     working_set_condition: Annotated[
         WorkingSetConditionWriter, Depends(get_working_set_condition_writer)
     ],
+    condition_order: Annotated[ConditionWriteOrder, Depends(get_condition_write_order)],
     content_length: Annotated[int | None, Header()] = None,
     base_generation: Annotated[
         int | None, Header(alias=_BASE_GENERATION_HEADER)
@@ -631,8 +649,13 @@ async def publish_snapshot(
     # Counted as in flight before the transfer-slot wait and the first read below
     # (issue #3950), until the commit has published or the upload has given up:
     # a start that hydrates this Worker waits for it, so the hydrate serves what
-    # it publishes. See ``uploads.py``.
-    async with uploads.track(server_id, publisher), transfer_semaphore:
+    # it publishes. See ``uploads.py``. The working-set condition writes of the
+    # server's publishes in flight are ordered (issue #4639, ``condition_order.py``).
+    async with (
+        uploads.track(server_id, publisher),
+        transfer_semaphore,
+        condition_order.publishing(server_id) as condition_writes,
+    ):
         scope = (CommunityId(community_id), ServerId(server_id))
         # Nothing publishes from a Worker not known to hold the store's working
         # set (issues #3890 and #4024), whatever the base header says; see the
@@ -947,12 +970,15 @@ async def publish_snapshot(
                 corrupt,
             )
             # The server's page shows the refusal, as it does the Worker's own
-            # check's (issue #900).
+            # check's (issue #900). The check ran before the lock, so the refusal
+            # is placed by the base the guard read (``condition_order.py``).
             await _write_working_set_condition(
+                condition_writes,
                 working_set_condition,
                 community_id,
                 server_id,
                 WorkingSetCondition(reason=WorkingSetConditionReason.CORRUPT),
+                generation=current,
             )
             raise problem(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -991,9 +1017,15 @@ async def publish_snapshot(
                 " [truncated]" if truncated else "",
             )
             # The server's page shows the refusal and the names (issue #900):
-            # only this Worker reads the answer.
+            # only this Worker reads the answer. The gate ran under the lock once
+            # the store was re-checked at the base the guard read.
             await _write_working_set_condition(
-                working_set_condition, community_id, server_id, condition
+                condition_writes,
+                working_set_condition,
+                community_id,
+                server_id,
+                condition,
+                generation=current,
             )
             raise problem(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1012,7 +1044,12 @@ async def publish_snapshot(
         # The publish committed, so the refusal the server's page shows, if any,
         # is over (issue #900).
         await _write_working_set_condition(
-            working_set_condition, community_id, server_id, None
+            condition_writes,
+            working_set_condition,
+            community_id,
+            server_id,
+            None,
+            generation=generation,
         )
 
 
