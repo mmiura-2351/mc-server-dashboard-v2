@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# test_deploy_preflight.sh: unit tests for the Postgres major-version guard in
-# scripts/deploy_preflight.sh (issue #2133).
+# test_deploy_preflight.sh: unit tests for the Postgres major-version guard
+# (issue #2133) and the object store free-space guard (issue #4204) in
+# scripts/deploy_preflight.sh.
 #
 # The guard shells out to `sg docker -c "docker ..."`. Both are stubbed on PATH
 # so these tests never reach a real Docker daemon and never touch the live
@@ -28,9 +29,16 @@ fail=0
 ok()        { echo "  PASS: $1"; pass=$((pass + 1)); }
 fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
+# write_compose <dir> <db image> [seaweedfs command line]
+# The seaweedfs service is written only when a command line is given, as the
+# rendered config holds it only while the `object` profile is in use.
 write_compose() {
-	printf 'services:\n  db:\n    image: %s\n    volumes:\n      - db-data:/var/lib/postgresql\nvolumes:\n  db-data:\n' \
+	printf 'services:\n  db:\n    image: %s\n    volumes:\n      - db-data:/var/lib/postgresql\n' \
 		"$2" > "$1/compose.yaml"
+	if [ -n "${3:-}" ]; then
+		printf '  seaweedfs:\n    image: chrislusf/seaweedfs:4.55\n    command: %s\n' "$3" >> "$1/compose.yaml"
+	fi
+	printf 'volumes:\n  db-data:\n' >> "$1/compose.yaml"
 }
 
 # ---------------------------------------------------------------------------
@@ -39,7 +47,7 @@ write_compose() {
 # bin/ -- outside the repo, or the stubs themselves would make the working tree
 # dirty. Prints the base dir.
 #
-#   make_fixture [working-tree image] [origin/main image]
+#   make_fixture [working-tree image] [origin/main image] [seaweedfs command line]
 #
 # The two images are set independently because the guard must read its target
 # from the revision that is about to be deployed. When they differ the repo is
@@ -49,7 +57,7 @@ write_compose() {
 # resolves if the guard really fetches.
 # ---------------------------------------------------------------------------
 make_fixture() {
-	local wt_image="${1:-postgres:18}" origin_image="${2:-}" base dir bin
+	local wt_image="${1:-postgres:18}" origin_image="${2:-}" store_cmd="${3:-}" base dir bin
 	origin_image="${origin_image:-$wt_image}"
 	base="$(mktemp -d)"
 	dir="$base/repo"
@@ -58,7 +66,7 @@ make_fixture() {
 	git -C "$dir" init -b main -q
 	git -C "$dir" config user.email "test@example.com"
 	git -C "$dir" config user.name "Test"
-	write_compose "$dir" "$wt_image"
+	write_compose "$dir" "$wt_image" "$store_cmd"
 	git -C "$dir" add compose.yaml
 	git -C "$dir" commit -q -m "init"
 
@@ -66,7 +74,7 @@ make_fixture() {
 	git -C "$dir" remote add origin "$base/origin.git"
 	git -C "$dir" push -q origin main
 	if [ "$origin_image" != "$wt_image" ]; then
-		write_compose "$dir" "$origin_image"
+		write_compose "$dir" "$origin_image" "$store_cmd"
 		git -C "$dir" commit -q -am "bump the db image"
 		git -C "$dir" push -q origin main
 		git -C "$dir" reset -q --hard HEAD~1
@@ -79,10 +87,10 @@ make_fixture() {
 exec sh -c "$3"
 SGEOF
 
-	# Answers only the three sub-commands the guard issues; the compose.yaml the
-	# guard hands it plus MOCK_VOLUME_EXISTS and MOCK_PG_VERSION drive each case.
-	# MOCK_RUN_LOG, when set, records the probe invocation so a test can assert
-	# which image it used.
+	# Answers only the three sub-commands the guards issue; the compose.yaml the
+	# guard hands it plus MOCK_VOLUME_EXISTS, MOCK_PG_VERSION, MOCK_DF_FIGURES and
+	# MOCK_DF_FAILS drive each case. MOCK_RUN_LOG, when set, records the probe
+	# invocation so a test can assert which image it used.
 	cat > "$bin/docker" << 'DOCKEREOF'
 #!/bin/sh
 case "$1 $2" in
@@ -96,8 +104,16 @@ case "$1 $2" in
 			yaml="$(cat compose.yaml)"
 		fi
 		image="$(printf '%s\n' "$yaml" | sed -n 's/^[[:space:]]*image:[[:space:]]*//p' | head -1)"
-		printf '{"services": {"db": {"image": "%s"}}, "volumes": {"db-data": {"name": "%s"}}}\n' \
-			"$image" "${MOCK_VOLUME_NAME-testproj_db-data}"
+		# The seaweedfs service is rendered only when the fixture wrote one, with
+		# its command line as the script of an `sh -c` entrypoint, as in the real
+		# compose.yaml.
+		store_cmd="$(printf '%s\n' "$yaml" | sed -n 's/^[[:space:]]*command:[[:space:]]*//p')"
+		store=""
+		if [ -n "$store_cmd" ]; then
+			store="$(printf ', "seaweedfs": {"image": "chrislusf/seaweedfs:4.55", "entrypoint": ["sh", "-c", "exec %s"]}' "$store_cmd")"
+		fi
+		printf '{"services": {"db": {"image": "%s"}%s}, "volumes": {"db-data": {"name": "%s"}, "seaweedfs-data": {"name": "testproj_seaweedfs-data"}}}\n' \
+			"$image" "$store" "${MOCK_VOLUME_NAME-testproj_db-data}"
 		;;
 	"volume ls")
 		# The guard LISTS volumes rather than inspecting one, so that a daemon
@@ -107,6 +123,7 @@ case "$1 $2" in
 		# A host's other volumes come back too, including one whose name has the
 		# target as a prefix: the match has to be exact, not a substring.
 		echo "${MOCK_VOLUME_NAME-testproj_db-data}-old"
+		echo "testproj_seaweedfs-data"
 		[ "${MOCK_VOLUME_EXISTS:-1}" = "1" ] && echo "${MOCK_VOLUME_NAME-testproj_db-data}"
 		exit 0
 		;;
@@ -117,6 +134,13 @@ case "$1 $2" in
 		# back together with spaces (#2308).
 		if [ -n "${MOCK_RUN_LOG:-}" ]; then
 			printf '%s\n' "$@" >> "$MOCK_RUN_LOG"
+		fi
+		# `run --rm --entrypoint df ...` is the store probe: busybox `df -P`.
+		if [ "$4" = "df" ]; then
+			[ "${MOCK_DF_FAILS:-0}" = "1" ] && exit 1
+			echo "Filesystem           1024-blocks    Used Available Capacity Mounted on"
+			echo "/dev/sda1 ${MOCK_DF_FIGURES:-100000 50000 50000 50%} /probedata"
+			exit 0
 		fi
 		printf '%s\n' "${MOCK_PG_VERSION:-}"
 		;;
@@ -543,6 +567,72 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	else
 		fail_test "quoted volume name: the probe's -v argument was mangled -- $(cat "$base/run.log" 2> /dev/null)"
 	fi
+	rm -rf "$base"
+}
+
+# ---------------------------------------------------------------------------
+echo
+echo "=== deploy_preflight object store free-space guard tests ==="
+
+# The incoming compose.yaml's seaweedfs command line.
+store_cmd="weed server -dir=/data -volume.minFreeSpace=5 -volume.max=70"
+
+# Figures where only Available over 1024-blocks reads as low: 4990 of 100000 is
+# 4.99%, below 5, while Size minus Used is 10% free and the Capacity column
+# (used over used plus available, rounded up) is 95%, i.e. 5% free.
+low_figures="100000 90000 4990 95%"
+
+# --- 19. The store's filesystem is below the incoming minimum -- refuse ---
+{
+	base="$(make_fixture postgres:18 "" "$store_cmd")"
+	run_preflight "$base" MOCK_DF_FIGURES="$low_figures"
+	if [ "$exit_code" -ne 0 ]; then
+		ok "store below the minimum: deploy refused"
+	else
+		fail_test "store below the minimum: expected refusal, got exit 0 -- $output"
+	fi
+	case "$output" in
+		*"4.99%"*"5%"*"MCSD_ALLOW_LOW_STORE_SPACE=1"*)
+			ok "store below the minimum: message names the figures and the override" ;;
+		*)
+			fail_test "store below the minimum: message lacks the figures or the override -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
+# --- 20. df on the store's volume cannot be read -- refuse ---
+{
+	base="$(make_fixture postgres:18 "" "$store_cmd")"
+	run_preflight "$base" MOCK_DF_FAILS=1
+	if [ "$exit_code" -ne 0 ]; then
+		ok "store df unreadable: deploy refused"
+	else
+		fail_test "store df unreadable: expected refusal, got exit 0 -- $output"
+	fi
+	case "$output" in
+		*"testproj_seaweedfs-data"*"MCSD_ALLOW_LOW_STORE_SPACE=1"*)
+			ok "store df unreadable: message names the volume and the override" ;;
+		*)
+			fail_test "store df unreadable: message lacks the volume or the override -- $output" ;;
+	esac
+	rm -rf "$base"
+}
+
+# --- 21. The override skips the check, and says so ---
+{
+	base="$(make_fixture postgres:18 "" "$store_cmd")"
+	run_preflight "$base" MOCK_DF_FIGURES="$low_figures" MCSD_ALLOW_LOW_STORE_SPACE=1
+	if [ "$exit_code" -eq 0 ]; then
+		ok "override set: deploy allowed with the store below the minimum"
+	else
+		fail_test "override set: expected exit 0, got $exit_code -- $output"
+	fi
+	case "$output" in
+		*"SKIPPED the object store free-space check"*)
+			ok "override set: the skip is reported" ;;
+		*)
+			fail_test "override set: the skip is not reported -- $output" ;;
+	esac
 	rm -rf "$base"
 }
 
