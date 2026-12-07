@@ -686,6 +686,23 @@ What remains is the window from a check until the writes it guards are done: a
 lock lost there goes unnoticed, and closing it would take fencing tokens that
 neither the database writes nor the storage backends check.
 
+### The API process lock
+
+The API runs as one process per database (issue #3903;
+[`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 4). At startup, before it
+touches the store, it takes a session-level advisory lock on the fixed key
+`0x6D63_7364_0002` and holds it on a connection of its own, in AUTOCOMMIT, until
+it exits; it releases it after the rest of its shutdown. An advisory lock is
+scoped to its database, so the lock is per database. A second API process waits
+up to 10 s for it, then logs an ERROR naming the holder's session (pid, client
+address, connection time) and does not start. Every 10 s the holder checks
+`pg_locks` for its own session. A lock lost with its session is taken again on a
+new one. A lock another session holds by then stops the process at once,
+whether that session is another API process's or the process's own former one
+that has not ended yet, as on a stalled connection to a remote database. The
+operator commands do not take it. Like the lifecycle lock, it needs a direct or
+session-pooled connection.
+
 ### `worker` — no table (in-memory registry)
 
 **Decision: there is no durable `worker` table.** Worker registration,

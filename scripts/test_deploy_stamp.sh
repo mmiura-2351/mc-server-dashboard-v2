@@ -48,7 +48,9 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #   MOCK_BUILD_STATUS  exit status of `docker build`      (default 0)
 #   MOCK_UP_STATUS     exit status of `docker compose up` (default 0)
 #   MOCK_HEALTH_STATUS exit status of the healthcheck curl (default 0)
-# and every docker invocation is appended to $MOCK_LOG.
+# and every docker invocation is appended to $MOCK_LOG. `docker compose config`
+# always succeeds and resolves project `mcsd`, which the real
+# scripts/compose_project.sh, copied in, reads the image tags from.
 #
 # Prints the base dir.
 # ---------------------------------------------------------------------------
@@ -63,6 +65,7 @@ make_fixture() {
 	git -C "$dir" config user.name "Test"
 	printf '#!/bin/sh\nexit 0\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
+	cp "$SCRIPTS_DIR/compose_project.sh" "$dir/scripts/"
 	printf 'services: {}\n' > "$dir/compose.yaml"
 	printf 'API_HTTP_PORT=8000\n' > "$dir/.env"
 	echo v1 > "$dir/api/main.py"
@@ -84,9 +87,10 @@ SGEOF
 	cat > "$bin/docker" << 'DOCKEREOF'
 #!/bin/sh
 echo "docker $*" >> "$MOCK_LOG"
-case "$1" in
-	build)   exit "${MOCK_BUILD_STATUS:-0}" ;;
-	compose) exit "${MOCK_UP_STATUS:-0}" ;;
+case "$1 $2" in
+	build*)           exit "${MOCK_BUILD_STATUS:-0}" ;;
+	"compose config") echo "COMPOSE_PROJECT_NAME=mcsd"; exit 0 ;;
+	compose*)         exit "${MOCK_UP_STATUS:-0}" ;;
 esac
 exit 0
 DOCKEREOF
