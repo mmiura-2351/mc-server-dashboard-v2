@@ -2080,6 +2080,90 @@ def test_a_failed_working_set_condition_write_leaves_the_publish_answer(
     assert "working-set condition" in caplog.text
 
 
+# 22 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(22 * 10 + 30)
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("refused", "committed"), ("committed", "refused")],
+    ids=["refused-then-committed", "committed-then-refused"],
+)
+def test_overlapping_publishes_leave_the_condition_of_the_later_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    # Issue #4639: two publishes of one server overlap. The one that is first
+    # under the storage lock is held in its own step after that lock, where
+    # production spends the time: a refused one removes its staging, a committed
+    # one the snapshot it superseded. The other runs to its answer meanwhile.
+    # The row ends with the condition of the later one.
+    import mc_server_dashboard_api.storage.adapters.fs as fs_mod
+
+    # Production admits four transfers at once; one would queue the second
+    # publish behind the first.
+    client, storage = _setup(tmp_path, transfer_semaphore=asyncio.Semaphore(4))
+    written = _record_conditions()
+    community, server = _scope()
+    healthy_mca = bytes(2 * 4096)  # a structurally valid empty region.
+    full = {
+        "world/region/r.0.0.mca": healthy_mca,
+        "world/region/r.0.1.mca": healthy_mca,
+    }
+    bodies = {
+        "refused": _tar_bytes({"world/region/r.0.0.mca": healthy_mca}),
+        "committed": _tar_bytes(full),
+    }
+    asyncio.run(_publish(storage, community, server, full))
+
+    reached, release = threading.Event(), threading.Event()
+
+    def _held_once(step: Callable[..., Awaitable[None]]) -> Callable[..., Any]:
+        async def _step(*args: Any, **kwargs: Any) -> None:
+            if not reached.is_set():
+                reached.set()
+                # No timeout: the ``finally`` below releases it on every path.
+                await asyncio.to_thread(release.wait)
+            await step(*args, **kwargs)
+
+        return _step
+
+    if first == "refused":
+        monkeypatch.setattr(
+            storage, "_discard_staging", _held_once(storage._discard_staging)
+        )
+    else:
+        monkeypatch.setattr(
+            fs_mod, "_reclaim_superseded", _held_once(fs_mod._reclaim_superseded)
+        )
+
+    answers: dict[str, int] = {}
+
+    def _post(which: str) -> None:
+        answers[which] = client.post(
+            _url(community, server, "snapshot"),
+            content=bodies[which],
+            headers=_auth(),
+        ).status_code
+
+    with client:
+        early = threading.Thread(target=_post, args=(first,))
+        early.start()
+        try:
+            # The first publish was decided under the storage lock and released
+            # it, and has not written its condition yet.
+            assert reached.wait(120)
+            _post(second)
+        finally:
+            release.set()
+            early.join(120)
+
+    assert answers == {"refused": 422, "committed": 204}
+    later = written[-1][2]
+    if second == "committed":
+        assert later is None
+    else:
+        assert later is not None
+        assert later.reason is WorkingSetConditionReason.INCOMPLETE
+
+
 # 36 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
 @pytest.mark.timeout(36 * 10 + 30)
 def test_snapshot_partial_region_loss_report_dir_list_over_cap_is_truncated(
