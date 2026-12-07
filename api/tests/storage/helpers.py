@@ -327,13 +327,14 @@ def _old_gnu_sparse_member(
 # real size, a map entry with a negative offset or length, one that ends past the
 # real size, and entries that overlap or are out of order, across the PAX formats
 # 0.0, 0.1 and 1.0 and the old GNU type ``S`` header. Then (issue #3828) a real
-# size of 2**63 bytes, past any file offset; a PAX ``size`` record that
-# disagrees with the sparse real size, after it or before it, each stored so
-# ``tarfile`` reads the member and the next header where they are; and a format
-# 0.1 member named by its PAX ``path``, as GNU tar renames one with a long name,
-# rather than by its ``GNU.sparse.name``. Then (issue #3869) a map of 10,001
-# regions, one more than a member may have, in each format: each region in order
-# and inside the real size, so the count alone refuses it.
+# size of 2**63 bytes, past any file offset, and two headers ``tarfile``
+# misreads: a PAX ``size`` record that disagrees with the sparse real size,
+# after it or before it, each stored so ``tarfile`` reads the member and the next
+# header where they are; and a format 0.1 member named by its PAX ``path``, as
+# GNU tar renames one with a long name, rather than by its ``GNU.sparse.name``.
+# Then (issue #3869) a map of 10,001 regions, one more than a member may have, in
+# each format: each region in order and inside the real size, so the count alone
+# refuses it.
 _SPARSE_NAME = "world/sparse.dat"
 _LONG_SPARSE_NAME = "world/" + "l" * 100 + ".dat"
 _SPARSE_1_0_MAP_OF_8 = _padded(b"1\n0\n8\n")

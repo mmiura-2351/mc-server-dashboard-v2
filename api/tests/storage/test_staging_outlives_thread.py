@@ -1,15 +1,16 @@
 """A staging dir outlives the threads using it (#3583).
 
-Restore, the backup fsck and the snapshot ingest run their work on staging under
-``incoming/`` on executor threads. Cancelling the caller does not stop such a
-thread, so a cleanup that removes the staging as the caller unwinds pulls it from
-under the thread, which can then fail spuriously, recreate paths after the
-cleanup, or publish a half-removed tree.
+Restore and the snapshot ingest run their work on staging under ``incoming/``,
+and the backup fsck on staging in local temp (issue #3537), on executor threads.
+Cancelling the caller does not stop such a thread, so a cleanup that removes the
+staging as the caller unwinds pulls it from under the thread, which can then fail
+spuriously, recreate paths after the cleanup, or publish a half-removed tree.
 
 Each case pauses the thread inside its work, cancels the caller (which must
-re-raise ``CancelledError`` at once), and checks the staging survives and stays
-pinned against the sweep while the thread is paused. Once the thread is let go,
-the staging is removed and its active-staging lease released.
+re-raise ``CancelledError`` at once), and checks the staging survives while the
+thread is paused, a staging under ``incoming/`` pinned against the sweep. Once
+the thread is let go, the staging is removed and its active-staging lease
+released.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import builtins
 import concurrent.futures
 import contextlib
 import io
+import tempfile
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -136,7 +138,9 @@ async def _assert_staging_waits_for_the_thread(
     try:
         await asyncio.to_thread(storage.sweep)
         assert staging.is_dir()
-        assert storage._is_staging_active(staging)
+        # The backup fsck's staging, in local temp, is out of the sweep's reach.
+        if staging.parent.name == "incoming":
+            assert storage._is_staging_active(staging)
         assert not released.is_set()
     finally:
         pause.resume.set()
@@ -209,13 +213,19 @@ async def test_a_cancelled_backup_op_keeps_its_staging_until_its_thread_finishes
     await publish(storage, community, server, {"a.txt": b"OLD"})
     key = await storage.create_backup_from_current(community, server)
     await publish(storage, community, server, {"a.txt": b"NEW"})
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     released = _watch_release(storage, monkeypatch)
     arm(storage, pause, monkeypatch)
     task = asyncio.ensure_future(op(storage, community, server, key))
     # A bound, not a delay: the later pauses wait behind the op's fsyncs, which
     # can stall on a loaded host (issue #3624).
     assert await asyncio.to_thread(pause.entered.wait, 120)
-    staging = _only_staging(storage, community, server)
+    if op is _check_health:
+        (staging,) = temp.iterdir()
+    else:
+        staging = _only_staging(storage, community, server)
 
     await _cancel_promptly(task)
 
@@ -376,6 +386,9 @@ async def test_a_backup_op_whose_jobs_end_at_once_removes_its_staging_before_it_
     community, server = new_scope()
     await publish(storage, community, server, {"a.txt": b"OLD"})
     key = await storage.create_backup_from_current(community, server)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     asyncio.get_running_loop().set_default_executor(_FinishedAtSubmit())
     if fails:
         monkeypatch.setattr(fs, "check_working_set", _raise_job_fault)
@@ -385,6 +398,7 @@ async def test_a_backup_op_whose_jobs_end_at_once_removes_its_staging_before_it_
 
     incoming = storage._server_root(community, server) / "incoming"
     assert not incoming.exists() or not any(incoming.iterdir())
+    assert list(temp.iterdir()) == []
     assert not storage._active_staging
 
 
@@ -663,7 +677,7 @@ async def test_a_refusal_whose_cleanup_fails_still_raises_the_refusal(
         await storage.commit_snapshot(handle, **kwargs)
 
     assert not storage._is_staging_active(staging)
-    assert "the sweep reclaims it" in caplog.text
+    assert "the sweep reclaims it under incoming/" in caplog.text
 
 
 def _count_releases(storage: FsStorage, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
@@ -1050,7 +1064,8 @@ def _assert_removal_fault_logged(
         record
         for record in caplog.records
         if record.getMessage()
-        == f"removing the staging {staging} failed; the sweep reclaims it"
+        == f"removing the staging {staging} failed; the sweep reclaims it under "
+        "incoming/, elsewhere it stays until removed"
     ]
     assert len(faults) == 1
     assert faults[0].exc_info is not None

@@ -323,6 +323,113 @@ describe("App route guards", () => {
     expect(flash).toBe(false);
   });
 
+  describe("after a community delete from the General tab (#4640)", () => {
+    // An owner who may delete. GET /communities answers `before` until the
+    // DELETE; the refetch after it is held until the returned `release` is
+    // called, a slow list GET.
+    function ownerDeleting(
+      before: Array<{ id: string; name: string }>,
+      after: Array<{ id: string; name: string }>,
+    ) {
+      let deleted = false;
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      fetchMock.mockImplementation(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (init?.method === "DELETE") {
+            deleted = true;
+            return Promise.resolve(new Response(null, { status: 204 }));
+          }
+          if (url === "/api/communities") {
+            return deleted
+              ? held.then(() => jsonResponse(after))
+              : Promise.resolve(jsonResponse(before));
+          }
+          if (url.endsWith("/me/permissions")) {
+            return Promise.resolve(
+              jsonResponse({ permissions: ["community:delete"], grants: [] }),
+            );
+          }
+          const community = before.find(
+            (c) => url === `/api/communities/${c.id}`,
+          );
+          if (community !== undefined) {
+            return Promise.resolve(jsonResponse(community));
+          }
+          if (url.endsWith("/servers")) {
+            return Promise.resolve(jsonResponse([]));
+          }
+          return Promise.resolve(tokenResponse());
+        },
+      );
+      return () => release();
+    }
+
+    async function deleteCommunity(name: string) {
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: t("communitySettings.general.deleteButton"),
+        }),
+      );
+      fireEvent.change(screen.getByPlaceholderText(name), {
+        target: { value: name },
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("communitySettings.general.deleteConfirm"),
+        }),
+      );
+    }
+
+    it("lands on the empty state when the only community is deleted", async () => {
+      const release = ownerDeleting([{ id: "beta", name: "Beta" }], []);
+      renderAt("/communities/beta/settings#general");
+
+      await deleteCommunity("Beta");
+
+      expect(
+        await screen.findByRole("heading", { name: t("noCommunity.title") }),
+      ).toBeInTheDocument();
+      release();
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe("/"),
+      );
+      expect(
+        screen.getByRole("heading", { name: t("noCommunity.title") }),
+      ).toBeInTheDocument();
+    });
+
+    it("lands on the surviving community when one of two is deleted", async () => {
+      const alpha = { id: "alpha", name: "Alpha" };
+      const release = ownerDeleting(
+        [alpha, { id: "beta", name: "Beta" }],
+        [alpha],
+      );
+      renderAt("/communities/beta/settings#general");
+
+      await deleteCommunity("Beta");
+
+      await waitFor(() =>
+        expect(screen.getByTestId("url").textContent).toBe(
+          "/communities/alpha",
+        ),
+      );
+      release();
+      await waitFor(() =>
+        expect(
+          screen.getByRole("heading", { name: t("page.dashboard") }),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("url").textContent).toBe("/communities/alpha");
+      expect(
+        screen.queryByText(t("community.notFound.title")),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("renders the login page for signed-out users without shell chrome", async () => {
     fetchMock.mockResolvedValue(new Response("", { status: 401 }));
 
