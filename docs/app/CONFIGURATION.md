@@ -140,11 +140,12 @@ keys, `auth.password.policy`, `auth.registration.open`, `snapshot.*`,
 `memory_limit.*`, `storage.version_retention` and
 `relay.session_retention_days`. When `.env` does not set one of them, the API's
 own default applies, but one set blank in `.env` (`NAME=`) reaches the API as
-an empty string, and the API refuses to start. A list-valued key takes a JSON
-array in the environment, `.env` included:
+an empty string, and the API refuses to start. A list-valued API setting takes
+a JSON array in the environment, `.env` included:
 `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["172.18.0.0/16"]`. A bare
-`172.18.0.0/16` stops startup with an error that names neither the variable
-nor the key. `auth.proxy.trusted_proxies` is the only list-valued key. To set a
+`172.18.0.0/16` stops the API's startup with an error that names neither the
+variable nor the key. `auth.proxy.trusted_proxies` is the API's only
+list-valued setting. To set a
 key that is not forwarded, put it in a `compose.override.yaml` beside
 `compose.yaml`, which `docker compose` merges and `.gitignore` lists:
 
