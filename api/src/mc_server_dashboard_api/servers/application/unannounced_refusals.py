@@ -28,9 +28,11 @@ while its Worker is connected (issue #4621). ``held_awaiting_hydrate`` reads
 this record as well. With it, ``StopServer``'s release of a stale assignment
 sends that row the stop again until a later write of the refusal is confirmed or
 the server is released, as it does for a refusal the row records, and
-``ReleaseHeldServer`` releases the row (issue #4635). Both records are forgotten
-at the same points. A late refusal's write is not recorded apart: only its failed
-COMMIT is recorded, for the retry above.
+``ReleaseHeldServer`` releases the row (issue #4635). The stop sent again writes
+that refusal before it is sent, whatever the Worker answers (issue #4643), so once
+the database is back the row records it, and the server read offers the release.
+Both records are forgotten at the same points. A late refusal's write is not
+recorded apart: only its failed COMMIT is recorded, for the retry above.
 
 Held in memory, like ``unrecorded_stops.py``. An API restart loses the entry, and
 the frame is then not published. That is accepted: the hold is the row, so a

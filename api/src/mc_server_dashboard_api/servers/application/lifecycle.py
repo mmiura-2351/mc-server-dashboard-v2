@@ -3153,9 +3153,10 @@ class StopServer:
         alike (issue #4111): the snapshot the row is held for is still owed, and
         a stop while its Worker is gone must not mistake the row for one never
         refused. A later refusal rewrites it. It is written only from here,
-        from the late result of a final snapshot and from a stop refused over a
-        leftover (issue #4596), all under the stop-convergence claim, so the
-        value this reads before the dispatch is still the row's when it answers.
+        from the late result of a final snapshot, from a stop refused over a
+        leftover (issue #4596) and, when that write failed, from the next stop
+        sent (issue #4643), all under the stop-convergence claim, so the value
+        this reads before the dispatch is still the row's when it answers.
 
         A row whose Worker is not known to hold the store's working set
         (``awaiting_hydrate``: it has not hydrated the server under this assignment,
@@ -3455,7 +3456,9 @@ class StopServer:
         refused retry writes the refusal. The entity keeps ``recorded`` too. The
         failed write is recorded (``unannounced_refusals``, issue #4627): a row
         awaiting its hydrate takes no final snapshot, so the release of a stale
-        assignment holds it on that record as on a refusal the row records.
+        assignment holds it on that record as on a refusal the row records, and
+        the next stop sent to it writes the refusal before it is sent, whatever
+        the Worker answers (``_redispatch_stop``, issue #4643).
 
         A COMMIT that fails, or whose caller is cancelled at its await, may
         have landed with its answer unread, and then the row holds the refusal
@@ -3553,6 +3556,15 @@ class StopServer:
         not sent, and one that compared before it is queued ahead of this stop,
         which then stops it for real. Without it, a newer start could read the
         count a failed start read, and that start's revert could undo it.
+
+        A row awaiting its hydrate whose write of the stop's ``UNAVAILABLE``
+        refusal may not have landed (``unannounced_refusals``, issue #4627), and
+        that records none, gets that refusal written before the stop is sent,
+        whatever the Worker then answers (issue #4643). The row is then held by
+        the refusal it records, which the server read and the status frame carry,
+        so the WebUI offers the release without the snapshot that the API accepts
+        for it. A write that fails again leaves the row held by the record, and
+        the stop is sent all the same.
         """
 
         async with self.uow:
@@ -3564,6 +3576,17 @@ class StopServer:
                 raise InvalidLifecycleTransitionError(str(server_id.value))
             worker_id = server.assigned_worker_id
             self.stop_intents.bump(server_id)
+
+        if (
+            server.awaiting_hydrate
+            and server.final_snapshot_refusal is None
+            and self.unannounced_refusals.unconfirmed(server_id)
+        ):
+            # The refusal whose write may not have landed is owed to the row, so
+            # the server read offers the release it is held for (issue #4643).
+            await self._record_final_snapshot_refusal(
+                server, worker_id, FinalSnapshotRefusal.UNAVAILABLE, recorded=None
+            )
 
         self.stop_refusals.forget(server_id)
         self.unrecorded_stops.forget(server_id)

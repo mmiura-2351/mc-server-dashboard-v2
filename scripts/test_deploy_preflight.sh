@@ -89,8 +89,9 @@ SGEOF
 
 	# Answers only the three sub-commands the guards issue; the compose.yaml the
 	# guard hands it plus MOCK_VOLUME_EXISTS, MOCK_PG_VERSION, MOCK_DF_FIGURES and
-	# MOCK_DF_FAILS drive each case. MOCK_RUN_LOG, when set, records the probe
-	# invocation so a test can assert which image it used.
+	# MOCK_DF_FAILS drive each case. MOCK_COMPOSE_OUTPUT, when set, replaces the
+	# rendered config. MOCK_RUN_LOG, when set, records the probe invocation so a
+	# test can assert which image it used.
 	cat > "$bin/docker" << 'DOCKEREOF'
 #!/bin/sh
 case "$1 $2" in
@@ -102,6 +103,10 @@ case "$1 $2" in
 			yaml="$(cat)"
 		else
 			yaml="$(cat compose.yaml)"
+		fi
+		if [ -n "${MOCK_COMPOSE_OUTPUT:-}" ]; then
+			printf '%s\n' "$MOCK_COMPOSE_OUTPUT"
+			exit 0
 		fi
 		image="$(printf '%s\n' "$yaml" | sed -n 's/^[[:space:]]*image:[[:space:]]*//p' | head -1)"
 		# The seaweedfs service is rendered only when the fixture wrote one, with
@@ -634,6 +639,34 @@ low_figures="100000 90000 4990 95%"
 			fail_test "override set: the skip is not reported -- $output" ;;
 	esac
 	rm -rf "$base"
+}
+
+# --- 22. The render is not parsed into services -- skip, never refuse ---
+# Until the parser has read the services, nothing says the `object` profile is
+# in use, so an fs host must not be refused (#4651).
+{
+	for label in "python3 fails to run" "compose render is not JSON"; do
+		base="$(make_fixture)"
+		if [ "$label" = "python3 fails to run" ]; then
+			printf '#!/bin/sh\nexit 1\n' > "$base/bin/python3"
+			chmod +x "$base/bin/python3"
+			run_preflight "$base"
+		else
+			run_preflight "$base" MOCK_COMPOSE_OUTPUT="WARNING: not json"
+		fi
+		if [ "$exit_code" -eq 0 ]; then
+			ok "fs host, $label: deploy allowed"
+		else
+			fail_test "fs host, $label: expected exit 0, got $exit_code -- $output"
+		fi
+		case "$output" in
+			*"SKIPPED the object store free-space check"*"(Object store free-space check skipped -- see above.)"*)
+				ok "fs host, $label: the store skip is reported and marked" ;;
+			*)
+				fail_test "fs host, $label: the store skip is not reported and marked -- $output" ;;
+		esac
+		rm -rf "$base"
+	done
 }
 
 # ---------------------------------------------------------------------------
