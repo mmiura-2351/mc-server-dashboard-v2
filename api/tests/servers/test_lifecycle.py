@@ -2176,8 +2176,8 @@ async def test_a_kept_server_whose_stop_was_refused_over_a_leftover_stays_held(
     # the reconciler releases the row until the Worker confirms a stop. That
     # holds when a database outage fails the write of the refusal too (issues
     # #4103, #4627): the row then records none, and this process's record of
-    # the failed write holds it, also past a re-sent stop the Worker answers
-    # BUSY.
+    # the failed write holds it until a stop sent again writes the refusal, as
+    # one the Worker answers BUSY does (issue #4643).
     uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
         "untracked_container",
         servers=(
@@ -2240,13 +2240,15 @@ async def test_the_operator_releases_a_kept_server_held_by_a_failed_refusal_writ
 ):
     # Issue #4635. A database outage failed the write of the Worker's UNAVAILABLE
     # refusal, so only this process's record of that write holds the kept server
-    # (issue #4627), also past a re-sent stop the Worker answers BUSY. Release
-    # without saving releases it as it releases one whose row records the
-    # refusal, and the record ends with the hold.
+    # (issue #4627), also past a re-sent stop the Worker answers BUSY, whose own
+    # write of the refusal the outage fails too (issue #4643). Release without
+    # saving releases it as it releases one whose row records the refusal, and
+    # the record ends with the hold.
     uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
         "untracked_container",
         servers=RefusalWriteFailsRepository(
-            DatabaseOutageError("database unreachable")
+            DatabaseOutageError("database unreachable"),
+            DatabaseOutageError("database unreachable"),
         ),
     )
     community_id = uow.servers.by_id[server_id].community_id
@@ -2282,6 +2284,46 @@ async def test_the_operator_releases_a_kept_server_held_by_a_failed_refusal_writ
     assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
     assert released.assigned_worker_id is None
     assert uow.servers.by_id[server_id].assigned_worker_id is None
+    assert not stop.unannounced_refusals.unconfirmed(server_id)
+
+
+async def test_a_stop_sent_again_writes_the_refusal_whose_write_failed() -> None:
+    # Issue #4643. A database outage failed the write of the Worker's UNAVAILABLE
+    # refusal of a kept server's stop. Once the database is back, the next stop
+    # sent to the server writes that refusal to the row whatever the Worker
+    # answers, here BUSY, so the server read carries the hold the release
+    # without saving is offered for, and the record of the failed write ends.
+    uow, cp, outcomes, server_id = await _keep_on_refused_hydrate(
+        "untracked_container",
+        servers=RefusalWriteFailsRepository(
+            DatabaseOutageError("database unreachable")
+        ),
+    )
+    community_id = uow.servers.by_id[server_id].community_id
+    worker_id = uow.servers.by_id[server_id].assigned_worker_id
+    outcomes["stop"] = CommandOutcome(
+        status=worker_status("StopServer", "untracked_container"), message="refused"
+    )
+    stop = _stop_use_case(uow, cp)
+    with pytest.raises(CommandDispatchError):
+        await stop(community_id=community_id, server_id=server_id)
+    await uow.servers.record_observed_state(
+        server_id,
+        ObservedState.STOPPED,
+        _LATER + dt.timedelta(seconds=1),
+        expected_worker=worker_id,
+    )
+    outcomes["stop"] = CommandOutcome(status=CommandStatus.BUSY, message="busy")
+
+    with pytest.raises(CommandDispatchError):
+        await stop(community_id=community_id, server_id=server_id)
+
+    assert [kind for kind, _, _ in cp.dispatched] == ["hydrate", "stop", "stop"]
+    stored = uow.servers.by_id[server_id]
+    assert (stored.assigned_worker_id, stored.final_snapshot_refusal) == (
+        worker_id,
+        FinalSnapshotRefusal.UNAVAILABLE,
+    )
     assert not stop.unannounced_refusals.unconfirmed(server_id)
 
 
