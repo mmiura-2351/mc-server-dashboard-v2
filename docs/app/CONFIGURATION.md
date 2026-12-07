@@ -140,9 +140,13 @@ keys, `auth.password.policy`, `auth.registration.open`, `snapshot.*`,
 `memory_limit.*`, `storage.version_retention` and
 `relay.session_retention_days`. When `.env` does not set one of them, the API's
 own default applies, but one set blank in `.env` (`NAME=`) reaches the API as
-an empty string, and the API refuses to start. To set a key that is not forwarded,
-put it in a `compose.override.yaml` beside `compose.yaml`, which `docker
-compose` merges and `.gitignore` lists:
+an empty string, and the API refuses to start. A list-valued key takes a JSON
+array in the environment, `.env` included:
+`MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["172.18.0.0/16"]`. A bare
+`172.18.0.0/16` stops startup with an error that names neither the variable
+nor the key. `auth.proxy.trusted_proxies` is the only list-valued key. To set a
+key that is not forwarded, put it in a `compose.override.yaml` beside
+`compose.yaml`, which `docker compose` merges and `.gitignore` lists:
 
 ```yaml
 services:
@@ -1585,7 +1589,7 @@ trustworthy client IP.
 | Key | Default | Meaning |
 |---|---|---|
 | `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded-for header at all. |
-| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. |
+| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["172.18.0.0/16"]` (Section 2). |
 
 ### 7.4 Open-registration abuse controls
 
