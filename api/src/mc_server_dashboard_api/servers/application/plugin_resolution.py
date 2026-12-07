@@ -1043,9 +1043,11 @@ class ApplyPluginResolution:
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
             # Nor is ``FileAlreadyExistsError``: the content directory is a regular
-            # file, in the way of every jar written there (issue #4233). Nor is a
-            # store outage, which every dep would meet too: each dep before it is
-            # installed whole or taken back, so a repeat re-plans (issue #3317).
+            # file, in the way of every jar written there (issue #4233), or
+            # something that is not the dep's jar has its name (issue #4684). Nor
+            # is a store outage, which every dep would meet too: each dep before
+            # it is installed whole or taken back, so a repeat re-plans (issue
+            # #3317).
             try:
                 plugin = await self.install_from_catalog(
                     community_id=community_id,
