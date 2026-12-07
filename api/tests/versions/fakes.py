@@ -105,6 +105,8 @@ class FakeDocumentFetcher(JsonFetcher):
         self.calls.append(url)
         if self.fail:
             raise FetchError(f"forced failure for {url}")
+        if url in self._not_found_urls:
+            raise FetchNotFoundError(f"404 for {url}")
         if url not in self._payloads:
             raise FetchError(f"no fixture for {url}")
         return self._payloads[url]
