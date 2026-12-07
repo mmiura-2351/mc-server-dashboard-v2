@@ -265,6 +265,13 @@ services:
         # write-heavy CopyObject/multipart snapshot churn favors more frequent,
         # smaller compactions (docs/dev/DEPLOYMENT.md Section 5, "Vacuum tuning and
         # manual recovery").
+        # -master.telemetry=false opts out of the master's anonymous cluster
+        # statistics (issue #4208). Unset, it defaults to true, and the boot
+        # log announces a report to telemetry.seaweedfs.com every 24h once
+        # 10 GiB are stored. The log's own advice, -telemetry=false, is not a
+        # `weed server` flag: 4.55's `weed server` exits 2 on it. Checked
+        # 2026-12-06 on 4.55, outside compose, with this command line: with
+        # the flag the store boots and the announcement is gone from the log.
         # -s3.port.iceberg=0 drops the Iceberg REST catalog listener (8181) from
         # the surface enumerated above; nothing in this deployment uses it.
         # -s3.port.lance=0 drops the Lance Namespace listener (9101) the same way
@@ -298,7 +305,7 @@ services:
         # gave 6 slots, the bucket took all 6, and the metadata log got none
         # and failed every write (docs/dev/DEPLOYMENT.md Section 5, "Disk
         # headroom").
-        exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70
+        exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70
     environment:
       # `:-` (empty default), NOT `:?`: compose interpolates a service's env even
       # when its profile is inactive, so a `:?` here would break the fs opt-out

@@ -246,6 +246,53 @@ serving (not merely "started"). `db` and `seaweedfs` already have their own
 healthchecks; `api` waits for both (`service_healthy` / `service_completed_successfully`
 for `migrate`).
 
+### One API process per database
+
+The API runs as **one process per database and store**. Its guards against a
+sweep deleting work in flight (the staging pin, the reader leases, the publish
+registration) hold only inside one process ([`../app/STORAGE.md`](../app/STORAGE.md)
+Section 4.3), so a second API process on the same database could delete the
+first one's uploads mid-transfer. The API enforces the rule with a PostgreSQL
+advisory lock in its database, the **API process lock**, which it takes at
+startup before it touches the store and holds on one connection until it exits
+(issue #3903). The lock is per database: two installations with their own
+databases on one PostgreSQL server do not contend, and the store owner marker
+ties each store to its database.
+
+- **A second API refuses to start.** It waits up to 10 s for the lock, then logs
+  one ERROR naming the database session that holds it and exits 3 without
+  binding its port. Under compose, `restart: unless-stopped` starts it again,
+  and it is refused again until the other process stops.
+- **A stale session.** If no other API process runs, the ERROR names a session
+  that outlived its process, for example over a network link that dropped. End
+  it with the statement the ERROR gives, then start the API again:
+  `docker compose exec db psql -U mcsd -d mcsd -c "SELECT pg_terminate_backend(<pid>)"`.
+- **Restarts and deploys.** `docker compose up -d`, `docker compose restart api`,
+  `make deploy` and `make update` stop the old API before they start the new
+  one. The old one's shutdown releases the lock last; a kill after Docker's 10 s
+  stop timeout ends its session, which frees the lock too. The new API waits for
+  it up to 10 s, inside the healthcheck's 50 s. Nothing waits for the lock
+  without a bound, so no order deadlocks. A new process started before the old
+  one stops starts if the old one releases the lock within those 10 s, and
+  exits 3 otherwise.
+- **While serving**, the API checks the lock every 10 s. A lock lost with its
+  session, as on a database restart, is taken again on a new session, with a
+  WARNING, and the API serves on. If another database session holds it by
+  then, the API logs an ERROR naming that session and stops at once with exit
+  1, without its graceful shutdown. That session is another API process's, or
+  the API's own former lock session that has not ended yet, as when only that
+  one connection to a remote database stalls. The restart policy brings the
+  API back, and the restart is refused while that session remains: until the
+  other API process stops, or, if none runs, until you end the session as under
+  "A stale session" above. From a loss until the next check, or for a whole
+  database outage, a second process can start unnoticed.
+- **The operator commands run alongside.** `integrity_sweep_cli`,
+  `store_claim_cli` and the migrations take no lock.
+
+Like the lifecycle lock, the API process lock needs a direct or session-pooled
+connection to PostgreSQL, not a transaction-mode pooler
+([`../app/DATABASE.md`](../app/DATABASE.md) Section 7).
+
 ### How the Web UI ships
 
 The browser UI is served by the `api` container itself — there is **no separate
@@ -370,6 +417,11 @@ API starts.
 
 The data lives in the `seaweedfs-data` volume — include it in your backups
 (Section 10).
+
+The bundled store opts out of SeaweedFS's usage statistics: `compose.yaml`
+starts `weed server` with `-master.telemetry=false` (issue #4208). The flag is
+the master-prefixed one; 4.55's `weed server` refuses the `-telemetry=false`
+that its boot log suggests.
 
 ### Supported SeaweedFS version
 
@@ -1022,6 +1074,11 @@ add up.
 - A snapshot publish holds the world's tar, uncompressed, while it uploads the
   files in it.
 - A restore or a backup health check holds one archive while it runs.
+- On the fs backend, the integrity sweep (`integrity_sweep_cli`, run in the
+  `api` container) extracts the backup a health check reads there: one backup
+  at a time for each run, up to the 8 GiB decompressed-size cap. The tree is
+  removed when the check ends; a sweep killed during a check leaves it behind
+  ([`../app/STORAGE.md`](../app/STORAGE.md) Section 7.3).
 
 **Container logs.** Each compose service keeps at most 250 MB of `json-file`
 log (`max-size` 50m, `max-file` 5), 2 GB for the eight services. That bound
