@@ -134,16 +134,18 @@ in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
 `compose.yaml` disagrees with them, or when a new setting is on neither.
 
-Most entries are `${VAR:-default}`. The twelve at the end of the api block are
-bare names, which copy no default: `auth.proxy.*`, the two `*_cookie_secure`
-keys, `auth.password.policy`, `auth.registration.open`, `snapshot.*`,
+Most entries are `${VAR:-default}`. The ten at the end of the api block are
+bare names, which copy no default: the two `*_cookie_secure` keys,
+`auth.password.policy`, `auth.registration.open`, `snapshot.*`,
 `memory_limit.*`, `storage.version_retention` and
 `relay.session_retention_days`. When `.env` does not set one of them, the API's
 own default applies, but one set blank in `.env` (`NAME=`) reaches the API as
-an empty string, and the API refuses to start. A list-valued API setting takes
+an empty string, and the API refuses to start. `auth.proxy.*` have Compose
+defaults of their own, which trust the bundled tunnel (Section 7.3); a blank
+value falls back to them. A list-valued API setting takes
 a JSON array in the environment, `.env` included:
-`MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["172.18.0.0/16"]`. A bare
-`172.18.0.0/16` stops the API's startup with an error that names neither the
+`MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]`. A bare
+`10.61.47.2` stops the API's startup with an error that names neither the
 variable nor the key. `auth.proxy.trusted_proxies` is the API's only
 list-valued setting. To set a
 key that is not forwarded, put it in a `compose.override.yaml` beside
@@ -1590,7 +1592,25 @@ trustworthy client IP.
 | Key | Default | Meaning |
 |---|---|---|
 | `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded-for header at all. |
-| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["172.18.0.0/16"]` (Section 2). |
+| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]` (Section 2). |
+
+**Under the bundled Compose deployment both keys have other defaults** (issue
+#4533). `compose.yaml` sets `trust_forwarded_headers` to `true` and
+`trusted_proxies` to `cloudflared`'s fixed address on its own network,
+`["10.61.47.2"]`, so behind the Cloudflare Tunnel the per-IP counters count
+each client rather than the tunnel, with nothing to set (SECURITY.md Section 4,
+DEPLOYMENT.md Section 8). A value in `.env` replaces that default, the list
+whole, so a list for another proxy must name the tunnel address too while the
+tunnel runs. Trust one address, never a Docker bridge subnet: a bridge's
+gateway is the peer of every connection through a published port, from the host
+or from another container, so a list that covers a bridge honours the header
+from all of them.
+
+The address follows `MCSD_TUNNEL_SUBNET_PREFIX`, a host-side Compose variable
+that reaches the API only through this default: the first three octets of the
+tunnel network, `10.61.47` unless `.env` sets it, with `cloudflared` at `.2`.
+Set it when `10.61.47.0/29` overlaps a network or a route on the host, and for a
+second stack on the same host (DEPLOYMENT.md Section 8).
 
 ### 7.4 Open-registration abuse controls
 

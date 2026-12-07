@@ -21,7 +21,9 @@
 #   cloudflared — Cloudflare Tunnel for HTTPS access without opening inbound ports
 #               (issue #1090); gated behind the `tunnel` compose profile (opt-in).
 #               The tunnel is configured in the Cloudflare Zero Trust dashboard;
-#               only the tunnel token is needed locally.
+#               only the tunnel token is needed locally. It runs on its own
+#               `tunnel` network with the api alone, at the fixed address the api
+#               trusts for X-Forwarded-For (issue #4533).
 #
 # Storage backend (issue #702): the shipped default is the `object` backend on the
 # SeaweedFS service below (STORAGE.md Section 7.3). To run the fs backend instead,
@@ -209,18 +211,20 @@ services:
     #
     # THE OTHER EIGHT ARE UNCHANGED, and that is an ACCEPTED RESIDUAL, not a
     # pending fix (decided on #2626, 2026-08-20). The peers left on `mcsd` are
-    # api, db, worker, relay and cloudflared (the networks block below names three
+    # api, db, worker and relay (the networks block below names three
     # more: seaweedfs itself, and the one-shots migrate and seaweedfs-lifecycle,
     # which run to completion and exit). Of the eight listeners, only 8333 asks
     # for a credential — the filer, master, volume and gRPC listeners answer all
-    # five peers with none, and 18333 also serves the S3 IAM RPCs (PutIdentity,
-    # RemoveIdentity, PutPolicy, …), so any of the five can mint itself an
-    # identity 8333 then accepts. Two of them, relay and cloudflared, terminate
-    # internet traffic. Accepted because each is a first-party control-plane
-    # service and the only control that closes the surface is cluster-wide mTLS —
-    # `weed server` has no -jwt.* flags (JWT lives in security.toml), and
-    # security.toml's grpc.s3 mTLS cannot be scoped to one port, it escalates to
-    # the whole cluster (#2608). Long form: docs/app/SECURITY.md Section 6.
+    # four peers with none, and 18333 also serves the S3 IAM RPCs (PutIdentity,
+    # RemoveIdentity, PutPolicy, …), so any of the four can mint itself an
+    # identity 8333 then accepts. One of them, relay, terminates internet
+    # traffic. cloudflared, which terminates the tunnel, is not on `mcsd`: it
+    # reaches only the api, on `tunnel` (issue #4533). Accepted because each is a
+    # first-party control-plane service and the only control that closes the
+    # surface is cluster-wide mTLS — `weed server` has no -jwt.* flags (JWT
+    # lives in security.toml), and security.toml's grpc.s3 mTLS cannot be scoped
+    # to one port, it escalates to the whole cluster (#2608). Long form:
+    # docs/app/SECURITY.md Section 6.
     entrypoint:
       - sh
       - -c
@@ -522,13 +526,25 @@ services:
       # worker and relay carry the same pair under their own prefixes.
       MCD_API_LOG__LEVEL: "${MCD_API_LOG__LEVEL:-info}"
       MCD_API_LOG__FORMAT: "${MCD_API_LOG__FORMAT:-json}"
+      # Count the client behind the Cloudflare Tunnel, not the tunnel (issue
+      # #4533). Every tunnelled request reaches the api from cloudflared, so
+      # with the API's own default (trust off) the per-IP login lockout and
+      # registration cap counted one peer for the whole site. cloudflared sits
+      # at a fixed address on the `tunnel` network (the networks block at the
+      # bottom), and these defaults trust X-Forwarded-For from that one address
+      # and from no other peer. A connection through the published port arrives
+      # from a bridge gateway or from its own address, never from that one, so
+      # a deployment without the tunnel accepts no forged header either. A
+      # value in .env replaces the default (CONFIGURATION.md Section 7.3).
+      # Trust one address, never a bridge subnet: a bridge's gateway is the
+      # peer of every connection through a published port.
+      MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS: "${MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS:-true}"
+      MCD_API_AUTH__PROXY__TRUSTED_PROXIES: '${MCD_API_AUTH__PROXY__TRUSTED_PROXIES:-["${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.2"]}'
       # Bare names, with no value (issue #2955). Compose passes the value .env
       # sets, and leaves the variable out of the container when .env sets none,
       # so the API's own default applies and no default is copied here to drift.
       # Unlike a `${VAR:-default}` entry, a name set BLANK in .env (`NAME=`)
       # reaches the API as an empty string, and the API refuses to start.
-      MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS:
-      MCD_API_AUTH__PROXY__TRUSTED_PROXIES:
       MCD_API_AUTH__TOKEN__REFRESH_COOKIE_SECURE:
       MCD_API_AUTH__TOKEN__DOWNLOAD_COOKIE_SECURE:
       MCD_API_AUTH__PASSWORD__POLICY:
@@ -550,6 +566,15 @@ services:
       # The metrics listener (9090, when MCD_API_METRICS__ENABLED=true) is NOT
       # published either: it is scraped from inside this network, and publishing
       # it would undo the fix for issue #2565.
+    # On `default` (mcsd) like every first-party service, and on `tunnel`, which
+    # it shares with cloudflared alone (issue #4533). gw_priority keeps the
+    # default route on `default`, as before the second attachment, and with it
+    # the gateway a client through the published port arrives from. Trust does
+    # not depend on it: neither bridge gateway is cloudflared's address.
+    networks:
+      default:
+        gw_priority: 100
+      tunnel: {}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${MCD_API_SERVER__HTTP_PORT:-8000}/api/healthz')"]
       interval: 5s
@@ -684,11 +709,12 @@ services:
       # paths. Identical paths make the worker's in-container path a valid host
       # path. The worker-id under it also survives container recreation this way.
       - ${MCSD_SCRATCH_DIR}:${MCSD_SCRATCH_DIR}
-    # The ONLY dual-homed service (issue #2590), and it has to be: it dials
-    # api:50051 (control plane) and api:8000 (data-plane transfers) on `default`
-    # (mcsd), and resolves each MC container's name for its RCON and relay game
-    # dials on `servers` (mcsd-servers). Listing networks explicitly opts this
-    # service out of the implicit default-only attachment, so both must appear.
+    # The only service on both `default` and `servers` (issue #2590), and it
+    # has to be: it dials api:50051 (control plane) and api:8000 (data-plane
+    # transfers) on `default` (mcsd), and resolves each MC container's name for
+    # its RCON and relay game dials on `servers` (mcsd-servers). Listing networks
+    # explicitly opts this service out of the implicit default-only attachment,
+    # so both must appear.
     #
     # gw_priority pins which endpoint provides the worker's DEFAULT ROUTE. With
     # two attachments Docker picks one, and the choice is not a documented
@@ -845,6 +871,15 @@ services:
     # This is the control that does not depend on topology; network
     # segmentation (issue #2590) is the other one.
     command: tunnel --metrics 127.0.0.1:20241 run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    # Alone on `tunnel`, at the fixed address the api trusts for X-Forwarded-For
+    # (issue #4533; the networks block at the bottom). NOT on `default` as well:
+    # a container on both resolved `api` to the api's `mcsd` address and
+    # connected from its own dynamic address there, which the api does not
+    # trust. Compose gives the api the alias `api` on this network too, so the
+    # dashboard's public hostname target, http://api:8000, is unchanged.
+    networks:
+      tunnel:
+        ipv4_address: ${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.2
     depends_on:
       api:
         condition: service_healthy
@@ -855,7 +890,7 @@ volumes:
   seaweedfs-data:
 
 networks:
-  # Two user-defined networks split by trust (issue #2590). Both carry an
+  # `default` and `servers` split the stack by trust (issue #2590). Both carry an
   # explicit name because the worker attaches the sibling MC containers it
   # creates (via the Docker socket) to a network by NAME, and only a
   # user-defined network provides the container-name DNS its RCON dial needs —
@@ -871,15 +906,15 @@ networks:
   # fallback only matters on a Compose that does not populate the variable from
   # the top-level `name:` key; it keeps the shipped names in that case.
   #
-  # `default` (mcsd) carries every first-party service: api, db, seaweedfs,
-  # migrate, seaweedfs-lifecycle, relay, cloudflared and the worker. First-party
+  # `default` (mcsd) carries every first-party service but cloudflared: api, db,
+  # seaweedfs, migrate, seaweedfs-lifecycle, relay and the worker. First-party
   # is not the same as authenticated — most of what binds here takes no
   # credential (see the seaweedfs block above: of the eight ports it still binds,
   # only the S3 gateway enforces on its data path), so membership of `mcsd` is
   # itself the privilege. That is why the containers running third-party plugin
   # code are on `servers` below instead (issue #2590).
-  # `relay` and `cloudflared` are still here, and both terminate internet
-  # traffic, so a compromise of either lands on `mcsd`.
+  # `relay` is still here, and terminates internet traffic, so a compromise of
+  # it lands on `mcsd`. cloudflared is on `tunnel` below, with the api alone.
   # CAUTION: renaming the default network recreates every service container on the
   # next `docker compose up` (the old default network is replaced).
   default:
@@ -893,3 +928,28 @@ networks:
   # removes is the lateral reach into the control plane, not egress.
   servers:
     name: ${COMPOSE_PROJECT_NAME:-mcsd}-servers
+  # `tunnel` (mcsd-tunnel) holds cloudflared and the api, and nothing else
+  # (issue #4533). cloudflared sits at the fixed address .2, the one peer the
+  # api trusts for X-Forwarded-For (the api service's auth.proxy entries).
+  # - A network of its own, because a subnet added to `default` changes that
+  #   network's config, and compose then stops every service on it and
+  #   recreates the network at the next `up`. A new network leaves the others,
+  #   and the services that are only on them, untouched.
+  # - .1 is the gateway, and Docker assigns addresses only from ip_range (.4 to
+  #   .6), so nothing else can take .2 first, even though the api starts first.
+  # - A subnet is global to the Docker daemon, and two networks cannot overlap:
+  #   `up` fails at network creation, before any container is touched. So the
+  #   first three octets are MCSD_TUNNEL_SUBNET_PREFIX, and every value below
+  #   and the api's trusted address derive from it. A second stack on this host
+  #   (a probe, scripts/run_relay_e2e.sh) or a host where 10.61.47.0/29 is taken
+  #   sets it in .env (.env.example).
+  # - It exists, holding the api alone, even when the `tunnel` profile is off:
+  #   compose cannot attach a network by profile.
+  # - Not `internal`: cloudflared reaches Cloudflare through it.
+  tunnel:
+    name: ${COMPOSE_PROJECT_NAME:-mcsd}-tunnel
+    ipam:
+      config:
+        - subnet: ${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.0/29
+          gateway: ${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.1
+          ip_range: ${MCSD_TUNNEL_SUBNET_PREFIX:-10.61.47}.4/30
