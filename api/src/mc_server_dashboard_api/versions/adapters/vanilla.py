@@ -93,7 +93,11 @@ def _versions(manifest: object) -> list[dict[str, Any]]:
     versions = manifest.get("versions", [])
     if not isinstance(versions, list):
         raise UnknownVersionError("malformed vanilla manifest")
-    return [v for v in versions if isinstance(v, dict)]
+    entries = [v for v in versions if isinstance(v, dict)]
+    if not entries:
+        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        raise UnknownVersionError("empty vanilla manifest")
+    return entries
 
 
 def _server_download(detail: object) -> dict[str, Any] | None:
