@@ -1605,6 +1605,7 @@ available, set:
 
 ```sh
 MCD_API_AUTH__TOKEN__REFRESH_COOKIE_SECURE=false
+MCD_API_AUTH__TOKEN__DOWNLOAD_COOKIE_SECURE=false
 API_HTTP_BIND_IP=0.0.0.0
 ```
 
@@ -1615,10 +1616,19 @@ host, via the docker bridge gateway ([`../app/SECURITY.md`](../app/SECURITY.md)
 Section 6) — so this topology suits a trusted LAN or a development box, not a
 deployment whose community can upload plugins.
 
-This drops the `Secure` attribute from the refresh cookie so the browser stores
-it over HTTP and silent refresh works. **Security caveat:** the cookie is then
-sent over plaintext, exposing the refresh token to network observers. Use this
-only on trusted networks.
+The two cookie settings drop the `Secure` attribute, so the browser stores each
+cookie over HTTP:
+
+- `MCD_API_AUTH__TOKEN__REFRESH_COOKIE_SECURE=false` is for the refresh cookie,
+  so silent refresh works.
+- `MCD_API_AUTH__TOKEN__DOWNLOAD_COOKIE_SECURE=false` is for the download
+  cookie, so an interrupted download can resume after the grant in its URL has
+  expired (30 s by default). Without it, that resumed request is refused with a
+  401.
+
+**Security caveat:** both cookies are then sent over plaintext, exposing the
+refresh token and the download cookies to network observers. Use this only on
+trusted networks.
 
 ### Prometheus metrics: a separate, unpublished listener
 
