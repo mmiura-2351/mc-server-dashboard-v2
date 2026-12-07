@@ -2267,6 +2267,10 @@ export const en = {
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
   "plugins.error.contentDirIsFile":
     "A file stands where the server's {nouns} folder should be, so the {noun} cannot be stored there.",
+  // An enable or disable refused by what stands in the way of the jar's new
+  // name (#4419).
+  "plugins.error.inTheWay":
+    "Something in the server's files is in the way of the {noun}'s file: a folder at the name the file takes, or a file where the {nouns} folder should be. Move or delete it in the Files tab, then try again.",
   "plugins.error.invalidFilename":
     "This file name cannot be used for a {noun}. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
   "plugins.error.catalogInvalidFilename":

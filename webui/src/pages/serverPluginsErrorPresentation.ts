@@ -56,29 +56,42 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
 };
 
 /**
- * Where the jar an operation installs comes from: the user's own file, or a
- * catalog. An operation on an installed jar installs none.
+ * What the failed operation does with a jar: installs the user's own file
+ * ("upload"), moves an installed one by an enable or disable ("toggle"), or
+ * installs a catalog's or none ("catalog").
  */
-export type PluginJarSource = "upload" | "catalog";
+export type PluginJarOperation = "upload" | "toggle" | "catalog";
 
 /**
  * Select the Plugins-tab toast key for a failed operation.
  *
  * `invalid_filename` names the jar's file name (#3988): the user can rename an
  * upload, but not a catalog's file.
+ *
+ * An enable or disable puts the jar's file at a new name, by a move or, when
+ * the working set lacks it, a write from the cache (#4419). A folder at that
+ * name refuses the move with `destination_exists` and the write with
+ * `invalid_path`, and a file where the content folder should be refuses either
+ * with `destination_exists`. One message names both.
  */
 export function pluginErrorPresentation(
   error: unknown,
-  jarSource: PluginJarSource,
+  operation: PluginJarOperation,
 ): TranslationKey {
   if (!(error instanceof ApiError)) {
     return "plugins.error.generic";
   }
 
   if (error.reason === "invalid_filename") {
-    return jarSource === "upload"
+    return operation === "upload"
       ? "plugins.error.invalidFilename"
       : "plugins.error.catalogInvalidFilename";
+  }
+  if (
+    operation === "toggle" &&
+    (error.reason === "destination_exists" || error.reason === "invalid_path")
+  ) {
+    return "plugins.error.inTheWay";
   }
   if (error.reason !== undefined) {
     const presentation = PLUGIN_REASON_PRESENTATION[error.reason];

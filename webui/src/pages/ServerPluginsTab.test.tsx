@@ -1119,6 +1119,50 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
   });
 });
 
+// An enable or disable puts the jar's file at a new name: it moves the file,
+// or writes it from the cache when the working set lacks it. A folder at that
+// name refuses the move with 409 destination_exists and the write with 422
+// invalid_path (#4419).
+describe("ServerPluginsTab an enable or disable something is in the way of", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    {
+      door: "move",
+      action: "plugins.disable",
+      enabled: true,
+      error: new ApiError(409, { reason: "destination_exists" }),
+    },
+    {
+      door: "write from the cache",
+      action: "plugins.enable",
+      enabled: false,
+      error: new ApiError(422, { reason: "invalid_path" }),
+    },
+  ] as const)(
+    "says so when it refuses the $door",
+    async ({ action, enabled, error }) => {
+      mockGets({
+        plugins: [plugin({ enabled })],
+        validation: EMPTY_VALIDATION,
+      });
+      mockApi.post.mockRejectedValue(error);
+      renderTab();
+      fireEvent.click(await screen.findByRole("button", { name: t(action) }));
+
+      expect(
+        await screen.findByText(
+          t("plugins.error.inTheWay")
+            .replaceAll("{nouns}", "mods")
+            .replaceAll("{noun}", "mod"),
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+});
+
 // Another member removed it first (#4530).
 describe("ServerPluginsTab a plugin the API no longer has", () => {
   beforeEach(() => {
