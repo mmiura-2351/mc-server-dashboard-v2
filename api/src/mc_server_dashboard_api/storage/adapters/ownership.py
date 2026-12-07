@@ -47,7 +47,10 @@ from pathlib import Path
 from typing import Protocol
 
 from mc_server_dashboard_api.rfc3339 import serialize_utc
-from mc_server_dashboard_api.storage.adapters.fs import _is_stale_spool
+from mc_server_dashboard_api.storage.adapters.fs import (
+    _is_stale_spool,
+    _translating_io_faults,
+)
 from mc_server_dashboard_api.storage.adapters.object_store import (
     ConditionalPutUnsupportedError,
     KeyNamespace,
@@ -440,10 +443,14 @@ class FsStoreOwnership(_StoreOwnership):
         return await asyncio.to_thread(self._read_marker)
 
     def _read_marker(self) -> bytes | None:
-        try:
-            return self._path.read_bytes()
-        except FileNotFoundError:
-            return None
+        # A transient device or mount fault here is the same store outage
+        # FsStorage raises for its own reads, so the jar-pool GC route answers it
+        # 503 like the object backend's (issue #4395).
+        with _translating_io_faults():
+            try:
+                return self._path.read_bytes()
+            except FileNotFoundError:
+                return None
 
     async def _sample(self) -> _Sample:
         # FsStorage keeps only ``communities/<id>/`` and ``jars/`` at the root; no
