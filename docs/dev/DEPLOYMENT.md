@@ -22,12 +22,15 @@ each server's RCON by container name over it, so **RCON never leaves the docker
 network** (RCON is not published to the host; see Section 7). The `migrate`
 service is a one-shot that applies the database schema before `api` starts.
 
-**Two networks, split by trust.** `mcsd` carries the control and
-data planes — `api`, `db`, `seaweedfs`, the two one-shots, `relay`, `cloudflared`
+**Two networks split by trust, and one for the tunnel.** `mcsd` carries the
+control and data planes — `api`, `db`, `seaweedfs`, the two one-shots, `relay`
 and the worker. `mcsd-servers` carries the Minecraft server containers, which run
 operator- and community-supplied JARs, plugins and mods. The `worker` is the only
 service on both, because it has to be: it dials `api:50051` and `api:8000` on one
 side and resolves container names for its RCON and relay game dials on the other.
+`mcsd-tunnel` carries `cloudflared` and the `api`, and nothing else: `cloudflared`
+sits there at a fixed address, the one peer the API trusts for a forwarded client
+address (Section 8, "Cloudflare Tunnel").
 
 Over the docker networks, a Minecraft container reaches none of the API, database
 or object-store ports (enumerated by probe from a booted server —
@@ -68,8 +71,8 @@ on it as a substitute for keeping heavy build pipelines off the game host.
   ```
 
   The floor comes from one feature: `compose.yaml` sets `gw_priority` on the
-  `worker` service's network attachments to pin which of its two networks
-  provides the default route (Section 1). `GwPriority` arrived in
+  `worker` and `api` services' network attachments to pin which of each one's
+  two networks provides the default route (Section 1). `GwPriority` arrived in
   Engine API `v1.48` (Engine 28.0), and Compose honours it from v2.34.0
   (docker/compose#12574). What an under-floor host does:
 
@@ -154,9 +157,9 @@ default) and unused after the fs opt-out — see
 [Section 5](#5-storage-backend-object-on-seaweedfs-default).
 
 `MCD_API_SERVER__PUBLIC_BASE_URL` is not in the table above — compose
-defaults it to `http://api:8000`, which resolves only on the control-plane
-network `mcsd` (not on `mcsd-servers`, where the Minecraft containers run, and
-not off-host) — but it is mandatory to set in `.env` for any real deployment:
+defaults it to `http://api:8000`, which resolves only on the api's networks,
+`mcsd` and `mcsd-tunnel` (not on `mcsd-servers`, where the Minecraft containers
+run, and not off-host) — but it is mandatory to set in `.env` for any real deployment:
 player-facing links (e.g. resource-pack download URLs) are rendered from this
 value, so leaving the compose default renders those links unreachable to every
 browser and game client. Set it to this deployment's externally reachable origin
@@ -1519,12 +1522,32 @@ separate `relay` profile).
 
 How it works: the browser reaches the Cloudflare edge over HTTPS (the public
 hostname is configured in the Cloudflare Zero Trust dashboard); `cloudflared`
-runs on the `mcsd` network and forwards traffic to `api:8000` over plain
-HTTP on that network. No inbound port, no TLS certificate, and
-no reverse proxy are needed on the host. The default loopback bind
-(`API_HTTP_BIND_IP=127.0.0.1`) is correct for this topology — `cloudflared`
-reaches the API over the `mcsd` network, not the host port, so the
+runs on its own network, `mcsd-tunnel`, which it shares with the `api` alone,
+and forwards traffic to `api:8000` over plain HTTP on that network. It reaches
+no other service, so a public hostname must target the api. No inbound port, no
+TLS certificate, and no reverse proxy are needed on the host. The default
+loopback bind (`API_HTTP_BIND_IP=127.0.0.1`) is correct for this topology —
+`cloudflared` reaches the API over `mcsd-tunnel`, not the host port, so the
 API does not need to be published on all interfaces.
+
+**Client addresses.** Every tunnelled request reaches the API from
+`cloudflared`, so the API takes the client from `X-Forwarded-For`. `compose.yaml`
+pins `cloudflared` at `10.61.47.2`, and by default the API trusts the header from
+that address and from no other peer
+([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 7.3). The per-IP
+login lockout and registration cap then count each client, not the tunnel, with
+nothing to set. That the Cloudflare edge puts the connecting address at the
+right of the header is inferred from cloudflared's source and Cloudflare's
+header reference, not yet observed through a real tunnel; the check after an
+update is in Section 9.
+
+`mcsd-tunnel` is `10.61.47.0/29`. It exists even with the `tunnel` profile off,
+because the api joins it either way, and a subnet is global to the Docker
+daemon: when the range overlaps another network on the host, `docker compose up`
+fails at network creation, before it touches a container. Set
+`MCSD_TUNNEL_SUBNET_PREFIX` in `.env` to move it (`MCSD_TUNNEL_SUBNET_PREFIX=10.61.49`
+gives `10.61.49.0/29`, with `cloudflared` at `10.61.49.2`); every address and the
+trusted entry follow. A second stack on the same host must set its own.
 
 To enable:
 
@@ -1575,7 +1598,7 @@ can reach directly (CONFIGURATION.md Section 5.1).
 **The tunnel publishes every path on `api:8000`.** `cloudflared`
 forwards the whole hostname to `api:8000` and path-scopes nothing, so the
 loopback publish in `compose.yaml` constrains only *host* reachability — the
-tunnel reaches the API over the `mcsd` network, past that bind. Treat
+tunnel reaches the API over `mcsd-tunnel`, past that bind. Treat
 anything you mount on the API's HTTP port as internet-facing. This is why the
 Prometheus exposition is not on that port (see the metrics subsection at the end
 of this section), and why the OpenAPI schema and docs routes are mounted only
@@ -1647,8 +1670,8 @@ MCD_API_METRICS__ENABLED=true
 
 The port is deliberately **not** in the `api` service's `ports:` list, so the
 bind happens inside the container's own network namespace and the endpoint
-exists only on the `mcsd` network — not on `mcsd-servers`, where the Minecraft
-containers run. Scrape it from a service on `mcsd` (`http://api:9090/metrics`) —
+exists only on the api's networks, `mcsd` and `mcsd-tunnel` — not on
+`mcsd-servers`, where the Minecraft containers run. Scrape it from a service on `mcsd` (`http://api:9090/metrics`) —
 a Prometheus container you add to `compose.yaml`, for example; the repo ships no
 scraper.
 
@@ -1950,6 +1973,52 @@ for any new code is in place before the worker starts emitting it.
 > The flag rewrites no key stored before it, and repairs nothing the old
 > rewrite changed. See Section 5, "A backslash in an object key".
 
+> **Upgrading past issue #4533: a new network, checked before the update.**
+> `compose.yaml` adds the network `mcsd-tunnel` (`10.61.47.0/29`), moves
+> `cloudflared` onto it alone at `10.61.47.2`, attaches the `api` to it, and
+> has the API trust `X-Forwarded-For` from that one address (Section 8,
+> "Cloudflare Tunnel").
+>
+> - **What the update does, inferred from the Compose source and
+>   `docker compose config --hash`, not run.** `docker compose up -d` creates
+>   `mcsd-tunnel`. Of the services' configurations only `api`'s and
+>   `cloudflared`'s change, and `mcsd` and `mcsd-servers` are unchanged, so no
+>   other service is recreated for this change and no `down` is needed.
+>   `make update` rebuilds `api`, `relay` and `worker` on any change to
+>   `compose.yaml`, so it recreates those as on every such update, and the
+>   worker restart bounces running servers. The tunnel reconnects.
+> - **Before the update, check that the range is free.** The network is created
+>   even without the `tunnel` profile. Nothing these print may contain
+>   `10.61.47.0/29` or lie inside it:
+>
+>   ```sh
+>   docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+>   ip -4 route
+>   ```
+>
+>   On an overlap, `up -d` fails at network creation, before any container is
+>   touched. Set `MCSD_TUNNEL_SUBNET_PREFIX` in `.env` and run it again. A
+>   second stack on the same host must set its own.
+> - **A `MCD_API_AUTH__PROXY__TRUSTED_PROXIES` line in `.env` replaces the
+>   default.** One that lists the `mcsd` subnet no longer matches
+>   `cloudflared`, and every client is one address again, with no error. Remove
+>   the line, or add the tunnel address to it.
+> - **`cloudflared` reaches only the api.** A public hostname in the Cloudflare
+>   dashboard that targets another service stops working. The documented setup
+>   has one target, `http://api:8000`.
+> - **After the update, confirm the address and what the API counts.** That
+>   the edge's header carries the client is inferred, not yet observed:
+>
+>   ```sh
+>   docker inspect "$(docker compose ps -q cloudflared)" \
+>     --format '{{range $n, $e := .NetworkSettings.Networks}}{{$n}} {{$e.IPAddress}}{{println}}{{end}}'
+>   # expect: mcsd-tunnel 10.61.47.2
+>   # then fail one login through the public hostname, and:
+>   docker compose exec db psql -U mcsd -d mcsd \
+>     -c 'select ip, created_at from login_attempt order by id desc limit 3'
+>   # expect: your own public address, not 10.61.47.2
+>   ```
+
 **Automated path:** `make update` (`scripts/update.sh`) runs the preflight, pulls,
 detects which components changed since the last deploy (via `.last-deploy-sha`),
 rebuilds only what changed (api before worker — worker restart bounces running MC
@@ -2244,8 +2313,8 @@ container was replaced, so the existing stamp still describes what is running.
 > publishes the API HTTP port on `127.0.0.1` (loopback), not `0.0.0.0` (all
 > interfaces), so that an operator running the Cloudflare Tunnel profile does
 > not also have the plaintext API reachable on `http://<host-ip>:8000` — the
-> tunnel section promises no inbound port. Only `cloudflared` (on `mcsd`) and
-> same-host processes reach the API by default. **If your deployment relies on
+> tunnel section promises no inbound port. Only `cloudflared` (on `mcsd-tunnel`)
+> and same-host processes reach the API by default. **If your deployment relies on
 > the API being reachable from the network** (no tunnel, no same-host reverse
 > proxy, or LAN/dev setups), add to `.env` before rebuilding:
 >
@@ -2519,11 +2588,14 @@ container was replaced, so the existing stamp still describes what is running.
 
 > **Caveat — the compose project is pinned to `mcsd`, and changing the project
 > name moves the named volumes.** `compose.yaml` carries a top-level
-> `name: mcsd` and derives both network names from it
-> (`${COMPOSE_PROJECT_NAME:-mcsd}` / `${COMPOSE_PROJECT_NAME:-mcsd}-servers`),
-> so a second stack brought up with `-p <name>` gets its own fabric instead of
-> joining this one. A deployment that takes the default renders `mcsd` and
-> `mcsd-servers`, and the worker attaches MC containers to `mcsd-servers`.
+> `name: mcsd` and derives the network names from it
+> (`${COMPOSE_PROJECT_NAME:-mcsd}`, `${COMPOSE_PROJECT_NAME:-mcsd}-servers` and
+> `${COMPOSE_PROJECT_NAME:-mcsd}-tunnel`), so a second stack brought up with
+> `-p <name>` gets its own fabric instead of joining this one. It still needs
+> its own `MCSD_TUNNEL_SUBNET_PREFIX`, because a subnet is not scoped by name
+> (Section 8, "Cloudflare Tunnel"). A deployment that takes the default renders
+> `mcsd`, `mcsd-servers` and `mcsd-tunnel`, and the worker attaches MC
+> containers to `mcsd-servers`.
 >
 > The images `compose.yaml` builds are named from the project the same way
 > (issue #3297): `mcsd-api:dev`, `mcsd-worker:dev` and `mcsd-relay:dev` under
@@ -2925,8 +2997,8 @@ relay control surface is active.
 | 25665 | TCP | host-local (loopback) by default | Worker dial-back (TLS tunnel). Published on `${RELAY_CONTROL_BIND_IP:-127.0.0.1}`, so the in-compose worker (which dials `relay:25665` over `mcsd`) needs nothing inbound here. Open it — and set both `RELAY_CONTROL_BIND_IP` and `MCD_RELAY_TUNNEL_PUBLIC_ENDPOINT` — only for a worker on another host (Section 8) |
 | 25675 | UDP | inbound | Worker's Bedrock QUIC tunnel dial-back (`bedrock.tunnel_listen`) — only when the Bedrock gate is on |
 | 19132-19231 | UDP | inbound | Bedrock player connections (`ports.bedrock_range_start..end` default window) — only when the Bedrock gate is on |
-| 50051 | TCP | internal (the `mcsd` network only — not `mcsd-servers`) | gRPC control plane (not published) |
-| 9090 | TCP | internal (the `mcsd` network only — not `mcsd-servers`) | API Prometheus exposition (not published; off unless `MCD_API_METRICS__ENABLED=true` — see Section 8) |
+| 50051 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | gRPC control plane (not published) |
+| 9090 | TCP | internal (`mcsd` and `mcsd-tunnel` only — not `mcsd-servers`) | API Prometheus exposition (not published; off unless `MCD_API_METRICS__ENABLED=true` — see Section 8) |
 | 9090 | TCP | relay-local (loopback) | Relay Prometheus exposition + `/healthz` (off unless `MCD_RELAY_METRICS_ENABLED=true`; binds `127.0.0.1` by default, RELAY.md Section 13). Same port number as the API's, above: distinct containers under compose, but a collision if both run natively on this host |
 
 ### Bedrock (Geyser)

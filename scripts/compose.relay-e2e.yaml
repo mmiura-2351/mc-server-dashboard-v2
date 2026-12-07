@@ -1,8 +1,9 @@
 # Compose override for the relay protocol-level E2E harness (issue #962).
 #
-# The base compose.yaml has two networks — `mcsd` (the control plane) and
-# `mcsd-servers` (where the worker attaches the sibling MC containers it
-# creates, so it reaches their RCON by container name; issue #2590). Since issue
+# The base compose.yaml has two networks split by trust — `mcsd` (the control
+# plane) and `mcsd-servers` (where the worker attaches the sibling MC containers
+# it creates, so it reaches their RCON by container name; issue #2590). Its third,
+# `tunnel` (issue #4533), is left to the project name here. Since issue
 # #2609 it derives both names from the project name, so the `-p mcsd-relay-e2e`
 # this harness passes would already isolate them; this override keeps naming
 # them explicitly because the harness's own names predate that and are what its
