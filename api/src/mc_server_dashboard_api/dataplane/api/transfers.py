@@ -385,7 +385,11 @@ async def hydrate_working_set(
     await transfer_semaphore.acquire()
     try:
         scope = (CommunityId(community_id), ServerId(server_id))
-        jar_member = await _jar_member(storage, resolved_jar, community_id, server_id)
+        jar_member = await _outage_as_503(
+            _jar_member(storage, resolved_jar, community_id, server_id),
+            "hydrate",
+            server_id,
+        )
 
         # When a resolved JAR is being injected, exclude the working set's embedded
         # copy so the stale jar cannot overwrite the freshly injected one (the Worker
@@ -404,7 +408,7 @@ async def hydrate_working_set(
         # published snapshot) the stream never leased, so fall back to
         # ``current_generation`` (which returns 0 for an unpublished server).
         try:
-            primed = await _prime(stream)
+            primed = await _outage_as_503(_prime(stream), "hydrate", server_id)
         except NotFoundError:
             # NotFoundError from the lazy lease proves the pointer is absent (no
             # published snapshot) — the generation is definitionally 0. Stamping a
@@ -514,32 +518,36 @@ def _canonical_publisher(raw: str | None) -> str | None:
 
 
 def _storage_unavailable(
-    server_id: uuid.UUID, exc: StorageUnavailableError
+    transfer: str, server_id: uuid.UUID, exc: StorageUnavailableError
 ) -> ProblemException:
-    """Log a store outage under a snapshot publish and build its 503 (#4443).
+    """Log a store outage under a *transfer* and build its 503 (#4443, #4675).
 
     The transient 503 the restore route answers: the store failed, not the body,
     and a 500 would log it as an unhandled error.
     """
 
     _logger.warning(
-        "snapshot publish failed: storage unavailable for server %s (%s)",
+        "%s failed: storage unavailable for server %s (%s)",
+        transfer,
         server_id,
         exc,
     )
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable")
 
 
-async def _outage_as_503(call: Awaitable[_T], server_id: uuid.UUID) -> _T:
-    """Await a store call the snapshot publish makes before the upload (#4443).
+async def _outage_as_503(
+    call: Awaitable[_T], transfer: str, server_id: uuid.UUID
+) -> _T:
+    """Await a store call a *transfer* makes before it holds anything to undo.
 
-    Nothing is staged yet, so an outage needs no abort.
+    Used before a snapshot's upload (#4443), where nothing is staged yet, and
+    before a hydrate's headers (#4675), where nothing is sent yet.
     """
 
     try:
         return await call
     except StorageUnavailableError as exc:
-        raise _storage_unavailable(server_id, exc) from None
+        raise _storage_unavailable(transfer, server_id, exc) from None
 
 
 @router.post(
@@ -734,7 +742,9 @@ async def publish_snapshot(
         # refuses. An unlocked read could see a restore's or a commit's bump
         # without its flip, or an edit's bump without its write, and adopt a
         # base that still matches once that mutation finishes.
-        current = await _outage_as_503(storage.settled_generation(*scope), server_id)
+        current = await _outage_as_503(
+            storage.settled_generation(*scope), "snapshot publish", server_id
+        )
         expected_base: int | None = current
         if base_generation is not None:
             if base_generation < current:
@@ -760,7 +770,7 @@ async def publish_snapshot(
                 # CONTROL_PLANE.md Section 5. Nothing was staged yet, so a
                 # refused ``current/`` is untouched.
                 current_publisher = await _outage_as_503(
-                    storage.current_publisher(*scope), server_id
+                    storage.current_publisher(*scope), "snapshot publish", server_id
                 )
                 if (
                     current_publisher is not None
@@ -810,7 +820,9 @@ async def publish_snapshot(
                         )
         # A begin that fails stages nothing: fs leases its staging only once the
         # one mkdir that creates it returned, and the object backend calls no store.
-        handle = await _outage_as_503(storage.begin_snapshot(*scope), server_id)
+        handle = await _outage_as_503(
+            storage.begin_snapshot(*scope), "snapshot publish", server_id
+        )
         counter = _ByteCounter(request.stream(), declared=content_length)
         try:
             await storage.write_snapshot(
@@ -1080,7 +1092,7 @@ async def publish_snapshot(
             # The store failed under the upload or the commit (issue #4443). The
             # same outage usually fails the abort too, which must not turn the
             # answer back into a 500.
-            outage = _storage_unavailable(server_id, exc)
+            outage = _storage_unavailable("snapshot publish", server_id, exc)
             try:
                 await storage.abort_snapshot(handle)
             except StorageUnavailableError as abort_exc:
