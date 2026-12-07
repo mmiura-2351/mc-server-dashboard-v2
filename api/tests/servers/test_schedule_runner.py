@@ -2245,6 +2245,57 @@ async def test_a_held_occurrence_skip_whose_commit_applied_takes_a_due_retry() -
     assert env.runner._backup_retry == {}
 
 
+@pytest.mark.parametrize("then", ["edit", "transitional"])
+async def test_a_held_occurrence_skip_whose_record_did_not_apply_keeps_a_due_retry(
+    then: str,
+) -> None:
+    store = FakeBackupArchiveStore(missing=True)  # the occurrence fails
+    env = _env(backup_store=store)
+    schedule = _backup_schedule(env)
+    await _tick_at(env, _NOW)  # arms the retry 30 minutes on
+    retry_at = _NOW + dt.timedelta(minutes=30)
+
+    # An occurrence held from a bound and a tick before the retry is skipped at
+    # the retry's own instant, and that skip's record raises without applying.
+    first = retry_at - _DEFERRAL_BOUND - _TICK
+    env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+        env.uow.schedules.by_id[schedule.id], first
+    )
+    server = env.uow.servers.by_id[schedule.server_id]
+    server.assigned_worker_id = _WORKER
+    store._missing = False
+    at = first
+    while at < retry_at:
+        await _tick_at(env, at)
+        at += _TICK
+    outage = _RecordsFail(env)
+    await _tick_at(env, retry_at)
+    outage.down = False
+
+    # The next tick does not decide the same skip again, so no row stands for
+    # the retry: it runs once the server is released.
+    if then == "edit":
+        env.uow.schedules.by_id[schedule.id] = _replace_next_run(
+            env.uow.schedules.by_id[schedule.id], retry_at + dt.timedelta(days=1)
+        )
+        server.assigned_worker_id = None
+        expected = [(ScheduleRunOutcome.FAILURE, "action failed")]
+    else:
+        server.observed_state = ObservedState.STOPPING
+        await _tick_at(env, retry_at + _TICK)
+        server.observed_state = ObservedState.STOPPED
+        server.assigned_worker_id = None
+        expected = [
+            (ScheduleRunOutcome.FAILURE, "action failed"),
+            (ScheduleRunOutcome.SKIPPED, "server transitional"),
+        ]
+    await _tick_at(env, retry_at + 2 * _TICK)
+
+    assert _rows(env, schedule) == [*expected, (ScheduleRunOutcome.SUCCESS, None)]
+    assert _archive_attempts(store) == 2
+    assert env.runner._backup_retry == {}
+
+
 async def test_backup_storage_timeout_records_distinguishable_detail() -> None:
     env = _env(backup_store=_StorageTimeoutBackupStore())
     server = _stopped_server()

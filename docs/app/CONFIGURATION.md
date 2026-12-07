@@ -998,8 +998,9 @@ next occurrence, which gets a window of its own. A pending backup retry is
 deferred and bounded the same way, but its skipped run leaves `next_run_at`
 alone. An occurrence skipped this way takes a pending retry with it only when
 that retry is already due, since it would meet the same hold. A retry not yet
-due stays armed and runs at its own time. The window is kept in memory, so an
-API restart starts it over.
+due stays armed and runs at its own time. When the skip could not be recorded,
+the next tick gives the retry back unless the skip's row exists. The window is
+kept in memory, so an API restart starts it over.
 
 **An API shutdown during a scheduled run** (issue #4109). The shutdown first
 stops the runner taking ticks, then waits up to `schedule.shutdown_drain_seconds`

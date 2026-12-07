@@ -74,7 +74,9 @@ occurrence is recorded as SKIPPED ``server_assigned``, with one WARNING line, an
 advances. A pending backup retry is deferred and bounded the same way, without
 advancing. An occurrence skipped this way takes a pending retry with it only when
 that retry is already due, since it would meet the same hold, and takes it before
-its record (issue #4175); a retry not yet due stays armed for its own time.
+its record (issue #4175); a retry not yet due stays armed for its own time. When
+that record raises, the next tick looks the skip's row up by its id, and puts the
+retry back unless the row exists (issue #4399).
 
 Missed-run semantics: a non-``backup`` occurrence executes only while it is at
 most :data:`LATE_RUN_GRACE` past its due instant; a staler occurrence does *not*
@@ -700,6 +702,12 @@ class RunScheduleTick:
     _backup_retry: dict[ScheduleId, tuple[dt.datetime, ScheduleRunId | None]] = field(
         default_factory=dict
     )
+    # Per schedule, a due backup retry a held occurrence's skip took, with that
+    # skip's run id, while the skip's record raised (issue #4399). The next tick
+    # puts the retry back unless a row with that id stands for it.
+    _taken_retry: dict[
+        ScheduleId, tuple[tuple[dt.datetime, ScheduleRunId | None], ScheduleRunId]
+    ] = field(default_factory=dict)
     # Per schedule, the backup a hold defers and when it was first deferred
     # (issue #4047): the occurrence's due instant or the retry's armed one. A
     # deferral of another instant starts over. Dropped once the deferral ends in
@@ -748,6 +756,8 @@ class RunScheduleTick:
         # again only for an occurrence that came due meanwhile.
         for ran, warned_at in list(self._owed.values()):
             await self._record_owed(ran, warned_at)
+        for schedule_id in list(self._taken_retry):
+            await self._settle_taken_retry(schedule_id)
         async with self.uow:
             due = await self.uow.schedules.list_due(now)
             # A schedule deleted between ticks never reaches the claim or the record
@@ -885,6 +895,7 @@ class RunScheduleTick:
             # The hold, if there was one, has ended.
             self._deferred.pop(schedule.id, None)
         ran = _Ran(schedule, result, started_at, finished_at, ScheduleRunId.new())
+        taken = None
         if gave_up:
             # One skipped run stands for the backup the schedule owes: a retry
             # already due would meet the same hold. One not yet due keeps its
@@ -893,7 +904,7 @@ class RunScheduleTick:
             # #4175).
             pending = self._backup_retry.get(schedule.id)
             if pending is not None and pending[0] <= now:
-                del self._backup_retry[schedule.id]
+                taken = self._backup_retry.pop(schedule.id)
                 self._retry_unclaimed.pop(schedule.id, None)
         try:
             recorded = await self._settle(ran)
@@ -902,9 +913,38 @@ class RunScheduleTick:
                 # A precondition skip is owed too, so it is recorded as decided.
                 # A skip past the bound attempted nothing, so it runs again.
                 self._owe(ran)
+            elif taken is not None:
+                # Whether the skip's row stands for the retry is unknown until
+                # the next tick looks it up (issue #4399).
+                self._taken_retry[schedule.id] = (taken, ran.run_id)
             raise
         if gave_up:
             self._end_deferral(schedule, "occurrence", recorded=recorded)
+
+    async def _settle_taken_retry(self, schedule_id: ScheduleId) -> None:
+        """Put back a due retry a skip took, unless the skip's row stands for it.
+
+        The skip's record raised, so whether its COMMIT applied is unknown
+        (issue #4399). Its row exists only when it did: the retry stays gone.
+        Otherwise the retry is pending again, and a tick that decides the same
+        skip takes it again. A lookup that raises leaves it to the next tick.
+        """
+
+        retry, skip_id = self._taken_retry[schedule_id]
+        try:
+            async with self.uow:
+                runs = await self.uow.schedule_runs.list_for_schedule(schedule_id)
+        except Exception:  # noqa: BLE001 - still unknown; the next tick looks again
+            _LOG.debug(
+                "schedule %s: could not look up the skip that took its backup "
+                "retry; looked up again next tick",
+                schedule_id.value,
+                exc_info=True,
+            )
+            return
+        del self._taken_retry[schedule_id]
+        if all(run.id != skip_id for run in runs):
+            self._backup_retry[schedule_id] = retry
 
     async def _settle(self, ran: _Ran) -> bool:
         """Record and advance an occurrence that ran, then arm its retry and prune.
@@ -1148,6 +1188,7 @@ class RunScheduleTick:
 
         self._notifying.pop(schedule_id, None)
         self._backup_retry.pop(schedule_id, None)
+        self._taken_retry.pop(schedule_id, None)
         self._retry_unclaimed.pop(schedule_id, None)
         self._deferred.pop(schedule_id, None)
 

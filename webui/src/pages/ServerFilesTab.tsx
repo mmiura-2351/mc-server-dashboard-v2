@@ -2495,6 +2495,13 @@ function Viewer({
   });
 
   const contentState = classifyQueryResult(content);
+  // A refetch that answers 404 says the file is gone, whoever deleted it: the
+  // cached content is not shown, nor offered to a Save that would recreate it
+  // (#4383). A draft keeps the editor, so typed text stays in view.
+  const contentGone =
+    draft === null &&
+    content.error instanceof ApiError &&
+    content.error.status === 404;
 
   // A 403 read means the cached capabilities are stale (#3361).
   useEffect(() => {
@@ -2506,10 +2513,10 @@ function Viewer({
   if (contentState.kind === "pending") {
     return <p className="sub">{t("files.loading")}</p>;
   }
-  // Error only when there is nothing to show (initial load failed). A failed
-  // background refetch retains `data`, so the cached content keeps rendering
-  // through transient API blips (#1805).
-  if (contentState.kind === "error") {
+  // Error when there is nothing to show (initial load failed) or the file is
+  // gone. Any other failed background refetch retains `data`, so the cached
+  // content keeps rendering through transient API blips (#1805).
+  if (contentState.kind === "error" || contentGone) {
     const presentation = fileReadErrorPresentation(content.error);
     return (
       <p className="field-error">{t(presentation.key, presentation.params)}</p>
