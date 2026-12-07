@@ -113,6 +113,7 @@ from mc_server_dashboard_api.core.adapters.readiness import (
 )
 from mc_server_dashboard_api.core.domain.health import DatabasePing
 from mc_server_dashboard_api.core.domain.readiness import ControlPlaneReadiness
+from mc_server_dashboard_api.dataplane.api.condition_order import ConditionWriteOrder
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.download_cookie import (
     DOWNLOAD_COOKIE_NAME,
@@ -508,6 +509,22 @@ def get_snapshot_uploads(request: Request) -> SnapshotUploads:
         uploads = SnapshotUploads()
         state.snapshot_uploads = uploads
     return uploads
+
+
+def get_condition_write_order(request: Request) -> ConditionWriteOrder:
+    """Return the per-process order of the working-set condition writes (#4639).
+
+    Every snapshot publish of a server must get this one instance, or it orders
+    nothing. The app factory creates it; this falls back to creating it only for
+    an app that was not built by the factory.
+    """
+
+    state = request.app.state
+    order: ConditionWriteOrder | None = getattr(state, "condition_write_order", None)
+    if order is None:
+        order = ConditionWriteOrder()
+        state.condition_write_order = order
+    return order
 
 
 def get_archive_upload_admission(request: Request) -> ArchiveUploadAdmission:
