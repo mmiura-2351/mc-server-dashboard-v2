@@ -110,8 +110,11 @@ export function finalSnapshotRefusal(
  * (`…/release-without-snapshot`, #4055): at rest under a stopped intent, still
  * assigned, and held by a refusal or by final snapshots that keep meeting the
  * end of the host's session (`final_snapshot_failure` is `session_ended`,
- * #4007). It is that route's precondition, so the release is offered exactly
- * where the API accepts it.
+ * #4007). It is that route's precondition, so the release is offered where the
+ * API accepts it, but for one window: after a database outage failed the write
+ * of a refused stop's refusal for a server awaiting its hydrate, the API accepts
+ * the release on its memory of that write, which the read does not carry, until
+ * the next stop sent to the server writes the refusal (#4643).
  */
 export function releaseWithoutSnapshotApplies(
   state: ObservedState,
