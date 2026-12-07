@@ -177,6 +177,12 @@ def test_an_offset_past_a_bigint_is_422(seeded: _Seeded, path: str) -> None:
         ("/api/audit", "until", "9999-12-31T23:59:59-14:00"),
         ("{c}/audit", "since", "0001-01-01T00:00:00+14:00"),
         ("{c}/audit", "until", "9999-12-31T23:59:59-14:00"),
+        # No offset: the driver reads it as local time, which Python cannot
+        # resolve on the first or the last day of its range.
+        ("/api/audit", "since", "0001-01-01T12:00:00"),
+        ("/api/audit", "until", "9999-12-31T23:59:59"),
+        ("{c}/audit", "since", "0001-01-01T12:00:00"),
+        ("{c}/audit", "until", "9999-12-31T23:59:59"),
     ],
 )
 def test_an_audit_instant_with_no_utc_equivalent_is_422(

@@ -50,17 +50,20 @@ _DEFAULT_LIMIT = 50
 def _utc_instant(value: dt.datetime) -> dt.datetime:
     """Refuse an instant that has no UTC equivalent (issue #4521).
 
-    The query compares it with ``created_at`` in UTC, so an offset that moves it
-    before year 1 or past year 9999 there, such as
-    ``0001-01-01T00:00:00+14:00``, used to overflow in the driver and answer
-    500. It is a 422 ``validation_error`` instead.
+    The query compares it with ``created_at`` in UTC, and the driver converts it
+    with ``astimezone``, reading a value with no offset as local time. An offset
+    that moves it before year 1 or past year 9999, such as
+    ``0001-01-01T00:00:00+14:00``, overflows there, and so does a value with no
+    offset on the first or the last day of that range, such as
+    ``9999-12-31T23:59:59``, whose local time Python cannot resolve. Either used
+    to answer 500. Running the same conversion here makes it a 422
+    ``validation_error`` instead.
     """
 
-    if value.tzinfo is not None:
-        try:
-            value.astimezone(dt.timezone.utc)
-        except OverflowError:
-            raise ValueError("the instant is out of range in UTC") from None
+    try:
+        value.astimezone(dt.timezone.utc)
+    except (OverflowError, ValueError):
+        raise ValueError("the instant is out of range in UTC") from None
     return value
 
 
