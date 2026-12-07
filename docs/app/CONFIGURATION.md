@@ -103,7 +103,9 @@ community picks. It forwards none of these:
 - a key with nothing to choose on this deployment: `control.enabled`,
   `control.tls.client_ca_file`, `auth.token.algorithm` and `auth.password.hash`;
 - an internal timeout, pool, loop cadence or abuse threshold, whose default is
-  sized for the target scale.
+  sized for the target scale. The reconciler's keys are the exception: they
+  are forwarded so that an operator can speed up self-heal after an API
+  restart (issue #985).
 
 The forwarded keys are `server.host`, `server.http_port`,
 `server.public_base_url`, `server.data_plane_base_url`,
@@ -118,9 +120,10 @@ The forwarded keys are `server.host`, `server.http_port`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Five of them are pinned to a literal value, and `.env` does not change
-them: `database.url` (built from the `POSTGRES_*` values), `webui.dist_dir`,
-`storage.fs.root`, `storage.object.endpoint` and `control.tls.insecure`.
+`docs.*`. Five of them are pinned to a literal value, so their `MCD_API_*` name
+in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
+`webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint` and
+`control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
 `compose.yaml` disagrees with them, or when a new setting is on neither.
 
