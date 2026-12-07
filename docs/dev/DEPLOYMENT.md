@@ -1985,8 +1985,9 @@ for any new code is in place before the worker starts emitting it.
 >   `cloudflared`'s change, and `mcsd` and `mcsd-servers` are unchanged, so no
 >   other service is recreated for this change and no `down` is needed.
 >   `make update` rebuilds `api`, `relay` and `worker` on any change to
->   `compose.yaml`, so it recreates those as on every such update, and the
->   worker restart bounces running servers. The tunnel reconnects.
+>   `compose.yaml`, so it recreates the `worker`, and the `relay` when its
+>   profile is on, as on every such update; the worker restart bounces running
+>   servers. The tunnel reconnects.
 > - **Before the update, check that the range is free.** The network is created
 >   even without the `tunnel` profile. Nothing these print may contain
 >   `10.61.47.0/29` or lie inside it:
