@@ -3153,9 +3153,10 @@ class StopServer:
         alike (issue #4111): the snapshot the row is held for is still owed, and
         a stop while its Worker is gone must not mistake the row for one never
         refused. A later refusal rewrites it. It is written only from here,
-        from the late result of a final snapshot and from a stop refused over a
-        leftover (issue #4596), all under the stop-convergence claim, so the
-        value this reads before the dispatch is still the row's when it answers.
+        from the late result of a final snapshot, from a stop refused over a
+        leftover (issue #4596) and, when that write failed, from the next stop
+        sent (issue #4643), all under the stop-convergence claim, so the value
+        this reads before the dispatch is still the row's when it answers.
 
         A row whose Worker is not known to hold the store's working set
         (``awaiting_hydrate``: it has not hydrated the server under this assignment,
