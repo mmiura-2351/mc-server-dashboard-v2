@@ -2493,6 +2493,14 @@ container was replaced, so the existing stamp still describes what is running.
 > joining this one. A deployment that takes the default renders `mcsd` and
 > `mcsd-servers`, and the worker attaches MC containers to `mcsd-servers`.
 >
+> The images `compose.yaml` builds are named from the project the same way
+> (issue #3297): `mcsd-api:dev`, `mcsd-worker:dev` and `mcsd-relay:dev` under
+> the default, `<name>-api:dev` and so on under `-p <name>`, so a second stack's
+> `--build` cannot retag the images this one runs. `make deploy`, `make update`
+> and `make build` tag the names of the project `docker compose` resolves
+> (`scripts/compose_project.sh`). A deployment under another project name used
+> `mcsd-*:dev` before that change and uses `<name>-*:dev` after it.
+>
 > **Compose scopes volumes by project.** A stack brought up under a different
 > project name — an explicit `-p <name>` or a `COMPOSE_PROJECT_NAME` in `.env`
 > — holds its live data in `<name>_db-data`, `<name>_api-storage` and

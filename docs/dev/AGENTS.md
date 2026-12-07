@@ -46,15 +46,21 @@ rebuild ships.
   namespaced by project, so a stack that kept the live network names would
   land its containers on the live `mcsd` network, container-name DNS included,
   even under its own project name — which is why `compose.yaml` derives the
-  network names from `${COMPOSE_PROJECT_NAME}` (next bullet).
+  network names from `${COMPOSE_PROJECT_NAME}` (next bullet). Image names are
+  global to the Docker daemon in the same way, so `compose.yaml` derives the
+  names of the images it builds from the project name too (issue #3297): a
+  probe's `--build` would otherwise retag the images the live project runs,
+  and the live project's next container recreation would start from them.
 - **A probe stack is a different *project*, and that means all of these, not
   just the first.** The recipe exists for a sanctioned probe that was
   explicitly asked for; it does not lift the rule above.
   - `COMPOSE_PROJECT_NAME=<unique>` (or `-p <unique>`) — this is what makes it
     a separate stack. Both override the `name:` key, and both flow into the
     `${COMPOSE_PROJECT_NAME}` interpolations in `compose.yaml`, so the networks
-    render `<unique>` / `<unique>-servers` and the worker attaches the MC
-    containers it creates to `<unique>-servers` (verified on Compose v5.1.4).
+    render `<unique>` / `<unique>-servers`, the worker attaches the MC
+    containers it creates to `<unique>-servers`, and the built images' names
+    render `<unique>-api:dev`, `<unique>-worker:dev` and `<unique>-relay:dev`
+    (verified on Compose v5.1.4).
   - `--env-file <your own copy>` — never the deploy root's `.env`.
   - a unique `MCSD_SCRATCH_DIR`: it is bind-mounted at the same absolute path
     on the host and in the container, so sharing the live one drops a probe
@@ -84,8 +90,9 @@ rebuild ships.
     literals in `compose.yaml` and need an override file. MC server game ports
     are published by the worker at runtime from the API's configured range.
   - Confirm with `docker compose … config` **before** any `up`: the rendered
-    `name:`, both `networks.*.name` and the worker's
-    `MCD_WORKER_DRIVER_CONTAINER_NETWORK` must all carry `<unique>`.
+    `name:`, both `networks.*.name`, the worker's
+    `MCD_WORKER_DRIVER_CONTAINER_NETWORK` and the `image:` of every service
+    with a `build:` must all carry `<unique>`.
 - The live API occupies **port 8000** on the host. Anything started for
   testing runs on alternate ports (webui dev server:
   `VITE_API_PROXY_TARGET=http://localhost:<port> npm run dev`).
