@@ -1940,16 +1940,29 @@ async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
         pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
     ],
 )
-async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
+@pytest.mark.parametrize(
+    ("occupant", "jar_in_working_set"),
+    [
+        pytest.param("directory", True, id="directory"),
+        pytest.param("file", True, id="file"),
+        pytest.param("file", False, id="file-jar-missing"),
+    ],
+)
+async def test_an_entry_at_the_name_the_jar_moves_to_is_a_named_409(
     request_name: str,
     rig_args: dict[str, Any],
     target: str,
+    occupant: str,
+    jar_in_working_set: bool,
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # Enable and disable rename the jar, and a directory already at the new name
-    # is in the way: the files routes' rename answer to an existing destination
-    # (issue #4351), on either backend, with the row and the store unchanged.
+    # Enable and disable rename the jar, and a directory (issue #4351) or a file
+    # that is not the jar (issue #4680) already at the new name is in the way:
+    # the files routes' rename answer to an existing destination, on either
+    # backend, with the row and the store unchanged. A jar missing from the
+    # working set is written from the cache instead, and the file in the way is
+    # kept the same.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
@@ -1958,8 +1971,12 @@ async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
     community = StorageCommunityId(rig.server.community_id.value)
     server = StorageServerId(rig.server.id.value)
     (plugin,) = rig.uow.plugins.by_id.values()
-    await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
-    await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+    if jar_in_working_set:
+        await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
+    if occupant == "directory":
+        await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+    else:
+        await storage.write_file(community, server, RelPath(target), b"not the jar")
 
     def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
         if backend == "object":
