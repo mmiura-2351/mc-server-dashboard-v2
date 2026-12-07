@@ -694,10 +694,13 @@ ps:
 # arg injects the git tag into the Go binaries via -ldflags (issue #1624).
 BUILD_VERSION := $(shell git describe --tags --always 2>/dev/null || echo 0.0.0-dev)
 
+# The tags are the names compose.yaml gives these images, which carry the
+# project name (issue #3297).
 build:
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t mcsd-api:dev -f api/Dockerfile ."
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t mcsd-relay:dev ./relay"
-	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t mcsd-worker:dev ./worker"
+	project="$$(scripts/compose_project.sh)" && \
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host -t $$project-api:dev -f api/Dockerfile ." && \
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t $$project-relay:dev ./relay" && \
+	sg docker -c "DOCKER_BUILDKIT=1 docker build --network=host --build-arg VERSION=$(BUILD_VERSION) -t $$project-worker:dev ./worker"
 
 # Stop and remove containers + networks. Volumes (db-data, api-storage,
 # seaweedfs-data) are NOT removed — use `docker compose down -v` manually
