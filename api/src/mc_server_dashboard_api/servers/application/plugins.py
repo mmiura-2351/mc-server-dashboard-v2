@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.application.spooled_upload import (
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
+    FileAlreadyExistsError,
     FileTooLargeError,
     InvalidFilePathError,
     InvalidPluginSideError,
@@ -167,6 +168,25 @@ async def _reconcile_working_set(
             content=content,
         )
         return
+
+    # The name the jar moves to is taken by something that is not the jar
+    # (issue #4680): refused as the files routes refuse an existing
+    # destination, before the rename or the write below would replace it. The
+    # jar itself may stand there, left by a rename stopped between its copy and
+    # its delete, and the move goes on over it.
+    if await file_store.path_exists(
+        community_id=community_id, server_id=server_id, rel_path=desired_path
+    ) and (
+        sha256 is None
+        or not await holds_jar(
+            file_store,
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=desired_path,
+            sha256=sha256,
+        )
+    ):
+        raise FileAlreadyExistsError(desired_path)
 
     # Rename within the working set (issue #1164): use rename_file to avoid
     # reading the full JAR into memory and to skip version retention (a rename
