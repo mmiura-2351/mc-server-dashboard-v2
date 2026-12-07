@@ -2538,8 +2538,9 @@ async def test_archive_member_rule_admits_the_clean_control_on_both_backends(
 
 
 def _nul_named_targz() -> bytes:
-    """One file member whose name carries a NUL (issue #4387). Only a PAX ``path``
-    record can carry one: a ustar name field ends at its first NUL."""
+    """One file member whose name carries a NUL (issue #4387), in a PAX ``path``
+    record. Only a PAX record can carry one, ``path`` or ``GNU.sparse.name``: a
+    ustar name field ends at its first NUL."""
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:

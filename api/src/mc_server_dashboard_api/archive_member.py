@@ -235,8 +235,9 @@ def unrestorable_reason(member: tarfile.TarInfo) -> str | None:
     with no ``..`` component and no NUL. A hard link, symlink, device, FIFO or
     other special member, an absolute name, a ``..`` (even one that stays inside
     the tree), an empty or ``.`` segment (:func:`is_canonical_name`) and a NUL
-    (issue #4387), which no file system holds in a name and only a PAX record
-    can carry, each return the reason, a phrase that follows the member's name.
+    (issue #4387), which no file system holds in a name and only a PAX ``path``
+    or ``GNU.sparse.name`` record can carry, each return the reason, a phrase
+    that follows the member's name.
     ``member`` is the one :func:`without_tar_root_prefix` returned, so a leading
     ``./`` is already gone.
     """

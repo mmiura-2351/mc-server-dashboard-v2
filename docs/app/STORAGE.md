@@ -724,8 +724,9 @@ only when it is then:
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
   directory member is fine; and
 - at a name with no NUL — no file system holds one in a name, so no backup the
-  platform writes has one, and only a PAX `path` record can carry one. The
-  reason is `has a NUL character` (issue #4387). Other control characters
+  platform writes has one. Only a PAX record can carry one, `path` or
+  `GNU.sparse.name`, and the rule refuses either. The reason is
+  `has a NUL character` (issue #4387). Other control characters
   stay: a running server can create a name with one.
 
 An archive holding a refused member reads fine, but nothing can be restored
