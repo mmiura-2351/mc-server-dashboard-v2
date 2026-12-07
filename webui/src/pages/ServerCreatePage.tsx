@@ -992,6 +992,7 @@ function handleImportError(
   const { target, key } = serverImportErrorPresentation(
     problem?.status,
     problem?.reason,
+    problem?.body,
   );
   if (target === "name") {
     setNameError(t(key));
@@ -1003,7 +1004,8 @@ function handleImportError(
 // A create or import whose row committed but whose creation did not finish
 // (503 `seed_failed`, issue #4068) names the server it created. The wizard
 // opens it after the toast: its page says what is left, and Settings offers
-// Delete.
+// Delete. A server deleted meanwhile is not named, so the wizard stays (issue
+// #4416).
 function incompleteServerId(err: unknown): string | undefined {
   return err instanceof ApiError && err.reason === "seed_failed"
     ? err.serverId

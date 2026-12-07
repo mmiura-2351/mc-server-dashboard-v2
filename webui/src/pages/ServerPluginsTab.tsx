@@ -37,7 +37,7 @@ import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import {
-  type PluginJarSource,
+  type PluginJarOperation,
   pluginErrorPresentation,
 } from "./serverPluginsErrorPresentation.ts";
 import {
@@ -165,7 +165,7 @@ export function ServerPluginsTab({
   );
   const serverAtRest = writeRefusal === null;
 
-  const showError = (error: unknown, jarSource: PluginJarSource) => {
+  const showError = (error: unknown, operation: PluginJarOperation) => {
     if (onForbidden(error)) return;
     // An enable / disable / side change is committed before the jar miss
     // (#3437): refetch so the row shows the state that stands. A plugin the
@@ -176,10 +176,12 @@ export function ServerPluginsTab({
     ) {
       refresh();
     }
-    showToast(tn(pluginErrorPresentation(error, jarSource)), "error");
+    showToast(tn(pluginErrorPresentation(error, operation)), "error");
   };
-  // Every operation but the upload installs a catalog's jar or none.
+  // Every operation but the upload, enable and disable installs a catalog's
+  // jar or none.
   const onError = (error: unknown) => showError(error, "catalog");
+  const onToggleError = (error: unknown) => showError(error, "toggle");
 
   const refresh = () => {
     queryClient.invalidateQueries({
@@ -259,7 +261,7 @@ export function ServerPluginsTab({
       showToast(tn("plugins.enabled"), "success");
       refresh();
     },
-    onError,
+    onError: onToggleError,
   });
 
   const disableMutation = useMutation({
@@ -278,7 +280,7 @@ export function ServerPluginsTab({
       showToast(tn("plugins.disabled"), "success");
       refresh();
     },
-    onError,
+    onError: onToggleError,
   });
 
   const removeMutation = useMutation({
