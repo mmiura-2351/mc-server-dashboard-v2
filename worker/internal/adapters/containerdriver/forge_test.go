@@ -981,6 +981,59 @@ func TestForgeInstallRetrySucceeds(t *testing.T) {
 	drainClosed(inst.Events())
 }
 
+// The Forge install container, first attempt and retry, joins the configured
+// servers network, as the launch container does, rather than the default bridge
+// (issue #3300).
+func TestForgeInstallContainersJoinTheServersNetwork(t *testing.T) {
+	prev := installRetryBackoff
+	installRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { installRetryBackoff = prev })
+
+	dir := t.TempDir()
+	docker := newForgeFakeDocker()
+	installID := "mcsd-s1-install"
+	docker.waitGates[installID] = make(chan waitResult, 2)
+	docker.waitGates[installID] <- waitResult{code: 1}
+	docker.waitGates[installID] <- waitResult{code: 0}
+	var createCount atomic.Int32
+	docker.onCreateHook = func(spec CreateSpec) {
+		if createCount.Add(1) == 2 && spec.Name == installID {
+			writeArgsfile(t, dir)
+		}
+	}
+	d := New(docker, images(), func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
+		return nil, errors.New("no rcon")
+	}, Options{
+		WorkerID:             "w1",
+		StopTimeout:          50 * time.Millisecond,
+		ReadinessTimeout:     20 * time.Millisecond,
+		ConflictPollInterval: time.Millisecond,
+		ConflictDeadline:     100 * time.Millisecond,
+		Network:              "mcsd-servers",
+	})
+
+	inst, err := d.Start(context.Background(), forgeSpec(dir))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	drainTo(t, inst.Events(), execution.StateRunning)
+
+	docker.mu.Lock()
+	specs := slices.Clone(docker.createSpecs)
+	docker.mu.Unlock()
+	if got := docker.names(); !slices.Equal(got, []string{installID, installID, "mcsd-s1"}) {
+		t.Fatalf("created containers = %v, want install, install retry, launch", got)
+	}
+	for _, s := range specs {
+		if s.Network != "mcsd-servers" {
+			t.Errorf("%s: Network = %q, want mcsd-servers", s.Name, s.Network)
+		}
+	}
+
+	docker.exit("mcsd-s1", 0, nil)
+	drainClosed(inst.Events())
+}
+
 // All install attempts fail: the instance crashes with an attempt-count message
 // (issue #1128).
 func TestForgeInstallRetryExhausted(t *testing.T) {
