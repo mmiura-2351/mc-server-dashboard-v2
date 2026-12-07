@@ -2901,6 +2901,8 @@ def test_cookie_omits_secure_when_configured_for_plain_http() -> None:
     # plain HTTP and every resume silently reverts to the 401 this fixes.
     community, server, backup = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     app = _app(member=True, allow=True, download=_FakeDownload(_ARCHIVE))
+    # Enter the client first: its lifespan startup stores app.state.settings.
+    client = _client(app)
     settings = _shared_app.state.settings
     insecure = settings.model_copy(
         update={
@@ -2914,7 +2916,6 @@ def test_cookie_omits_secure_when_configured_for_plain_http() -> None:
         }
     )
     _shared_app.dependency_overrides[get_settings] = lambda: insecure
-    client = _client(app)
 
     resp = client.get(_grant_url(community, server, backup, subject=_user))
 
