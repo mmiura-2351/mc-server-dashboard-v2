@@ -100,12 +100,19 @@ community picks. It forwards none of these:
   `ports.bedrock_range_*` (the relay's published ports are literals), and
   `schedule.shutdown_drain_seconds` (a stop grace,
   [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9);
-- a key with nothing to choose on this deployment: `control.enabled`,
-  `control.tls.client_ca_file`, `auth.token.algorithm` and `auth.password.hash`;
-- an internal timeout, pool, loop cadence or abuse threshold, whose default is
-  sized for the target scale. The reconciler's keys are the exception: they
-  are forwarded so that an operator can speed up self-heal after an API
-  restart (issue #985).
+- a key with nothing to choose on this deployment: `control.enabled` (the
+  bundled Worker needs the control plane), `control.tls.client_ca_file`
+  (reserved) and `auth.token.algorithm` (one accepted value);
+- `auth.password.hash`: the API checks every stored password with the one
+  hasher it selects, so it is not a knob for a running deployment;
+- a detail of an internal mechanism, whose default is sized for the target
+  scale: the control-plane, database and object-store timeouts, retries and
+  pools, the background loops' cadences and graces, the token, grant and
+  cookie lifetimes and the refresh-reuse grace, the refresh cookie's name, the
+  password length cap, and the brute-force and per-IP registration controls,
+  their on/off switches included. The reconciler's keys are the exception: they
+  are forwarded so that an operator can speed up self-heal after an API restart
+  (issue #985).
 
 The forwarded keys are `server.host`, `server.http_port`,
 `server.public_base_url`, `server.data_plane_base_url`,
@@ -127,10 +134,13 @@ in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
 `compose.yaml` disagrees with them, or when a new setting is on neither.
 
-Most entries are `${VAR:-default}`. The keys added by issue #2955 are bare
-names, which copy no default: when `.env` does not set one, the API's own
-default applies, but a name set blank in `.env` (`NAME=`) reaches the API as an
-empty string, and the API refuses to start. To set a key that is not forwarded,
+Most entries are `${VAR:-default}`. The twelve at the end of the api block are
+bare names, which copy no default: `auth.proxy.*`, the two `*_cookie_secure`
+keys, `auth.password.policy`, `auth.registration.open`, `snapshot.*`,
+`memory_limit.*`, `storage.version_retention` and
+`relay.session_retention_days`. When `.env` does not set one of them, the API's
+own default applies, but one set blank in `.env` (`NAME=`) reaches the API as
+an empty string, and the API refuses to start. To set a key that is not forwarded,
 put it in a `compose.override.yaml` beside `compose.yaml`, which `docker
 compose` merges and `.gitignore` lists:
 

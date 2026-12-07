@@ -94,9 +94,13 @@ NOT_FORWARDED = frozenset(
         "MCD_API_CONTROL__ENABLED",
         "MCD_API_CONTROL__TLS__CLIENT_CA_FILE",
         "MCD_API_AUTH__TOKEN__ALGORITHM",
+        # The API checks every stored password with the one hasher this selects,
+        # so it is not a knob for a running deployment.
         "MCD_API_AUTH__PASSWORD__HASH",
-        # Internal timeouts, pools, cadences and thresholds, sized for the target
-        # scale.
+        # Details of internal mechanisms, sized for the target scale: timeouts,
+        # retries, pools, loop cadences and graces, token lifetimes, the cookie
+        # name, the password length cap, and the abuse controls with their
+        # switches.
         "MCD_API_CONTROL__HEARTBEAT_TIMEOUT_SECONDS",
         "MCD_API_CONTROL__COMMAND_TIMEOUT_SECONDS",
         "MCD_API_CONTROL__HYDRATE_TIMEOUT_SECONDS",
