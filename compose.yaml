@@ -406,8 +406,12 @@ services:
       # STORAGE__FS__ROOT (paths inside the image / the mounted volume),
       # STORAGE__OBJECT__ENDPOINT (the in-compose gateway) and
       # CONTROL__TLS__INSECURE (the private-network posture) — each pinned for
-      # the reason given where it appears. Every other entry is a
-      # `${VAR:-default}` knob an operator sets in .env.
+      # the reason given where it appears. Every other entry is a knob an
+      # operator sets in .env: a `${VAR:-default}`, or a bare name at the end of
+      # the block. A setting with no entry is inert under compose; which ones get
+      # one is the rule in CONFIGURATION.md Section 2, and
+      # api/tests/test_compose_api_env_allow_list.py fails when this block and
+      # that rule disagree (issue #2955).
       MCD_API_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       # `:?` rejects unset OR empty so a blank signing key / worker credential
       # fails loudly here rather than slipping past the api's fail-fast (#939).
@@ -518,6 +522,23 @@ services:
       # worker and relay carry the same pair under their own prefixes.
       MCD_API_LOG__LEVEL: "${MCD_API_LOG__LEVEL:-info}"
       MCD_API_LOG__FORMAT: "${MCD_API_LOG__FORMAT:-json}"
+      # Bare names, with no value (issue #2955). Compose passes the value .env
+      # sets, and leaves the variable out of the container when .env sets none,
+      # so the API's own default applies and no default is copied here to drift.
+      # Unlike a `${VAR:-default}` entry, a name set BLANK in .env (`NAME=`)
+      # reaches the API as an empty string, and the API refuses to start.
+      MCD_API_AUTH__PROXY__TRUST_FORWARDED_HEADERS:
+      MCD_API_AUTH__PROXY__TRUSTED_PROXIES:
+      MCD_API_AUTH__TOKEN__REFRESH_COOKIE_SECURE:
+      MCD_API_AUTH__TOKEN__DOWNLOAD_COOKIE_SECURE:
+      MCD_API_AUTH__PASSWORD__POLICY:
+      MCD_API_AUTH__REGISTRATION__OPEN:
+      MCD_API_SNAPSHOT__DEFAULT_INTERVAL_SECONDS:
+      MCD_API_SNAPSHOT__MIN_INTERVAL_SECONDS:
+      MCD_API_MEMORY_LIMIT__DEFAULT_MB:
+      MCD_API_MEMORY_LIMIT__MAX_MB:
+      MCD_API_STORAGE__VERSION_RETENTION:
+      MCD_API_RELAY__SESSION_RETENTION_DAYS:
     volumes:
       - api-storage:/data/storage
     ports:

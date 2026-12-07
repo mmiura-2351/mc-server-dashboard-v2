@@ -83,11 +83,60 @@ two sources, with environment variables overriding the file:
 no config file**, so on it the chain is defaults then environment. That makes
 `compose.yaml` part of the configuration surface rather than a transparent
 transport: a setting reaches a service only if that service's `environment:`
-block forwards it, so a documented key with no `${VAR:-default}` entry there is
-inert no matter what `.env` says (issues #2585, #2794). The file layer is for
-runs that supply a file themselves (bare metal, systemd, a hand-written
-`docker run`) — under Compose it also needs the file bind-mounted into the
-container and the variable pointed at the *in-container* path.
+block forwards it, so a documented key with no entry there is inert no matter
+what `.env` says (issues #2585, #2794). The file layer is for runs that supply a
+file themselves (bare metal, systemd, a hand-written `docker run`) — under
+Compose it also needs the file bind-mounted into the container and the variable
+pointed at the *in-container* path.
+
+**Which API keys `compose.yaml` forwards** (issue #2955). It forwards a key when
+an operator has a reason to set it for their deployment and `.env` alone is
+enough to set it: the deployment's own values and switches, and the policies a
+community picks. It forwards none of these:
+
+- a key that needs another change to `compose.yaml` as well: `server.grpc_port`
+  (the Worker and the relay dial `api:50051`), `control.tls.cert_file` and
+  `key_file` (a mounted file), the relay's `*_port` keys and
+  `ports.bedrock_range_*` (the relay's published ports are literals), and
+  `schedule.shutdown_drain_seconds` (a stop grace,
+  [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9);
+- a key with nothing to choose on this deployment: `control.enabled`,
+  `control.tls.client_ca_file`, `auth.token.algorithm` and `auth.password.hash`;
+- an internal timeout, pool, loop cadence or abuse threshold, whose default is
+  sized for the target scale.
+
+The forwarded keys are `server.host`, `server.http_port`,
+`server.public_base_url`, `server.data_plane_base_url`,
+`control.worker_credential`, `control.tls.insecure`, `database.url`,
+`storage.backend`, `storage.version_retention`, `storage.fs.root`,
+`storage.object.endpoint`, `storage.object.bucket`,
+`storage.object.access_key`, `storage.object.secret_key`,
+`auth.token.signing_key`, `auth.token.refresh_cookie_secure`,
+`auth.token.download_cookie_secure`, `auth.password.policy`,
+`auth.registration.open`, `auth.proxy.trust_forwarded_headers`,
+`auth.proxy.trusted_proxies`, `relay.enabled`, `relay.credential`,
+`relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
+`ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
+`snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
+`docs.*`. Five of them are pinned to a literal value, and `.env` does not change
+them: `database.url` (built from the `POSTGRES_*` values), `webui.dist_dir`,
+`storage.fs.root`, `storage.object.endpoint` and `control.tls.insecure`.
+`api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
+`compose.yaml` disagrees with them, or when a new setting is on neither.
+
+Most entries are `${VAR:-default}`. The keys added by issue #2955 are bare
+names, which copy no default: when `.env` does not set one, the API's own
+default applies, but a name set blank in `.env` (`NAME=`) reaches the API as an
+empty string, and the API refuses to start. To set a key that is not forwarded,
+put it in a `compose.override.yaml` beside `compose.yaml`, which `docker
+compose` merges and `.gitignore` lists:
+
+```yaml
+services:
+  api:
+    environment:
+      MCD_API_DATABASE__POOL_SIZE: "8"
+```
 
 A startup configuration error (a required key missing, an unknown adapter name,
 a malformed value) is **fatal**: the service fails fast at boot rather than
