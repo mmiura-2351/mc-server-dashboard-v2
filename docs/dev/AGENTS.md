@@ -89,10 +89,20 @@ rebuild ships.
     `relay` profile's `25565`, `25665`, `25675/udp` and `19132-19231/udp` are
     literals in `compose.yaml` and need an override file. MC server game ports
     are published by the worker at runtime from the API's configured range.
+  - its own `MCSD_TUNNEL_SUBNET_PREFIX` (issue #4533). The `tunnel` network
+    has a fixed subnet, `10.61.47.0/29` unless the variable moves it, and a
+    subnet is global to the Docker daemon, not scoped to a project: two
+    networks cannot overlap. A probe that keeps the live stack's subnet fails
+    at `up` before it creates a container, or, if the live stack's network is
+    absent at that moment, takes the subnet and the live stack's next `up`
+    fails instead. `scripts/run_relay_e2e.sh` uses `10.61.48`; pick another.
   - Confirm with `docker compose … config` **before** any `up`: the rendered
-    `name:`, both `networks.*.name`, the worker's
+    `name:`, all three `networks.*.name`, the worker's
     `MCD_WORKER_DRIVER_CONTAINER_NETWORK` and the `image:` of every service
-    with a `build:` must all carry `<unique>`.
+    with a `build:` must all carry `<unique>`. The rendered
+    `networks.tunnel.ipam` subnet must differ from every other stack's on the
+    host (`docker network inspect $(docker network ls -q) --format
+    '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'`).
 - The live API occupies **port 8000** on the host. Anything started for
   testing runs on alternate ports (webui dev server:
   `VITE_API_PROXY_TARGET=http://localhost:<port> npm run dev`).
