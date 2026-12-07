@@ -21,6 +21,7 @@ from mc_server_dashboard_api.community.domain.errors import (
     InvalidRoleNameError,
 )
 from mc_server_dashboard_api.name_characters import (
+    MAX_NAME_LENGTH,
     has_visible_character,
     is_refused_name_character,
 )
@@ -129,8 +130,11 @@ class CommunityName:
     with no character outside the format characters (Unicode ``Cf``) and the
     spaces and separators (``Zs``, ``Zl``, ``Zp``), which shows as empty (issue
     #4002), and one that carries a character no name may carry (issue #3988): a
-    control character, a line or paragraph separator, or a lone surrogate. The
-    schema's ``UNIQUE(name)`` (DATABASE.md Section 5) handles uniqueness exactly.
+    control character, a line or paragraph separator, or a lone surrogate. So
+    is one longer than
+    :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH` characters
+    once trimmed, as a server name is (issue #4521). The schema's
+    ``UNIQUE(name)`` (DATABASE.md Section 5) handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -142,6 +146,10 @@ class CommunityName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidCommunityNameError("community name must not be blank")
+        if len(trimmed) > MAX_NAME_LENGTH:
+            raise InvalidCommunityNameError(
+                f"community name must be at most {MAX_NAME_LENGTH} characters"
+            )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidCommunityNameError(
                 "community name must carry no control character, line separator "
@@ -163,8 +171,8 @@ class RoleName:
     """A role's name, unique within its community (DATABASE.md Section 5).
 
     Surrounding whitespace is trimmed. A blank name is rejected, and so is one
-    that shows as empty (issue #4002) or carries a character no name may carry
-    (issue #3988), as :class:`CommunityName` says.
+    that shows as empty (issue #4002), carries a character no name may carry
+    (issue #3988) or is too long (issue #4521), as :class:`CommunityName` says.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -176,6 +184,10 @@ class RoleName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidRoleNameError("role name must not be blank")
+        if len(trimmed) > MAX_NAME_LENGTH:
+            raise InvalidRoleNameError(
+                f"role name must be at most {MAX_NAME_LENGTH} characters"
+            )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidRoleNameError(
                 "role name must carry no control character, line separator "

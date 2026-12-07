@@ -86,7 +86,7 @@ needs only membership.
 | POST | `/admin/communities/{cid}/servers/{sid}/stop` `[A]` | The graceful stop of the member route (`StopServer`, same answers, no `force`), answering the same six fields. Recorded as `server:admin_stop`, `success`, `denied` or `error`, with the admin as actor. |
 | DELETE | `/admin/communities/{cid}/servers/{sid}` `[A]` | The member route's `DeleteServer` (same at-rest gate, same retention, same answers), `204`. Recorded as `server:admin_delete`, with the admin as actor. |
 | POST | `/communities` `[A]` | Provision a community + initial owner. |
-| GET / PATCH / DELETE | `/communities/{cid}` | Read / rename / delete. A community's name, on provision and rename, follows the server-name rule, less its length limit: one that is blank, shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), or carries a control character, a line or paragraph separator (U+2028, U+2029) or a lone surrogate is a `422` (`invalid_name`), and a community stored with such a name before the rule keeps it (#3988). Delete also allows a platform admin to remove any community (orphan cleanup); read/rename stay membership-scoped. Delete answers 409 `community_has_servers` while the community holds any server: its servers are deleted first, by a platform admin who is not a member through the `/admin/communities/{cid}/servers` routes above. |
+| GET / PATCH / DELETE | `/communities/{cid}` | Read / rename / delete. A community's name, on provision and rename, follows the server-name rule: one that is over 100 characters, counted as code points once trimmed (#4521), is blank, shows as empty (no character outside Unicode `Cf`, `Zs`, `Zl` and `Zp`, such as a lone U+200B; a format character beside a visible one, as in a ZWJ emoji, stays, #4002), or carries a control character, a line or paragraph separator (U+2028, U+2029) or a lone surrogate is a `422` (`invalid_name`), and a community stored with such a name before the rule keeps it (#3988). Delete also allows a platform admin to remove any community (orphan cleanup); read/rename stay membership-scoped. Delete answers 409 `community_has_servers` while the community holds any server: its servers are deleted first, by a platform admin who is not a member through the `/admin/communities/{cid}/servers` routes above. |
 | GET / POST | `/communities/{cid}/members` | List (with `username`, `roles`: each `id` and `name`) / add an existing user by exactly one of `user_id` or exact `username`. |
 | GET | `/communities/{cid}/me/permissions` | Caller's own effective set: community-wide codes + per-resource grants. Membership-gated only (Layer-1). |
 | DELETE | `/communities/{cid}/members/{uid}` | Remove member (revokes roles & grants). |
@@ -142,14 +142,14 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | DELETE | `…/{sid}/backups/{bid}` | Delete. |
 | PUT / DELETE | `…/{sid}/backups/retention` | Set / clear the scheduled-backup retention policy: `{keep_last}` (≥ 1) XOR `{daily, weekly, monthly}` (each ≥ 0, one > 0); an invalid shape is 422 `invalid_retention_policy`, and a count above 10,000 is 422 `validation_error` (#4519). Gated by `backup:schedule`. Applies only to `source=scheduled` backups — manual/uploaded rows are never auto-deleted. Scheduled backups are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` one whose `size_bytes` is recorded, then one whose `size_bytes` is null, whatever its `health`. A backup keeps a keep-N slot only when too few backups of the ranks above it are left to fill the N, and a tier bucket only when the bucket holds none of them. Setting starts a prune at once; thereafter each successful scheduled backup run prunes (each deletion audited as `backup:delete`, no actor). The prune runs in the background (#4168): the `PUT` answers `200` with the policy once it is committed, before the prune ends, so a backups list read right after can still hold backups the prune has yet to delete. The writes made while the server's prune runs get one more prune when it ends, which applies the newest policy (#4506). With `only_if_unset: true` in the `PUT` body (#4168) the policy is set only while the server has none: a server that has one by then answers `409 retention_already_set`, and nothing is written or pruned. The check is the write itself, so of two such writes at once only one sets the policy. Policy readable as `backup_retention` on the server read; null while unconfigured. |
 | GET | `…/{sid}/groups` | Groups attached to this server. |
-| GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule, less its length limit: one that is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
+| GET / POST | `/communities/{cid}/groups` | Player groups (`kind`: `op` \| `whitelist`). A group's name, on create and rename, follows the server-name rule: one that is over 100 characters (#4521), is blank, shows as empty, or carries a control character, a line or paragraph separator or a lone surrogate is a `422` (`invalid_group_name`), and a group stored with such a name before the rule keeps it (#4002). |
 | GET / PATCH / DELETE | `…/groups/{gid}` | Read / rename / delete. |
 | POST / DELETE | `…/groups/{gid}/players[/{uuid}]` | Add / remove player (uuid + username). |
 | GET / PUT / DELETE | `…/groups/{gid}/servers[/{sid}]` | List / attach / detach server. |
-| GET / POST | `…/{sid}/schedules` | List / create a per-server schedule (`name`, `action` ∈ command\|start\|stop\|restart\|backup, `cron` XOR `interval_seconds`, `timezone`, `enabled`, `command` for `command`, `warning_steps` for stop/restart, `only_when_running` for backup — defaults to `true`, skipping an occurrence that finds the server stopped; rejected on any other action). Reads need `schedule:read`; writes need `schedule:manage` **and** the action's own permission (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`, `backup`→`backup:schedule`) — anti-escalation. Authorization is write-time only: the runner executes as the system, so revoking a permission does not stop existing schedules. `next_run_at` is null while disabled, recomputed on enable. |
+| GET / POST | `…/{sid}/schedules` | List / create a per-server schedule (`name`, `action` ∈ command\|start\|stop\|restart\|backup, `cron` XOR `interval_seconds`, `timezone`, `enabled`, `command` for `command`, `warning_steps` for stop/restart, `only_when_running` for backup — defaults to `true`, skipping an occurrence that finds the server stopped; rejected on any other action). Reads need `schedule:read`; writes need `schedule:manage` **and** the action's own permission (`command`→`server:command`, `start/stop/restart`→`server:{start,stop,restart}`, `backup`→`backup:schedule`) — anti-escalation. Authorization is write-time only: the runner executes as the system, so revoking a permission does not stop existing schedules. `next_run_at` is null while disabled, recomputed on enable. A `name` over 100 characters, counted as code points once trimmed, is `422 invalid_schedule_name` on create and edit (#4521); a schedule stored with a longer name before that rule keeps it. An `interval_seconds` past 2,147,483,647, the column's largest value, is `422 validation_error` (#4521). |
 | GET / PATCH / DELETE | `…/{sid}/schedules/{scid}` | Read / edit (partial; action immutable) / delete a schedule. |
 | GET | `…/{sid}/schedules/{scid}/runs` | Execution history newest-first (`schedule:read`). |
-| POST | `…/{sid}/schedules/preview` | The next 5 occurrences of a cadence (`cron` or `interval_seconds`, and `timezone`) without creating a schedule (`schedule:read`); an invalid one is the create's 422 (`invalid_cron`, `invalid_cadence`, `invalid_timezone`). |
+| POST | `…/{sid}/schedules/preview` | The next 5 occurrences of a cadence (`cron` or `interval_seconds`, and `timezone`) without creating a schedule (`schedule:read`); an invalid one is the create's 422 (`invalid_cron`, `invalid_cadence`, `invalid_timezone`, or `validation_error` for an `interval_seconds` past its maximum). |
 
 **A stopped server a Worker still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and that snapshot then replaces the
@@ -438,7 +438,7 @@ Execution backend: `container` (the only backend provided).
 | GET | `/ports/available?count=` · `/ports/check/{port}` | Free-port discovery / conflict check. |
 | GET | `/workers` `[A]` | Fleet list: status, capabilities (drivers, max_servers, cpu/mem), assigned_count, heartbeat. |
 | PUT / DELETE | `/workers/{wid}/drain` `[A]` | Set / clear drain. Set MARKS the worker's running servers `desired=stopped` and returns `servers_stopped` (the count marked, not yet stopped); the reconciler then stops each + takes the final snapshot ASYNCHRONOUSLY (on the first reconciler tick once [`reconciler.grace_seconds`](../app/CONFIGURATION.md#56-divergence-reconciler) has elapsed since the drain (or since a later worker report for that server), so 660–720 s after the drain at the stock 660 s grace and 60 s `reconciler.interval_seconds`) and only while the worker stays connected — keep the worker up until convergence. If the worker disconnects first and stays gone, the reconciler releases each server `reconciler.grace_seconds` after the disconnect (the disconnect restarts the wait; after an API restart, no earlier than the API start plus `reconciler.grace_seconds`) without its final snapshot: the snapshot is skipped, not deferred, so a later start on another worker begins from the server's last published snapshot. If the drained worker comes back, is un-drained and is given the server again, the start reuses the scratch that worker kept, when it is at least as new as the store, instead of hydrating. Confirm convergence PER SERVER (each reaching unassigned, at `observed=stopped`, `crashed` for one that crashed, or `unknown` when its worker went away first), NOT by assigned load: drain decrements the load synchronously, so it drops to 0 before any stop runs. An operator stop of such a server skips the wait and stops it at once (`…/{sid}/stop`). Clear only re-enables placement (does not restart them; un-draining before convergence transiently oversubscribes the worker). Drain is persisted: it survives an API restart as well as a worker reconnect, and a drained worker re-registers `draining` until cleared. Set and clear answer `404` for a worker that has not registered with the running API, so a worker that went away before an API restart can no longer be drained; move its servers with a stop and a start instead ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler) Section 5.6, "A Worker that never reconnects"). |
-| GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). |
+| GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). A `since` or `until` with no UTC instant is `422 validation_error`: one whose offset moves it before year 1 or past year 9999 in UTC, or one with no offset, which is read as the API host's local time, on the first or the last day of that range, as is an `offset` past 2^63-1, PostgreSQL's largest `bigint`, here and on `/communities/{cid}/audit`, `/admin/users`, `/admin/communities` and `…/{sid}/sessions` (#4521). |
 | GET | `/communities/{cid}/audit` | Community-scoped audit (same filters minus `community`). |
 | GET | `/backups/statistics` `[A]` | Global backup statistics. |
 | GET | `/healthz` · `/readyz` | Liveness / readiness (ops-facing, not UI-core). The Prometheus exposition is not on this API — it has its own listener. |
@@ -1450,14 +1450,18 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   again; the row's role controls are held only until the PUT is answered.
 - **Roles**: list (preset Owner locked); editor = name + permission-matrix
   grouped by family (server/file/backup/schedule/member/role/grant/group/
-  community/audit/plugin) with select-all per family.
+  community/audit/plugin) with select-all per family. A name it sends over 100
+  characters is an inline error before anything is sent (#4521); an unchanged
+  name is not sent.
 - **Grants**: per-user list (user filter); create = pick member → pick server
   → pick permissions (restricted to the per-server resource families:
   server/file/backup/plugin/schedule).
 - **Groups**: op/whitelist groups; player list (uuid + name) with add/remove;
-  attached-servers list with attach/detach.
+  attached-servers list with attach/detach. A create or rename with a name over
+  100 characters is an inline error before anything is sent (#4521).
 - **Audit**: filterable table (operation, actor, since/until, paging).
-- **General**: rename; delete (typed confirm; admin/owner only). A delete
+- **General**: rename (a name over 100 characters shows an inline error and
+  holds Save, #4521); delete (typed confirm; admin/owner only). A delete
   refused with 409 `community_has_servers` shows "delete this community's
   servers first" rather than the generic error (the admin Communities page
   does the same).
@@ -1474,7 +1478,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
 - **Communities**: paginated table of all communities (name, id, member/server
   counts) from `GET /admin/communities`; provision dialog (name + initial owner
-  user); delete a community (typed-confirm) via `DELETE /communities/{cid}`.
+  user; a name over 100 characters is an inline error before anything is sent,
+  #4521); delete a community (typed-confirm) via `DELETE /communities/{cid}`.
   Delete is disabled, with "delete its servers first", while the row's
   `server_count` is above zero; a 409 `community_has_servers` from a stale count
   still says the same. A row with servers offers **View servers** (#3275): a
@@ -1521,7 +1526,11 @@ numbers): the UI for the general scheduler.
   `only_when_running` on edit). API validation failures map to
   inline field errors via their typed 422 reasons (`invalid_cron`,
   `invalid_cadence`, `invalid_timezone`, `invalid_schedule_name`,
-  `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`).
+  `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`). A
+  name over 100 characters, or an interval past the API's maximum (shown in
+  hours), is an inline error before anything is sent (#4521). An edit sends
+  the name only when it changed, so a schedule stored with a longer name can
+  still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no
   retention policy adds a retention select, keep-last-N prefilled with 7
   (editable; a whole number from 1 to 10,000, checked before anything is sent)

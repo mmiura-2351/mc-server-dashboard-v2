@@ -139,6 +139,7 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.tooLarge": "値が大きすぎます。",
   "common.fieldError.badFormat": "形式が正しくありません。",
   "common.fieldError.invalid": "値が正しくありません。",
+  "common.nameTooLong": "名前は{max}文字までです。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
   "common.lifecycleLockLost":
@@ -894,6 +895,7 @@ export const ja: Record<TranslationKey, string> = {
     "周期は間隔かCron式のどちらか一方のみを指定してください。",
   "schedules.error.intervalTooShort": "間隔は60秒以上にしてください。",
   "schedules.error.invalidTimezone": "タイムゾーンが正しくありません。",
+  "schedules.error.intervalTooLong": "間隔は{max}時間までです。",
   "schedules.error.invalidName": "名前が正しくありません。",
   "schedules.error.nameExists": "その名前のスケジュールは既に存在します。",
   "schedules.error.invalidCommand": "実行するコマンドを入力してください。",

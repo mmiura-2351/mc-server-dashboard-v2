@@ -11,6 +11,7 @@ import {
   adminCommunityServersKey,
 } from "../api/adminQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
+import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -611,6 +612,10 @@ function ProvisionDialog({
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError(t("admin.communities.errNameRequired"));
+      return;
+    }
+    if (!nameFits(trimmed)) {
+      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
       return;
     }
     if (ownerId.length === 0) {

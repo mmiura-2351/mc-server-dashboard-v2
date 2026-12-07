@@ -29,15 +29,16 @@ export const MAX_EDIT_BYTES = 4 * 1024 * 1024;
 export const ANONYMOUS_MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
 /**
- * The longest server name, in characters (issue #3915). It mirrors the API's
- * `MAX_SERVER_NAME_LENGTH` (`servers/domain/value_objects.py`), which the
- * server-name rule checks and the OpenAPI document does not declare;
- * `api/tests/servers/test_server_endpoints.py` pins the two together.
+ * The longest server, community, role, group or schedule name, in characters
+ * (issues #3915, #4521). It mirrors the API's `MAX_NAME_LENGTH`
+ * (`name_characters.py`), which the name rules check and the OpenAPI document
+ * does not declare; `api/tests/servers/test_server_endpoints.py` pins the two
+ * together.
  */
-export const MAX_SERVER_NAME_LENGTH = 100;
+export const MAX_NAME_LENGTH = 100;
 
 /**
- * What the API trims a server name of: the characters Python's `str.strip()`
+ * What the API trims a name of: the characters Python's `str.strip()`
  * removes. JavaScript's `trim()` is a different set: it strips U+FEFF, and
  * keeps U+001C–U+001F and U+0085 (issue #4511).
  */
@@ -56,12 +57,12 @@ function trimAsApi(name: string): string {
 }
 
 /**
- * Whether `name` fits {@link MAX_SERVER_NAME_LENGTH} as the API counts it: in
- * code points, once trimmed as the API trims it. An input's `maxLength`
- * counts UTF-16 code units, so it would take an emoji as two.
+ * Whether `name` fits {@link MAX_NAME_LENGTH} as the API counts it: in code
+ * points, once trimmed as the API trims it. An input's `maxLength` counts
+ * UTF-16 code units, so it would take an emoji as two.
  */
-export function serverNameFits(name: string): boolean {
-  return [...trimAsApi(name)].length <= MAX_SERVER_NAME_LENGTH;
+export function nameFits(name: string): boolean {
+  return [...trimAsApi(name)].length <= MAX_NAME_LENGTH;
 }
 
 /**
@@ -80,6 +81,13 @@ export function serverNameBlank(name: string): boolean {
  * `limits.test.ts` pins it to the `maximum` the OpenAPI document declares.
  */
 export const MAX_RETENTION_COUNT = 10000;
+
+/**
+ * The longest interval a schedule takes, in seconds (issue #4521): the largest
+ * value of the API's `integer` column, about 68 years. `limits.test.ts` pins it
+ * to the `maximum` the OpenAPI document declares.
+ */
+export const MAX_INTERVAL_SECONDS = 2147483647;
 
 /** The size of `text` as the API measures it: its UTF-8 encoding, in bytes. */
 export function utf8ByteLength(text: string): number {

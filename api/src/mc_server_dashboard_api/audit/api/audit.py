@@ -21,7 +21,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel
 
 from mc_server_dashboard_api.audit.application.list_audit_log import ListAuditLog
 from mc_server_dashboard_api.audit.domain import operations as ops
@@ -37,6 +37,7 @@ from mc_server_dashboard_api.dependencies import (
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_datetime import UtcDatetime
+from mc_server_dashboard_api.http_offset import QueryOffset
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -44,6 +45,29 @@ router = APIRouter(route_class=RequestBodyLimitRoute)
 # whole append-only trail (proportionate to NFR-SCALE-1).
 _MAX_LIMIT = 200
 _DEFAULT_LIMIT = 50
+
+
+def _utc_instant(value: dt.datetime) -> dt.datetime:
+    """Refuse an instant that has no UTC equivalent (issue #4521).
+
+    The query compares it with ``created_at`` in UTC, and the driver converts it
+    with ``astimezone``, reading a value with no offset as local time. An offset
+    that moves it before year 1 or past year 9999, such as
+    ``0001-01-01T00:00:00+14:00``, overflows there, and so does a value with no
+    offset on the first or the last day of that range, such as
+    ``9999-12-31T23:59:59``, whose local time Python cannot resolve. Either used
+    to answer 500. Running the same conversion here makes it a 422
+    ``validation_error`` instead.
+    """
+
+    try:
+        value.astimezone(dt.timezone.utc)
+    except (OverflowError, ValueError):
+        raise ValueError("the instant is out of range in UTC") from None
+    return value
+
+
+_AuditInstant = Annotated[dt.datetime, AfterValidator(_utc_instant)]
 
 
 # Target types whose ``target_id`` is a server UUID and so resolves to a server
@@ -173,10 +197,10 @@ async def list_audit_log(
     community: uuid.UUID | None = None,
     operation: str | None = None,
     actor: uuid.UUID | None = None,
-    since: dt.datetime | None = None,
-    until: dt.datetime | None = None,
+    since: _AuditInstant | None = None,
+    until: _AuditInstant | None = None,
     limit: int = Query(default=_DEFAULT_LIMIT, ge=1, le=_MAX_LIMIT),
-    offset: int = Query(default=0, ge=0),
+    offset: QueryOffset = 0,
 ) -> AuditLogResponse:
     records = await use_case(
         AuditFilter(
@@ -202,10 +226,10 @@ async def list_community_audit_log(
     resolver: Annotated[NameResolver, Depends(get_audit_name_resolver)],
     operation: str | None = None,
     actor: uuid.UUID | None = None,
-    since: dt.datetime | None = None,
-    until: dt.datetime | None = None,
+    since: _AuditInstant | None = None,
+    until: _AuditInstant | None = None,
     limit: int = Query(default=_DEFAULT_LIMIT, ge=1, le=_MAX_LIMIT),
-    offset: int = Query(default=0, ge=0),
+    offset: QueryOffset = 0,
 ) -> AuditLogResponse:
     records = await use_case(
         AuditFilter(

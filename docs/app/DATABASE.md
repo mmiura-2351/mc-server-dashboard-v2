@@ -308,7 +308,7 @@ The isolation/ownership unit (FR-COMM-1). Created only by a platform administrat
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
-| `name` | text | unique |
+| `name` | text | unique. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `max_servers` | int nullable | **optional quota; reserved, unused** (REQUIREMENTS.md Section 9, decision 9) |
 | `max_members` | int nullable | **optional quota; reserved, unused** (REQUIREMENTS.md Section 9, decision 9) |
 | `created_at` / `updated_at` | timestamptz | |
@@ -344,7 +344,7 @@ define more.
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE CASCADE` |
-| `name` | text | unique **within** the Community |
+| `name` | text | unique **within** the Community. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `permissions` | text[] | set of `<resource>:<action>` codes (Appendix A) |
 | `is_preset` | bool | seeded preset (e.g. Owner) vs owner-defined; default false |
 | `created_at` / `updated_at` | timestamptz | |
@@ -545,7 +545,7 @@ rules: the request rule refuses it, like a NUL, as `422 validation_error`
 
 | Reason | Rule | To satisfy it |
 |---|---|---|
-| `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted | Send an object rather than an array or a scalar; flatten the value that nests deeper |
+| `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted. Every number must be finite: `NaN`, `Infinity` and `-Infinity`, and a number too large for a double such as `1e999`, are no JSON value the column stores (#4521) | Send an object rather than an array or a scalar; flatten the value that nests deeper; send a finite number |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
 | `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted | Shorten or remove values until the blob fits |
 
@@ -776,7 +776,7 @@ the endpoints are `group:read` / `group:manage` (Appendix A).
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE CASCADE` |
-| `name` | text | unique within `(community_id, kind)` |
+| `name` | text | unique within `(community_id, kind)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `kind` | text | `op` / `whitelist` (CHECK enum); immutable for the group's lifetime (it selects the target file) |
 
 Constraints: `UNIQUE(community_id, kind, name)` — a group name is unique per
@@ -1248,11 +1248,11 @@ backup does not retry every tick — it gets the runner's bounded retry (one,
 |---|---|---|
 | `id` | uuid PK | |
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE`; lookups ride the `UNIQUE(server_id, name)` index (leading column) |
-| `name` | text | operator-chosen; `UNIQUE(server_id, name)` |
+| `name` | text | operator-chosen; `UNIQUE(server_id, name)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `action` | text | `command` / `start` / `stop` / `restart` / `backup` (CHECK enum) |
 | `payload` | jsonb | per-action payload: `{"command": <line>}` for `command`; optional `{"warnings": [{offset_minutes, message}, …]}` for `stop`/`restart` (≤ 5 steps, offsets positive, distinct, ≤ 120 min); `{"only_when_running": <bool>}` for `backup` (required — `true` skips an occurrence that finds the server stopped; CHECK `ck_schedule_backup_only_when_running` holds the key to `backup` rows as a boolean); `{}` otherwise |
 | `cron` | text nullable | 5-field cron expression |
-| `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
+| `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity) and at most 2,147,483,647 s, the column's largest value (the HTTP schema's `maximum`, #4521); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
 | `timezone` | text | IANA zone the cron cadence is evaluated in; NOT NULL, defaults `UTC` |
 | `enabled` | bool | NOT NULL |
 | `next_run_at` | timestamptz nullable | the due instant the runner polls on; NULL exactly while disabled. Partial index `ix_schedule_next_run_at` on `(next_run_at) WHERE enabled` |

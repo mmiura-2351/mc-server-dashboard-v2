@@ -30,6 +30,7 @@ from mc_server_dashboard_api.dependencies import (
 )
 from mc_server_dashboard_api.http_body_limit import RequestBodyLimitRoute
 from mc_server_dashboard_api.http_datetime import UtcDatetime
+from mc_server_dashboard_api.http_offset import QueryOffset
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -65,7 +66,7 @@ class AdminCommunityListResponse(BaseModel):
 async def list_all_communities(
     use_case: Annotated[ListAllCommunities, Depends(get_list_all_communities)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: QueryOffset = 0,
 ) -> AdminCommunityListResponse:
     page = await use_case(limit=limit, offset=offset)
     return AdminCommunityListResponse(
