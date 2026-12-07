@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import bz2
+import errno
 import gzip
 import io
 import logging
@@ -59,6 +60,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
 from mc_server_dashboard_api.storage.domain.errors import (
     NotFoundError,
     SnapshotHandleError,
+    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
@@ -74,6 +76,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
 )
 from tests.servers import archive_cap_shapes
 from tests.storage.fake_s3 import FakeS3Client, FakeS3Store, fake_s3_factory
+from tests.storage.faulty_s3 import Faults, faulty_s3_factory
 from tests.storage.helpers import (
     BAD_SPARSE_FIELDS,
     END_CHECK_FILES,
@@ -1724,6 +1727,137 @@ def test_snapshot_empty_upload_is_rejected_and_not_published(tmp_path: Path) -> 
 
     published = asyncio.run(_read())
     assert _read_tar(published) == {"keep.txt": b"prior"}
+
+
+_SetOutage = Callable[[bool], None]
+
+
+def _fs_storage_with_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Storage, _SetOutage]:
+    # A device fault while the commit makes the staged tree durable, the fault the
+    # issue measured (issue #4443). The abort's removal still succeeds.
+    import mc_server_dashboard_api.storage.adapters.fs as fs_mod
+
+    down = False
+    real_fsync_dir = fs_mod._fsync_dir
+
+    def _fsync_dir(path: Path) -> None:
+        if down:
+            raise OSError(errno.EIO, "injected EIO", str(path))
+        real_fsync_dir(path)
+
+    def _set(value: bool) -> None:
+        nonlocal down
+        down = value
+
+    monkeypatch.setattr(fs_mod, "_fsync_dir", _fsync_dir)
+    return FsStorage(tmp_path), _set
+
+
+def _object_storage_with_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Storage, _SetOutage]:
+    # A store that stops answering every call, the abort's delete included.
+    del tmp_path, monkeypatch
+    faults = Faults()
+
+    def _set(value: bool) -> None:
+        if value:
+            faults.always()
+        else:
+            faults.clear()
+
+    return ObjectStorage(faulty_s3_factory(FakeS3Store(), faults)), _set
+
+
+@pytest.mark.parametrize(
+    "make_storage",
+    [_fs_storage_with_outage, _object_storage_with_outage],
+    ids=["fs", "object"],
+)
+def test_snapshot_storage_fault_in_the_commit_is_503_storage_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    make_storage: Callable[[Path, pytest.MonkeyPatch], tuple[Storage, _SetOutage]],
+) -> None:
+    # A store outage that begins as the commit starts (issue #4443) is the
+    # transient 503 the restore route gives the same fault, not an unhandled 500,
+    # even when the outage fails the abort too.
+    client, _ = _setup(tmp_path)
+    storage, set_outage = make_storage(tmp_path, monkeypatch)
+    _shared_app.dependency_overrides[get_storage] = lambda: storage
+    community, server = _scope()
+    c, s = CommunityId(community), ServerId(server)
+
+    async def _publish_prior() -> None:
+        handle = await storage.begin_snapshot(c, s)
+
+        async def _stream() -> AsyncIterator[bytes]:
+            yield _tar_bytes({"keep.txt": b"prior"})
+
+        await storage.write_snapshot(handle, _stream())
+        await storage.commit_snapshot(handle)
+
+    asyncio.run(_publish_prior())
+    real_commit = storage.commit_snapshot
+
+    async def _commit(*args: Any, **kwargs: Any) -> int:
+        set_outage(True)
+        return await real_commit(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "commit_snapshot", _commit)
+
+    with client:
+        resp = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes({"world/level.dat": b"new-world"}),
+            headers=_auth(),
+        )
+    set_outage(False)
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
+
+    async def _read() -> bytes:
+        return b"".join([chunk async for chunk in storage.open_hydrate_source(c, s)])
+
+    assert _read_tar(asyncio.run(_read())) == {"keep.txt": b"prior"}
+
+
+@pytest.mark.parametrize(
+    "call", ["settled_generation", "current_publisher", "begin_snapshot"]
+)
+def test_snapshot_storage_fault_before_the_upload_is_503_storage_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    call: str,
+) -> None:
+    # The route's store calls before the upload answer an outage as the commit
+    # does (issue #4443). A base behind ``current`` makes the guard read the
+    # current publisher.
+    client, storage = _setup(tmp_path)
+    community, server = _scope()
+    asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
+
+    async def _down(*args: Any, **kwargs: Any) -> Any:
+        raise StorageUnavailableError("injected outage")
+
+    monkeypatch.setattr(storage, call, _down)
+
+    with client:
+        resp = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes({"world/level.dat": b"new-world"}),
+            headers={**_auth(), "X-Working-Set-Base-Generation": "0"},
+        )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
 
 
 def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
