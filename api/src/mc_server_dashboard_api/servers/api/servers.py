@@ -650,9 +650,10 @@ async def create_server(
         # The row committed but seeding the working set failed (issue #243). The
         # server is left unable to start (issue #4065): the remedy is to delete it
         # and create it again. The use case WARN-logged it. Surface a mapped 503
-        # rather than an unmapped 500. The row stands, so it is audited as the
-        # success path does (issue #3483); the 503 tells the caller the seeding
-        # failed.
+        # rather than an unmapped 500. The row was created, so it is audited as
+        # the success path does (issue #3483); the 503 tells the caller the
+        # seeding failed. It names the server only while the row still exists: a
+        # delete that took a lost lifecycle lock can remove it (issue #4416).
         await _record(
             recorder,
             ops.SERVER_CREATE,
@@ -703,8 +704,11 @@ async def import_server(
     (#243); ``accept_eula`` is never implied. The archive contents then publish as
     the initial working set through the hardened extraction (zip-slip / size / entry
     caps -> 413 / 422). A publish failure after the row commits is 503
-    ``seed_failed``: the row stands but cannot start, as its working set is only
-    what was written (issue #4065); delete it and import again.
+    ``seed_failed``: the row cannot start, as its working set is only what was
+    written (issue #4065); delete it and import again. The 503 carries a
+    ``server_id`` only while the row still exists: once the import's lifecycle
+    lock is lost, a delete can remove the server, which leaves nothing to delete
+    (issue #4416).
 
     **An archive that does not read (issue #3769).** A body the zip reader fails
     on — not a zip at all, cut short, damage the reader detects in a member, or an
