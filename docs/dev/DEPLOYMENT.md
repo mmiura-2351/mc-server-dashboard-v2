@@ -418,6 +418,11 @@ API starts.
 The data lives in the `seaweedfs-data` volume — include it in your backups
 (Section 10).
 
+The bundled store opts out of SeaweedFS's usage statistics: `compose.yaml`
+starts `weed server` with `-master.telemetry=false` (issue #4208). The flag is
+the master-prefixed one; 4.55's `weed server` refuses the `-telemetry=false`
+that its boot log suggests.
+
 ### Supported SeaweedFS version
 
 The supported SeaweedFS version is the one `compose.yaml` pins for the
@@ -1069,6 +1074,11 @@ add up.
 - A snapshot publish holds the world's tar, uncompressed, while it uploads the
   files in it.
 - A restore or a backup health check holds one archive while it runs.
+- On the fs backend, the integrity sweep (`integrity_sweep_cli`, run in the
+  `api` container) extracts the backup a health check reads there: one backup
+  at a time for each run, up to the 8 GiB decompressed-size cap. The tree is
+  removed when the check ends; a sweep killed during a check leaves it behind
+  ([`../app/STORAGE.md`](../app/STORAGE.md) Section 7.3).
 
 **Container logs.** Each compose service keeps at most 250 MB of `json-file`
 log (`max-size` 50m, `max-file` 5), 2 GB for the eight services. That bound

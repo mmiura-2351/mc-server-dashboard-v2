@@ -499,9 +499,13 @@ class WorkingSetStore(abc.ABC):
 
         The one-shot sweep's per-snapshot probe: walk ``current/`` for corrupt
         ``.mca`` region files (issue #738). The implementation holds a reader lease
-        for the duration of the walk so a concurrent publish cannot reclaim the
-        snapshot mid-scan (issue #1702). Read-only — it never mutates ``current``.
-        Raises :class:`~.errors.NotFoundError` if no snapshot has been published.
+        for the duration of the walk so a concurrent publish in the same process
+        cannot reclaim the snapshot mid-scan (issue #1702). The lease is per
+        process, so a publish in another process can, as the API's can under the
+        integrity-sweep CLI's walk: the walk then re-reads ``current`` and walks
+        it again if a publish moved it (issue #3537). Read-only — it never mutates
+        ``current``. Raises :class:`~.errors.NotFoundError` if no snapshot has been
+        published, or if ``current`` is gone once the walk ends.
 
         ``None`` means the backend **examined nothing** (issue #2377): it is the
         answer of an adapter that has no local working set to walk (the object

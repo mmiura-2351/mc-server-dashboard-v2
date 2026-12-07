@@ -181,8 +181,9 @@ async def run(settings: Settings, *, server_id: ServerId | None) -> SweepSummary
     lock_engine = _engine(settings.database, pool_size=1, max_overflow=0)
     try:
         session_factory = create_session_factory(engine)
-        # The integrity sweep only reads the store, so it needs no owner marker
-        # (issue #3870).
+        # The integrity sweep only reads the store: on both backends the backup
+        # fsck stages its scratch in local temp, not the store (issue #3537). So it
+        # needs no owner marker (issue #3870).
         storage, _ownership = _build_storage(settings)
         sweep = IntegritySweep(
             uow=SqlAlchemyUnitOfWork(session_factory),
