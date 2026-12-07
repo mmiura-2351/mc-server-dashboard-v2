@@ -57,6 +57,7 @@ from mc_server_dashboard_api.versions.application.list_versions import (
 )
 from mc_server_dashboard_api.versions.domain.errors import (
     CatalogUnavailableError,
+    JarPoolUnreachableError,
     StoreNotOwnedError,
     UnknownServerTypeError,
     UnknownVersionError,
@@ -194,6 +195,12 @@ async def jar_pool_gc(
     except StorageUnavailableError as exc:
         # The owner marker read or the JAR listing found the store down; the
         # pass deleted nothing (issue #4395).
+        raise _storage_unavailable() from exc
+    except JarPoolUnreachableError as exc:
+        # A delete got no answer and ended the pass (issue #3871). The JARs it
+        # reclaimed before stay reclaimed, and a repeat goes on from there. A
+        # store that gave no answer is the same 503 as one that failed: no route
+        # answers it apart (issue #4395).
         raise _storage_unavailable() from exc
     await recorder.record(
         AuditEvent(
