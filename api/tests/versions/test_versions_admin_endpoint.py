@@ -8,6 +8,7 @@ audit record.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import uuid
@@ -33,6 +34,7 @@ from mc_server_dashboard_api.identity.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.adapters.ownership import ObjectStoreOwnership
+from mc_server_dashboard_api.storage.domain.errors import ObjectStoreUnreachableError
 from mc_server_dashboard_api.storage.domain.port import JarPoolStats
 from mc_server_dashboard_api.versions.adapters.clock import SystemClock
 from mc_server_dashboard_api.versions.adapters.storage_jar_pool import StorageJarPool
@@ -49,6 +51,7 @@ from mc_server_dashboard_api.versions.domain.jar_references import LiveJarRefere
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 from tests.storage.fake_s3 import FakeS3Store
 from tests.storage.faulty_s3 import Faults, faulty_s3_factory
+from tests.store_ownership import FakeStoreOwnership
 
 
 class _FakeRefresh:
@@ -295,6 +298,31 @@ def test_jar_pool_gc_during_a_store_outage_is_503_storage_unavailable() -> None:
         references=_NoReferences(),
         clock=SystemClock(),
         ownership=ownership,
+        resume_point=ResumePoint(),
+    )
+    client = _client(gc=gc, recorder=_RecordingRecorder())
+    with client:
+        resp = client.post("/api/versions/jar-pool/gc")
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+
+
+def test_jar_pool_gc_whose_delete_gets_no_answer_is_503_storage_unavailable() -> None:
+    # The store answered the listing, then gave no answer to the delete of an old
+    # orphan: the pass ends there (issue #3871), and the route answers the 503 of
+    # any other outage rather than a 500 (issue #4395).
+    faults = Faults()
+    stored_at = dt.datetime.now(dt.UTC) - dt.timedelta(days=1)
+    store = FakeS3Store(clock=lambda: stored_at)
+    pool = StorageJarPool(jars=ObjectStorage(faulty_s3_factory(store, faults)))
+    asyncio.run(pool.put(b"orphan"))
+    faults.when = lambda op, key: op == "delete_object"
+    faults.error = ObjectStoreUnreachableError
+    gc = RunJarPoolGc(
+        pool=pool,
+        references=_NoReferences(),
+        clock=SystemClock(),
+        ownership=FakeStoreOwnership(),
         resume_point=ResumePoint(),
     )
     client = _client(gc=gc, recorder=_RecordingRecorder())
