@@ -1993,6 +1993,48 @@ async def test_an_entry_at_the_name_the_jar_moves_to_is_a_named_409(
     assert state() == before
 
 
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
+    ],
+)
+async def test_a_copy_of_the_jar_at_the_name_it_moves_to_does_not_refuse_it(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # A move the object store stopped between its copy and its delete leaves the
+    # jar under both names. A row with no recorded hash (one from before the
+    # hash was recorded, or a restore whose cache put failed) still moves its
+    # jar over that copy, which holds the same bytes as the file it moves
+    # (issue #4680).
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    (plugin,) = rig.uow.plugins.by_id.values()
+    plugin.sha256 = None
+    source = plugin.rel_path
+    await storage.write_file(community, server, RelPath(source), _JAR)
+    await storage.write_file(community, server, RelPath(target), _JAR)
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 200
+    assert resp.json()["rel_path"] == target
+    assert await storage.read_file(community, server, RelPath(target)) == _JAR
+    assert not await storage.path_exists(community, server, RelPath(source))
+
+
 # --- the install reads the jar as a stream (issue #3365) --------------------
 #
 # The install reads the part where the request spooled it, a chunk at a time,
