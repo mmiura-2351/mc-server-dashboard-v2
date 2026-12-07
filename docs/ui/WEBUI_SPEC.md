@@ -376,11 +376,11 @@ change has committed, answer 503 `seed_failed`, as for their other failures
 after that commit. A create or import that answers it leaves a server that
 cannot start (`creation_incomplete`), unless only an import's plugin rows
 failed, and its 503 names that server in a `server_id` member
-([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). Once an import's lock
-is lost, a delete can take it and remove the server before its plugin rows
-are restored. The import then answers the same 503, but leaves nothing: the
-server its `server_id` names no longer exists, and importing again is the
-remedy (#3065). A loss found only when
+([AUTH_API.md](../app/AUTH_API.md) Section 2, #4068). Once a create's or
+an import's lock is lost, a delete can take it and remove the server before
+the creation ends. The request then answers the same 503 without a
+`server_id`, and leaves nothing: creating or importing again is the remedy
+(#3065, #4416). A loss found only when
 the operation releases the lock,
 after its last write, changes nothing: the operation answers as it finished.
 
@@ -943,7 +943,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
    answers it when only its plugin rows failed, which leaves the server
    startable. The wizard then opens the server the 503's `server_id` names,
    where the banner (6.4) shows whether its creation finished and the Settings
-   tab offers Delete (#4068).
+   tab offers Delete (#4068). A 503 `seed_failed` without a `server_id` means
+   a delete removed the server before its creation finished, so nothing is
+   left (#4416). The wizard stays on its form, and the message says the
+   server was deleted before its creation, or the import, finished, and to
+   create it, or import it, again.
 
 ### 6.4 Server detail — Overview
 - Header: name, state pill (+ `detail` from last status event, e.g. crash

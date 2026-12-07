@@ -111,12 +111,15 @@ class WorkingSetSeedFailedError(ServerError):
 
     ``server_id`` names the server the failed write was for, so the create and
     import edges can audit the row they committed but never got back (issue
-    #3483).
+    #3483). ``server_deleted`` says a create or import found that row gone
+    after the failure: once its lifecycle lock is lost, a delete can take the
+    lock and remove the server, which leaves nothing to open (issue #4416).
     """
 
-    def __init__(self, server_id: str) -> None:
+    def __init__(self, server_id: str, *, server_deleted: bool = False) -> None:
         super().__init__(server_id)
         self.server_id = server_id
+        self.server_deleted = server_deleted
 
 
 class LaunchFileIsADirectoryError(ServerError):
