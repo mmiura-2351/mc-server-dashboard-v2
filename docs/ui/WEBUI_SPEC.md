@@ -1264,9 +1264,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   | 422 | `symlink_refused` | Path contains or resolves to a symlink (escape-vector defence). |
   | 422 | `invalid_filename` | An upload's file name cannot name a file (blank, a control character, `/` or `\`, or too long); nothing was written, and renaming the file is the remedy (#3922). |
   | 422 | `reserved_name` | A mutation's destination is, or lies under, a root name starting `.mcsd_generation`, the Worker's generation marker (Section 2.3). |
-  | 422 | `name_too_long` | A mutation's destination has a component over 255 bytes in UTF-8, on either storage backend (#3973). |
+  | 422 | `name_too_long` | A mutation's destination, or the path a version's history or preview is asked for, has a component over 255 bytes in UTF-8, on either storage backend (#3973, #4521). |
   | 422 | `path_too_deep` | A mutation's destination, or a name a directory rename would create below it, is more than 128 directory levels deep (#3973). Shown with the limit, since a shallower path is the remedy. |
-  | 422 | `path_too_long` | A mutation's destination, or a name a directory rename would create below it, is over 847 bytes, or a new folder over 842 (#3973, #3979). Shown with the limits. |
+  | 422 | `path_too_long` | A mutation's destination, a name a directory rename would create below it, or the path a version's history or preview is asked for, is over 847 bytes, or a new folder over 842 (#3973, #3979, #4521). Shown with the limits. |
   | 422 | `invalid_name_character` | A mutation's destination carries a character no name may carry: a `\`, a C1 control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter (#3969, #3973). Another name is the remedy. |
   | 422 | `invalid_archive` | The archive reader failed on an extract upload (not an archive, cut short, damage it detects, an encrypted member); nothing was written. A tar.gz is read to its gzip end, so a header that does not read, data past its end-of-archive marker and a bad gzip trailer are caught too (#3778). A problem `detail`, which names a header limit the archive broke (#3810), shows under the message as the API's own English text, untranslated (#3892). |
   | 413 | `file_too_large` | Read result or edit payload exceeds the file size cap. |
