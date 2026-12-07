@@ -50,6 +50,7 @@ from mc_server_dashboard_api.core.adapters.installation import read_installation
 from mc_server_dashboard_api.core.adapters.metrics import HTTP_TELEMETRY
 from mc_server_dashboard_api.core.api import health, meta, readiness
 from mc_server_dashboard_api.dataplane.api import transfers
+from mc_server_dashboard_api.dataplane.api.condition_order import ConditionWriteOrder
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.dependencies import (
     build_brute_force_config,
@@ -830,6 +831,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # one in it, and every start that hydrates a Worker waits in it for that
         # Worker's uploads first, so each start below reads it from here.
         app.state.snapshot_uploads = SnapshotUploads()
+        # The order of the working-set condition writes of a server's publishes
+        # that overlap (issue #4639).
+        app.state.condition_write_order = ConditionWriteOrder()
         # The retention prunes policy writes start after they commit (issue
         # #4168), cancelled at shutdown below.
         retention_prunes = RetentionPrunes()
