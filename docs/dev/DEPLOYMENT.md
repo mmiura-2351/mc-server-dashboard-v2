@@ -2083,13 +2083,20 @@ container was replaced, so the existing stamp still describes what is running.
 >
 > Once the checkout holds issue #4204, `scripts/deploy_preflight.sh` (run by
 > `make deploy` and `make update`) makes the same check before each update,
-> against the minimum in origin/main's `compose.yaml`, while the `object`
-> profile is in use. It refuses (exit 1) when the filesystem is below that
-> minimum, and also when it cannot tell: the volume, `df` or the compose config
-> cannot be read. A volume that does not exist yet passes. The preflight runs
-> from the checkout as it stands before the pull, so the update that brings
-> #4204 still needs the manual check above. To update without the check, set
-> `MCSD_ALLOW_LOW_STORE_SPACE=1`:
+> against the minimum in origin/main's `compose.yaml`.
+>
+> - It passes when the `object` profile is not in use, and when the volume does
+>   not exist yet.
+> - It is skipped, with a `SKIPPED` line and a mark on its last line, when it
+>   cannot tell whether the profile is in use: origin/main cannot be fetched,
+>   `python3` is not installed, or the compose config cannot be rendered.
+> - With the profile in use, it refuses (exit 1) when the filesystem is below
+>   the minimum. It also refuses when it cannot tell: the minimum, the volume
+>   list or `df` cannot be read.
+>
+> The preflight runs from the checkout as it stands before the pull, so the
+> update that brings #4204 still needs the manual check above. To update
+> without the check, set `MCSD_ALLOW_LOW_STORE_SPACE=1`:
 >
 > ```sh
 > MCSD_ALLOW_LOW_STORE_SPACE=1 make update

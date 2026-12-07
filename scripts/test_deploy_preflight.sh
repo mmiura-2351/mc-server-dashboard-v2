@@ -171,13 +171,12 @@ run_preflight() {
 # `git` is symlinked in because the two pre-existing checks need it.
 run_preflight_without_python3() {
 	local base="$1" bash_bin
-	shift
 	bash_bin="$(command -v bash)"
 	ln -sf "$(command -v git)" "$base/bin/git"
 	exit_code=0
 	output="$(
 		cd "$base/repo" || exit 99
-		env PATH="$base/bin" "$@" "$bash_bin" "$SCRIPT" 2>&1
+		env PATH="$base/bin" "$bash_bin" "$SCRIPT" 2>&1
 	)" || exit_code=$?
 }
 
@@ -197,11 +196,6 @@ run_preflight_without_timeout() {
 		env PATH="$base/bin" "$@" "$bash_bin" "$SCRIPT" 2>&1
 	)" || exit_code=$?
 }
-
-# The store free-space guard refuses whatever it cannot determine (#4204). The
-# Postgres skip tests below break inputs it reads too (docker, python3,
-# origin/main), so they pass this to keep its refusal out of what they pin.
-SKIP_STORE_CHECK="MCSD_ALLOW_LOW_STORE_SPACE=1"
 
 # A skip must be loud AND must not read as a completed check: the stderr line
 # says SKIPPED, and the success line is marked so "ok to build" on its own can
@@ -305,7 +299,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	# Simulate a session that cannot reach the daemon (no docker group, no
 	# daemon, no `sg`): every wrapped invocation fails.
 	printf '#!/bin/sh\nexit 1\n' > "$base/bin/sg"
-	run_preflight "$base" "$SKIP_STORE_CHECK"
+	run_preflight "$base"
 	if [ "$exit_code" -eq 0 ]; then
 		ok "docker unavailable: deploy allowed"
 	else
@@ -368,7 +362,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 # --- 10. python3 missing -- skip loudly, never silently no-op ---
 {
 	base="$(make_fixture)"
-	run_preflight_without_python3 "$base" "$SKIP_STORE_CHECK"
+	run_preflight_without_python3 "$base"
 	if [ "$exit_code" -eq 0 ]; then
 		ok "python3 missing: deploy allowed"
 	else
@@ -426,7 +420,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 {
 	base="$(make_fixture postgres:17 postgres:18)"
 	git -C "$base/repo" remote set-url origin "$base/no-such-remote.git"
-	run_preflight "$base" MOCK_PG_VERSION=17 "$SKIP_STORE_CHECK"
+	run_preflight "$base" MOCK_PG_VERSION=17
 	if [ "$exit_code" -eq 0 ]; then
 		ok "origin/main unreachable: deploy allowed"
 	else
@@ -497,7 +491,7 @@ echo "=== deploy_preflight Postgres version guard tests ==="
 	git -C "$base/repo" remote set-url origin "ssh://example.invalid/repo.git"
 
 	started="$(date +%s)"
-	run_preflight "$base" MOCK_PG_VERSION=17 "$SKIP_STORE_CHECK"
+	run_preflight "$base" MOCK_PG_VERSION=17
 	elapsed=$(($(date +%s) - started))
 
 	if [ "$elapsed" -lt 15 ]; then
@@ -627,7 +621,7 @@ low_figures="100000 90000 4990 95%"
 # --- 21. The override skips the check, and says so ---
 {
 	base="$(make_fixture postgres:18 "" "$store_cmd")"
-	run_preflight "$base" MOCK_DF_FIGURES="$low_figures" "$SKIP_STORE_CHECK"
+	run_preflight "$base" MOCK_DF_FIGURES="$low_figures" MCSD_ALLOW_LOW_STORE_SPACE=1
 	if [ "$exit_code" -eq 0 ]; then
 		ok "override set: deploy allowed with the store below the minimum"
 	else

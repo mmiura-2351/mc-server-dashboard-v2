@@ -110,6 +110,13 @@ check_postgres_major() {
 	return 0
 }
 
+store_skipped=""
+
+store_skip() {
+	store_skipped=1
+	echo "deploy preflight: SKIPPED the object store free-space check -- $1" >&2
+}
+
 # The store check's refusal for an input it could not read.
 store_unchecked() {
 	echo "deploy preflight: could not check the object store's free space -- $1" >&2
@@ -127,8 +134,12 @@ store_unchecked() {
 # volume, because the volume's mountpoint under /var/lib/docker is closed to the
 # deploy user.
 #
-# Unlike the Postgres check, anything this cannot determine REFUSES (the owner's
-# decision on #4204). MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past it.
+# What it reads before it knows whether the `object` profile is in use --
+# origin/main, python3, the compose render -- is a loud skip, as in the Postgres
+# check: an fs host is never refused here, and python3 is not a requirement of
+# an update. Once the store is known to be in use, anything this cannot
+# determine REFUSES (the owner's decision on #4204).
+# MCSD_ALLOW_LOW_STORE_SPACE=1 is the explicit way past it.
 #
 # Returns 1 to refuse the deploy, 0 otherwise.
 check_store_free_space() {
@@ -136,22 +147,22 @@ check_store_free_space() {
 	local store_state="" store_image="" store_volume="" store_min=""
 
 	if [ "${MCSD_ALLOW_LOW_STORE_SPACE:-}" = "1" ]; then
-		echo "deploy preflight: SKIPPED the object store free-space check -- MCSD_ALLOW_LOW_STORE_SPACE=1 is set." >&2
+		store_skip "MCSD_ALLOW_LOW_STORE_SPACE=1 is set."
 		return 0
 	fi
 	if [ -z "$incoming_revision" ]; then
-		store_unchecked "$incoming_reason"
-		return 1
+		store_skip "$incoming_reason"
+		return 0
 	fi
 	if ! command -v python3 > /dev/null 2>&1; then
-		store_unchecked "python3 is not installed (needed to read the compose config)."
-		return 1
+		store_skip "python3 is not installed (needed to read the compose config)."
+		return 0
 	fi
 	if ! compose_json="$(git show "${incoming_revision}:compose.yaml" 2>/dev/null \
 		| pg_docker docker compose -f - config --format json 2>/dev/null)" \
 		|| [ -z "$compose_json" ]; then
-		store_unchecked "could not read the compose config of ${incoming_revision}."
-		return 1
+		store_skip "could not read the compose config of ${incoming_revision}."
+		return 0
 	fi
 
 	# The rendered config holds only the services of the active profiles, so no
@@ -261,4 +272,4 @@ if [ "$fail" -ne 0 ]; then
 	exit 1
 fi
 
-echo "deploy preflight: on clean 'main' -- ok to build.${pg_skipped:+ (Postgres version check skipped -- see above.)}"
+echo "deploy preflight: on clean 'main' -- ok to build.${pg_skipped:+ (Postgres version check skipped -- see above.)}${store_skipped:+ (Object store free-space check skipped -- see above.)}"
