@@ -770,7 +770,8 @@ is a regular file is a `409 destination_exists`, as on the file routes, on these
 six and on `POST …/plugins/resolve/apply`, with the refused jar's row and file as
 they were (#4233, #4318). On either backend, anything but the plugin's own jar at the name
 enable or disable moves the jar to, a directory (#4351), another file or a
-symlink (#4680), is the same `409 destination_exists`, with the row and the
+symlink on the fs backend that stays inside the server's files, dangling or not
+(#4680), is the same `409 destination_exists`, with the row and the
 working set as they were. The jar there, which a move stopped between its copy
 and its delete leaves, does not refuse the move. Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
