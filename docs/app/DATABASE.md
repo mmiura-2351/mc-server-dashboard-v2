@@ -988,9 +988,9 @@ the server's files, dangling or not (#4680), on either backend, unless it is a
 file that holds the jar the row records or the same bytes as the file being
 moved: the copy a move stopped between its copy and its delete leaves. So does
 the same at the name a side change, an install or a catalog install writes the
-jar to (#4684), unless it is a file that holds the jar being written, the one
-the row records or the new one: the copy an install whose write landed but was
-taken back leaves.
+jar to, or an update to a new file name writes the new version to (#4684),
+unless it is a file that holds the jar being written, the one the row records or
+the new one: the copy an install whose write landed but was taken back leaves.
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,

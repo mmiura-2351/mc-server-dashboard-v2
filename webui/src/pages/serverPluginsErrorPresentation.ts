@@ -71,10 +71,10 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog";
  *
  * An enable or disable puts the jar's file at a new name, by a move or, when
  * the working set lacks it, a write from the cache (#4419), and a side change,
- * an install or a catalog install writes it at its name. A file, folder or
- * symlink at that name that is not a copy of the jar refuses each with
- * `destination_exists` (#4680, #4684), and so does a file where the content
- * folder should be. One message names them all. A symlink at the name an enable
+ * an install, a catalog install or an update writes it at its name. A file,
+ * folder or symlink at that name that is not a copy of the jar refuses each
+ * with `destination_exists` (#4680, #4684), and so does a file where the
+ * content folder should be. One message names them all. A symlink at the name an enable
  * or a disable takes that points out of the server's files refuses it with
  * `invalid_path` (#4680), which that message names too.
  */
