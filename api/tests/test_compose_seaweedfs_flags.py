@@ -33,6 +33,12 @@ reads it as an ordinary name character. The live-s3 job proves the flag's
 effect, but on its own copy of this line in ``api.yml``; this test pins the
 deployed copy.
 
+The store opts out of SeaweedFS's usage statistics (issue #4208). Unset,
+``-master.telemetry`` defaults to true, and the master's boot log announces a
+report of anonymous cluster statistics to ``telemetry.seaweedfs.com`` once
+10 GiB are stored. ``weed server`` refuses the ``-telemetry=false`` that the log
+suggests; the master-prefixed flag is the one it accepts.
+
 Static text parsing, like the other ``compose.yaml`` guards in this suite: the
 api has no YAML dependency. Only the entrypoint's ``exec`` line is read, as the
 argv the shell passes, with a ``#`` comment dropped as the shell drops it. A
@@ -70,6 +76,13 @@ def test_seaweedfs_does_not_bind_the_lance_namespace_listener() -> None:
         arg for arg in _weed_server_argv() if arg.startswith("-s3.port.lance=")
     ]
     assert lance_ports == ["-s3.port.lance=0"]
+
+
+def test_seaweedfs_opts_out_of_usage_statistics() -> None:
+    telemetry = [
+        arg for arg in _weed_server_argv() if arg.startswith("-master.telemetry=")
+    ]
+    assert telemetry == ["-master.telemetry=false"]
 
 
 def test_seaweedfs_sets_its_volume_budget() -> None:

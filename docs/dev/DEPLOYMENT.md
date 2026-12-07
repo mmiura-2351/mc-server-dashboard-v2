@@ -371,6 +371,11 @@ API starts.
 The data lives in the `seaweedfs-data` volume — include it in your backups
 (Section 10).
 
+The bundled store opts out of SeaweedFS's usage statistics: `compose.yaml`
+starts `weed server` with `-master.telemetry=false` (issue #4208). The flag is
+the master-prefixed one; 4.55's `weed server` refuses the `-telemetry=false`
+that its boot log suggests.
+
 ### Supported SeaweedFS version
 
 The supported SeaweedFS version is the one `compose.yaml` pins for the
