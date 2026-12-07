@@ -98,6 +98,9 @@ def _version_ids(payload: object) -> list[str]:
             ids.append(str(version["id"]))
     if not ids and versions:
         raise UnknownVersionError("malformed paper response")
+    if not ids:
+        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        raise UnknownVersionError("empty paper response")
     return ids
 
 

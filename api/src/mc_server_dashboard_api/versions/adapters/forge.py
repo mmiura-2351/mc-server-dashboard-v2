@@ -88,7 +88,7 @@ class ForgeCatalog(VersionCatalog):
             )
             if version not in set(_distinct_mc_versions(metadata)):
                 raise UnknownVersionError(f"forge {version}")
-            promotions = await self.fetcher.get_json(_PROMOTIONS_URL)
+            promotions = await self.fetcher.get_json(_PROMOTIONS_URL, validate=_promos)
         except FetchNotFoundError as exc:
             # A listing itself is missing: the source is unusable (#4378).
             raise CatalogUnavailableError(str(exc)) from exc
@@ -143,6 +143,9 @@ def _distinct_mc_versions(metadata: str) -> list[str]:
         if mc not in seen:
             seen.add(mc)
             mcs.append(mc)
+    if not mcs:
+        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        raise UnknownVersionError("empty forge metadata")
     return sorted(mcs, key=_mc_sort_key, reverse=True)
 
 
@@ -173,11 +176,7 @@ def _mc_sort_key(mc: str) -> tuple[int, ...]:
 def _promoted_build(promotions: object, mc: str) -> str | None:
     """The recommended (else latest) forge-version segment for ``mc``, or None."""
 
-    if not isinstance(promotions, dict):
-        raise UnknownVersionError("malformed forge promotions")
-    promos = promotions.get("promos")
-    if not isinstance(promos, dict):
-        raise UnknownVersionError("malformed forge promotions")
+    promos = _promos(promotions)
     recommended = promos.get(f"{mc}-recommended")
     if isinstance(recommended, str):
         return recommended
@@ -185,3 +184,21 @@ def _promoted_build(promotions: object, mc: str) -> str | None:
     if isinstance(latest, str):
         return latest
     return None
+
+
+def _promos(promotions: object) -> dict[str, object]:
+    """The promotions feed's ``promos`` map, which is never empty.
+
+    No source ever promotes nothing: refuse it, so it keeps the cache (#4392). A
+    map with no promotion for the asked MC version is valid: that version has no
+    promoted build.
+    """
+
+    if not isinstance(promotions, dict):
+        raise UnknownVersionError("malformed forge promotions")
+    promos = promotions.get("promos")
+    if not isinstance(promos, dict):
+        raise UnknownVersionError("malformed forge promotions")
+    if not promos:
+        raise UnknownVersionError("empty forge promotions")
+    return promos
