@@ -170,12 +170,13 @@ async def test_list_raises_when_all_entries_malformed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_returns_empty_when_versions_array_empty() -> None:
-    """A genuinely empty versions array is a valid state, not an error."""
+async def test_list_raises_when_versions_array_empty() -> None:
+    """No source ever lists nothing, so an empty versions array is refused (#4392)."""
     payload: dict[str, list[object]] = {"versions": []}
     fetcher = FakeJsonFetcher({f"{_BASE}/versions": payload})
     catalog = PaperCatalog(fetcher=fetcher)
-    assert await catalog.list_versions(ServerType.PAPER) == []
+    with pytest.raises(UnknownVersionError, match="empty"):
+        await catalog.list_versions(ServerType.PAPER)
 
 
 @pytest.mark.asyncio
