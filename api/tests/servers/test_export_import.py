@@ -593,14 +593,14 @@ async def test_import_does_not_publish_a_dot_slash_metadata_member(
 
 
 async def _export_from(
-    store: StorageFileStoreAdapter, community: CommunityId, files: dict[str, bytes]
+    store: StorageFileStoreAdapter, community: CommunityId, members: dict[str, bytes]
 ) -> bytes:
-    """Export a fresh server whose working set holds ``files``."""
+    """Export a fresh server whose working set holds ``members``."""
 
     server_id = ServerId(uuid.uuid4())
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
-    for path, content in files.items():
+    for path, content in members.items():
         await store.write_file(
             community_id=community, server_id=server_id, rel_path=path, content=content
         )
