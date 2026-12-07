@@ -82,12 +82,16 @@ class ForgeCatalog(VersionCatalog):
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         _require_forge(server_type)
-        metadata = await self.fetcher.get_text(
-            _METADATA_URL, validate=_distinct_mc_versions
-        )
-        if version not in set(_distinct_mc_versions(metadata)):
-            raise UnknownVersionError(f"forge {version}")
-        promotions = await self.fetcher.get_json(_PROMOTIONS_URL)
+        try:
+            metadata = await self.fetcher.get_text(
+                _METADATA_URL, validate=_distinct_mc_versions
+            )
+            if version not in set(_distinct_mc_versions(metadata)):
+                raise UnknownVersionError(f"forge {version}")
+            promotions = await self.fetcher.get_json(_PROMOTIONS_URL)
+        except FetchNotFoundError as exc:
+            # A listing itself is missing: the source is unusable (#4378).
+            raise CatalogUnavailableError(str(exc)) from exc
         forge_version = _promoted_build(promotions, version)
         if forge_version is None:
             raise UnknownVersionError(f"forge {version} has no promoted build")
