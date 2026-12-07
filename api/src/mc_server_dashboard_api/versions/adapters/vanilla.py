@@ -69,7 +69,11 @@ class VanillaCatalog(VersionCatalog):
         )
         if entry is None or "url" not in entry:
             raise UnknownVersionError(f"vanilla {version}")
-        detail = await self.fetcher.get_json(str(entry["url"]))
+        try:
+            detail = await self.fetcher.get_json(str(entry["url"]))
+        except FetchNotFoundError as exc:
+            # The version's own document is missing: this version is unknown.
+            raise UnknownVersionError(f"vanilla {version}") from exc
         server = _server_download(detail)
         if server is None:
             raise UnknownVersionError(f"vanilla {version} has no server download")
