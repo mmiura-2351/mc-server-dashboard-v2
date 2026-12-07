@@ -22,7 +22,10 @@ from sqlalchemy.exc import IntegrityError
 
 from mc_server_dashboard_api.core.adapters.database import is_transient_database_error
 from mc_server_dashboard_api.fleet.domain.control_plane import EXPIRY_MARGIN_SECONDS
-from mc_server_dashboard_api.servers.adapters.file_store import _rel_path
+from mc_server_dashboard_api.servers.adapters.file_store import (
+    _left_out_of_export,
+    _rel_path,
+)
 from mc_server_dashboard_api.servers.application.stop_intents import StopIntentCounter
 from mc_server_dashboard_api.servers.domain.backup import (
     Backup,
@@ -691,7 +694,7 @@ class FakeFileStore(FileStore):
     def download_dir(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> AsyncIterator[bytes]:
-        return self._download_dir_gen(server_id, rel_path, extra=[])
+        return self._download_dir_gen(server_id, rel_path, extra=None)
 
     def export_dir(
         self,
@@ -707,7 +710,11 @@ class FakeFileStore(FileStore):
         return self._download_dir_gen(server_id, rel_path, extra=extra)
 
     async def _download_dir_gen(
-        self, server_id: ServerId, rel_path: str, *, extra: list[tuple[str, bytes]]
+        self,
+        server_id: ServerId,
+        rel_path: str,
+        *,
+        extra: list[tuple[str, bytes]] | None,
     ) -> AsyncIterator[bytes]:
         # ONE body for both dir-zip streams because production builds them from
         # one: ``StorageFileStoreAdapter.download_dir`` and ``.export_dir`` both
@@ -761,10 +768,15 @@ class FakeFileStore(FileStore):
                 for name in sorted(level):
                     child = current + name
                     if child in members:
-                        zf.writestr(child[len(prefix) :], self.files[members[child]])
+                        arcname = child[len(prefix) :]
+                        # An export leaves out what the adapter does (#4539).
+                        if extra is None or not _left_out_of_export(
+                            rel_path, arcname, extra
+                        ):
+                            zf.writestr(arcname, self.files[members[child]])
                     else:
                         stack.append(child + "/")
-            for arcname, content in extra:
+            for arcname, content in extra or ():
                 zf.writestr(arcname, content)
         yield buf.getvalue()
 

@@ -26,6 +26,7 @@ import datetime as dt
 import errno
 import io
 import json
+import logging
 import random
 import threading
 import uuid
@@ -586,6 +587,88 @@ async def test_import_does_not_publish_a_dot_slash_metadata_member(
     assert not await store.path_exists(
         community_id=community, server_id=server.id, rel_path=EXPORT_METADATA_FILENAME
     )
+
+
+# --- export: what its import refuses or never publishes (issue #4539) -------
+
+
+async def _export_from(
+    store: StorageFileStoreAdapter, community: CommunityId, members: dict[str, bytes]
+) -> bytes:
+    """Export a fresh server whose working set holds ``members``."""
+
+    server_id = ServerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community.value, server_id=server_id.value))
+    for path, content in members.items():
+        await store.write_file(
+            community_id=community, server_id=server_id, rel_path=path, content=content
+        )
+    export = await ExportServer(uow=uow, clock=FakeClock(_NOW), file_store=store)(
+        community_id=community, server_id=server_id
+    )
+    return await _drain(export.stream)
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_export_holding_stale_marker_entries_imports(
+    backend: str, tmp_path: Path
+) -> None:
+    # Root entries at the Worker's marker name, planted before the guard, are left
+    # out as a restore leaves them out: the import refuses an archive holding one.
+    # The same name deeper in the tree is world data, and travels.
+    store = _storage_file_store(backend, tmp_path)
+    community = CommunityId(uuid.uuid4())
+    archive = await _export_from(
+        store,
+        community,
+        {
+            ".mcsd_generation": b"7",
+            ".mcsd_generation-1234/stale": b"s",
+            "world/.mcsd_generation": b"w",
+        },
+    )
+
+    server = await ImportServer(
+        create_server=_create_server(FakeUnitOfWork(), store), file_store=store
+    )(community_id=community, name="fresh", content=io.BytesIO(archive))
+
+    assert (
+        await store.read_file(
+            community_id=community,
+            server_id=server.id,
+            rel_path="world/.mcsd_generation",
+        )
+        == b"w"
+    )
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+async def test_an_export_leaves_out_a_root_metadata_file_of_its_own_and_says_so(
+    backend: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The descriptor takes that name, and the import publishes no member at it,
+    # so the working set's own file cannot travel. It is left out with a warning,
+    # rather than zipped as a second member of that name the import drops unseen.
+    store = _storage_file_store(backend, tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        archive = await _export_from(
+            store,
+            CommunityId(uuid.uuid4()),
+            {EXPORT_METADATA_FILENAME: b'{"mine": true}', "world/level.dat": b"w"},
+        )
+
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        assert zf.namelist().count(EXPORT_METADATA_FILENAME) == 1
+        meta = json.loads(zf.read(EXPORT_METADATA_FILENAME))
+    assert meta["format"] == EXPORT_FORMAT_VERSION
+    assert [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and EXPORT_METADATA_FILENAME in record.getMessage()
+    ]
 
 
 # --- import validation -----------------------------------------------------
