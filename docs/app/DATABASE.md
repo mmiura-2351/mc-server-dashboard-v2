@@ -980,10 +980,11 @@ file again and removes the old one. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
 is a regular file answers `409 destination_exists` (#4233), on either backend
-(#4318). So does anything but the plugin's own jar at the name enable or disable
-moves the jar to, a directory (#4351), another file or a symlink on the fs
-backend that stays inside the server's files, dangling or not (#4680), on
-either backend.
+(#4318). So does anything at the name enable or disable moves the jar to, a
+directory (#4351), another file or a symlink on the fs backend that stays inside
+the server's files, dangling or not (#4680), on either backend, unless it is a
+file that holds the jar the row records or the same bytes as the file being
+moved: the copy a move stopped between its copy and its delete leaves.
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,

@@ -768,12 +768,16 @@ installed show. A path the store refuses on that step is a
 routes, with nothing changed (#4001). On either backend, a content directory that
 is a regular file is a `409 destination_exists`, as on the file routes, on these
 six and on `POST …/plugins/resolve/apply`, with the refused jar's row and file as
-they were (#4233, #4318). On either backend, anything but the plugin's own jar at the name
-enable or disable moves the jar to, a directory (#4351), another file or a
-symlink on the fs backend that stays inside the server's files, dangling or not
-(#4680), is the same `409 destination_exists`, with the row and the
-working set as they were. The jar there, which a move stopped between its copy
-and its delete leaves, does not refuse the move. Enable, disable and side change ask the
+they were (#4233, #4318). On either backend, anything at the name enable or
+disable moves the jar to, a directory (#4351), another file or a symlink on the
+fs backend that stays inside the server's files, dangling or not (#4680), is the
+same `409 destination_exists`, with the row and the working set as they were,
+unless it is a file that holds the jar the row records or the same bytes as the
+file being moved. That is the copy a move stopped between the object backend's
+copy and its delete leaves, and the move goes on over it. A copy left before the
+plugin was updated under the same name matches neither, nor does one beside a
+row that records no hash when the file to move is missing from the working set,
+and either refuses the move. Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
 refuses is the same `422` with the rule's reason (`path_too_deep`,
 `name_too_long` or `path_too_long`) on either storage backend (#4008).
