@@ -69,7 +69,11 @@ class VanillaCatalog(VersionCatalog):
         )
         if entry is None or "url" not in entry:
             raise UnknownVersionError(f"vanilla {version}")
-        detail = await self.fetcher.get_json(str(entry["url"]))
+        try:
+            detail = await self.fetcher.get_json(str(entry["url"]))
+        except FetchNotFoundError as exc:
+            # The version's own document is missing: this version is unknown.
+            raise UnknownVersionError(f"vanilla {version}") from exc
         server = _server_download(detail)
         if server is None:
             raise UnknownVersionError(f"vanilla {version} has no server download")
@@ -93,7 +97,11 @@ def _versions(manifest: object) -> list[dict[str, Any]]:
     versions = manifest.get("versions", [])
     if not isinstance(versions, list):
         raise UnknownVersionError("malformed vanilla manifest")
-    return [v for v in versions if isinstance(v, dict)]
+    entries = [v for v in versions if isinstance(v, dict)]
+    if not entries:
+        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        raise UnknownVersionError("empty vanilla manifest")
+    return entries
 
 
 def _server_download(detail: object) -> dict[str, Any] | None:

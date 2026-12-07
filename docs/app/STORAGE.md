@@ -718,11 +718,16 @@ only when it is then:
 - a regular file or a directory — a hard link, symlink, device, FIFO or other
   special member is refused;
 - at a relative name with no `..` component — an absolute name (leading `/`)
-  is refused, and so is any `..`, even one that stays inside the tree; and
+  is refused, and so is any `..`, even one that stays inside the tree;
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine.
+  directory member is fine; and
+- at a name with no NUL — no file system holds one in a name, so no backup the
+  platform writes has one. Only a PAX record can carry one, `path` or
+  `GNU.sparse.name`, and the rule refuses either. The reason is
+  `has a NUL character` (issue #4387). Other control characters
+  stay: a running server can create a name with one.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever

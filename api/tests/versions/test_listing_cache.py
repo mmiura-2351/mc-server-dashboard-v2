@@ -3,12 +3,13 @@
 The real catalogs over the real :class:`RetryCachingFetcher`, for every server
 type: the version list and the create path's validation both read the listing.
 A listing the catalog cannot read, fetched by a refresh or a resolve, does not
-replace the entry (issue #4315).
+replace the entry (issue #4315). Nor does a listing that lists nothing (#4392).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 import pytest
 
@@ -16,10 +17,18 @@ from mc_server_dashboard_api.servers.adapters.version_validator import (
     CatalogVersionValidator,
 )
 from mc_server_dashboard_api.versions.adapters.composite import CompositeCatalog
-from mc_server_dashboard_api.versions.adapters.fabric import _GAME_URL, FabricCatalog
+from mc_server_dashboard_api.versions.adapters.fabric import (
+    _GAME_URL,
+    _INSTALLER_URL,
+    _LOADER_URL,
+    FabricCatalog,
+    _loader_for_game_url,
+)
 from mc_server_dashboard_api.versions.adapters.forge import (
     _METADATA_URL,
+    _PROMOTIONS_URL,
     ForgeCatalog,
+    _installer_sha1_url,
 )
 from mc_server_dashboard_api.versions.adapters.paper import _BASE, PaperCatalog
 from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
@@ -109,4 +118,75 @@ async def test_a_malformed_answer_keeps_the_listing(
 
     assert await list_versions(server_type=server_type) == offered
     await validator.validate(server_type=server_type.value, version="1.21.1")
+    await fetcher.aclose()
+
+
+_DETAIL_URL = "https://piston-meta.example/1.21.1.json"
+# Every document a resolve of 1.21.1 reads, beside the listings above.
+_RESOLVE_TEXTS = {_installer_sha1_url("1.21.1-52.0.1"): "a" * 40}
+_RESOLVE_PAYLOADS: dict[str, object] = {
+    _MANIFEST_URL: {
+        "versions": [{"id": "1.21.1", "type": "release", "url": _DETAIL_URL}]
+    },
+    _DETAIL_URL: {"downloads": {"server": {"url": "https://x/s.jar", "sha1": "b"}}},
+    f"{_BASE}/versions/1.21.1/builds/latest": {
+        "downloads": {
+            "server:default": {"url": "https://x/p.jar", "checksums": {"sha256": "c"}}
+        }
+    },
+    _loader_for_game_url("1.21.1"): [{"loader": {"version": "0.16.0"}}],
+    _LOADER_URL: [{"version": "0.16.0", "stable": True}],
+    _INSTALLER_URL: [{"version": "1.0.1", "stable": True}],
+    _PROMOTIONS_URL: {"promos": {"1.21.1-recommended": "52.0.1"}},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("server_type", "url", "empty"),
+    [
+        pytest.param(ServerType.VANILLA, _MANIFEST_URL, {"versions": []}, id="vanilla"),
+        pytest.param(
+            ServerType.PAPER, f"{_BASE}/versions", {"versions": []}, id="paper"
+        ),
+        pytest.param(ServerType.FABRIC, _GAME_URL, [], id="fabric-game"),
+        pytest.param(ServerType.FABRIC, _LOADER_URL, [], id="fabric-loader"),
+        pytest.param(ServerType.FABRIC, _INSTALLER_URL, [], id="fabric-installer"),
+        pytest.param(
+            ServerType.FORGE,
+            _METADATA_URL,
+            "<metadata><versioning/></metadata>",
+            id="forge-metadata",
+        ),
+        pytest.param(
+            ServerType.FORGE, _PROMOTIONS_URL, {"promos": {}}, id="forge-promotions"
+        ),
+    ],
+)
+async def test_an_empty_answer_keeps_the_listing(
+    server_type: ServerType, url: str, empty: object
+) -> None:
+    texts = {**_TEXTS, **_RESOLVE_TEXTS}
+    payloads = {**_PAYLOADS, **_RESOLVE_PAYLOADS}
+    source = FakeDocumentFetcher(texts=texts, payloads=payloads)
+    fetcher = RetryCachingFetcher(inner=source)
+    catalog = _catalog(fetcher)
+    list_versions = ListVersions(catalog=catalog)
+    offered = await list_versions(server_type=server_type)  # primes the cache
+    resolved = await catalog.resolve(server_type, "1.21.1")  # and its listings
+
+    # The source answers one listing with a 200 that lists nothing. A listing's
+    # refresh and a start's own read both get it.
+    if isinstance(empty, str):
+        texts[url] = empty
+    else:
+        payloads[url] = empty
+    assert await list_versions(server_type=server_type) == offered
+    await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+    with contextlib.suppress(VersionError):
+        await catalog.resolve(server_type, "1.21.1")
+
+    source.fail = True  # from here on every answer comes from the cache
+    assert await list_versions(server_type=server_type) == offered
+    assert await catalog.resolve(server_type, "1.21.1") == resolved
     await fetcher.aclose()
