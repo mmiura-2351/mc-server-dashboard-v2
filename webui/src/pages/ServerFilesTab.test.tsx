@@ -1403,6 +1403,45 @@ describe("ServerFilesTab operations", () => {
     expect(fileViewer()).not.toBeNull();
   });
 
+  it("shows a file deleted elsewhere as not found, not its old content, on Back to its entry (#4383)", async () => {
+    let deleted = false;
+    mockApi.get.mockImplementation((url: string) => {
+      if (!url.includes("/files?path=")) return Promise.resolve(server());
+      if (url.includes("list=")) {
+        return Promise.resolve(
+          listing(deleted ? [] : [{ name: "config.yml", kind: "file" }]),
+        );
+      }
+      return deleted
+        ? Promise.reject(new ApiError(404, { reason: "not_found" }))
+        : Promise.resolve({
+            path: "config.yml",
+            content_base64: encodeUtf8Base64("old: 1"),
+          });
+    });
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    expect(await screen.findByLabelText(t("files.editorLabel"))).toHaveValue(
+      "old: 1",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+
+    // Deleted outside this tab: only the refetch's 404 tells.
+    deleted = true;
+    await browserGo(-1);
+    expect(urlParam("file")).toBe("config.yml");
+    expect(
+      await screen.findByText(t("files.error.notFound")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(t("files.editorLabel")),
+    ).not.toBeInTheDocument();
+  });
+
   it("stays in the folder when a delete leaves a file in it (#4271)", async () => {
     let deleted = false;
     mockApi.get.mockImplementation((url: string) => {
