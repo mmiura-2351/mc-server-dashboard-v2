@@ -956,6 +956,10 @@ exactly what a restore would publish. A nested same-named member is restored as 
 inert anyway — the Worker would skip them on unpack — so dropping them only keeps
 them out of `current/`.
 
+A server export leaves such root entries out of its archive the same way, with
+a `WARNING` for each member it leaves out, since a server import refuses an
+archive that holds one (issue #4539).
+
 ### 3.5 File version retention / rollback
 
 Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
