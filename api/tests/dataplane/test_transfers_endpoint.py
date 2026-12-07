@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import bz2
+import errno
 import gzip
 import io
 import logging
@@ -1724,6 +1725,53 @@ def test_snapshot_empty_upload_is_rejected_and_not_published(tmp_path: Path) -> 
 
     published = asyncio.run(_read())
     assert _read_tar(published) == {"keep.txt": b"prior"}
+
+
+def test_snapshot_storage_fault_in_the_commit_is_503_storage_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A device fault while the commit makes the staged tree durable (issue
+    # #4443): the fs adapter raises it as StorageUnavailableError, which the
+    # route answers as the transient 503 the restore route gives the same
+    # fault, not as an unhandled 500.
+    import mc_server_dashboard_api.storage.adapters.fs as fs_mod
+
+    client, storage = _setup(tmp_path)
+    community, server = _scope()
+    asyncio.run(_publish(storage, community, server, {"keep.txt": b"prior"}))
+    real_fsync_dir = fs_mod._fsync_dir
+
+    def _fsync_dir(path: Path) -> None:
+        if "incoming" in path.parts:
+            raise OSError(errno.EIO, "injected EIO", str(path))
+        real_fsync_dir(path)
+
+    monkeypatch.setattr(fs_mod, "_fsync_dir", _fsync_dir)
+
+    with client:
+        resp = client.post(
+            _url(community, server, "snapshot"),
+            content=_tar_bytes({"world/level.dat": b"new-world"}),
+            headers=_auth(),
+        )
+
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
+
+    async def _read() -> bytes:
+        return b"".join(
+            [
+                chunk
+                async for chunk in storage.open_hydrate_source(
+                    CommunityId(community), ServerId(server)
+                )
+            ]
+        )
+
+    assert _read_tar(asyncio.run(_read())) == {"keep.txt": b"prior"}
 
 
 def test_snapshot_corrupt_region_is_refused_with_machine_readable_reason(
