@@ -1088,6 +1088,21 @@ describe("import tab", () => {
     });
   });
 
+  // A delete removed the server before the import finished (#4416): the 503
+  // names no server, so the wizard stays and says to import again.
+  it("stays on the form and says to import again when the 503 seed_failed names no server", async () => {
+    mockPostFormWithProgress.mockRejectedValue(
+      new ApiError(503, { reason: "seed_failed" }),
+    );
+    await submitImport();
+
+    const message = t("serverCreate.import.error.seed_failed_deleted");
+    expect((await screen.findByText(message)).closest(".toast")).not.toBeNull();
+    expect(message).toMatch(/deleted before the import finished/);
+    expect(message).toMatch(/Import it again\.$/);
+    expect(lastPath).toBe(`/communities/${CID}/servers/new`);
+  });
+
   it("shows a name-field reason inline on the import name field", async () => {
     mockPostFormWithProgress.mockRejectedValue(
       new ApiError(422, { reason: "invalid_server_name" }),

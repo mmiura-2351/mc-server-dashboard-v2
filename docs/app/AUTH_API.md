@@ -185,8 +185,9 @@ branches on exactly one contract:
   `server_id` extension member naming the server the request created: its row
   committed, but its working set or, for an import, its plugin rows did not
   finish. The member tells the caller which server it created, as a `201`
-  would have, so the Web UI can open it (issue #4068). The same reason on
-  other routes does not carry it.
+  would have, so the Web UI can open it (issue #4068). It is absent when a
+  delete removed that server before the request ended, which leaves nothing
+  to open (issue #4416). The same reason on other routes does not carry it.
 - A `413` with `reason: "credential_required_for_body"` refuses a body past
   64 KiB that carries no valid credential: none, an invalid one, an expired
   token, or a deactivated account's ([`SECURITY.md`](SECURITY.md) Section 5).

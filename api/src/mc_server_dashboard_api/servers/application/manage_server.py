@@ -307,6 +307,11 @@ class CreateServer:
     :class:`LifecycleLockLostError` with no row created; a loss before a seed
     write is the seed failure above, as the row already stands.
 
+    A delete can take a lost lock and remove the row before the creation ends.
+    So a seed failure re-reads the row, and one that finds it gone says so
+    (``server_deleted``), as there is no server left to open or delete (issue
+    #4416). A re-read that fails leaves the error as it was.
+
     A new server's ``server.properties`` also gets ``sync-chunk-writes=false``
     (issue #3443), a default that the user's own value replaces. With
     ``new_server_defaults`` false it is left out: import passes that, so an
@@ -464,21 +469,46 @@ class CreateServer:
                         raise
                 else:
                     break
-            await self._seed_initial_working_set(
-                community_id=community_id,
-                server_id=server.id,
-                game_port=assigned_port,
-                accept_eula=accept_eula,
-                config=config,
-                new_server_defaults=new_server_defaults,
-                lock=lock,
-            )
-            if populate is not None:
-                await populate(server, lock)
-            await self._end_creation(server)
-            if after_creation is not None:
-                server = await after_creation(server, lock)
+            try:
+                await self._seed_initial_working_set(
+                    community_id=community_id,
+                    server_id=server.id,
+                    game_port=assigned_port,
+                    accept_eula=accept_eula,
+                    config=config,
+                    new_server_defaults=new_server_defaults,
+                    lock=lock,
+                )
+                if populate is not None:
+                    await populate(server, lock)
+                await self._end_creation(server)
+                if after_creation is not None:
+                    server = await after_creation(server, lock)
+            except WorkingSetSeedFailedError as exc:
+                if await self._row_gone(server.id):
+                    raise WorkingSetSeedFailedError(
+                        exc.server_id, server_deleted=True
+                    ) from exc
+                raise
         return server
+
+    async def _row_gone(self, server_id: ServerId) -> bool:
+        """Whether the row a failed creation committed is gone (issue #4416).
+
+        A failed read answers ``False``: the failure may be the database's, and
+        the seed failure then answers as before rather than as this read's error.
+        """
+
+        try:
+            async with self.uow:
+                return await self.uow.servers.get_by_id(server_id) is None
+        except Exception:
+            _logger.warning(
+                "could not read back the row of a failed creation",
+                exc_info=True,
+                extra={"server_id": str(server_id.value)},
+            )
+            return False
 
     async def _end_creation(self, server: Server) -> None:
         """Clear the row's ``creation_incomplete``: its working set is whole (#4065).

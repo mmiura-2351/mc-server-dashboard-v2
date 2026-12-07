@@ -118,7 +118,12 @@ from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import FakeClock, FakeUnitOfWork, make_user
-from tests.servers.fakes import ExitHookUnitOfWork, FakeFileStore, FakeVersionValidator
+from tests.servers.fakes import (
+    ExitHookUnitOfWork,
+    FakeFileStore,
+    FakeLifecycleLock,
+    FakeVersionValidator,
+)
 from tests.servers.fakes import FakeClock as ServersFakeClock
 from tests.servers.fakes import FakeUnitOfWork as ServersFakeUnitOfWork
 from tests.servers.streamed_upload import multipart_from, traced_peak
@@ -1510,7 +1515,8 @@ def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
     # Issue #3065: once the import's lifecycle lock is lost, a delete can take it
     # and remove the server before its plugin rows are re-created. The re-read
     # then finds no row, which is one more failure after the row's commit: the
-    # 503 the others answer, not an unmapped 500.
+    # 503 the others answer, not an unmapped 500. It names no server, as there is
+    # none left to open (issue #4416).
     uow = ExitHookUnitOfWork()
     deleted: list[ServerId] = []
 
@@ -1536,8 +1542,51 @@ def test_import_whose_server_is_deleted_before_its_plugin_rows_is_503() -> None:
     )
 
     assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
-    [server_id] = deleted
-    assert resp.json()["server_id"] == str(server_id.value)
+    assert len(deleted) == 1
+    assert "server_id" not in resp.json()
+
+
+def test_import_whose_server_is_deleted_before_its_working_set_names_no_server() -> (
+    None
+):
+    # Issue #4416: the import loses its lifecycle lock after the row commits, and
+    # a delete that took it removes the server before its working set is written.
+    # The 503 names no server, as there is none left to open.
+    uow = ExitHookUnitOfWork()
+    deleted: list[ServerId] = []
+
+    def delete() -> None:
+        deleted.extend(uow.servers.by_id)
+        uow.servers.by_id.clear()
+
+    # The delete lands as the block that commits the row ends.
+    uow.arm(delete)
+    lock = FakeLifecycleLock()
+    # The check before the row's commit passes; the one before the seed fails.
+    lock.checks_before_loss = 1
+    file_store = FakeFileStore()
+    import_ = ImportServer(
+        create_server=CreateServer(
+            uow=uow,
+            clock=ServersFakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=file_store,
+            port_range=PortRange(start=25565, end=25664),
+            lifecycle_lock=lock,
+        ),
+        file_store=file_store,
+    )
+    app = _app(member=True, allow=True, import_=import_)
+
+    resp = _client(app).post(
+        f"/api/communities/{uuid.uuid4()}/servers/import",
+        files={"file": ("server.zip", _export_zip(), "application/zip")},
+        data={"name": "imported"},
+    )
+
+    assert (resp.status_code, resp.json()["reason"]) == (503, "seed_failed")
+    assert len(deleted) == 1
+    assert "server_id" not in resp.json()
 
 
 # --- the archive's path rejections reach the wire (issue #2869) -------------
