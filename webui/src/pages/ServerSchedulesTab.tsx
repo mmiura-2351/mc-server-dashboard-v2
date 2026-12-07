@@ -22,8 +22,11 @@ import { backupStatsKey, backupsKey } from "../api/backupQueryKeys.ts";
 import { ApiError, api } from "../api/client.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
+  MAX_INTERVAL_SECONDS,
+  MAX_NAME_LENGTH,
   MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
+  nameFits,
   utf8ByteLength,
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
@@ -972,6 +975,10 @@ function ScheduleDialog({
 
   const submit = () => {
     clearErrors();
+    if (!nameFits(name)) {
+      setNameError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      return;
+    }
     // Client-side floor: the API rejects interval_seconds < 60 (as a generic
     // invalid_cadence), and the number input's min does not block a typed
     // fractional/zero value — catch it here with a specific message.
@@ -979,6 +986,15 @@ function ScheduleDialog({
       const seconds = buildCadence().interval_seconds;
       if (seconds === null || !Number.isFinite(seconds) || seconds < 60) {
         setCadenceError(t("schedules.error.intervalTooShort"));
+        return;
+      }
+      // The ceiling is the API's integer column (422 validation_error past it).
+      if (seconds > MAX_INTERVAL_SECONDS) {
+        setCadenceError(
+          t("schedules.error.intervalTooLong", {
+            max: Math.floor(MAX_INTERVAL_SECONDS / 3600),
+          }),
+        );
         return;
       }
     }

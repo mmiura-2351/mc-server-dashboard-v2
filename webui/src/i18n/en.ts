@@ -133,6 +133,7 @@ export const en = {
   "common.fieldError.tooLarge": "This value is too large.",
   "common.fieldError.badFormat": "This is not in the expected format.",
   "common.fieldError.invalid": "This value is not valid.",
+  "common.nameTooLong": "A name can be at most {max} characters.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down (issue #4010).
   "common.databaseUnavailable":
@@ -1048,6 +1049,7 @@ export const en = {
   "schedules.error.intervalTooShort":
     "The interval must be at least 60 seconds.",
   "schedules.error.invalidTimezone": "That time zone is not valid.",
+  "schedules.error.intervalTooLong": "An interval can be at most {max} hours.",
   "schedules.error.invalidName": "That name is not valid.",
   "schedules.error.nameExists": "A schedule with that name already exists.",
   "schedules.error.invalidCommand": "Enter a command line to run.",
