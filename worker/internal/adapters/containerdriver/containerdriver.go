@@ -982,8 +982,9 @@ func (d *Driver) clearForgeInstall(spec execution.InstanceSpec) error {
 // returning its id. It runs `java -jar <jar> --installServer` (exec form) against
 // the same image and bind-mounted working dir as the launch, under a distinct
 // name (mcsd-<id>-install) so it never collides with the launch name. It publishes
-// no ports (the installer needs none) and attaches no network, keeping the install
-// step independent of the launch topology.
+// no ports (the installer needs none). It joins the same network as the launch
+// container: the installer is third-party code too, so it belongs on the servers
+// network rather than the default bridge (issue #3300).
 func (d *Driver) runInstallContainer(ctx context.Context, spec execution.InstanceSpec, image string, plan execution.LaunchPlan) (string, error) {
 	create := CreateSpec{
 		Name:             installContainerName(spec.ServerID),
@@ -991,6 +992,7 @@ func (d *Driver) runInstallContainer(ctx context.Context, spec execution.Instanc
 		Cmd:              containerCmd(plan.InstallArgs),
 		WorkingDir:       containerWorkDir,
 		Binds:            []string{spec.WorkingDir + ":" + containerWorkDir},
+		Network:          d.network,
 		Labels:           d.labels(spec.ServerID, spec.MinecraftVersion),
 		MemoryLimitBytes: memoryLimitBytes(spec.MemoryLimitMB),
 		CPUShares:        cpuShares(spec.CPUMillis),
@@ -2248,6 +2250,7 @@ func (i *instance) createInstallRetryContainer() (string, error) {
 		Cmd:              containerCmd(i.installArgs),
 		WorkingDir:       containerWorkDir,
 		Binds:            []string{i.spec.WorkingDir + ":" + containerWorkDir},
+		Network:          i.network,
 		Labels:           i.labels,
 		MemoryLimitBytes: memoryLimitBytes(i.spec.MemoryLimitMB),
 		CPUShares:        cpuShares(i.spec.CPUMillis),

@@ -539,7 +539,7 @@ rather than assert that something is safe.
 | Network | Members | What runs there |
 |---|---|---|
 | `mcsd` | `api`, `db`, `seaweedfs`, `migrate`, `seaweedfs-lifecycle`, `relay`, `cloudflared`, `worker` | first-party services only. **First-party is not authenticated** — see the residual below |
-| `mcsd-servers` | the Minecraft server containers, `worker` | untrusted third-party code |
+| `mcsd-servers` | the Minecraft server containers (launch, and the supervised Forge install, first attempt or retry), `worker` | untrusted third-party code |
 
 `worker` is the only service on both, and it has to be: it dials `api:50051`
 (control plane) and `api:8000` (data-plane transfers) on `mcsd`, and it resolves
