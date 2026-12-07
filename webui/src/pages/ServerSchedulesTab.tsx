@@ -613,6 +613,9 @@ function ScheduleDialog({
     : (permittedActions[0] ?? "backup");
   const [action, setAction] = useState<ScheduleAction>(initialAction);
   const [name, setName] = useState(existing?.name ?? "");
+  // An edit sends the name only when it changed, so a schedule stored with a
+  // name longer than the limit (#4521) can still have its other fields edited.
+  const sendName = existing === null || name !== existing.name;
   // Detect the initial cadence mode: if the existing cron matches the
   // Daily/Weekly pattern, open in that mode; otherwise raw cron or interval.
   const existingParsed =
@@ -861,7 +864,7 @@ function ScheduleDialog({
       const cadence = buildCadence();
       if (editing) {
         const body: UpdateScheduleRequest = {
-          name,
+          name: sendName ? name : null,
           timezone,
           enabled,
           cron: cadence.cron,
@@ -975,7 +978,7 @@ function ScheduleDialog({
 
   const submit = () => {
     clearErrors();
-    if (!nameFits(name)) {
+    if (sendName && !nameFits(name)) {
       setNameError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
       return;
     }
