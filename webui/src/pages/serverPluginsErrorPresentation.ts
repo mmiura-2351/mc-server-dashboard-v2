@@ -69,10 +69,11 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog";
  * upload, but not a catalog's file.
  *
  * An enable or disable puts the jar's file at a new name, by a move or, when
- * the working set lacks it, a write from the cache (#4419). A folder at that
- * name refuses the move with `destination_exists` and the write with
- * `invalid_path`, and a file where the content folder should be refuses either
- * with `destination_exists`. One message names both.
+ * the working set lacks it, a write from the cache (#4419). A file, folder or
+ * symlink at that name that is not a copy of the jar refuses either with
+ * `destination_exists`, and a symlink there that points out of the server's
+ * files with `invalid_path` (#4680). A file where the content folder should be
+ * refuses either with `destination_exists`. One message names them all.
  */
 export function pluginErrorPresentation(
   error: unknown,
