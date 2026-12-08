@@ -1681,6 +1681,8 @@ export const en = {
     "Stop server (platform admin)",
   "communitySettings.audit.op.server:admin_delete":
     "Delete server (platform admin)",
+  // A platform admin choosing the server's Worker, or Automatic (#4096).
+  "communitySettings.audit.op.server:set_worker": "Choose server Worker",
   "communitySettings.audit.op.server:export": "Export server",
   "communitySettings.audit.op.server:import": "Import server",
   "communitySettings.audit.op.backup:create": "Create backup",
