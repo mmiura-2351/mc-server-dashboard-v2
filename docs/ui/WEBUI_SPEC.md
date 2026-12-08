@@ -918,7 +918,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (brute-force lockout surfaces as a generic failure — do not leak detail).
 - Register: username / email / password + client-side strength hints
   mirroring FR-AUTH-4 (min length, no username/email inside password);
-  server remains authoritative.
+  server remains authoritative. An empty username or email, or one the API
+  trims to nothing, is an inline error before anything is sent (#4517).
 
 ### 6.2 Dashboard (community home)
 - Grid of server cards: name, type/version badge, backend badge, observed
@@ -1538,7 +1539,8 @@ numbers): the UI for the general scheduler.
   `invalid_cadence`, `invalid_timezone`, `invalid_schedule_name`,
   `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`). A
   name over 100 characters, or an interval past the API's maximum (shown in
-  hours), is an inline error before anything is sent (#4521). An edit sends
+  hours), is an inline error before anything is sent (#4521), and so is an
+  empty name, or one the API trims to nothing (#4517). An edit sends
   the name only when it changed, so a schedule stored with a longer name can
   still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no
