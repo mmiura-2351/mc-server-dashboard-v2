@@ -240,11 +240,14 @@ The Worker's new session registered before the API read it disconnected, so the
 Worker reads connected with no drop instant, and it sends nothing more of the
 snapshot, though the data plane may still commit a body of it that it holds. The
 row is held as after any session end, and the record lets the stale-stop arm
-retry the snapshot on the short grace rather than the full one. Both floors hold
-as they do for a refusal: the Worker is sending nothing of the snapshot, and the
-retry only re-drives it, and one that fails waits for that upload (issue #4004).
-A session end the API saw as a drop is not recorded, so that row still waits a
-full grace from the drop.
+retry on the short grace rather than the full one. The registration that brought
+the Worker back marked the row ``unknown`` before it retired the snapshot (issue
+#4463), unless the row reads ``crashed``. So the retry sends the stop again, and
+the Worker's ``SERVER_NOT_FOUND`` answer takes the snapshot; a ``crashed`` row
+gets the snapshot again. Both floors hold: the Worker answered the stop, so that
+round trip is over, it is sending nothing of the snapshot, and a snapshot that
+fails waits for that upload (issue #4004). A session end the API saw as a drop
+is not recorded, so that row still waits a full grace from the drop.
 
 Widening WHERE the predicate is true does not widen WHAT the short grace assumes.
 The two gates it rides on are unchanged, and they are what the long grace's floors
@@ -759,7 +762,8 @@ class RunReconcilerTick:
         # stop-side floors are met, so either stop-side action takes the same short
         # grace as a refused stop. A final snapshot the Worker refused is recorded
         # the same way (issue #3697): its retry only re-drives the snapshot. So is
-        # one a reconnect retired with the Worker back (issue #4007).
+        # one a reconnect retired with the Worker back (issue #4007), whose retry
+        # sends the stop again to a row that registration marked unknown (#4463).
         if action in (
             "redispatch_stop",
             "clear_stale_assignment",

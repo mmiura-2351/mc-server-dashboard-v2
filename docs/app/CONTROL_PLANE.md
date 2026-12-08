@@ -365,7 +365,13 @@ repeats that session's teardown write, which marks the Worker's servers
 write may have failed, and the re-report after the ack covers only the servers
 the Worker still holds, so a server it forgot meanwhile would otherwise keep
 its last report. Its stamp is earlier than every report of the new session, and
-a server the teardown's write already marked is not selected again. A
+a server the teardown's write already marked is not selected again. A previous
+session still open, such as one whose path died without the API reading its
+end, ends at this registration's instant, which supersedes it. Its teardown
+then writes nothing (Section 4.4), so this registration makes the write,
+stamped with that instant (issue #4463). Each server assigned to the Worker,
+except a crashed one, then reads `unknown` from that write until the re-report
+reaches it, as after a drop the API saw. A
 registration whose database cannot serve this work ends with `UNAVAILABLE`
 instead (issue #4050). The Worker treats that code as transient and reconnects
 under its backoff, which grows with each refusal. The rebuild or the repeated
@@ -690,9 +696,12 @@ once its Worker drops, it waits the same full grace from the drop, a Worker back
 within it gets the snapshot retried, and past it the server is released without
 the snapshot (issue #3697). A stop's final snapshot that a reconnect retires
 while the Worker is back is held too, but there is no drop to wait from and
-the Worker sends nothing more of it, so the reconciler retries it once
+the Worker sends nothing more of it, so the reconciler retries once
 `reconciler.refused_stop_grace_seconds` has passed (CONFIGURATION.md Section
-5.6, issue #4007). The reconciler does not restart a
+5.6, issue #4007). The reconnect's registration marked the server `unknown`
+first (Section 4.1), unless it reads `crashed`, so the retry sends the stop
+again and takes the snapshot on the Worker's `SERVER_NOT_FOUND` answer; a
+`crashed` server gets the snapshot again. The reconciler does not restart a
 `desired=running` server until the Worker reconnects. If it does not come back, an
 operator stop and then a start moves each server to another eligible Worker
 after a hydrate from authoritative storage (CONFIGURATION.md Section 5.6; an
@@ -740,6 +749,8 @@ its caller can tell it from one dispatched to a Worker with no session, which
 was never queued (issue #3781). Each step is guarded by the ending Session's
 token: a stale teardown, for a Worker that has already re-registered on a newer
 Session, leaves that Worker online and its servers' states untouched. The
+registration that superseded the ending Session made the write instead, stamped
+with its own instant (Section 4.1, issue #4463). The
 Worker can also re-register after that check, while the `unknown` write waits
 on a slow database, however the Session ended, a refused registration
 included, and the new Session's reports can then commit first. So the write
@@ -1762,8 +1773,10 @@ enum mirrors exactly.
 producers, and the wire value exists for the second:
 
 - the **API** infers it for every server assigned to a Worker whose session drops,
-  except a crashed one and one the Worker's next session has reported since
-  (Section 4.4) — that path writes the column directly, not over this contract;
+  or is superseded by the Worker's next registration while still open, except a
+  crashed one and one the Worker's next session has reported since
+  (Sections 4.1 and 4.4) — that path writes the column directly, not over this
+  contract;
 - a **Worker** asserts it when it cannot currently confirm an instance's fate —
   it neither observed a clean exit nor can it see the process (a failed-stop
   orphan under an unreachable daemon). Reporting `STOPPED` or `RUNNING` there
@@ -1773,7 +1786,8 @@ The inferred `unknown` lasts until the Worker reports again: after a reconnect i
 re-reports every server it holds, and after a restart it reports `STOPPED` for each
 server whose container its boot sweep removed (Section 4.1). A server the Worker
 neither holds nor swept gets no report and stays `unknown` for the reconciler,
-even when the write at the drop failed: the registration repeats it before its
+even when the write at the drop failed, or when the API never read the drop
+before the Worker registered again: the registration makes the write before its
 ack (Section 4.1).
 After a reconnect, a `StatusChange` whose send failed as the previous session
 ended goes out first, before the re-report and anything newer for its server, so
