@@ -1932,8 +1932,8 @@ class StartServer:
         :meth:`_record_running` returned. The instance's snapshots publish its own
         working set over the store, which may overwrite a restore or file edit
         made before the start (CONTROL_PLANE.md Section 5). The row is written
-        whether or not that write applied: this start found and kept the instance
-        even when a fresher report or a stop's release won the write.
+        whether or not that write applied: this start found the instance either
+        way, and kept it unless a stop released the row meanwhile.
         """
 
         await self.audit.record(
