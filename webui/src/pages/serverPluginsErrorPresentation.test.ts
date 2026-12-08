@@ -38,9 +38,11 @@ describe("pluginErrorPresentation", () => {
       "plugins.error.invalidPath",
     ],
     [
+      // A file where the content folder should be (#4233), or anything that is
+      // not the jar at the name its file takes (#4684).
       "maps destination_exists",
       new ApiError(409, { reason: "destination_exists" }),
-      "plugins.error.contentDirIsFile",
+      "plugins.error.inTheWay",
     ],
     [
       "maps catalog_upstream_failed",

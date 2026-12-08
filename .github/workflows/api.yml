@@ -207,10 +207,11 @@ jobs:
       # `services:` block can start, since that block has no field for the
       # container command (only image/env/ports/volumes/options). Testing
       # against the deployed mode is the point of this job, so it uses the same
-      # image version, the same identities-file shape, and the `weed` command
-      # line of compose.yaml's seaweedfs entrypoint, where the reason for each
-      # flag is written. That command line differs from compose.yaml's in two
-      # ways only:
+      # image version, the same identities-file shape, the same
+      # WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH, and the `weed` command line of
+      # compose.yaml's seaweedfs service, where the reason for each flag and
+      # for the variable is written. That command line differs from
+      # compose.yaml's in two ways only:
       # - No -volume.minFreeSpace=5, on purpose. It makes every volume
       #   read-only while less than 5% of /data's filesystem is free, so with
       #   it this required check would depend on the runner's free disk.
@@ -236,6 +237,7 @@ jobs:
           # re-pin itself stays manual.
           docker run -d --name seaweedfs -p 127.0.0.1:8333:8333 \
             -v "$RUNNER_TEMP/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
+            -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
             --entrypoint weed \
             chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9 \
             -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \

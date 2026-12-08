@@ -1940,16 +1940,29 @@ async def test_a_content_directory_that_is_a_regular_file_is_a_named_409(
         pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
     ],
 )
-async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
+@pytest.mark.parametrize(
+    ("occupant", "jar_in_working_set"),
+    [
+        pytest.param("directory", True, id="directory"),
+        pytest.param("file", True, id="file"),
+        pytest.param("file", False, id="file-jar-missing"),
+    ],
+)
+async def test_an_entry_at_the_name_the_jar_moves_to_is_a_named_409(
     request_name: str,
     rig_args: dict[str, Any],
     target: str,
+    occupant: str,
+    jar_in_working_set: bool,
     backend: str,
     tmp_path: Path,
 ) -> None:
-    # Enable and disable rename the jar, and a directory already at the new name
-    # is in the way: the files routes' rename answer to an existing destination
-    # (issue #4351), on either backend, with the row and the store unchanged.
+    # Enable and disable rename the jar, and a directory (issue #4351) or a file
+    # that is not the jar (issue #4680) already at the new name is in the way:
+    # the files routes' rename answer to an existing destination, on either
+    # backend, with the row and the store unchanged. A jar missing from the
+    # working set is written from the cache instead, and the file in the way is
+    # kept the same.
     rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
     s3 = FakeS3Store()
     storage = (
@@ -1958,8 +1971,12 @@ async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
     community = StorageCommunityId(rig.server.community_id.value)
     server = StorageServerId(rig.server.id.value)
     (plugin,) = rig.uow.plugins.by_id.values()
-    await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
-    await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+    if jar_in_working_set:
+        await storage.write_file(community, server, RelPath(plugin.rel_path), _JAR)
+    if occupant == "directory":
+        await storage.write_file(community, server, RelPath(f"{target}/keep.txt"), b"x")
+    else:
+        await storage.write_file(community, server, RelPath(target), b"not the jar")
 
     def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
         if backend == "object":
@@ -1971,6 +1988,181 @@ async def test_a_directory_at_the_name_the_jar_moves_to_is_a_named_409(
 
     resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
 
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param("disable", {}, "mods/old.jar.disabled", id="disable"),
+    ],
+)
+async def test_a_copy_of_the_jar_at_the_name_it_moves_to_does_not_refuse_it(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # A move the object store stopped between its copy and its delete leaves the
+    # jar under both names. A row with no recorded hash (one from before the
+    # hash was recorded, or a restore whose cache put failed) still moves its
+    # jar over that copy, which holds the same bytes as the file it moves
+    # (issue #4680).
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    storage = (
+        FsStorage(tmp_path)
+        if backend == "fs"
+        else ObjectStorage(fake_s3_factory(FakeS3Store()))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    (plugin,) = rig.uow.plugins.by_id.values()
+    plugin.sha256 = None
+    source = plugin.rel_path
+    await storage.write_file(community, server, RelPath(source), _JAR)
+    await storage.write_file(community, server, RelPath(target), _JAR)
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 200
+    assert resp.json()["rel_path"] == target
+    assert await storage.read_file(community, server, RelPath(target)) == _JAR
+    assert not await storage.path_exists(community, server, RelPath(source))
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("side", {"side": "client"}, "mods/old.jar", id="side"),
+        pytest.param("install", {"installed": False}, "mods/new.jar", id="install"),
+        pytest.param(
+            "catalog install",
+            {"installed": False},
+            "mods/new.jar",
+            id="catalog-install",
+        ),
+        pytest.param("update", {}, "mods/new.jar", id="update-to-a-new-name"),
+    ],
+)
+async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # A side change writes the jar from the cache, and an install or an update
+    # to a new file name writes the new jar, at a name a file that is not the
+    # jar may already hold (issue #4684): it is refused as an enable or a
+    # disable is (issue #4680), on either backend, with the rows and the store
+    # unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    for rel_path, content in rig.file_store.files.items():
+        await storage.write_file(community, server, RelPath(rel_path), content)
+    await storage.write_file(community, server, RelPath(target), b"not the jar")
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send(request_name, StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
+class _DownForTheFirstCheck(StorageFileStoreAdapter):
+    """The real store, whose first ``path_exists`` answers an outage."""
+
+    def __init__(self, *, storage: Any) -> None:
+        super().__init__(storage=storage)
+        self.down = True
+
+    async def path_exists(self, **kwargs: Any) -> bool:
+        if self.down:
+            self.down = False
+            raise ServerFileStorageUnavailableError("down")
+        return await super().path_exists(**kwargs)
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param(
+            "enable",
+            {"enabled": False, "jar_in_working_set": False},
+            "mods/old.jar",
+            id="enable-jar-missing",
+        ),
+        pytest.param(
+            "disable",
+            {"jar_in_working_set": False},
+            "mods/old.jar.disabled",
+            id="disable-jar-missing",
+        ),
+        pytest.param("side", {"side": "client"}, "mods/old.jar", id="side"),
+        pytest.param(
+            "side",
+            {"side": "client", "enabled": False},
+            "mods/old.jar.disabled",
+            id="side-while-disabled",
+        ),
+    ],
+)
+async def test_an_outage_on_the_check_of_a_name_another_file_holds_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # The first thing these requests ask the store is whether the name the jar
+    # goes to is taken, and the store answers that with one outage. Nothing has
+    # moved, so the file at the name is not taken for the jar (issue #4699): it
+    # is refused as without the outage (issues #4680, #4684), on either
+    # backend, with the row and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    for rel_path, content in rig.file_store.files.items():
+        await storage.write_file(community, server, RelPath(rel_path), content)
+    await storage.write_file(community, server, RelPath(target), b"not the jar")
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+    store = _DownForTheFirstCheck(storage=storage)
+
+    resp = rig.send(request_name, store)
+
+    assert not store.down
     assert resp.status_code == 409
     assert resp.json()["reason"] == "destination_exists"
     assert state() == before

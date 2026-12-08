@@ -25,7 +25,7 @@ The three outcomes a caller must handle:
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 
 class RangeNotSatisfiableError(Exception):
@@ -70,8 +70,8 @@ def parse_byte_range(header: str | None, *, size: int) -> ByteRange | None:
         return _suffix_range(last, size)
     if not _is_digits(first) or (last and not _is_digits(last)):
         return None
-    start = int(first)
-    if last and int(last) < start:
+    start = _position(first)
+    if last and _position(last) < start:
         # An inverted spec is invalid, not unsatisfiable: ignore it (RFC 9110
         # Section 14.1.1) rather than answering 416. Only an explicit last
         # position can be inverted — an open-ended ``bytes=N-`` derives its end
@@ -79,8 +79,31 @@ def parse_byte_range(header: str | None, *, size: int) -> ByteRange | None:
         return None
     if start >= size:
         raise RangeNotSatisfiableError(f"first byte {start} of {size}")
-    end = size - 1 if not last else min(int(last), size - 1)
+    end = size - 1 if not last else min(_position(last), size - 1)
     return ByteRange(start, end)
+
+
+# The most significant digits a position is read with. No representation comes
+# near 10**20 bytes, and ``int()`` refuses a string of more than 4,300 digits
+# (CPython's ``sys.get_int_max_str_digits``), which the grammar's ``1*DIGIT``
+# does not bound: such a ``Range`` raised ``ValueError``, a 500 (issue #4521).
+_MAX_POSITION_DIGITS: Final = 20
+
+
+def _position(digits: str) -> int:
+    """``digits`` as a byte position, however many there are.
+
+    Leading zeros are dropped first. A position with more significant digits
+    than :data:`_MAX_POSITION_DIGITS` lies past the end of any representation,
+    so it is read as ``10**20``, which is past it too and above every shorter
+    position: a first position that long is unsatisfiable, and a last position
+    or a suffix that long reaches the end, as any other past the end does.
+    """
+
+    significant = digits.lstrip("0")
+    if len(significant) > _MAX_POSITION_DIGITS:
+        return 10**_MAX_POSITION_DIGITS
+    return int(significant or "0")
 
 
 def _is_digits(value: str) -> bool:
@@ -105,7 +128,7 @@ def _suffix_range(last: str, size: int) -> ByteRange | None:
 
     if not _is_digits(last):
         return None
-    suffix = int(last)
+    suffix = _position(last)
     if suffix == 0 or size == 0:
         # Zero bytes can never be satisfied, and neither can any range over an
         # empty representation (RFC 9110 Section 14.1.2).

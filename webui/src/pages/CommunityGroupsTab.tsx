@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { attachmentsKeys, groupsKeys } from "../api/communityQueryKeys.ts";
+import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
@@ -626,6 +627,10 @@ function CreateGroupDialog({
       setError(t("communitySettings.groups.nameEmpty"));
       return;
     }
+    if (!nameFits(trimmed)) {
+      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      return;
+    }
     setError(null);
     create.mutate({ name: trimmed, kind });
   };
@@ -716,6 +721,10 @@ function RenameGroupDialog({
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError(t("communitySettings.groups.nameEmpty"));
+      return;
+    }
+    if (!nameFits(trimmed)) {
+      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
       return;
     }
     setError(null);

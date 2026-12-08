@@ -84,6 +84,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.schedule import (
     DEFAULT_TIMEZONE,
+    MAX_INTERVAL_SECONDS,
     Schedule,
     ScheduleAction,
     ScheduleId,
@@ -108,7 +109,7 @@ class CreateScheduleRequest(BaseModel):
     name: str = Field(min_length=1)
     action: ScheduleAction
     cron: str | None = None
-    interval_seconds: int | None = None
+    interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str = DEFAULT_TIMEZONE
     enabled: bool = True
     command: ConsoleLine | None = None
@@ -129,7 +130,7 @@ class UpdateScheduleRequest(BaseModel):
 
     name: str | None = Field(default=None, min_length=1)
     cron: str | None = None
-    interval_seconds: int | None = None
+    interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str | None = None
     enabled: bool | None = None
     command: ConsoleLine | None = None
@@ -344,7 +345,7 @@ class PreviewScheduleRequest(BaseModel):
     """Cadence + timezone for a dry-run next-runs computation (issue #1867)."""
 
     cron: str | None = None
-    interval_seconds: int | None = None
+    interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str = DEFAULT_TIMEZONE
 
 

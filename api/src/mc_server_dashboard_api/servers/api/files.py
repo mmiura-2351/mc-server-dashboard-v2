@@ -64,7 +64,10 @@ every denial into ``invalid_path``. The file-API problem-reason catalog is:
   root name starting ``.mcsd_generation``: the Worker's generation marker, which
   a snapshot leaves out and a hydrate stamps (issue #3433). Every creation door
   answers it, a running write included; reads, deletes and a rename away stay
-  open, so an entry planted before the guard can still be cleared.
+  open, so an entry planted before the guard can still be cleared. A mutation
+  whose destination has a component named exactly ``.dir`` answers it too, at
+  any depth and on either backend: the object store's directory marker, which
+  its listing hides and a make-dir rewrites (issue #4538).
 - ``destination_exists`` (409) — a non-directory occupies the target, or a
   component the mutation needs as a directory (make_dir / write / upload / rename /
   rollback, on either backend; issues #2433, #4317, #4318, #4324); the same
@@ -468,7 +471,9 @@ async def write_file(
     **The generation marker's name is reserved (issue #3433).** A write, at rest
     or running, to a root name starting ``.mcsd_generation`` — the Worker's
     generation marker — or under one is 422 ``reserved_name``. A same-named entry
-    deeper in the tree is ordinary user data.
+    deeper in the tree is ordinary user data. A path with a component named
+    exactly ``.dir``, at any depth, is 422 ``reserved_name`` too: the object
+    store's directory marker (issue #4538).
 
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
@@ -677,7 +682,8 @@ async def rollback_file(
 
     A path at a root name starting ``.mcsd_generation`` — the Worker's generation
     marker — or under one is 422 ``reserved_name`` (issue #3433), even for a
-    version retained before the name was reserved.
+    version retained before the name was reserved. So is a path with a component
+    named exactly ``.dir``, the object store's directory marker (issue #4538).
 
     A rollback of a file that no longer exists creates its name again, so the
     member-name rule judges it first (issue #4008): 422 ``path_too_deep``,
@@ -832,7 +838,12 @@ async def upload_file(
     **The generation marker's name is reserved (issue #3433).** An upload or
     archive member landing at a root name starting ``.mcsd_generation`` — the
     Worker's generation marker — or under one is 422 ``reserved_name``, refused in
-    the same pre-write scan on the resulting path.
+    the same pre-write scan on the resulting path. So is one whose resulting path
+    has a component named exactly ``.dir``, the object store's directory marker
+    (issue #4538), with one exception on extract: an empty member whose last
+    component is ``.dir`` is that marker, as a backup of the object store holds
+    an empty folder. It makes its folder as a make-dir would, judged as one, and
+    is not written as a file; a ``.dir`` member with content is refused.
 
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
@@ -1269,8 +1280,10 @@ async def rename_file(
 
     **The generation marker's name is reserved (issue #3433).** A destination at
     a root name starting ``.mcsd_generation`` — the Worker's generation marker —
-    or under one is 422 ``reserved_name``. The source is not guarded, so an entry
-    planted there before the guard can still be moved away.
+    or under one is 422 ``reserved_name``, and so is a destination with a
+    component named exactly ``.dir``, the object store's directory marker (issue
+    #4538). The source is not guarded, so an entry planted there before the guard
+    can still be moved away.
 
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
@@ -1477,7 +1490,9 @@ async def make_directory(
     (fs: real empty directory; object storage: zero-byte ``.dir`` marker,
     issue #1125). A root name starting ``.mcsd_generation`` — the Worker's
     generation marker — or a path under one is 422 ``reserved_name`` (issue
-    #3433); a same-named directory deeper in the tree is ordinary user data.
+    #3433); a same-named directory deeper in the tree is ordinary user data. A
+    path with a component named exactly ``.dir``, that marker's name, is 422
+    ``reserved_name`` at any depth (issue #4538).
 
     The content directory's own name, a managed jar in it -- a ``.jar`` or
     ``.jar.disabled`` at its top level -- or a path below such a name is 409
