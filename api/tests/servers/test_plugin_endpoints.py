@@ -2158,9 +2158,11 @@ async def test_an_outage_on_the_check_of_a_name_another_file_holds_is_a_named_40
         return rig.state()[0], tree
 
     before = state()
+    store = _DownForTheFirstCheck(storage=storage)
 
-    resp = rig.send(request_name, _DownForTheFirstCheck(storage=storage))
+    resp = rig.send(request_name, store)
 
+    assert not store.down
     assert resp.status_code == 409
     assert resp.json()["reason"] == "destination_exists"
     assert state() == before
