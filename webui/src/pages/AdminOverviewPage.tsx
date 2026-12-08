@@ -228,8 +228,8 @@ function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
       <div className="hint">
         {probe !== null && (
           <>
-            <span className={`pill ${STORAGE_PILL[level] ?? "unknown"}`}>
-              {t(STORAGE_LEVEL[level] ?? "admin.overview.storageUnknown")}
+            <span className={`pill ${STORAGE_LEVELS[level].pill}`}>
+              {t(STORAGE_LEVELS[level].label)}
             </span>{" "}
           </>
         )}
@@ -239,17 +239,13 @@ function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
   );
 }
 
-const STORAGE_PILL: Record<string, string> = {
-  ok: "running",
-  warn: "starting",
-  unknown: "unknown",
-};
-
-const STORAGE_LEVEL: Record<string, TranslationKey> = {
-  ok: "admin.overview.storageOk",
-  warn: "admin.overview.storageWarn",
-  unknown: "admin.overview.storageUnknown",
-};
+// Each level's pill, in the existing pill colours.
+const STORAGE_LEVELS: Record<string, { pill: string; label: TranslationKey }> =
+  {
+    ok: { pill: "running", label: "admin.overview.storageOk" },
+    warn: { pill: "starting", label: "admin.overview.storageWarn" },
+    unknown: { pill: "unknown", label: "admin.overview.storageUnknown" },
+  };
 
 // Free space in percent, cut (not rounded) to one decimal, so 14.96% reads
 // 14.9% beside a "below 15%" warning rather than 15.0%.
