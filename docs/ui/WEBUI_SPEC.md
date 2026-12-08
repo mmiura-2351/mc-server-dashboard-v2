@@ -783,7 +783,12 @@ writes the new version to, are the same `409 destination_exists`, with the rows
 and the working set as they were (#4684), unless it is a file that holds the jar
 being written: the one the row records for a side change, the new one for an
 install or an update. An install whose write landed but was taken back, as its
-read-back failed too, leaves that copy, and the repeat goes on over it. Enable,
+read-back failed too, leaves that copy, and the repeat goes on over it. An
+update that keeps the plugin's file name writes the new version over the
+plugin's own jar, so it replaces any file at that name, whatever it holds, but a
+directory there, or a symlink on the fs backend that stays inside the server's
+files, is the same `409 destination_exists`, with the row and the working set
+as they were (#4679). Enable,
 disable and side change check that name after recording the change, and an
 outage on the check moves nothing, so they read it back by checking the name
 again: an entry the check refuses as in the way is the same `409

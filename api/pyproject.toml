@@ -118,7 +118,7 @@ dev = [
     # Keep the reviewed ruff 0.17 line; later 0.x lines need explicit review.
     "ruff>=0.17.5,<0.18",
     "mypy>=2.4.1,<3",
-    "pytest>=9.0.3,<10",
+    "pytest>=9.2.0,<10",
     "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
     # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the

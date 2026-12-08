@@ -980,9 +980,10 @@ async def update_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233), or
+        # The server's content directory is a regular file (issue #4233),
         # something that is not the new jar has its new file name (issue
-        # #4684): the files routes' answer to the same conflict.
+        # #4684), or a folder or a symlink has the file name it keeps (issue
+        # #4679): the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
