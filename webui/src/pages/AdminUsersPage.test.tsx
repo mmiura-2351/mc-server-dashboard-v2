@@ -414,6 +414,43 @@ describe("AdminUsersPage", () => {
     });
   });
 
+  it.each([
+    ["username", "admin.users.usernameLabel"],
+    ["email", "admin.users.emailLabel"],
+    ["password", "admin.users.passwordLabel"],
+  ] as const)(
+    "refuses an empty %s before creating",
+    async (_field, labelKey) => {
+      renderPage();
+      await screen.findByText("alice");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.create") }),
+      );
+      fireEvent.change(screen.getByLabelText(t("admin.users.usernameLabel")), {
+        target: { value: "bob" },
+      });
+      fireEvent.change(screen.getByLabelText(t("admin.users.emailLabel")), {
+        target: { value: "bob@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText(t("admin.users.passwordLabel")), {
+        target: { value: "Sup3rSecret!pw" },
+      });
+      const input = screen.getByLabelText(t(labelKey));
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.createSubmit") }),
+      );
+
+      expect(
+        await within(input.closest(".field") as HTMLElement).findByText(
+          t("common.fieldError.required"),
+        ),
+      ).toBeInTheDocument();
+      expect(mockApi.post).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows a password-policy 422 reason inline on the password field", async () => {
     mockApi.post.mockRejectedValue(new ApiError(422, { reason: "too_short" }));
     renderPage();
