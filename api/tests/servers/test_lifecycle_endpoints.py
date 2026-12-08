@@ -46,6 +46,7 @@ from mc_server_dashboard_api.dependencies import (
     get_current_user,
     get_membership_visibility,
     get_permission_checker,
+    get_read_server,
     get_release_held_server,
     get_restart_server,
     get_send_server_command,
@@ -62,6 +63,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.manage_server import ReadServer
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
 )
@@ -101,9 +103,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
-    CommunityId as ServersCommunityId,
-)
-from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     DesiredState,
     FinalSnapshotRefusal,
     ObservedState,
@@ -111,6 +111,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
@@ -449,6 +452,62 @@ def test_a_start_that_adopts_a_live_instance_audits_it_as_its_user() -> None:
             target_id=server.id.value,
         )
     ]
+
+
+class _ReportsStartingAsItStarts(FakeControlPlane):
+    """The Worker's ``starting`` report lands on the row during the start."""
+
+    def __init__(self, uow: FakeUnitOfWork, *, reported: dt.datetime, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._uow = uow
+        self._reported = reported
+
+    async def start(self, **kwargs: Any) -> CommandOutcome:
+        await self._uow.servers.record_observed_state(
+            kwargs["server_id"],
+            ObservedState.STARTING,
+            self._reported,
+            expected_worker=kwargs["worker_id"],
+        )
+        return await super().start(**kwargs)
+
+
+def test_a_start_answers_with_the_row_as_its_launch_left_it() -> None:
+    # Issue #3740. The launch writes the row after the start read it: it records
+    # the JAR its hydrate delivered, and the Worker's report of the start lands.
+    # The 200 is the row as a read after the start returns it, not the entity
+    # the start read before its launch.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    worker = WorkerId(uuid.uuid4())
+    use_case = StartServer(
+        uow=uow,
+        control_plane=_ReportsStartingAsItStarts(
+            uow, reported=_NOW + dt.timedelta(seconds=5), place_to=worker
+        ),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_read_server] = lambda: ReadServer(uow=uow)
+    client = _client(app)
+
+    started = client.post(_url(community, server.id.value, "start"))
+    read = client.get(f"/api/communities/{community}/servers/{server.id.value}")
+
+    assert started.status_code == 200
+    assert started.json() == read.json()
+    assert started.json()["observed_state"] == "starting"
+    assert started.json()["config"][JAR_DELIVERED_CONFIG_FIELD] == "f" * 64
 
 
 def test_start_owed_player_file_write_failure_is_503() -> None:
