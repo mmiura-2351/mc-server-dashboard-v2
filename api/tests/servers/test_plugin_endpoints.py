@@ -2088,6 +2088,48 @@ async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
     assert state() == before
 
 
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize("folder", ["holding-a-file", "empty"])
+async def test_a_folder_at_the_name_an_update_keeps_is_a_named_409(
+    folder: str, backend: str, tmp_path: Path
+) -> None:
+    # An update whose new version keeps the plugin's file name writes the new
+    # jar over the plugin's own, and a folder standing at that name instead is
+    # in the way as at a new name (issue #4679): the same 409, on either
+    # backend, with the row and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"))
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    (plugin,) = rig.uow.plugins.by_id.values()
+    plugin.rel_path = "mods/new.jar"
+    plugin.filename = "new.jar"
+    await storage.write_file(community, server, RelPath("mods/keep.txt"), b"keep")
+    if folder == "holding-a-file":
+        await storage.write_file(
+            community, server, RelPath("mods/new.jar/keep.txt"), b"x"
+        )
+    else:
+        await storage.make_dir(community, server, RelPath("mods/new.jar"))
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+
+    resp = rig.send("update", StorageFileStoreAdapter(storage=storage))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
 class _DownForTheFirstCheck(StorageFileStoreAdapter):
     """The real store, whose first ``path_exists`` answers an outage."""
 
