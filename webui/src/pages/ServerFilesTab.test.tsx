@@ -1392,7 +1392,8 @@ describe("ServerFilesTab operations", () => {
     );
     await waitFor(() => expect(fileViewer()).toBeNull());
     await waitFor(() => expect(window.location.search).toBe("?dir=plugins"));
-    expect(screen.getByText(/Bar\.jar/)).toBeInTheDocument();
+    // The step-up replaces the URL before the tab renders plugins' listing.
+    expect(await screen.findByText(/Bar\.jar/)).toBeInTheDocument();
     expect(
       screen.queryByText(t("files.unsaved.title")),
     ).not.toBeInTheDocument();
