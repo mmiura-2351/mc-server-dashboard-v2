@@ -523,12 +523,11 @@ confirms it once the deploy is done:
 docker compose logs seaweedfs | grep max_file_name_length
 ```
 
-It prints `max_file_name_length 1024`.
+It prints a line ending in `max_file_name_length 1024`.
 
 **Going back to 255 keeps the longer names readable.** Measured the same
 way: a key stored at 1,024 with a last segment of up to 847 bytes still
-lists, reads and deletes after the store returns to 255. Only a new write of
-such a name fails again.
+lists, reads and deletes after the store returns to 255.
 
 ### Operational trade-off: cost/perf scales with operation count
 
