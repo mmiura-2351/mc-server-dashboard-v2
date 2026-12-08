@@ -554,8 +554,9 @@ async def install_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the jar has its name (issue #4684): the files
+        # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
         # A Geyser install found no free port in the Bedrock UDP window (issue
@@ -979,8 +980,9 @@ async def update_plugin(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the new jar has its new file name (issue
+        # #4684): the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1175,8 +1177,11 @@ async def enable_plugin(
     unless a store outage struck after the step landed: then the state stands
     and the route answers as on success (issue #4231). A store outage otherwise
     answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317); a path the store or the member-name rule refuses (issue
-    #4008) is a 422 that names it, such as ``name_too_long``.
+    again (issue #3317), unless it struck the check of the name the jar goes
+    to: the name is checked again, and an entry it refuses as in the way is a
+    ``409`` ``destination_exists`` (issue #4699). A path the store or the
+    member-name rule refuses (issue #4008) is a 422 that names it, such as
+    ``name_too_long``.
     When that step needs the plugin's jar -- the working-set file is gone -- and
     the jar is missing from the content-addressed cache too, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -1202,8 +1207,8 @@ async def enable_plugin(
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
         # The server's content directory is a regular file (issue #4233), or a
-        # directory has the name the jar moves to (issue #4351): the files
-        # routes' answer to the same conflict.
+        # directory (issue #4351), a file or a symlink (issue #4680) has the
+        # name the jar moves to: the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1280,8 +1285,11 @@ async def disable_plugin(
     unless a store outage struck after the step landed: then the state stands
     and the route answers as on success (issue #4231). A store outage otherwise
     answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317); a path the store or the member-name rule refuses (issue
-    #4008) is a 422 that names it, such as ``name_too_long``.
+    again (issue #3317), unless it struck the check of the name the jar goes
+    to: the name is checked again, and an entry it refuses as in the way is a
+    ``409`` ``destination_exists`` (issue #4699). A path the store or the
+    member-name rule refuses (issue #4008) is a 422 that names it, such as
+    ``name_too_long``.
     When that step needs the plugin's jar -- the working-set file is gone -- and
     the jar is missing from the content-addressed cache too, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -1307,8 +1315,8 @@ async def disable_plugin(
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
         # The server's content directory is a regular file (issue #4233), or a
-        # directory has the name the jar moves to (issue #4351): the files
-        # routes' answer to the same conflict.
+        # directory (issue #4351), a file or a symlink (issue #4680) has the
+        # name the jar moves to: the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(
@@ -1389,8 +1397,11 @@ async def set_plugin_side(
     unless a store outage struck after the step landed: then the side stands
     and the route answers as on success (issue #4231). A store outage otherwise
     answers ``503`` ``storage_unavailable``, and the request is safe to send
-    again (issue #3317); a path the store or the member-name rule refuses (issue
-    #4008) is a 422 that names it, such as ``name_too_long``.
+    again (issue #3317), unless it struck the check of the name the jar goes
+    to: the name is checked again, and an entry it refuses as in the way is a
+    ``409`` ``destination_exists`` (issue #4699). A path the store or the
+    member-name rule refuses (issue #4008) is a 422 that names it, such as
+    ``name_too_long``.
     When the jar to materialize is missing from the cache, the route answers
     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
     plugin list shows it, the working set holds no file for the plugin, and
@@ -1416,8 +1427,9 @@ async def set_plugin_side(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the jar has the name it is written to (issue
+        # #4684): the files routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except ServerFilesUnsettledError as exc:
         await _record_plugin_failure(

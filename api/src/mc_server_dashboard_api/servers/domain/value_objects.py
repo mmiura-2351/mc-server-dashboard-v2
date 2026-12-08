@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.name_characters import (
+    MAX_NAME_LENGTH,
     has_visible_character,
     is_refused_name_character,
 )
@@ -39,10 +40,6 @@ JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 # hydrate, or whose hydrate fails, runs whatever ``server.jar`` the Worker's set
 # holds, so the #1676 JAR-change check compares against this key instead.
 JAR_DELIVERED_CONFIG_FIELD = "delivered_jar_sha256"
-
-# The longest server name a write accepts, in characters (code points) once
-# trimmed (issue #3915).
-MAX_SERVER_NAME_LENGTH = 100
 
 
 @dataclass(frozen=True)
@@ -93,9 +90,9 @@ class ServerName:
     surrogate (issue #3957), or a line or paragraph separator (issue #3988):
     the name is shown in every list and names its export's file, and a lone
     surrogate has no UTF-8 encoding to store. So is one longer than
-    :data:`MAX_SERVER_NAME_LENGTH` characters once trimmed (issue #3915); the
-    column itself has no limit. The schema's ``UNIQUE(community_id, name)``
-    handles uniqueness exactly.
+    :data:`~mc_server_dashboard_api.name_characters.MAX_NAME_LENGTH` characters
+    once trimmed (issue #3915); the column itself has no limit. The schema's
+    ``UNIQUE(community_id, name)`` handles uniqueness exactly.
 
     A name read back from a row is built with :meth:`stored` instead, which
     checks nothing, so a row stored before the rule keeps its name.
@@ -107,9 +104,9 @@ class ServerName:
         trimmed = value.strip()
         if not has_visible_character(trimmed):
             raise InvalidServerNameError("server name must not be blank")
-        if len(trimmed) > MAX_SERVER_NAME_LENGTH:
+        if len(trimmed) > MAX_NAME_LENGTH:
             raise InvalidServerNameError(
-                f"server name must be at most {MAX_SERVER_NAME_LENGTH} characters"
+                f"server name must be at most {MAX_NAME_LENGTH} characters"
             )
         if any(is_refused_name_character(c) for c in trimmed):
             raise InvalidServerNameError(

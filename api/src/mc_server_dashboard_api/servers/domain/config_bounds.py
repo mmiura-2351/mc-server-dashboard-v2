@@ -10,7 +10,9 @@ standard-library-only checks before staging:
   storage;
 - a shape sanity rule: the top level must be a JSON object, and the structure may
   not nest deeper than :data:`MAX_CONFIG_DEPTH` — a flat-ish settings blob never
-  approaches that, while a pathologically nested payload is rejected;
+  approaches that, while a pathologically nested payload is rejected — and every
+  number must be finite: ``NaN`` and ``Infinity``, and a number too large for a
+  float such as ``1e999``, are no JSON value the column stores (issue #4521);
 - a no-null rule: a JSON ``null`` is never a meaningful ``server.properties``-style
   value, and a null value is the shape that enabled the key-presence smuggle fixed
   in PR #148, so any ``null`` (at any depth) is rejected.
@@ -25,6 +27,7 @@ in isolation (TESTING.md Section 4). The edge maps the errors to a typed 422.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from mc_server_dashboard_api.servers.domain.errors import ServerError
@@ -43,7 +46,8 @@ class ConfigTooLargeError(ServerError):
 
 
 class ConfigInvalidShapeError(ServerError):
-    """The ``config`` is not a top-level object or nests beyond the depth cap."""
+    """The ``config`` is not a top-level object, nests beyond the depth cap, or
+    holds a number that is not finite."""
 
 
 class ConfigNullValueError(ServerError):
@@ -53,8 +57,8 @@ class ConfigNullValueError(ServerError):
 def validate_config(config: Any) -> dict[str, Any]:
     """Validate a client-supplied config blob, returning it unchanged if sound.
 
-    Raises :class:`ConfigInvalidShapeError` when the top level is not an object or
-    the structure nests beyond :data:`MAX_CONFIG_DEPTH`,
+    Raises :class:`ConfigInvalidShapeError` when the top level is not an object,
+    the structure nests beyond :data:`MAX_CONFIG_DEPTH`, or a number is not finite,
     :class:`ConfigNullValueError` when any value is ``null``, and
     :class:`ConfigTooLargeError` when its JSON serialization exceeds
     :data:`MAX_CONFIG_BYTES`.
@@ -64,6 +68,8 @@ def validate_config(config: Any) -> dict[str, Any]:
         raise ConfigInvalidShapeError("config must be a JSON object")
     if _depth(config) > MAX_CONFIG_DEPTH:
         raise ConfigInvalidShapeError("config nests too deeply")
+    if _has_non_finite(config):
+        raise ConfigInvalidShapeError("config numbers must be finite")
     if _has_null(config):
         raise ConfigNullValueError("config may not contain a null value")
     # ``ensure_ascii=False`` so multibyte values are sized by their real UTF-8
@@ -83,6 +89,18 @@ def _has_null(value: Any) -> bool:
         return any(_has_null(v) for v in value.values())
     if isinstance(value, list):
         return any(_has_null(v) for v in value)
+    return False
+
+
+def _has_non_finite(value: Any) -> bool:
+    """True if ``value`` is or holds a float that is ``NaN`` or infinite."""
+
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, dict):
+        return any(_has_non_finite(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_non_finite(v) for v in value)
     return False
 
 

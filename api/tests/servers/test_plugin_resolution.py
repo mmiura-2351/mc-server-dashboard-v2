@@ -1442,6 +1442,56 @@ class TestApplyPluginResolution:
         assert [p.source_project_id for p in installed] == ["FABRICAPI"]
         assert failed == ["broken-lib"]
 
+    async def test_apply_fails_only_the_dep_whose_jar_name_holds_another_file(
+        self,
+    ) -> None:
+        # A file that is not a dep's jar at the name the jar takes is in the
+        # way of that dep alone (issue #4684): it is recorded as failed, the
+        # file is kept, and the other dep still installs.
+        server = _server()
+        uow = FakeUnitOfWork()
+        a = _plugin(
+            server_id=server.id,
+            mod_identifier="mod-a",
+            dependencies=[
+                _dep("fabric-api", project_id="FABRICAPI"),
+                _dep("other-lib", project_id="OTHER"),
+            ],
+        )
+        _seed(uow, server, a)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api")
+        good = _version(file_content=jar)
+        catalog.seed_project(_project(), versions=[good])
+        _seed_downloadable(catalog, good, jar)
+        other_jar = _fabric_jar(mod_id="other-lib")
+        other = _version(
+            version_id="OTHERVER",
+            version_number="1.0.0",
+            filename="other-lib.jar",
+            file_content=other_jar,
+        )
+        catalog.seed_project(
+            _project(project_id="OTHER", slug="other-lib", title="Other"),
+            versions=[other],
+        )
+        _seed_downloadable(catalog, other, other_jar)
+        file_store = FakeFileStore()
+        file_store.files["mods/other-lib.jar"] = b"not the jar"
+        cache = FakePluginCacheStore()
+        install = _install_uc(uow, catalog, file_store, cache)
+
+        _new_plan, installed, failed = await ApplyPluginResolution(
+            uow, catalog, install
+        )(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            applied_by=uuid.uuid4(),
+        )
+        assert [p.source_project_id for p in installed] == ["FABRICAPI"]
+        assert failed == ["other-lib"]
+        assert file_store.files["mods/other-lib.jar"] == b"not the jar"
+
     async def test_apply_does_not_install_blocked(self) -> None:
         server = _server()
         uow = FakeUnitOfWork()
