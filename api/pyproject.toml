@@ -25,7 +25,7 @@ dependencies = [
     # (Section 3) as of this change; cap the next minor. 0.142.0+ ships the
     # native OpenTelemetry HTTP metrics the app records with (#3563).
     "fastapi>=0.165.0,<0.166",          # 2026-11-07
-    "uvicorn>=0.54.0,<0.55",            # 2026-05-24
+    "uvicorn>=0.55.0,<0.56",            # 2026-05-24
     # Structured-concurrency primitives. Already in the tree through Starlette,
     # which cancels a streaming response through an anyio cancel scope when the
     # client disconnects; the download streams shield their resource cleanup
