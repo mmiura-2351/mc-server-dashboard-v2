@@ -702,9 +702,11 @@ def test_an_extended_header_is_read_one_byte_past_the_budget_at_most() -> None:
 # --- what the members handed out hold (issue #3810) -------------------------
 #
 # ``tarfile`` keeps every member it hands out, with its name, its link name and
-# a copy of the global PAX records dict. So a member may hold at most 32 PAX
-# records, global and its own, and the members' names, link names, PAX keys and
-# PAX values together at most 8 Mi characters.
+# a copy of the global PAX records dict, unless the ``TarFile`` is opened with
+# ``stream=True``, as these walks are (issue #3931). The bounds hold all the
+# same: a member may hold at most 32 PAX records, global and its own, and the
+# members' names, link names, PAX keys and PAX values together at most 8 Mi
+# characters.
 _HELD = 8 * _MIB
 
 
