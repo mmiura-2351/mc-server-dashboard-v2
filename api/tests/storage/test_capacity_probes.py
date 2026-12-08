@@ -81,7 +81,7 @@ async def test_seaweedfs_probe_reads_status_and_a_missing_free_is_a_full_disk(
     status = capacity.status()
     assert status.free_bytes == 0
     assert status.total_bytes == 1053617840128
-    assert status.level is CapacityLevel.WARN
+    assert status.level is CapacityLevel.LOW
 
 
 @pytest.mark.asyncio
