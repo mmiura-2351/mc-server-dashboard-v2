@@ -110,7 +110,10 @@ placement. While it is set, nothing publishes a snapshot from that Worker: the
 periodic tick skips the row, ``_final_snapshot`` takes none and lets the stop
 release, and the data plane refuses every publish from the Worker. A
 ``running`` report from the Worker clears it too, since that instance's working set
-is what its snapshots capture from then on.
+is what its snapshots capture from then on. A write of ``running`` that clears the
+mark, that report's or the convergence of an ``INVALID_STATE`` answer, records the
+instance's adoption as a ``server:adopt_instance`` audit row (issue #4728,
+``adoption_event``).
 
 "Definitely live" is now the WHOLE meaning of an ``INVALID_STATE`` start outcome,
 and that is what makes every convergence site sound. Until issue #2476 the Worker
@@ -635,14 +638,15 @@ def _skips_hydrate(
 def adoption_event(server: Server, actor_id: uuid.UUID | None) -> AuditEvent:
     """The audit row of a ``running`` write that adopts a live instance (#4728).
 
-    The write clears the row's ``awaiting_hydrate``: no hydrate under the
-    server's current assignment gave its Worker the working set that instance
-    runs, and from then on its snapshots publish that set over the store,
-    which may overwrite a restore or file edit made before the start (issue
-    #4004, CONTROL_PLANE.md Section 5). A start's own instance finds the mark
-    cleared, since ``_launch`` clears it before the start is sent. Both
+    The write clears the row's ``awaiting_hydrate``, set while its Worker is
+    not known to hold the store's working set. From then on the instance's
+    snapshots publish the working set it runs over the store, which may
+    overwrite a restore or file edit made before the start (issue #4004). Both
     writers of ``running`` record it: ``StartServer._record_running`` and the
-    state sink, for a Worker's report.
+    state sink, for a Worker's report. ``_launch`` clears the mark before it
+    sends a start, so a start's own instance records no row, except where a
+    re-sent start that hydrates has marked the server again (CONTROL_PLANE.md
+    Section 5).
     """
 
     return AuditEvent(
@@ -1426,7 +1430,8 @@ class StartServer:
         reconciler re-selects and redispatches it every tick forever. We do not
         unassign: the instance is live and keeps its Worker (mirror of the genuine
         success path, which the Worker's StatusChange(running) already covers, so it
-        writes nothing here).
+        writes nothing here). A write that clears the row's ``awaiting_hydrate``
+        records the adoption, with no actor (issue #4728, :meth:`_record_running`).
 
         That convergence is unconditionally sound because "already running" is the
         code's only meaning on either leg. This arm is deliberately NOT gated on
