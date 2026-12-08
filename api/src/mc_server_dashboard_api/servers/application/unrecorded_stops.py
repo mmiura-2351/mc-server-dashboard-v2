@@ -22,8 +22,8 @@ Two floors make up that grace on the stop side, and this record satisfies both:
   none dispatched once the Worker's session has ended. Or after a reconnect
   retired one: the
   Worker sends nothing more of it, though the data plane may still commit a body
-  of it that it holds, and the retry the record allows only takes the snapshot
-  again, which waits for that upload if it fails (issue #4004).
+  of it that it holds, and the snapshot the retry takes waits for that upload if
+  it fails (issue #4004).
 
 So the reconciler can take the short ``refused_stop_grace_seconds`` for either
 stop-side action (``redispatch_stop`` or ``clear_stale_assignment``), as it does for
@@ -38,8 +38,12 @@ released only once a snapshot settles. Each refused retry records it again.
 
 So is a final snapshot that a reconnect retired (issue #4007): the Worker's new
 session registered before the API read it disconnected, so it reads connected
-with no drop instant. The row stays held, as after any session end, and the two
-floors hold as they do for a refusal. A session end the API saw as a drop is
+with no drop instant. The row stays held, as after any session end. That
+registration marked it ``unknown`` first (issue #4463), unless it reads
+``crashed``, so the retry sends the stop again, which the #930 floor allows as
+the Worker answered the stop or reported the process gone, and takes the
+snapshot on its ``SERVER_NOT_FOUND`` answer; a ``crashed`` row gets the snapshot
+again. A session end the API saw as a drop is
 not recorded: that Worker may be back with the working set, and the row waits
 the full grace from the drop.
 

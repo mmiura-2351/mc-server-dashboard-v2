@@ -106,6 +106,10 @@ class FakeServerStateSink(ServerStateSink):
         # is committed (issue #3212).
         self.status_frames: list[tuple[str, dict[str, object], dt.datetime | None]] = []
         self.unknown_for: list[str] = []
+        # The stamp each mark-unknown was given: ``None`` for a teardown's,
+        # which stamps when called; a registration passes the previous
+        # session's end (issues #3745, #4463).
+        self.unknown_stamps: list[dt.datetime | None] = []
         self.counted_for: list[str] = []
         self._running_ids = running_ids or {}
         # Server ids whose next record_observed_state call raises, simulating a
@@ -153,6 +157,7 @@ class FakeServerStateSink(ServerStateSink):
         self, *, worker_id: str, observed_at: dt.datetime | None = None
     ) -> None:
         self.unknown_for.append(worker_id)
+        self.unknown_stamps.append(observed_at)
 
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         if self._known_server_ids is None:
