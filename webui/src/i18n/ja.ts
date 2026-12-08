@@ -19,6 +19,10 @@ export const ja: Record<TranslationKey, string> = {
   "shell.language": "言語",
   "shell.language.en": "English",
   "shell.language.ja": "日本語",
+  // ストレージのバナー (#4151)。プラットフォーム管理者向け。
+  "shell.storageWarn":
+    "ストレージの空きが少なくなっています（空きが {percent}% を下回っています）。",
+  "shell.storageBannerLink": "プラットフォーム概要を開く",
 
   // Sidebar navigation (WEBUI_SPEC.md Section 5)
   "nav.community": "コミュニティ",

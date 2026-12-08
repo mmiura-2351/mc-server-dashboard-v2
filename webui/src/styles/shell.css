@@ -223,6 +223,16 @@ select.community-switcher {
   }
 }
 
+/* The admins' low-storage banner under the top bar (#4151), in the amber of
+ * the other warnings. */
+.storage-banner {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--pill-transition-border);
+  background: var(--pill-transition-bg);
+  color: var(--amber);
+  font-size: 13px;
+}
+
 .content {
   padding: 24px;
   max-width: 1280px;
