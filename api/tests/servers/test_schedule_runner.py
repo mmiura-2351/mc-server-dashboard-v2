@@ -653,6 +653,7 @@ class _RefusesAssigned(StartServer):
         community_id: CommunityId,
         server_id: ServerId,
         accept_eula: bool = False,
+        actor_id: uuid.UUID | None = None,
     ) -> Server:
         raise ServerAssignedError(str(server_id.value))
 

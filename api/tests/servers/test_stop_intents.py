@@ -133,6 +133,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.fleet.fakes import FakeClock as FleetFakeClock
 from tests.fleet.fakes import make_worker
 from tests.servers.contract_table import worker_message, worker_status
@@ -2808,11 +2809,13 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
     )
 
     try:
+        recorder = RecordingAuditRecorder()
         start = get_start_server(
             request,
             control_plane=FakeControlPlane(),
             ensure_jar=object(),  # type: ignore[arg-type]
             file_store=FakeFileStore(),
+            recorder=recorder,
         )
         stop = get_stop_server(request, control_plane=FakeControlPlane())
         drain = get_set_worker_drain(
@@ -2823,6 +2826,8 @@ async def test_the_http_start_stop_and_drain_share_the_app_counter() -> None:
 
     assert start.stop_intents is app.state.stop_intents
     assert start.start_intent_lock is app.state.start_intent_lock
+    # An adoption is recorded where the route records the start (issue #4004).
+    assert start.audit is recorder
     # The start waits for uploads in the count the data plane keeps (issue #3950).
     assert isinstance(start.store_generation, StorageGenerationReader)
     assert start.store_generation.uploads is get_snapshot_uploads(request)

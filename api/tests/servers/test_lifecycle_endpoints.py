@@ -29,7 +29,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.audit.domain import operations as ops
-from mc_server_dashboard_api.audit.domain.events import Outcome
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.community.domain.permission_checker import (
     MembershipVisibility,
     PermissionChecker,
@@ -388,6 +388,67 @@ def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> N
     [event] = recorder.events
     assert event.operation == ops.SERVER_START
     assert event.outcome is Outcome.DENIED
+
+
+def test_a_start_that_adopts_a_live_instance_audits_it_as_its_user() -> None:
+    # Issue #4004. The placed Worker refused the hydrate because it already runs
+    # an instance of the server, and the start kept it (#3865). That instance's
+    # snapshots publish its own working set over the store, so a restore or file
+    # edit made before the start may be lost: the trail names the adoption, with
+    # the user whose start it was. The start's own refused row stays as it was.
+    from tests.identity.fakes import make_user
+
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        outcomes={
+            "hydrate": CommandOutcome(
+                status=worker_status("HydrateTrigger", "instance_running"),
+                message="instancemanager: server already running",
+            )
+        },
+    )
+    recorder = RecordingAuditRecorder()
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+        audit=recorder,
+    )
+    app = _app(member=True, allow=True)
+    user = make_user()
+    _shared_app.dependency_overrides[get_current_user] = lambda: user
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "invalid_transition"
+    assert [
+        event
+        for event in recorder.events
+        if event.operation == ops.SERVER_ADOPT_INSTANCE
+    ] == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=user.id.value,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server.id.value,
+        )
+    ]
 
 
 def test_start_owed_player_file_write_failure_is_503() -> None:

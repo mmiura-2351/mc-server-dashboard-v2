@@ -208,7 +208,8 @@ class Server:
         assigned is overwritten. Every such write gates on this predicate, not on
         :meth:`is_at_rest`; reads, which write nothing, may keep the latter. A
         write made once quiescent can still be published over by a later start
-        that adopts a live instance from before it (#4004).
+        that adopts a live instance from before it, which a start whose own
+        hydrate is refused audits as ``server:adopt_instance`` (#4004).
         """
 
         return self.assigned_worker_id is None and self.is_at_rest()

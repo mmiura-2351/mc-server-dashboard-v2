@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.audit.domain import operations as ops
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
@@ -119,6 +121,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     CommitAnswerLostUnitOfWork,
@@ -6235,6 +6238,8 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
     # server on another Worker while that instance runs. So the placement keeps
     # the Worker, sends no start, records observed=running as redispatch_start
     # does, and returns: nothing failed, and the tunnel follows the instance.
+    # The trail names the adoption, with no actor: no user is behind the
+    # reconciler's placement (issue #4004).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -6251,6 +6256,7 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
         place_to=WorkerId(worker), outcomes={"hydrate": _HYDRATE_OVER_LIVE_INSTANCE}
     )
     tunnel_sync = FakeBedrockTunnelSync()
+    recorder = RecordingAuditRecorder()
     use_case = StartServer(
         uow=uow,
         control_plane=cp,
@@ -6259,6 +6265,7 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
         store_generation=FakeStoreGenerationReader(),
         file_store=FakeFileStore(seed_eula=True),
         bedrock_tunnel_sync=tunnel_sync,
+        audit=recorder,
     )
 
     result = await use_case.place_and_start(
@@ -6276,6 +6283,16 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
     assert cp.decremented == []
     assert use_case.stop_intents.current(ServerId(server_id)) == 0
     assert tunnel_sync.calls == [(ServerId(server_id), WorkerId(worker), 19132, True)]
+    assert recorder.events == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=None,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server_id,
+        )
+    ]
 
 
 class _ReleasedWhileHydrating(FakeControlPlane):

@@ -2764,7 +2764,8 @@ export interface paths {
          *     adoption: the doors refuse a server still assigned to a worker
          *     (``Server.is_quiescent``, issue #3998), so none lands under a stop's final
          *     snapshot, but one made after the release is still published over when a start
-         *     then adopts a live instance from before it (issue #4004, item 4). A
+         *     then adopts a live instance from before it, which a start whose own hydrate
+         *     is refused records as a ``server:adopt_instance`` audit row (issue #4004). A
          *     commit-time fence re-reads the assignment AFTER the
          *     upload stream and refuses when the publisher is NOT the currently-assigned worker
          *     (409 ``publisher_not_assigned``): this prevents a late commit from a re-placed

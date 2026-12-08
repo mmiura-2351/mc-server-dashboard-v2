@@ -1686,6 +1686,10 @@ export const en = {
   "communitySettings.audit.op.server:command": "Send console command",
   "communitySettings.audit.op.server:release_without_snapshot":
     "Release server without final save",
+  // A start that kept the instance its Worker already ran, instead of
+  // launching one from the saved world (#4004).
+  "communitySettings.audit.op.server:adopt_instance":
+    "Take over running server instance",
   // A platform admin's stop or delete from the admin cleanup routes (#3275).
   "communitySettings.audit.op.server:admin_stop":
     "Stop server (platform admin)",
