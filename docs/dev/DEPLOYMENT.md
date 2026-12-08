@@ -1180,19 +1180,20 @@ reads the filesystem of `storage.fs.root`. Below 15% free:
 - The API log gets one WARNING, `store capacity low`, when the level enters
   it, and one INFO, `store capacity ok`, when it returns.
 
-Below 10% free, the level is `low`, and the API also skips scheduled backups
+Below 10% free, the API also skips scheduled backups
 ([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14):
 
 - A due scheduled backup that would write an archive writes none. Its run is
   recorded as `skipped`, with the detail `storage low`. A server at rest that
   has not changed is still recorded `unchanged`.
-- Members with the community's dashboard open get one toast per schedule,
-  "Scheduled backup skipped", on its first such skip.
+- Members with the community's dashboard open get a toast, "Scheduled backup
+  skipped", on a schedule's first such skip. Later ones stay silent until the
+  schedule records any other outcome.
 - Manual and uploaded backups still run.
-- The tile shows `critical`, and the banner says that scheduled backups are
-  skipped.
-- The API log gets one WARNING, `store capacity low`, naming 10%, when the
-  level enters `low`.
+- The Storage tile shows `critical`, and the banner says that scheduled
+  backups are skipped.
+- The API log gets one WARNING, `store capacity low`, naming 10%, when free
+  space drops below it.
 
 A skipped run prunes nothing, so the skips free no space: free it as
 [Recovery](#recovery) describes. Scheduled backups run again at the first
@@ -2359,11 +2360,12 @@ container was replaced, so the existing stamp still describes what is running.
 > **Caveat — scheduled backups skip below 10% free.** From the update that
 > brings issue #4151, a scheduled backup that would write an archive writes
 > none while the store's filesystem is below 10% free (Section 5, "Disk-usage
-> warnings and alerting"). The API reads the free space when it starts, and the
-> scheduler's first tick comes one `schedule.tick_seconds` later, so on a host
-> already below 10% scheduled backups skip from that first tick. If the first
-> reading fails, they run until a reading succeeds. A skip prunes nothing, so
-> the skips free no space. On the `object` backend, check before updating (the
+> warnings and alerting"). On a host already below 10%, they skip from the
+> first scheduler tick after the API's first successful reading. The API takes
+> that reading when it starts, and the scheduler's first tick comes one
+> `schedule.tick_seconds` after the start, 20 s at the default. While no
+> reading has succeeded, scheduled backups run. A skip prunes nothing, so the
+> skips free no space. On the `object` backend, check before updating (the
 > volume is `<name>_seaweedfs-data` for a stack under another project name);
 > on `fs` and `remote-fs`, run the same `df -P` on `storage.fs.root`:
 >
