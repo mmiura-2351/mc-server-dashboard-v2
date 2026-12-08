@@ -976,6 +976,18 @@ def test_the_storage_walks_take_the_workers_largest_member_headers() -> None:
         _WORKER_LONGEST_PATH,
         _SNAPSHOT_BYTES,
     )
+    # The 8 Mi the walk above is allowed as well hides a smaller allowance a
+    # member (it still passes at 600), so each member is held to the allowance
+    # itself (issue #3975): its name, link name and PAX records, as the walk
+    # counts them.
+    held = {
+        len(m.name)
+        + len(m.linkname)
+        + sum(len(key) + len(value) for key, value in m.pax_headers.items())
+        for m in members
+    }
+    assert held == {8195, 8209}
+    assert max(held) <= STORAGE_HEADER_LIMITS.characters_a_member
     with tarfile.open(
         fileobj=(
             upload := EndCheckedReader(
