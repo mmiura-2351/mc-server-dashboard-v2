@@ -45,7 +45,7 @@ dependencies = [
     # major (Section 1). uvicorn 0.48 drives the `websockets.legacy` API, which 17
     # still ships (deprecated since 14.0) — dropping it is what would break #507,
     # so the guard test there stays the tripwire.
-    "websockets>=16.0,<18",             # 2026-07-31
+    "websockets>=17.4,<18",             # 2026-07-31
     "pydantic-settings>=2.16.3,<3",     # 2026-06-19
     # FastAPI multipart parsing for the file-upload endpoint (issue #259):
     # ``UploadFile``/``Form`` need python-multipart. 0.0.x library, so the
@@ -118,7 +118,7 @@ dev = [
     # Keep the reviewed ruff 0.17 line; later 0.x lines need explicit review.
     "ruff>=0.17.6,<0.18",
     "mypy>=2.4.1,<3",
-    "pytest>=9.0.3,<10",
+    "pytest>=9.2.0,<10",
     "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
     # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the

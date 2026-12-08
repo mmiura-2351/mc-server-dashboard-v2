@@ -53,6 +53,13 @@ function textBox(): HTMLTextAreaElement {
   }) as HTMLTextAreaElement;
 }
 
+// happy-dom keeps no undo history of its own, and has no queryCommandEnabled
+// to ask about one. So the keys here meet a browser with no step to undo or
+// redo, as after a recolour, and the editor acts on them itself. A keyboard
+// undo that the browser makes, then its menu Redo, needs a real browser
+// (e2e/motd.spec.ts).
+document.queryCommandEnabled = () => false;
+
 describe("MotdEditor", () => {
   it("deletes the character at the caret where equal glyphs differ in style", () => {
     const onWrite = vi.fn();
