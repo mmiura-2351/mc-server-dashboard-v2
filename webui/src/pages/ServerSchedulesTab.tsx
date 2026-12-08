@@ -27,6 +27,7 @@ import {
   MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
   nameFits,
+  trimAsApi,
   utf8ByteLength,
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
@@ -978,6 +979,11 @@ function ScheduleDialog({
 
   const submit = () => {
     clearErrors();
+    // The API refuses a name that is blank once trimmed.
+    if (sendName && trimAsApi(name) === "") {
+      setNameError(t("common.fieldError.required"));
+      return;
+    }
     if (sendName && !nameFits(name)) {
       setNameError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
       return;
