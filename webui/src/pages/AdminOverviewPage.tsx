@@ -2,20 +2,23 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client.ts";
 import type { components } from "../api/schema";
 import {
+  formatDateTime,
   heartbeatAge,
   humanizeBytes,
   statusPill,
   workerLoad,
 } from "../format.ts";
-import { t } from "../i18n/index.ts";
+import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 
 // Platform admin Overview (WEBUI_SPEC.md 6.12): worker count by status, total
-// servers running, global backup stats, jar-pool stats. All four read from the
-// platform-admin `[A]` endpoints; the worker tallies are derived client-side
-// from the fleet list (the API gives the list, not the counts) (#474).
+// servers running, global backup stats, jar-pool stats, and the store's free
+// space (#4151). All read from the platform-admin `[A]` endpoints; the worker
+// tallies are derived client-side from the fleet list (the API gives the list,
+// not the counts) (#474).
 
 type WorkerResponse = components["schemas"]["WorkerResponse"];
+type StoreCapacityResponse = components["schemas"]["StoreCapacityResponse"];
 
 // Matches AdminWorkersPage's interval so heartbeat ages and load stay fresh
 // without a separate polling policy (#791).
@@ -38,10 +41,16 @@ export function AdminOverviewPage() {
       api.get("/api/versions/jar-pool/stats", { signal }),
     refetchInterval: REFRESH_INTERVAL_MS,
   });
+  const capacityQuery = useQuery({
+    queryKey: ["storage", "capacity"],
+    queryFn: ({ signal }) => api.get("/api/storage/capacity", { signal }),
+    refetchInterval: REFRESH_INTERVAL_MS,
+  });
 
   const workersState = classifyQueryResult(workersQuery);
   const backupsState = classifyQueryResult(backupsQuery);
   const jarPoolState = classifyQueryResult(jarPoolQuery);
+  const capacityState = classifyQueryResult(capacityQuery);
 
   return (
     <div className="admin-overview">
@@ -54,7 +63,8 @@ export function AdminOverviewPage() {
 
       {workersState.kind === "pending" ||
       backupsState.kind === "pending" ||
-      jarPoolState.kind === "pending" ? (
+      jarPoolState.kind === "pending" ||
+      capacityState.kind === "pending" ? (
         <p className="sub" role="status">
           {t("admin.overview.loading")}
         </p>
@@ -64,7 +74,8 @@ export function AdminOverviewPage() {
            transient API outages (#1805). */
       workersState.kind === "error" ||
         backupsState.kind === "error" ||
-        jarPoolState.kind === "error" ? (
+        jarPoolState.kind === "error" ||
+        capacityState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.overview.loadError")}
         </p>
@@ -73,6 +84,7 @@ export function AdminOverviewPage() {
           workers={workersState.data.workers}
           backups={backupsState.data}
           jarPool={jarPoolState.data}
+          capacity={capacityState.data}
         />
       )}
     </div>
@@ -83,9 +95,10 @@ interface LoadedProps {
   workers: WorkerResponse[];
   backups: components["schemas"]["BackupStatisticsResponse"] | undefined;
   jarPool: components["schemas"]["JarPoolStatsResponse"] | undefined;
+  capacity: StoreCapacityResponse | undefined;
 }
 
-function Loaded({ workers, backups, jarPool }: LoadedProps) {
+function Loaded({ workers, backups, jarPool, capacity }: LoadedProps) {
   const online = workers.filter((w) => w.status === "online").length;
   const draining = workers.filter((w) => w.status === "draining").length;
   const offline = workers.length - online - draining;
@@ -128,6 +141,7 @@ function Loaded({ workers, backups, jarPool }: LoadedProps) {
             {humanizeBytes(jarPool?.total_bytes ?? 0)}
           </div>
         </div>
+        {capacity !== undefined && <StorageTile capacity={capacity} />}
       </div>
 
       <div className="card">
@@ -165,4 +179,80 @@ function Loaded({ workers, backups, jarPool }: LoadedProps) {
       </div>
     </>
   );
+}
+
+// The store's free space (#4151). The API sets the level and the threshold, so
+// nothing here hardcodes one. At `unknown` the last figures may be stale, so
+// the tile says since when there has been no reading instead of showing them.
+function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
+  const { level, probe, total_bytes, free_bytes, measured_at } = capacity;
+  const measured =
+    level !== "unknown" && total_bytes !== null && free_bytes !== null;
+  let hint: string;
+  if (probe === null) {
+    hint = t("admin.overview.storageNotMeasured");
+  } else if (!measured) {
+    hint =
+      measured_at === null
+        ? t("admin.overview.storageNoReadingYet")
+        : t("admin.overview.storageNoReadingSince", {
+            time: formatDateTime(measured_at),
+          });
+  } else {
+    hint = t(
+      level === "warn"
+        ? "admin.overview.storageWarnBelow"
+        : "admin.overview.storageWarnsBelow",
+      { percent: capacity.warn_below_percent },
+    );
+  }
+  return (
+    <div className="card metric-tile">
+      <div className="label">{t("admin.overview.storage")}</div>
+      <div className="value">
+        {measured ? (
+          <>
+            {humanizeBytes(free_bytes)}
+            <span className="unit">
+              {" "}
+              {t("admin.overview.storageFreeOf", {
+                total: humanizeBytes(total_bytes),
+                percent: percentFree(free_bytes, total_bytes),
+              })}
+            </span>
+          </>
+        ) : (
+          "—"
+        )}
+      </div>
+      <div className="hint">
+        {probe !== null && (
+          <>
+            <span className={`pill ${STORAGE_PILL[level] ?? "unknown"}`}>
+              {t(STORAGE_LEVEL[level] ?? "admin.overview.storageUnknown")}
+            </span>{" "}
+          </>
+        )}
+        {hint}
+      </div>
+    </div>
+  );
+}
+
+const STORAGE_PILL: Record<string, string> = {
+  ok: "running",
+  warn: "starting",
+  unknown: "unknown",
+};
+
+const STORAGE_LEVEL: Record<string, TranslationKey> = {
+  ok: "admin.overview.storageOk",
+  warn: "admin.overview.storageWarn",
+  unknown: "admin.overview.storageUnknown",
+};
+
+// Free space in percent, cut (not rounded) to one decimal, so 14.96% reads
+// 14.9% beside a "below 15%" warning rather than 15.0%.
+function percentFree(free: number, total: number): string {
+  return (Math.floor((free * 1000) / total) / 10).toFixed(1);
 }

@@ -1748,6 +1748,18 @@ export const ja: Record<TranslationKey, string> = {
   "admin.overview.backups": "バックアップ（全体）",
   "admin.overview.jarPool": "サーバーダウンロード",
   "admin.overview.jars": "JAR",
+  // ストレージのタイル (#4151): GET /storage/capacity の空き容量。
+  "admin.overview.storage": "ストレージ",
+  "admin.overview.storageFreeOf": "空き / 全体 {total}（{percent}%）",
+  "admin.overview.storageOk": "正常",
+  "admin.overview.storageWarn": "残りわずか",
+  "admin.overview.storageUnknown": "不明",
+  "admin.overview.storageWarnsBelow": "空きが {percent}% を下回ると警告します",
+  "admin.overview.storageWarnBelow": "空きが {percent}% を下回っています",
+  "admin.overview.storageNotMeasured":
+    "このストレージバックエンドでは測定しません",
+  "admin.overview.storageNoReadingYet": "まだ測定値がありません",
+  "admin.overview.storageNoReadingSince": "{time} 以降、測定値がありません",
   "admin.overview.fleet": "Worker一覧",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "ステータス",

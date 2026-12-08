@@ -80,9 +80,19 @@ const BACKUP_STATS = {
 
 const JAR_POOL = { count: 14, total_bytes: 2_040_109_466 };
 
+// 1 TiB with 14.96% free: below the 15% the API warns at (#4151).
+const CAPACITY = {
+  level: "warn",
+  probe: "seaweedfs",
+  total_bytes: 1_099_511_627_776,
+  free_bytes: 164_486_939_515,
+  measured_at: NOW.toISOString(),
+  warn_below_percent: 15,
+};
+
 // Wire the fetch mock for a signed-in user with the given admin flag. The
 // bootstrap refresh and any unmatched URL fall through to a token response.
-function signedInAs(user: typeof ADMIN) {
+function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
   fetchMock.mockImplementation((input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     if (url === "/api/users/me") return Promise.resolve(jsonResponse(user));
@@ -95,8 +105,20 @@ function signedInAs(user: typeof ADMIN) {
       return Promise.resolve(jsonResponse(BACKUP_STATS));
     if (url === "/api/versions/jar-pool/stats")
       return Promise.resolve(jsonResponse(JAR_POOL));
+    if (url === "/api/storage/capacity")
+      return Promise.resolve(jsonResponse(capacity));
     return Promise.resolve(tokenResponse());
   });
+}
+
+// A metric tile, found by its label so the nav "Workers" link does not collide.
+function tileByLabel(label: string): Element {
+  const tiles = Array.from(document.querySelectorAll(".metric-tile"));
+  const tile = tiles.find(
+    (el) => el.querySelector(".label")?.textContent === label,
+  );
+  if (tile === undefined) throw new Error(`no tile labelled ${label}`);
+  return tile;
 }
 
 beforeEach(() => {
@@ -150,17 +172,7 @@ describe("admin overview stats", () => {
 
     renderApp({ path: "/admin" });
 
-    // Worker tile: 1 online / 3 total, with 1 draining · 1 offline. Scope by the
-    // metric-tile label so the nav "Workers" link does not collide.
-    const tileByLabel = (label: string): Element => {
-      const tiles = Array.from(document.querySelectorAll(".metric-tile"));
-      const tile = tiles.find(
-        (el) => el.querySelector(".label")?.textContent === label,
-      );
-      if (tile === undefined) throw new Error(`no tile labelled ${label}`);
-      return tile;
-    };
-
+    // Worker tile: 1 online / 3 total, with 1 draining · 1 offline.
     // Wait for the stats to load: the fleet heading only renders once Loaded.
     await screen.findByRole("heading", { name: t("admin.overview.fleet") });
     const workersTile = tileByLabel(t("admin.overview.workers"));
@@ -202,6 +214,41 @@ describe("admin overview stats", () => {
     expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
     expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
   });
+
+  it.each([
+    {
+      store: "a measured store",
+      capacity: CAPACITY,
+      // 14.96% is cut to 14.9%, not rounded up to the 15% it warns below.
+      value: `153.2 GiB ${t("admin.overview.storageFreeOf", { total: "1.0 TiB", percent: "14.9" })}`,
+      hint: `${t("admin.overview.storageWarn")} ${t("admin.overview.storageWarnBelow", { percent: 15 })}`,
+    },
+    {
+      store: "a backend with no probe",
+      capacity: {
+        level: "unknown",
+        probe: null,
+        total_bytes: null,
+        free_bytes: null,
+        measured_at: null,
+        warn_below_percent: 15,
+      },
+      value: "—",
+      hint: t("admin.overview.storageNotMeasured"),
+    },
+  ])(
+    "renders the storage tile for $store (#4151)",
+    async ({ capacity, value, hint }) => {
+      signedInAs(ADMIN, capacity);
+
+      renderApp({ path: "/admin" });
+
+      await screen.findByRole("heading", { name: t("admin.overview.fleet") });
+      const storageTile = tileByLabel(t("admin.overview.storage"));
+      expect(storageTile.querySelector(".value")?.textContent).toBe(value);
+      expect(storageTile.querySelector(".hint")?.textContent).toBe(hint);
+    },
+  );
 
   it("shows the error state when a stats endpoint fails", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
