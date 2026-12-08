@@ -19,7 +19,7 @@
     "typecheck": "tsc -b",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
     "openapi:export": "cd ../api && uv run python -m mc_server_dashboard_api.export_openapi ../webui/openapi.json",
-    "openapi:generate": "npm --prefix ./tools/openapi run generate",
+    "openapi:generate": "cd ../api && uv run python -m mc_server_dashboard_api.emit_schema_ts ../webui/openapi.json ../webui/src/api/schema.ts",
     "openapi": "npm run openapi:export && npm run openapi:generate"
   },
   "dependencies": {

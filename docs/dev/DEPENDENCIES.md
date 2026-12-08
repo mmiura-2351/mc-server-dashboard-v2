@@ -184,7 +184,6 @@ repository. The configuration lives in `.github/dependabot.yml` and covers:
 | `gomod` | `/worker` | Go worker module |
 | `gomod` | `/relay` | Go relay module |
 | `npm` | `/webui` | React frontend |
-| `npm` | `/webui/tools/openapi` | OpenAPI codegen tool (own lockfile) |
 | `github-actions` | `/` | Actions used in CI workflows |
 | `docker` | `/api` | Base images |
 | `docker` | `/worker` | Base images |
@@ -216,18 +215,8 @@ the API does not take:
   Node LTS line (`node:24-slim`): 25 is the non-LTS "Current" line, and the
   next LTS, 26, still gets a PR.
 
-**TypeScript majors are held for the OpenAPI codegen tool:** the
-`/webui/tools/openapi` entry ignores `typescript` semver-major version updates
-(#4099). `openapi-typescript` uses the classic TypeScript compiler API and
-declares `peer typescript@^5.x`, so the tool stays on TypeScript 5 while the
-app runs TypeScript 7 (#1900), and a major bump can neither install nor run
-(#4090). Upstream is frozen in maintenance mode and ships no further updates,
-not even security fixes (openapi-ts/openapi-typescript#2874), so the hold stays
-until the generator is replaced. TypeScript minor and patch updates still
-arrive.
-
 Dependabot applies an `update-types` ignore to version updates only, so a
-security advisory can still open a `protobuf` or `typescript` major PR.
+security advisory can still open a `protobuf` major PR.
 
 All Dependabot PRs carry the `dependencies` label and use the
 `chore(deps):` commit-message prefix.

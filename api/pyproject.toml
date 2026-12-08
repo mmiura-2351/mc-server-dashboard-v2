@@ -707,6 +707,7 @@ forbidden_modules = [
     "mc_server_dashboard_api.dependencies",
     "mc_server_dashboard_api.docs",
     "mc_server_dashboard_api.download_cookie",
+    "mc_server_dashboard_api.emit_schema_ts",
     "mc_server_dashboard_api.export_openapi",
     "mc_server_dashboard_api.http_body_limit",
     "mc_server_dashboard_api.http_content_disposition",
