@@ -271,6 +271,7 @@ from mc_server_dashboard_api.servers.application.warn_missing_ports import (
 )
 from mc_server_dashboard_api.servers.domain.errors import LifecycleLockLostError
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.storage.adapters.capacity import (
     SeaweedVolumeCapacityProbe,
     StatvfsCapacityProbe,
@@ -1158,6 +1159,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
         logging.getLogger(__name__).info("login_attempt prune loop started")
+        # Watch the store's capacity (issue #4151): a reading at once and then
+        # every minute, for the admin Overview and the scheduled-backup guard,
+        # so it starts before the scheduler. Not gated on the control plane: the
+        # store fills from uploads and backups too.
+        store_capacity: StoreCapacity
+        if capacity_probe is None:
+            store_capacity = UnmeasuredStoreCapacity()
+        else:
+            watched_capacity = WatchedStoreCapacity(
+                capacity_probe, clock=ServersSystemClock()
+            )
+            store_capacity = watched_capacity
+            store_capacity_task = asyncio.create_task(
+                run_store_capacity_loop(watched_capacity)
+            )
+            logging.getLogger(__name__).info("store capacity watch started")
+        app.state.store_capacity = store_capacity
         if settings.control.enabled:
             # Run the control-plane gRPC server as a lifespan task on the same
             # asyncio event loop as FastAPI (grpc.aio): one process, one loop,
@@ -1362,6 +1380,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             control_plane=schedule_control_plane,
                         ),
                         clock=ServersSystemClock(),
+                        # Skips the backup while the store is low (issue #4151).
+                        store_capacity=store_capacity,
                         # Take the per-server lifecycle lock like the HTTP backup
                         # path (dependencies.get_create_backup): it serializes the
                         # archive against a concurrent restore republishing
@@ -1633,20 +1653,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
         logging.getLogger(__name__).info("storage sweep loop started")
-        # Watch the store's capacity (issue #4151): a reading at once and then
-        # every minute, for the admin Overview. Not gated on the control plane:
-        # the store fills from uploads and backups too.
-        if capacity_probe is None:
-            app.state.store_capacity = UnmeasuredStoreCapacity()
-        else:
-            store_capacity = WatchedStoreCapacity(
-                capacity_probe, clock=ServersSystemClock()
-            )
-            app.state.store_capacity = store_capacity
-            store_capacity_task = asyncio.create_task(
-                run_store_capacity_loop(store_capacity)
-            )
-            logging.getLogger(__name__).info("store capacity watch started")
         # The Prometheus exposition is served on its OWN listener, never on the
         # public HTTP port (issue #2565): ``cloudflared`` forwards the whole
         # public hostname to ``api:8000``, so a route there is a route on the

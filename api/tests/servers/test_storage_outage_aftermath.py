@@ -55,6 +55,9 @@ from mc_server_dashboard_api.servers.adapters.file_store import (
 from mc_server_dashboard_api.servers.adapters.plugin_cache_store import (
     ObjectPluginCacheStore,
 )
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
@@ -973,6 +976,7 @@ async def test_a_commit_whose_flip_answer_is_lost_is_archived_by_the_next_backup
         backup_store=StorageBackupStoreAdapter(storage=rig.storage),
         snapshot_server=SnapshotServer(uow=rig.uow, control_plane=FakeControlPlane()),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
     )
     first = await create(**rig.scope, source=BackupSource.SCHEDULED)
     rig.faults.lose_response = _pointer_rewrite

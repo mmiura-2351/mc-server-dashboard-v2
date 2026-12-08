@@ -88,6 +88,7 @@ const CAPACITY = {
   free_bytes: 164_486_939_515,
   measured_at: NOW.toISOString(),
   warn_below_percent: 15,
+  refuse_below_percent: 10,
 };
 
 // Wire the fetch mock for a signed-in user with the given admin flag. The
@@ -222,6 +223,13 @@ describe("admin overview stats", () => {
       // 14.96% is cut to 14.9%, not rounded up to the 15% it warns below.
       value: `153.2 GiB ${t("admin.overview.storageFreeOf", { total: "1.0 TiB", percent: "14.9" })}`,
       hint: `${t("admin.overview.storageWarn")} ${t("admin.overview.storageWarnBelow", { percent: 15 })}`,
+    },
+    {
+      store: "a store below the refuse threshold",
+      // 9% free: scheduled backups are skipped.
+      capacity: { ...CAPACITY, level: "low", free_bytes: 98_956_046_500 },
+      value: `92.2 GiB ${t("admin.overview.storageFreeOf", { total: "1.0 TiB", percent: "9.0" })}`,
+      hint: `${t("admin.overview.storageLow")} ${t("admin.overview.storageRefuseBelow", { percent: 10 })}`,
     },
     {
       store: "a backend with no probe",

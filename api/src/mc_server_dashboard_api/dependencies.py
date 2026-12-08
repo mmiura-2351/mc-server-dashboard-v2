@@ -2717,6 +2717,7 @@ def get_create_backup(
             control_plane=control_plane,
         ),
         clock=ServersSystemClock(),
+        store_capacity=get_store_capacity(request),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
