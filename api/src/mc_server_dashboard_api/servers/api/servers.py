@@ -1659,6 +1659,7 @@ async def start_server(
         ),
     ],
     use_case: Annotated[StartServer, Depends(get_start_server)],
+    read_server: Annotated[ReadServer, Depends(get_read_server)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
     join_config: Annotated[JoinHostnameConfig, Depends(get_join_hostname_config)],
     bedrock: Annotated[BedrockJoinability, Depends(get_bedrock_joinability)],
@@ -1684,6 +1685,14 @@ async def start_server(
         )
         raise _lifecycle_http_error(exc, name_worker_state=True) from exc
     await _record(recorder, ops.SERVER_START, authorized, community_id, server.id.value)
+    # Answer with the row as the launch left it (issue #3740): the use case
+    # returns the entity it read before the launch, which lacks the JAR the
+    # launch recorded as delivered and the Worker's reports of the start. The
+    # read is here, not in the use case, so that its failure fails only this
+    # response, not a scheduled start the Worker ran.
+    server = await read_server(
+        community_id=CommunityId(community_id), server_id=ServerId(server_id)
+    )
     return ServerResponse.from_entity(
         server,
         join_config,
