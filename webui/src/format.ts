@@ -47,6 +47,13 @@ export function statusPill(status: string): string {
   return "crashed";
 }
 
+// A Worker's load as "assigned / max". max_servers 0 means the Worker sets no
+// cap (CONFIGURATION.md worker.max_servers), shown as ∞ rather than "/ 0"
+// (#4540). Shared across the Overview and Workers fleet pages.
+export function workerLoad(assigned: number, maxServers: number): string {
+  return `${assigned} / ${maxServers === 0 ? "∞" : maxServers}`;
+}
+
 // Convert a Maven-style version interval (e.g. "[1.9.10,)") to a
 // human-readable string (e.g. "1.9.10+"). Non-Maven ranges (fabric semver,
 // plain versions) pass through unchanged. Wildcard / empty returns "" (#1361).

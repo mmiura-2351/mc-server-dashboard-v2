@@ -89,6 +89,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     FileTooLargeError,
     InvalidFilePathError,
     PluginAlreadyExistsError,
+    PluginJarNameTakenError,
     ServerNotFoundError,
 )
 from mc_server_dashboard_api.servers.domain.plugin import (
@@ -1038,14 +1039,16 @@ class ApplyPluginResolution:
                 continue
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
-            # bad/oversized/tampered jar, an id already installed at this path).
+            # bad/oversized/tampered jar, an id already installed at this path,
+            # something that is not the dep's jar at its name, issue #4684).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
             # NOT swallowed -- they must abort the whole apply with a 409.
-            # Nor is ``FileAlreadyExistsError``: the content directory is a regular
-            # file, in the way of every jar written there (issue #4233). Nor is a
-            # store outage, which every dep would meet too: each dep before it is
-            # installed whole or taken back, so a repeat re-plans (issue #3317).
+            # Nor is any other ``FileAlreadyExistsError``: the content directory
+            # is a regular file, in the way of every jar written there (issue
+            # #4233). Nor is a store outage, which every dep would meet too: each
+            # dep before it is installed whole or taken back, so a repeat
+            # re-plans (issue #3317).
             try:
                 plugin = await self.install_from_catalog(
                     community_id=community_id,
@@ -1061,6 +1064,7 @@ class ApplyPluginResolution:
                 InvalidFilePathError,
                 FileTooLargeError,
                 PluginAlreadyExistsError,
+                PluginJarNameTakenError,
             ) as exc:
                 failed.append(entry.dep_identifier)
                 _LOGGER.warning(

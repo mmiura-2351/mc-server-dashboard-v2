@@ -104,6 +104,20 @@ const IMPORT_ERROR_KEY: Record<string, TranslationKey> = {
   seed_failed: "serverCreate.import.error.seed_failed",
 };
 
+// A create or import 503 `seed_failed` names the server it created (issue
+// #4068), unless a delete removed it before its creation finished, which
+// leaves nothing to open or delete (issue #4416).
+function seedFailedOnDeletedServer(
+  reason: string | undefined,
+  body: unknown,
+): boolean {
+  return (
+    reason === "seed_failed" &&
+    typeof (body as { server_id?: unknown } | null | undefined)?.server_id !==
+      "string"
+  );
+}
+
 /**
  * Select where and how the new-server tab shows a failed create. `body` is the
  * problem body.
@@ -116,6 +130,9 @@ export function serverCreateErrorPresentation(
   if (reason === "validation_error" && refusesConfigLoneSurrogate(body)) {
     return { target: "toast", key: "serverCreate.error.config_lone_surrogate" };
   }
+  if (seedFailedOnDeletedServer(reason, body)) {
+    return { target: "toast", key: "serverCreate.error.seed_failed_deleted" };
+  }
   const key = reason === undefined ? undefined : CREATE_ERROR_KEY[reason];
   if (reason === undefined || key === undefined) {
     return { target: "toast", key: "serverCreate.genericError" };
@@ -123,10 +140,14 @@ export function serverCreateErrorPresentation(
   return { target: CREATE_ERROR_FIELD[reason] ?? "toast", key };
 }
 
-/** Select where and how the Import ZIP tab shows a failed import. */
+/**
+ * Select where and how the Import ZIP tab shows a failed import. `body` is the
+ * problem body.
+ */
 export function serverImportErrorPresentation(
   status: number | undefined,
   reason: string | undefined,
+  body: unknown = undefined,
 ): ImportErrorPresentation {
   // A 413 for a lapsed session the client's one refresh could not mend, not an
   // archive over the cap.
@@ -135,6 +156,12 @@ export function serverImportErrorPresentation(
   }
   if (status === 413) {
     return { target: "toast", key: "serverCreate.import.tooLarge" };
+  }
+  if (seedFailedOnDeletedServer(reason, body)) {
+    return {
+      target: "toast",
+      key: "serverCreate.import.error.seed_failed_deleted",
+    };
   }
   const importKey = reason === undefined ? undefined : IMPORT_ERROR_KEY[reason];
   if (importKey !== undefined) {

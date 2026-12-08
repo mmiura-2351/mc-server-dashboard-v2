@@ -25,6 +25,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
     holds_jar,
     reconciled,
+    refuse_what_is_in_the_way,
     undo_on_failure,
     withdraw_install,
 )
@@ -474,6 +475,17 @@ class InstallFromCatalog:
                 if by_project is not None:
                     raise PluginAlreadyExistsError(project_id)
 
+                # A file that is not this jar at the name the jar is written to
+                # is refused before the row is added (issue #4684).
+                if working_set_present(enabled=True, side=side):
+                    await refuse_what_is_in_the_way(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=rel_path,
+                        sha256=sha256,
+                    )
+
                 now = self.clock.now()
                 plugin = ServerPlugin(
                     id=PluginId.new(),
@@ -782,6 +794,19 @@ class UpdatePlugin:
                     )
                     if existing is not None and existing.id != plugin_id:
                         raise PluginAlreadyExistsError(new_path)
+                # A new name may hold a file that is not the new jar, which the
+                # write would replace (issue #4684). Under the old name the
+                # write replaces the plugin's own jar, and only a folder or a
+                # symlink there is in the way (issue #4679).
+                if new_path is not None:
+                    await refuse_what_is_in_the_way(
+                        self.file_store,
+                        community_id=community_id,
+                        server_id=server_id,
+                        rel_path=new_path,
+                        sha256=sha256,
+                        own_name=new_path == old_path,
+                    )
 
                 now = self.clock.now()
                 updated_plugin = ServerPlugin(

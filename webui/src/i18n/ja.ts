@@ -139,6 +139,7 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.tooLarge": "値が大きすぎます。",
   "common.fieldError.badFormat": "形式が正しくありません。",
   "common.fieldError.invalid": "値が正しくありません。",
+  "common.nameTooLong": "名前は{max}文字までです。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
   "common.lifecycleLockLost":
@@ -894,6 +895,7 @@ export const ja: Record<TranslationKey, string> = {
     "周期は間隔かCron式のどちらか一方のみを指定してください。",
   "schedules.error.intervalTooShort": "間隔は60秒以上にしてください。",
   "schedules.error.invalidTimezone": "タイムゾーンが正しくありません。",
+  "schedules.error.intervalTooLong": "間隔は{max}時間までです。",
   "schedules.error.invalidName": "名前が正しくありません。",
   "schedules.error.nameExists": "その名前のスケジュールは既に存在します。",
   "schedules.error.invalidCommand": "実行するコマンドを入力してください。",
@@ -1038,7 +1040,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.platformManagedPath":
     "server.properties はプラットフォームが管理しているため、そのパスにディレクトリを置くことはできません。",
   "files.error.reservedName":
-    "サーバーファイルの最上位では、.mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
+    "サーバーファイルでは、どの階層でも .dir という名前と、最上位で .mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
   "files.error.invalidArchive":
     "アーカイブを読み取れませんでした。破損している、途中で切れている、またはパスワードで保護されている可能性があります。何も展開されていません。",
   "files.error.unencodableText":
@@ -1291,6 +1293,8 @@ export const ja: Record<TranslationKey, string> = {
     "上書きのキーまたは値に壊れた文字（途中で欠けた絵文字など）が含まれています。該当の文字を入力し直すか削除してください。",
   "serverCreate.error.seed_failed":
     "サーバーは作成されましたが、作成が完了しなかったため起動できません。サーバーを削除してから、もう一度作成してください。",
+  "serverCreate.error.seed_failed_deleted":
+    "サーバーは作成されましたが、作成が完了する前に削除されたため、何も残っていません。もう一度作成してください。",
   "serverCreate.error.port_range_exhausted":
     "許可された範囲のゲームポートはすべて使用中です。不要なサーバーを削除するか、プラットフォーム管理者にポート範囲の拡大を依頼してください。",
   "serverCreate.error.retired_config_key":
@@ -1328,6 +1332,8 @@ export const ja: Record<TranslationKey, string> = {
     "現在、確認中のアーカイブのアップロードが多すぎます。サーバーは作成されていません。しばらくしてから再度お試しください。",
   "serverCreate.import.error.seed_failed":
     "サーバーは作成されましたが、インポートが完了しなかったため、サーバーは不完全です。サーバーを削除してから、もう一度インポートしてください。",
+  "serverCreate.import.error.seed_failed_deleted":
+    "サーバーは作成されましたが、インポートが完了する前に削除されたため、何も残っていません。もう一度インポートしてください。",
   "serverCreate.import.tooLarge":
     "そのアーカイブはインポートするには大きすぎます。",
 
@@ -2035,8 +2041,8 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.busy": "別の操作が進行中です。しばらくお待ちください。",
   "plugins.error.invalidPath":
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",
-  "plugins.error.contentDirIsFile":
-    "サーバーの{nouns}用フォルダがあるべき場所に同名のファイルがあるため、{noun}を保存できません。",
+  "plugins.error.inTheWay":
+    "サーバーのファイルの中に、{noun}のファイルの妨げになっているものがあります。{noun}のファイルが置かれる名前にあるファイル・フォルダ・リンクか、{nouns}用フォルダがあるべき場所にあるファイルです。{nouns}用フォルダがあるべき場所にあるファイルの場合は、ファイルタブで移動または削除してから、もう一度お試しください。",
   "plugins.error.invalidFilename":
     "このファイル名は{noun}に使用できません。制御文字や / \\ を含まず、長すぎない名前に変更して、再度アップロードしてください。",
   "plugins.error.catalogInvalidFilename":

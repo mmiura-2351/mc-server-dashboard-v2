@@ -308,7 +308,7 @@ The isolation/ownership unit (FR-COMM-1). Created only by a platform administrat
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid PK | |
-| `name` | text | unique |
+| `name` | text | unique. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `max_servers` | int nullable | **optional quota; reserved, unused** (REQUIREMENTS.md Section 9, decision 9) |
 | `max_members` | int nullable | **optional quota; reserved, unused** (REQUIREMENTS.md Section 9, decision 9) |
 | `created_at` / `updated_at` | timestamptz | |
@@ -344,7 +344,7 @@ define more.
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE CASCADE` |
-| `name` | text | unique **within** the Community |
+| `name` | text | unique **within** the Community. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `permissions` | text[] | set of `<resource>:<action>` codes (Appendix A) |
 | `is_preset` | bool | seeded preset (e.g. Owner) vs owner-defined; default false |
 | `created_at` / `updated_at` | timestamptz | |
@@ -499,7 +499,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `final_snapshot_failed_worker_id` | uuid nullable | the Worker that still holds the working set of that stop; written and cleared with `final_snapshot_failure`. **No FK**, as `assigned_worker_id` |
 | `working_set_condition` | text nullable | why the server's last snapshot was refused for its working set (issue #900): `working_set_incomplete`, the data plane's `422` for a working set that lost some region files of a dimension the stored copy has ([`STORAGE.md`](STORAGE.md) Section 4.5), or `working_set_corrupt`, a region check that found corrupt region files: the data plane's `422`, or the Worker's refusal before it packs ([`STORAGE.md`](STORAGE.md) Section 8). CHECK enum `ck_server_working_set_condition`. Written by the refused publish in a transaction of its own, after the refusal, or by a periodic snapshot, or a stop's final snapshot answered in time, that the Worker refused `WORKING_SET_CORRUPT` ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 7), and only when the row holds a different record, so the same refusal repeated by every snapshot writes nothing. Set back to `NULL` by the next snapshot publish that commits, whatever its source: a periodic one, a stop's final one or a running backup's. A restore or an at-rest edit does not clear it. Of two publishes of the server that overlap, the row ends with the condition of the one the store decided later under the per-server lock, judged by the generation each was decided at, except that of two refusals at one generation the later write wins. The data plane's `422 working_set_corrupt`, decided before that lock, is superseded by a commit that moved the store past the generation the publish read before its upload. The Worker's refusal before it packs is written outside this order ([`STORAGE.md`](STORAGE.md) Section 4.5, issue #4639). A write that fails is logged at WARNING and leaves the publish's answer as it was. The server read and the status frames carry it ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6). Existing rows read `NULL` |
 | `working_set_missing_regions` | jsonb nullable | what a `working_set_incomplete` refusal named of the lost region files, as its `422` body has it: `{affected_count, directories: [{directory, missing}], truncated}`, capped at 20 directories of 50 names, `truncated` set when a cap dropped some. Each path and name is escaped as the Files tab lists it, in the notation of an object key ([`STORAGE.md`](STORAGE.md) Section 7.3): a byte that is not UTF-8 as DEL and two hex digits, a DEL as DEL `7f`. `NULL` for `working_set_corrupt`, which names no files. Written and cleared with `working_set_condition` |
-| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once the last write of the working set has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the archive's publish but before the plugin rows for an import. That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2), so the write can keep the lock held and the request open for about 30 s on a pool that stays exhausted, about 3 min when every attempt runs out of the statement timeout, and up to about 6 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. An export answers `409 creation_incomplete` too, and so does its download grant (issue #4069): the archive would import as a whole server that can start. Delete, the files API and backups stay open, so the files stay readable and can be downloaded or backed up. Nothing clears the flag, an edit of the files included: the only remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
+| `creation_incomplete` | boolean, default `false` | whether the server's creation has yet to finish (issue #4065). The insert that creates the row sets it, and a single-column write clears it once the last write of the working set has returned, still under the creation's lifecycle lock ("The per-server lifecycle lock" below): after the seed for a create, and after the archive's publish but before the plugin rows for an import. That write is retried in a new transaction after a transient database error, such as a pool wait running out, up to three attempts in all (issue #4088). Each attempt is held only to the database bounds (CONFIGURATION.md Section 5.2). A failure of the last one is followed by one read of the row, held to the same bounds, to see whether the server still exists (issue #4416). So the write and that read can keep the lock held and the request open for about 40 s on a pool that stays exhausted, about 4 min when each of them runs out of the statement timeout, and up to about 8 min on a connection gone silent. Retrying a statement timeout is accepted (issue #4114): the long hold happens only while the database is stalled, and it holds back only starts of the new server, which are refused anyway. A creation that fails, is cancelled or dies before then leaves it set, as does a failure of that write. While it is set, a start answers `409 creation_incomplete` and writes and dispatches nothing; every other start path needs `desired_state = running`, which only that start sets. An export answers `409 creation_incomplete` too, and so does its download grant (issue #4069): the archive would import as a whole server that can start. Delete, the files API and backups stay open, so the files stay readable and can be downloaded or backed up. Nothing clears the flag, an edit of the files included: the only remedy is to delete the server and create or import it again. The server read carries it, and so does the status snapshot of the live streams; the clear publishes a status frame `{creation_incomplete: false}` after it commits (WEBUI_SPEC.md Section 2.6, issue #4068). Existing rows read `false`, startable as before the column |
 | `created_at` / `updated_at` | timestamptz | |
 
 Constraints: `UNIQUE(community_id, name)`, `UNIQUE(game_port)` (deployment-wide,
@@ -545,7 +545,7 @@ rules: the request rule refuses it, like a NUL, as `422 validation_error`
 
 | Reason | Rule | To satisfy it |
 |---|---|---|
-| `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted | Send an object rather than an array or a scalar; flatten the value that nests deeper |
+| `config_invalid_shape` | The top level must be a JSON object, and the blob may not nest deeper than **8** (`MAX_CONFIG_DEPTH`). Depth counts the innermost value: a scalar is depth 1 and every enclosing object or array adds one, so a flat blob of scalar overrides is depth 2, and a blob at exactly the cap is still accepted. Every number must be finite: `NaN`, `Infinity` and `-Infinity`, and a number too large for a double such as `1e999`, are no JSON value the column stores (#4521) | Send an object rather than an array or a scalar; flatten the value that nests deeper; send a finite number |
 | `config_null_value` | No value anywhere in the blob may be JSON `null` — a `null` is never a meaningful `server.properties`-style value, and it is the shape a key-presence smuggle exploited | Give the key a real value, or remove the key |
 | `config_too_large` | The blob's JSON serialization, measured in UTF-8 bytes (not the request body), may not exceed **64 KiB** (`MAX_CONFIG_BYTES`); exactly 64 KiB is accepted | Shorten or remove values until the blob fits |
 
@@ -650,7 +650,9 @@ start racing the creation waits for it, and one still waiting when the acquire
 budget runs out, as behind a large import, is the `409 server_busy`. A creation
 that fails after its row commits (`503 seed_failed`) leaves the row and what was
 written, and the row's `creation_incomplete` set (issue #4065), so a start after
-it is refused `409 creation_incomplete` rather than hydrating that.
+it is refused `409 creation_incomplete` rather than hydrating that. A delete that
+takes the creation's lock once it is lost (below) can remove the row first; the
+503 then names no server (issue #4416).
 
 PostgreSQL releases the lock when its session ends (a dropped connection, a
 database restart, a terminated backend) and tells the holder nothing, so another
@@ -774,7 +776,7 @@ the endpoints are `group:read` / `group:manage` (Appendix A).
 |---|---|---|
 | `id` | uuid PK | |
 | `community_id` | uuid FK → `community.id` | `ON DELETE CASCADE` |
-| `name` | text | unique within `(community_id, kind)` |
+| `name` | text | unique within `(community_id, kind)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `kind` | text | `op` / `whitelist` (CHECK enum); immutable for the group's lifetime (it selects the target file) |
 
 Constraints: `UNIQUE(community_id, kind, name)` — a group name is unique per
@@ -980,8 +982,24 @@ file again and removes the old one. A path the store
 refuses answers `422` with the
 store's reason (`invalid_path`, `name_too_long`), and a content directory that
 is a regular file answers `409 destination_exists` (#4233), on either backend
-(#4318). So does a directory at the name enable or disable renames the jar to,
-on either backend (#4351).
+(#4318). So does anything at the name enable or disable moves the jar to, a
+directory (#4351), another file or a symlink on the fs backend that stays inside
+the server's files, dangling or not (#4680), on either backend, unless it is a
+file that holds the jar the row records or the same bytes as the file being
+moved: the copy a move stopped between its copy and its delete leaves. So does
+the same at the name a side change, an install or a catalog install writes the
+jar to, or an update to a new file name writes the new version to (#4684),
+unless it is a file that holds the jar being written, the one the row records or
+the new one: the copy an install whose write landed but was taken back leaves.
+An update that keeps its file name replaces any file at that name, as it is the
+plugin's own jar, but answers the same for a directory there, or a symlink on
+the fs backend that stays inside the server's files, with the row unchanged
+(#4679).
+Enable, disable and side change check that name after the row's commit, and an
+outage on the check moves nothing. So they read it back by checking the name
+again: what that check refuses with `409 destination_exists` is refused so, with
+the row written back, rather than answered with the outage (#4699). Only a step
+that passed the check is read back at the clean or `.disabled` path as above.
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,
@@ -1239,11 +1257,11 @@ backup does not retry every tick — it gets the runner's bounded retry (one,
 |---|---|---|
 | `id` | uuid PK | |
 | `server_id` | uuid FK → `server.id` | `ON DELETE CASCADE`; lookups ride the `UNIQUE(server_id, name)` index (leading column) |
-| `name` | text | operator-chosen; `UNIQUE(server_id, name)` |
+| `name` | text | operator-chosen; `UNIQUE(server_id, name)`. The API stores it trimmed and writes at most 100 characters (code points, as for a server name, #4521); the column has no limit, so a row written before that rule can hold a longer name, which reads return as stored |
 | `action` | text | `command` / `start` / `stop` / `restart` / `backup` (CHECK enum) |
 | `payload` | jsonb | per-action payload: `{"command": <line>}` for `command`; optional `{"warnings": [{offset_minutes, message}, …]}` for `stop`/`restart` (≤ 5 steps, offsets positive, distinct, ≤ 120 min); `{"only_when_running": <bool>}` for `backup` (required — `true` skips an occurrence that finds the server stopped; CHECK `ck_schedule_backup_only_when_running` holds the key to `backup` rows as a boolean); `{}` otherwise |
 | `cron` | text nullable | 5-field cron expression |
-| `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
+| `interval_seconds` | int nullable | fixed interval, minimum 60 s (domain-validated, matching cron's minute granularity) and at most 2,147,483,647 s, the column's largest value (the HTTP schema's `maximum`, #4521); CHECK exactly one of `cron` / `interval_seconds` is non-NULL (`ck_schedule_cadence_xor`) |
 | `timezone` | text | IANA zone the cron cadence is evaluated in; NOT NULL, defaults `UTC` |
 | `enabled` | bool | NOT NULL |
 | `next_run_at` | timestamptz nullable | the due instant the runner polls on; NULL exactly while disabled. Partial index `ix_schedule_next_run_at` on `(next_run_at) WHERE enabled` |

@@ -718,11 +718,16 @@ only when it is then:
 - a regular file or a directory — a hard link, symlink, device, FIFO or other
   special member is refused;
 - at a relative name with no `..` component — an absolute name (leading `/`)
-  is refused, and so is any `..`, even one that stays inside the tree; and
+  is refused, and so is any `..`, even one that stays inside the tree;
 - at a canonical name, with no empty or `.` segment — `world//level.dat`,
   `world/./level.dat` and `././level.dat` (a second `./` once the root prefix
   is gone) are refused (issue #3574). The one trailing `/` tar writes on a
-  directory member is fine.
+  directory member is fine; and
+- at a name with no NUL — no file system holds one in a name, so no backup the
+  platform writes has one. Only a PAX record can carry one, `path` or
+  `GNU.sparse.name`, and the rule refuses either. The reason is
+  `has a NUL character` (issue #4387). Other control characters
+  stay: a running server can create a name with one.
 
 An archive holding a refused member reads fine, but nothing can be restored
 from it, so restore and the probe both raise `ArchiveUnreadableError` whatever
@@ -950,6 +955,30 @@ The backup health check judges members the same way, so it judges
 exactly what a restore would publish. A nested same-named member is restored as usual. The dropped entries are
 inert anyway — the Worker would skip them on unpack — so dropping them only keeps
 them out of `current/`.
+
+A server export leaves such root entries out of its archive the same way, with
+a `WARNING` for each member it leaves out, since a server import refuses an
+archive that holds one (issue #4539).
+
+**The object store's directory-marker name is reserved at every level.** On
+the object backend a directory `make_dir` creates is a zero-byte `<dir>/.dir`
+marker (the `make_dir` note above), which `list_dir` hides and every later `make_dir`
+of that directory writes again. So a user file named `.dir` is hidden from the
+listing and emptied by the next `make_dir` of its directory, and a directory
+named `.dir` shares its name with the marker key its parent's `make_dir`
+writes. The files-API doors therefore refuse a destination with any component
+named exactly `.dir`, at any depth and on both backends, with `422`
+`reserved_name` (issue #4538): the write (running too), make-dir, upload and
+its archive members, a rename's destination and a rollback. Reads, deletes and
+a rename *away* stay open, so a `.dir` entry made before the guard stays
+reachable. Only those doors refuse it. A backup of the object store holds the
+markers as `.dir` members, so a backup upload and a restore cannot refuse the
+name, and a server import and a snapshot of the running server's files do not
+either. A `.dir` file that arrives by one of those still collides with the
+marker on the object backend. So that such a backup still extracts through the
+files-API upload, an extract reads an empty member whose last component is
+`.dir` as the marker it is: it makes the folder, judged as a make-dir of it is,
+on both backends, and writes no file. A `.dir` member with content is refused.
 
 ### 3.5 File version retention / rollback
 
@@ -1513,10 +1542,14 @@ rollback restores is still there, as a failed edit evicts no version (Section
 5, issue #4475). A repeated delete or rename finishes it too, or answers what
 stands: a `404` once the source is gone, a `409 destination_exists` while both
 names stand. A plugin change reads
-the working set back, and keeps its row when its jar's change landed (#4231).
-A plugin removal deletes its jar before its row and reads the delete back the
-same way, so every plugin route answers an outage `503 storage_unavailable`
-(#3317).
+the working set back: one whose jar's change landed keeps its row and answers
+as on success (#4231), and one that did not is taken back. A plugin removal
+deletes its jar before its row and reads the delete back the same way, and a
+delete that landed finishes the removal. Otherwise a plugin route answers an
+outage `503 storage_unavailable` (#3317). The exception is an enable, a disable
+or a side change whose check of the name the jar goes to meets the outage: it
+checks that name again, and an entry in the jar's way answers
+`409 destination_exists` (#4699).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
 destination and a file in the way of `make_dir` are probed before it rather than
@@ -2268,12 +2301,17 @@ carry:
 
 - SeaweedFS refuses an object key over 1,024 bytes (`KeyTooLongError`), S3's
   limit too: a probe of 4.54 found the accepted maximum exactly 1,024 (issue
-  #4278). The longest prefix the object store puts before a name is a
-  restore's staging prefix,
+  #4278). Measured on 4.41, 4.53 and 4.55 alike (issue #3979), a key of
+  1,024 bytes passes PutObject, a multipart upload, HeadObject, ListObjectsV2,
+  GetObject, CopyObject from and to it, and DeleteObject, and a key of 1,025
+  bytes is refused as `400 KeyTooLongError`. The count is UTF-8 bytes, not
+  characters: a key of 392 characters in 1,025 bytes is refused. The longest
+  prefix the object store puts before a name is a restore's staging prefix,
   `communities/<c>/servers/<s>/incoming/restore-<backup key>-<hex>/`, 177 bytes.
   The live snapshot's `snapshots/e1-<id>/` is 140, a snapshot's, an extract's
   or a write's staging 136, and a file version's `versions/<name>/<id>` 133
-  around the name. So 1,024 − 177 = 847 is the longest path every key carries.
+  around the name. So 1,024 − 177 = 847 is the longest path every key carries,
+  with no margin: a prefix one byte longer would need a cap one byte lower.
 - The object store keeps a directory make-dir creates as a marker object,
   `<dir>/.dir` (issue #1125). A hydrate writes it to the Worker's disk as a
   file, and every later snapshot, backup and restore carries it as one, 5 bytes
@@ -2285,9 +2323,11 @@ carry:
   the storage root plus 178 bytes, then the member. Any storage root up to
   3,070 bytes keeps every path the rule admits within Linux's `PATH_MAX`
   (4,096 with its NUL). Nothing checks the root's length at startup.
-- The 255-byte component and SeaweedFS's 255-byte key segment differ once a
-  name is escaped: a component with more than 85 bytes that are not UTF-8 is
-  still refused by the store (Section 7.3).
+- A component's 255 bytes are counted before the escaping, and its key
+  segment after it: a component of 255 bytes that are not UTF-8 is a 765-byte
+  segment. SeaweedFS holds a key's last segment to 255 bytes by default, and
+  `compose.yaml` raises that to 1,024, so the store holds every file name the
+  rule admits (Section 7.3).
 - Data stored under the earlier 4,095-byte bound keeps its paths. A working set
   with a path of 848 to 4,095 bytes refuses to hydrate (`409
   member_name_refused` at start, below) until a rename at rest shortens it. A
@@ -2441,7 +2481,7 @@ differ**, and `storage.backend` selects between them explicitly. Config: set
 | Path-traversal | The same canonicalization is applied to derive the **key** from `rel_path`; a `rel_path` that would escape the server's key prefix is rejected (Section 6). No symlinks exist, removing that vector. |
 | Key characters | Storage reads `\` in a name as an ordinary character (Section 3.3), and fs keeps it in a file name, so the store must keep it in a key. SeaweedFS rewrites it to `/` unless started with `-s3.allowBackslashInKey`, which `compose.yaml` passes (issues #4499, #4500). A key stored before the flag keeps its `/` ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-backslash-in-an-object-key)). |
 | Key escaping | A name is bytes and fs holds any, but a key must be UTF-8: botocore cannot send a surrogate escape (issue #4503). So the adapter escapes a name into its key. Valid UTF-8 passes through, except DEL (0x7F), which becomes DEL `7f`. Each byte outside a valid UTF-8 sequence becomes DEL and its two lowercase hex digits. `/` is never escaped. Names are escaped below every `incoming/` prefix, below `versions/`, and below a snapshot prefix minted as `snapshots/e1-<id>/`. A snapshot prefix from before the escaping holds its names as they are, DEL included, and its keys read unchanged. A server moves to an `e1-` prefix at its next publish: a snapshot commit, a restore, or a never-published server's first write. Until then, a lookup or write of a name that is not UTF-8 raises `ObjectKeyUnencodableError`, which no seam translates, so the request answers 500. A key below an `e1-` prefix whose escapes are not the ones the adapter writes is left out of hydrate, archives and listings with a warning. An API from before the escaping reads an `e1-` prefix's escapes literally. |
-| Key segment length | SeaweedFS's filer refuses a key segment over 255 bytes (`max_file_name_length` in its `filer.toml`, default 255) as `entry name too long`. An escaped byte takes three, so a name component whose escaped form is longer, such as one with more than 85 bytes that are not UTF-8, cannot be stored: the upload fails as a store outage (`ObjectStoreUnavailableError`), and a restore answers 503 `storage_unavailable` (issue #3979). Measured on 4.55: a 765-byte escaped segment fails, and passes with `max_file_name_length = 1024`. |
+| Key segment length | SeaweedFS's filer refuses a key whose last segment, the object's own name, is over `max_file_name_length` bytes, 255 by default. A segment before the last is not held to it. `compose.yaml` sets it to 1,024 (`WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH`, issue #3979), because an escaped byte takes three: a file name the member-name rule admits (Section 6.2) takes up to 765 key bytes, as one of 255 bytes that are not UTF-8 does. At the default, measured on 4.41, 4.53 and 4.55 alike (issue #3979): a last segment of 255 bytes passes and one of 256 fails, counted in bytes, not characters; an earlier segment of 256 bytes passes, and so does one of 845, the longest a 1,024-byte key holds below the 177-byte staging prefix. For a last segment over 255 bytes PutObject answers `400 KeyTooLongError`, CopyObject and CompleteMultipartUpload answer `500 InternalError`, the filer logs `entry name too long`, and nothing is stored, so a restore of such a name answered 503 `storage_unavailable` (the multipart upload fails as `ObjectStoreUnavailableError`). At 1,024, measured on 4.55 with `compose.yaml`'s service (2026-12-08): last segments of 256, 258, 765, 840, 847 and 1,000 bytes store by PutObject, multipart upload and CopyObject, and list and read back unchanged, and the `live-s3` job restores a backup holding a 765-byte one. A store that moves to the setting keeps its keys ([DEPLOYMENT.md Section 5](../dev/DEPLOYMENT.md#a-long-name-in-an-object-key)). |
 | Garbage collection | Orphaned prefixes (from aborted/crashed publishes, or old prefixes after a flip) are reclaimed by a sweep keyed off the live pointer (Section 4.3). |
 | Best for | Decoupling the authoritative store from any host filesystem; durability/scale beyond local disk. |
 | Caveat | No atomic multi-object rename and no real directories — hence the pointer-flip design. List operations are prefix scans. Multi-member at-rest edits (`delete_dir`, `rename_dir`, `rename_file`) are per-object loops, not crash-atomic (Section 4.4 accepted gap). |
@@ -2860,8 +2900,8 @@ whatever path the API emits:
 
 | Method & path | Meaning | Success | Errors |
 |---|---|---|---|
-| `GET /api/data-plane/communities/{c}/servers/{s}/working-set` | Hydrate: stream the authoritative working set as a tar (with the resolved `server.jar` injected when present). The request MUST carry `X-Worker-Id: <uuid>` (the Worker the hydrate is for, canonicalised as on the snapshot): the working set is served only to the Worker the server is assigned to (issue #4005). The check runs before the transfer slot is taken; `awaiting_hydrate` is not checked, since the hydrate is what clears it. Response always carries `X-Working-Set-Generation: <n>` (the generation of the snapshot served; 0 when no snapshot has been published). | `200` tar body | `204` no published snapshot *and* no resolved JAR (Worker starts from an empty dir, generation header still present); `422` `validation_error` (`X-Worker-Id` absent or not a UUID); `409` `worker_not_assigned` (the server is assigned to another Worker, or to none, or is not a server of that community); `401` |
-| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation this set was hydrated from) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard; a never-hydrated Worker omits them and the guard stays permissive. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` length mismatch / incomplete; `400` `empty_snapshot` (staged an empty working set); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: an absolute, `..` or non-canonical name, or a path named both as a file and as a directory, on both backends, or a link or a name the staging directory cannot hold on fs (the object backend leaves a link member out)); `409` `stale_generation` + `base_generation` + `current` (the declared base is older than the store's current generation AND that current was published by a *different* Worker — an A→B→A stale-scratch publish; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, issue #4004 item 4); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` no `Content-Length`; `413` over the size cap; `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set; recorded on the server, see **Worker side** below); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped; the refusal is also recorded on the server with the same body, and a `204` clears it, Section 4.5); `401` |
+| `GET /api/data-plane/communities/{c}/servers/{s}/working-set` | Hydrate: stream the authoritative working set as a tar (with the resolved `server.jar` injected when present). The request MUST carry `X-Worker-Id: <uuid>` (the Worker the hydrate is for, canonicalised as on the snapshot): the working set is served only to the Worker the server is assigned to (issue #4005). The check runs before the transfer slot is taken; `awaiting_hydrate` is not checked, since the hydrate is what clears it. Response always carries `X-Working-Set-Generation: <n>` (the generation of the snapshot served; 0 when no snapshot has been published). | `200` tar body | `204` no published snapshot *and* no resolved JAR (Worker starts from an empty dir, generation header still present); `422` `validation_error` (`X-Worker-Id` absent or not a UUID); `409` `worker_not_assigned` (the server is assigned to another Worker, or to none, or is not a server of that community); `503` `storage_unavailable` (the store failed before the response headers, reading the `current` pointer, the resolved JAR or the first chunk of the working set, such as an object-store outage or an fs I/O error, issue #4675; a failure after the headers aborts the body); `401` |
+| `POST /api/data-plane/communities/{c}/servers/{s}/snapshot` | Snapshot: stream a tar into staging and atomically publish it. The request MAY carry `X-Working-Set-Base-Generation: <n>` (the store generation this set was hydrated from) and `X-Worker-Id: <uuid>` (the publishing Worker, canonicalised so any spelling of its UUID compares equal to the assigned worker id), both read by the publish-time generation guard; a never-hydrated Worker omits them and the guard stays permissive. The content-integrity gate uses the single region rule set (below): a non-4096-aligned tail is the normal on-disk format of a 26.x world, not corruption (byte-precise per-chunk bounds), on any source — no request header declares a snapshot source. On success the response carries `X-Working-Set-Generation: <n>` (the new generation minted by the publish). | `204` | `400` length mismatch / incomplete; `400` `empty_snapshot` (staged an empty working set); `422` `invalid_archive` (the byte-complete body does not read as a plain, uncompressed tar — a compressed body included — does not end at its end-of-archive marker with only zeros after it, holds a member whose data runs past its last 512-byte block, goes past the header limits or holds a chain of extended headers too long to read, or carries a member ingest refuses: an absolute, `..` or non-canonical name, or a path named both as a file and as a directory, on both backends, or a link or a name the staging directory cannot hold on fs (the object backend leaves a link member out)); `409` `stale_generation` + `base_generation` + `current` (the declared base is older than the store's current generation AND that current was published by a *different* Worker — an A→B→A stale-scratch publish; a same-Worker lag is a lost response and is allowed to self-heal, and so is the lag of the server's assigned, hydrated Worker behind a different publisher's `current`, issue #1703: its live case is an instance a start adopted instead of hydrating, which lags the `api-edit` that start's EULA or group-file write stamped, issue #3865; a restore or an at-rest edit reaches it only that way: both refuse a server still assigned to a Worker, `409 server_assigned`, issue #3998, so neither lands under a stop's final snapshot, but one made after the release is still published over when a start then adopts a live instance from before it, issue #4004 item 4); `409` `publisher_awaiting_hydrate` (the server's assigned Worker is not known to hold the store's working set: it has not hydrated the server under this assignment, or a re-sent start marked it for a new hydrate that has not cleared the mark, its row reading `awaiting_hydrate`, issues #3890 and #4024: every publish from that Worker is refused before the upload, whatever base it declares or none, and so is one that names no Worker; a late final snapshot of its previous assignment that starts uploading after the placement is refused too, and the store wins); `409` `deleted_during_upload` + `base_generation` + `current` (a concurrent delete's retention prune ran under the per-server lock during the upload window, so the commit's re-check found the generation advanced and no live snapshot, or the prune had removed the spool or staging itself, before the commit or under one of its lock-free steps — the delete wins and the staging is discarded); `409` `publisher_not_assigned` (the `X-Worker-Id` publisher is not the server's assigned Worker while another one is, checked after the upload stream and again under the per-server lock immediately before the publish; the staging is discarded); `411` no `Content-Length`; `413` over the size cap; `422` `working_set_corrupt` + `corrupt_count` (integrity gate refused the staged set; recorded on the server, see **Worker side** below); `422` `working_set_incomplete` + `affected_count` + `directories` + `truncated` (the missing-region gate refused a staged set that dropped some-but-not-all region files of a still-live dimension; `directories` is a **bounded** per-directory list of the lost `.mca` names — `{directory, missing[]}`, capped — so the operator can drive the recovery in Section 4.5, `truncated` flags that the list was capped; the refusal is also recorded on the server with the same body, and a `204` clears it, Section 4.5); `503` `storage_unavailable` (the store failed during the publish, before the upload, under it or in the commit, such as an object-store outage or an fs I/O error, issue #4443; the prior working set stays `current` unless the fault came after the commit's flip of `current`, which leaves the upload published); `401` |
 
 **`X-Worker-Id` trust.** The `X-Worker-Id` the guard reads is **not**
 authenticated within the shared-credential data plane: any Worker holding the

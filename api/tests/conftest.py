@@ -170,6 +170,32 @@ def pytest_runtest_logstart(nodeid: str) -> None:
     RECENT_NODE_IDS.append(nodeid)
 
 
+_TIMEOUT_SETTINGS = pytest.StashKey[Any]()
+"""The settings pytest-timeout armed an item's timer with (issue #4409)."""
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_timeout_set_timer(item: pytest.Item, settings: Any) -> None:
+    """Remember the settings pytest-timeout arms an item's timer with (#4409)."""
+    item.stash[_TIMEOUT_SETTINGS] = settings
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_exception_interact(node: pytest.Item | pytest.Collector) -> None:
+    """Re-arm the per-test timeout for the teardown of a failed test (#4409).
+
+    pytest-timeout cancels the timer when a phase fails, so that it does not
+    interrupt a post-mortem debugger. The teardown that follows then had no
+    limit, and a teardown that blocked hung the gate. Running last, after that
+    cancel and any debugger, this arms a fresh timer with the same settings, so
+    the teardown gets the whole timeout again. A ``func_only`` timer covers only
+    the test call, so it is not re-armed.
+    """
+    settings = node.stash.get(_TIMEOUT_SETTINGS, None)
+    if settings is not None and not settings.func_only:
+        node.config.hook.pytest_timeout_set_timer(item=node, settings=settings)
+
+
 def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Apply the default environment the app factory needs to build.
 

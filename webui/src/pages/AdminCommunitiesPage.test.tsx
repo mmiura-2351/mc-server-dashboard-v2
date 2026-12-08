@@ -522,6 +522,42 @@ describe("admin communities server cleanup (#3275)", () => {
     );
   });
 
+  // A running intent no Worker has taken yet, as when its Worker is offline:
+  // the API refuses the delete (409 server_not_stopped), so Delete is held
+  // with the reason, as in the server's danger zone (#4428).
+  it("holds Delete with the reason under a running intent with no Worker", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/admin/communities/c1/servers")
+        return Promise.resolve(
+          jsonResponse([{ ...C1_SERVERS[1], desired_state: "running" }]),
+        );
+      if (url.startsWith("/api/admin/communities"))
+        return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+      return Promise.resolve(baseRoute(url) ?? tokenResponse());
+    });
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    const remove = within(rowOf(dialog, "creative")).getByRole("button", {
+      name: t("serverDetail.delete"),
+    });
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAccessibleDescription(
+      t("serverDetail.danger.deleteNotAtRest"),
+    );
+  });
+
   it("deletes a stopped server after the typed confirm and refreshes the counts", async () => {
     let deleted: string | undefined;
     let adminListCalls = 0;

@@ -1,10 +1,10 @@
 """The hydrate route over an object store whose bodies die mid-transfer (#2380).
 
 The object client reports any mid-body read failure as ``ObjectStoreUnavailableError``
-(``_iter_body``, issue #2375). The data plane maps no storage outage to a status
-of its own, so before the headers are written that type reaches the edge as the
-generic 500 — which the Worker treats like every other non-200/204 answer: the
-hydrate fails and the start is retried. After the headers it aborts the body.
+(``_iter_body``, issue #2375). Before the headers are written the hydrate route
+answers that outage as ``503 storage_unavailable`` (issue #4675) — which the Worker
+treats like every other non-200/204 answer: the hydrate fails and the start is
+retried. After the headers it aborts the body.
 
 What these tests guard is that the failure is never answered as something it is
 not: never the 204 that tells the Worker nothing is published (it would launch
@@ -74,8 +74,9 @@ def _setup(
     app.dependency_overrides[get_worker_credential] = lambda: _CREDENTIAL
     semaphore = asyncio.Semaphore(1)
     app.dependency_overrides[get_transfer_semaphore] = lambda: semaphore
-    # A failure before the headers is rendered by the catch-all 500 handler, which
-    # Starlette then re-raises; by default the client sees the response it rendered.
+    # A failure the route does not map is rendered by the catch-all 500 handler,
+    # which Starlette then re-raises; by default the client sees the response it
+    # rendered.
     client = TestClient(app, raise_server_exceptions=raise_server_exceptions)
     return client, storage, backing, semaphore
 
@@ -105,7 +106,9 @@ async def _store_jar(storage: ObjectStorage) -> str:
     return (await storage.put_jar(_stream())).sha256
 
 
-def test_pointer_read_failure_is_500_not_the_unpublished_204() -> None:
+def test_pointer_read_failure_is_503_not_the_unpublished_204(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """The first read of a hydrate resolves the live snapshot from the pointer
     object. A body that dies there is not the missing pointer of an unpublished
     server, so it must not be answered with the 204 that means "nothing
@@ -120,12 +123,15 @@ def test_pointer_read_failure_is_500_not_the_unpublished_204() -> None:
     with client:
         resp = client.get(_hydrate_url(community, server), headers=_auth())
 
-    assert resp.status_code == 500
-    assert resp.json()["reason"] == "internal_error"
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
     assert not semaphore.locked()
 
 
-def test_jar_read_failure_is_500_not_a_tar_without_the_jar() -> None:
+def test_jar_read_failure_is_503_not_a_tar_without_the_jar(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """The resolved JAR is read whole before the headers. A body that dies
     partway is not the absent-from-pool JAR the route sends the working set
     alone for: the Worker must not launch against a stale embedded jar."""
@@ -140,8 +146,9 @@ def test_jar_read_failure_is_500_not_a_tar_without_the_jar() -> None:
     with client:
         resp = client.get(_hydrate_url(community, server), headers=_auth())
 
-    assert resp.status_code == 500
-    assert resp.json()["reason"] == "internal_error"
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "storage_unavailable"
+    assert not [r for r in caplog.records if r.exc_info]
     assert not semaphore.locked()
 
 

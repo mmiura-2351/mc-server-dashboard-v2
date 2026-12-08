@@ -14,8 +14,8 @@ import { ApiError, api } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
-  MAX_SERVER_NAME_LENGTH,
-  serverNameFits,
+  MAX_NAME_LENGTH,
+  nameFits,
   utf8ByteLength,
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
@@ -179,7 +179,10 @@ export function ServerDetailPage() {
   if (cid === undefined || sid === undefined) {
     return null;
   }
-  return <Loaded communityId={cid} serverId={sid} />;
+  // Keyed by the server, so every tab's state belongs to one server: a direct
+  // jump to another cached server (a history jump) starts from that server,
+  // and a save still in flight answers into the server it was sent for (#4302).
+  return <Loaded key={`${cid}/${sid}`} communityId={cid} serverId={sid} />;
 }
 
 function Loaded({
@@ -1859,7 +1862,7 @@ function Settings({
   const slugOk = slugValid(slug);
   // An unchanged name is not sent (#3988), so a server stored with a longer
   // name before the limit (#3915) can still save its other settings.
-  const nameOk = name === server.name || serverNameFits(name);
+  const nameOk = name === server.name || nameFits(name);
   const canDelete = can("server:delete", { serverId: server.id });
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
@@ -2041,7 +2044,7 @@ function Settings({
           {!nameOk && (
             <span className="field-error">
               {t("serverDetail.settings.nameTooLong", {
-                max: MAX_SERVER_NAME_LENGTH,
+                max: MAX_NAME_LENGTH,
               })}
             </span>
           )}

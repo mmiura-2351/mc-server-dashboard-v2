@@ -4,9 +4,10 @@ name: openapi
 # (webui/openapi.json + webui/src/api/schema.ts). They are generated from the
 # api/ route table but committed by hand, so a route change that lands without
 # regenerating them leaves the webui contract silently stale. This regenerates
-# and fails on any diff (mirrors the proto drift gate). It needs both
-# toolchains: uv to dump app.openapi(), Node to run openapi-typescript — so the
-# trigger covers both api/ and webui/ changes (and the generator's pinned deps).
+# and fails on any diff (mirrors the proto drift gate). Both generators are
+# api/ Python run through uv (export_openapi dumps app.openapi(), emit_schema_ts
+# writes schema.ts from it); Node runs the webui `openapi` npm script that
+# chains them. The trigger covers both api/ and webui/ changes.
 
 on:
   pull_request:
@@ -51,19 +52,13 @@ jobs:
         with:
           node-version-file: webui/.nvmrc
           cache: npm
-          cache-dependency-path: |
-            webui/package-lock.json
-            webui/tools/openapi/package-lock.json
+          cache-dependency-path: webui/package-lock.json
 
       - name: Pin npm (matches engines.npm so lockfiles stay deterministic)
         run: npm install -g npm@11.13.0
 
       - name: Install webui (reproducible, from lockfile)
         working-directory: webui
-        run: npm ci
-
-      - name: Install OpenAPI codegen tool (isolated classic-TypeScript toolchain)
-        working-directory: webui/tools/openapi
         run: npm ci
 
       - name: Drift check (regenerate and diff)

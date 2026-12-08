@@ -111,12 +111,15 @@ class WorkingSetSeedFailedError(ServerError):
 
     ``server_id`` names the server the failed write was for, so the create and
     import edges can audit the row they committed but never got back (issue
-    #3483).
+    #3483). ``server_deleted`` says a create or import found that row gone
+    after the failure: once its lifecycle lock is lost, a delete can take the
+    lock and remove the server, which leaves nothing to open (issue #4416).
     """
 
-    def __init__(self, server_id: str) -> None:
+    def __init__(self, server_id: str, *, server_deleted: bool = False) -> None:
         super().__init__(server_id)
         self.server_id = server_id
+        self.server_deleted = server_deleted
 
 
 class LaunchFileIsADirectoryError(ServerError):
@@ -458,7 +461,9 @@ class InvalidFilePathError(ServerError):
     has none, so the path itself is refused. A mutation whose destination is, or
     lies under, a root name starting ``.mcsd_generation`` — the Worker's
     generation marker — carries ``"reserved_name"`` on the same doors (issue
-    #3433). The oversized case is not carried
+    #3433), and so does a files-API mutation whose destination has a component
+    named exactly ``.dir``, the object store's directory marker (issue #4538).
+    The oversized case is not carried
     here — it is raised as :class:`FileTooLargeError` (413) instead.
     """
 
@@ -578,6 +583,16 @@ class FileAlreadyExistsError(ServerError):
     Rename refuses to clobber an existing destination (file or directory): the
     caller must delete it first if that is the intent, so a typo cannot silently
     overwrite data. The edge maps this to 409.
+    """
+
+
+class PluginJarNameTakenError(FileAlreadyExistsError):
+    """Something that is not a plugin's jar has the name the jar is put at.
+
+    A file, a folder or a symlink (issues #4680, #4684), the same 409
+    ``destination_exists`` at the edge. It stands in the way of that one jar
+    only, so a dependency apply records the dep as failed and goes on, where a
+    content directory that is a regular file, in the way of every jar, ends it.
     """
 
 

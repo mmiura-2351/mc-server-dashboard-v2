@@ -133,6 +133,7 @@ export const en = {
   "common.fieldError.tooLarge": "This value is too large.",
   "common.fieldError.badFormat": "This is not in the expected format.",
   "common.fieldError.invalid": "This value is not valid.",
+  "common.nameTooLong": "A name can be at most {max} characters.",
   // A 503 `database_unavailable`, which any request can answer while the API's
   // database is down (issue #4010).
   "common.databaseUnavailable":
@@ -1048,6 +1049,7 @@ export const en = {
   "schedules.error.intervalTooShort":
     "The interval must be at least 60 seconds.",
   "schedules.error.invalidTimezone": "That time zone is not valid.",
+  "schedules.error.intervalTooLong": "An interval can be at most {max} hours.",
   "schedules.error.invalidName": "That name is not valid.",
   "schedules.error.nameExists": "A schedule with that name already exists.",
   "schedules.error.invalidCommand": "Enter a command line to run.",
@@ -1202,7 +1204,7 @@ export const en = {
   "files.error.platformManagedPath":
     "server.properties is managed by the platform; a directory cannot stand at that path.",
   "files.error.reservedName":
-    "Names starting with .mcsd_generation are reserved for the platform at the top level of the server's files. Choose another name.",
+    "The name .dir, at any level of the server's files, and names starting with .mcsd_generation at the top level are reserved for the platform. Choose another name.",
   "files.error.invalidArchive":
     "The archive could not be read. It may be damaged, incomplete or password-protected. Nothing was extracted.",
   // A save into a file read as latin-1: it is not UTF-8, or it is a pre-1.20
@@ -1483,6 +1485,10 @@ export const en = {
   // finish, so the server exists and cannot start.
   "serverCreate.error.seed_failed":
     "The server was created, but its creation did not finish, so it cannot be started. Delete it and create it again.",
+  // 503 seed_failed with no server_id (#4416): a delete removed the server
+  // before its creation finished, so there is nothing to open or delete.
+  "serverCreate.error.seed_failed_deleted":
+    "The server was created, but it was deleted before its creation finished, so nothing is left. Create it again.",
   "serverCreate.error.port_range_exhausted":
     "Every game port in the allowed range is in use. Delete a server you no longer need, or ask a platform administrator to widen the port range.",
   "serverCreate.error.retired_config_key":
@@ -1538,6 +1544,10 @@ export const en = {
   // claims only that it is incomplete.
   "serverCreate.import.error.seed_failed":
     "The server was created, but the import did not finish, so the server is incomplete. Delete it and import it again.",
+  // 503 seed_failed with no server_id (#4416): a delete removed the server
+  // before the import finished, so there is nothing to open or delete.
+  "serverCreate.import.error.seed_failed_deleted":
+    "The server was created, but it was deleted before the import finished, so nothing is left. Import it again.",
   "serverCreate.import.tooLarge": "That archive is too large to import.",
 
   // Community settings (WEBUI_SPEC.md 6.10) — one contiguous block to minimise
@@ -2265,8 +2275,12 @@ export const en = {
   "plugins.error.busy": "Another operation is in progress. Please wait.",
   "plugins.error.invalidPath":
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
-  "plugins.error.contentDirIsFile":
-    "A file stands where the server's {nouns} folder should be, so the {noun} cannot be stored there.",
+  // An enable, a disable, a side change, an install or an update refused by
+  // what stands in the way of the jar's file (#4419, #4684). The Files tab
+  // refuses to change anything at a jar's name, so only a file where the content
+  // folder should be has a remedy there.
+  "plugins.error.inTheWay":
+    "Something in the server's files is in the way of the {noun}'s file: a file, folder or link at the name the file takes, or a file where the {nouns} folder should be. If it is a file where the {nouns} folder should be, move or delete it in the Files tab, then try again.",
   "plugins.error.invalidFilename":
     "This file name cannot be used for a {noun}. Rename the file so its name has no control characters, / or \\, and is not too long, then upload it again.",
   "plugins.error.catalogInvalidFilename":

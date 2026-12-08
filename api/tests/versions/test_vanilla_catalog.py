@@ -9,6 +9,7 @@ from mc_server_dashboard_api.versions.adapters.vanilla import (
     VanillaCatalog,
 )
 from mc_server_dashboard_api.versions.domain.errors import UnknownVersionError
+from mc_server_dashboard_api.versions.domain.fetcher import FetchNotFoundError
 from mc_server_dashboard_api.versions.domain.value_objects import (
     HashAlgorithm,
     ServerType,
@@ -63,6 +64,16 @@ async def test_resolve_unknown_version_raises() -> None:
     catalog, _ = _catalog()
     with pytest.raises(UnknownVersionError):
         await catalog.resolve(ServerType.VANILLA, "9.9.9")
+
+
+@pytest.mark.asyncio
+async def test_resolve_raises_unknown_when_detail_404s() -> None:
+    """The manifest lists the version, but its detail URL answers 404 (#4668)."""
+    fetcher = FakeJsonFetcher({_MANIFEST_URL: _MANIFEST}, not_found_urls={_VERSION_URL})
+    catalog = VanillaCatalog(fetcher=fetcher)
+    with pytest.raises(UnknownVersionError) as excinfo:
+        await catalog.resolve(ServerType.VANILLA, "1.21.1")
+    assert isinstance(excinfo.value.__cause__, FetchNotFoundError)
 
 
 @pytest.mark.asyncio

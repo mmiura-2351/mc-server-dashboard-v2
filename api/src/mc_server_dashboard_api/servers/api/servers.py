@@ -91,6 +91,7 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
+from mc_server_dashboard_api.http_offset import QueryOffset
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
@@ -650,9 +651,10 @@ async def create_server(
         # The row committed but seeding the working set failed (issue #243). The
         # server is left unable to start (issue #4065): the remedy is to delete it
         # and create it again. The use case WARN-logged it. Surface a mapped 503
-        # rather than an unmapped 500. The row stands, so it is audited as the
-        # success path does (issue #3483); the 503 tells the caller the seeding
-        # failed.
+        # rather than an unmapped 500. The row was created, so it is audited as
+        # the success path does (issue #3483); the 503 tells the caller the
+        # seeding failed. It names the server only while the row still exists: a
+        # delete that took a lost lifecycle lock can remove it (issue #4416).
         await _record(
             recorder,
             ops.SERVER_CREATE,
@@ -660,7 +662,7 @@ async def create_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _seed_failed_with_server(exc.server_id) from exc
+        raise _seed_failed_with_server(exc) from exc
     await _record(
         recorder, ops.SERVER_CREATE, authorized, community_id, server.id.value
     )
@@ -703,8 +705,11 @@ async def import_server(
     (#243); ``accept_eula`` is never implied. The archive contents then publish as
     the initial working set through the hardened extraction (zip-slip / size / entry
     caps -> 413 / 422). A publish failure after the row commits is 503
-    ``seed_failed``: the row stands but cannot start, as its working set is only
-    what was written (issue #4065); delete it and import again.
+    ``seed_failed``: the row cannot start, as its working set is only what was
+    written (issue #4065); delete it and import again. The 503 carries a
+    ``server_id`` only while the row still exists: once the import's lifecycle
+    lock is lost, a delete can remove the server, which leaves nothing to delete
+    (issue #4416).
 
     **An archive that does not read (issue #3769).** A body the zip reader fails
     on — not a zip at all, cut short, damage the reader detects in a member, or an
@@ -862,7 +867,7 @@ async def import_server(
         # mapped 503. Every raise of this error on import follows the create
         # commit, so the row was created and is audited as the success path does
         # (issue #3483). It stands, unless a delete that took a lost lifecycle
-        # lock removed it before the plugin rows (issue #3065).
+        # lock removed it (issues #3065, #4416).
         await _record(
             recorder,
             ops.SERVER_IMPORT,
@@ -870,7 +875,7 @@ async def import_server(
             community_id,
             uuid.UUID(exc.server_id),
         )
-        raise _seed_failed_with_server(exc.server_id) from exc
+        raise _seed_failed_with_server(exc) from exc
     await _record(
         recorder, ops.SERVER_IMPORT, authorized, community_id, server.id.value
     )
@@ -1010,7 +1015,7 @@ async def list_sessions(
     ],
     use_case: Annotated[ListGameSessions, Depends(get_list_game_sessions)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: QueryOffset = 0,
 ) -> GameSessionListResponse:
     """List a server's recorded game sessions newest-first (``session:read``).
 
@@ -2153,14 +2158,17 @@ def _service_unavailable(reason: str) -> ProblemException:
     return problem(status.HTTP_503_SERVICE_UNAVAILABLE, reason)
 
 
-def _seed_failed_with_server(server_id: str) -> ProblemException:
+def _seed_failed_with_server(exc: WorkingSetSeedFailedError) -> ProblemException:
     # A create or import whose row committed (issue #4068): the 503 names the
     # server it created, which the caller can open and delete, as its 201 would
-    # have returned it.
+    # have returned it. A server a delete removed before the creation ended is
+    # not named: there is nothing left to open (issue #4416).
+    if exc.server_deleted:
+        return _service_unavailable("seed_failed")
     return problem(
         status.HTTP_503_SERVICE_UNAVAILABLE,
         "seed_failed",
-        extensions={"server_id": server_id},
+        extensions={"server_id": exc.server_id},
     )
 
 

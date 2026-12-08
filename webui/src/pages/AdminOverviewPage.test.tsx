@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -55,7 +55,8 @@ const WORKERS = {
       assigned_count: 1,
       last_heartbeat_at: NOW.toISOString(),
       registered_at: NOW.toISOString(),
-      capabilities: { drivers: ["container"], max_servers: 4, resources: {} },
+      // No cap: max_servers 0 (#4540).
+      capabilities: { drivers: ["container"], max_servers: 0, resources: {} },
     },
     {
       id: "worker-c",
@@ -189,6 +190,17 @@ describe("admin overview stats", () => {
     expect(screen.getByText("worker-a")).toBeInTheDocument();
     expect(screen.getByText("worker-b")).toBeInTheDocument();
     expect(screen.getByText("worker-c")).toBeInTheDocument();
+
+    // Load: a capped worker shows assigned / max; max_servers 0 means no cap,
+    // so worker-b shows ∞ rather than "1 / 0" (#4540).
+    const rowOf = (id: string) => {
+      const row = screen.getByText(id).closest("tr");
+      if (row === null) throw new Error(`no row for ${id}`);
+      return within(row);
+    };
+    expect(rowOf("worker-a").getByText("2 / 8")).toBeInTheDocument();
+    expect(rowOf("worker-b").getByText("1 / ∞")).toBeInTheDocument();
+    expect(rowOf("worker-b").queryByText("1 / 0")).not.toBeInTheDocument();
   });
 
   it("shows the error state when a stats endpoint fails", async () => {

@@ -64,6 +64,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     ScheduleRun,
     WarningStep,
     next_interval_run,
+    require_name_fits,
 )
 from mc_server_dashboard_api.servers.domain.schedule_repository import ScheduleRef
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
@@ -247,6 +248,7 @@ class CreateSchedule:
             cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
             if cadence.cron is not None:
                 self.calculator.validate(cadence.cron)
+            require_name_fits(name)
             now = self.clock.now()
             schedule = Schedule(
                 id=ScheduleId.new(),
@@ -363,6 +365,8 @@ class UpdateSchedule:
                 cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
                 if cadence.cron is not None:
                     self.calculator.validate(cadence.cron)
+            if name is not None:
+                require_name_fits(name)
             new_enabled = existing.enabled if enabled is None else enabled
             now = self.clock.now()
             updated = replace(

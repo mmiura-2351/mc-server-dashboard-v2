@@ -69,13 +69,13 @@ class FabricCatalog(VersionCatalog):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_fabric(server_type)
         try:
-            games = await self.fetcher.get_json_cached(_GAME_URL, validate=_entries)
+            games = await self.fetcher.get_json_cached(_GAME_URL, validate=_listing)
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FABRIC, version=str(entry["version"]))
-            for entry in _entries(games)
+            for entry in _listing(games)
             if entry.get("stable") is True and "version" in entry
         ]
 
@@ -89,8 +89,12 @@ class FabricCatalog(VersionCatalog):
             raise UnknownVersionError(f"fabric {version}") from exc
         if not _entries(loaders_for_game):
             raise UnknownVersionError(f"fabric {version}")
-        loaders = await self.fetcher.get_json(_LOADER_URL)
-        installers = await self.fetcher.get_json(_INSTALLER_URL)
+        try:
+            loaders = await self.fetcher.get_json(_LOADER_URL, validate=_listing)
+            installers = await self.fetcher.get_json(_INSTALLER_URL, validate=_listing)
+        except FetchNotFoundError as exc:
+            # A listing itself is missing: the source is unusable (#4378).
+            raise CatalogUnavailableError(str(exc)) from exc
         loader = _newest_stable(loaders, f"fabric {version}: no stable loader")
         installer = _newest_stable(installers, f"fabric {version}: no stable installer")
         return JarSource(
@@ -111,6 +115,19 @@ def _entries(payload: object) -> list[dict[str, Any]]:
     if not isinstance(payload, list):
         raise UnknownVersionError("malformed fabric response")
     return [e for e in payload if isinstance(e, dict)]
+
+
+def _listing(payload: object) -> list[dict[str, Any]]:
+    """The entries of a game, loader or installer listing, which is never empty.
+
+    No source ever lists nothing: refuse it, so it keeps the cache (#4392). The
+    per-game loader list is not one of these: there ``[]`` is an unknown game.
+    """
+
+    entries = _entries(payload)
+    if not entries:
+        raise UnknownVersionError("empty fabric listing")
+    return entries
 
 
 def _newest_stable(payload: object, missing: str) -> str:

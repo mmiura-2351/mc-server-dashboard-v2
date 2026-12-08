@@ -59,13 +59,21 @@ class VanillaCatalog(VersionCatalog):
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         _require_vanilla(server_type)
-        manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_versions)
+        try:
+            manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_versions)
+        except FetchNotFoundError as exc:
+            # The listing itself is missing: the source is unusable (#4378).
+            raise CatalogUnavailableError(str(exc)) from exc
         entry = next(
             (e for e in _versions(manifest) if str(e.get("id")) == version), None
         )
         if entry is None or "url" not in entry:
             raise UnknownVersionError(f"vanilla {version}")
-        detail = await self.fetcher.get_json(str(entry["url"]))
+        try:
+            detail = await self.fetcher.get_json(str(entry["url"]))
+        except FetchNotFoundError as exc:
+            # The version's own document is missing: this version is unknown.
+            raise UnknownVersionError(f"vanilla {version}") from exc
         server = _server_download(detail)
         if server is None:
             raise UnknownVersionError(f"vanilla {version} has no server download")
@@ -89,7 +97,11 @@ def _versions(manifest: object) -> list[dict[str, Any]]:
     versions = manifest.get("versions", [])
     if not isinstance(versions, list):
         raise UnknownVersionError("malformed vanilla manifest")
-    return [v for v in versions if isinstance(v, dict)]
+    entries = [v for v in versions if isinstance(v, dict)]
+    if not entries:
+        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
+        raise UnknownVersionError("empty vanilla manifest")
+    return entries
 
 
 def _server_download(detail: object) -> dict[str, Any] | None:

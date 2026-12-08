@@ -13,6 +13,7 @@ boundary sees a typed error rather than a bare ``FetchError`` leaking out as a 5
 
 A 404 on a type's listing URL with a cold cache is the same case for the listing
 and the create path: the source is unusable, not a version unknown (issue #4316).
+So is a 404 on a listing URL that ``resolve`` reads for the start path (#4378).
 """
 
 from __future__ import annotations
@@ -39,9 +40,16 @@ from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError as ServersCatalogUnavailableError,
 )
 from mc_server_dashboard_api.versions.adapters.composite import CompositeCatalog
-from mc_server_dashboard_api.versions.adapters.fabric import _GAME_URL, FabricCatalog
+from mc_server_dashboard_api.versions.adapters.fabric import (
+    _GAME_URL,
+    _INSTALLER_URL,
+    _LOADER_URL,
+    FabricCatalog,
+    _loader_for_game_url,
+)
 from mc_server_dashboard_api.versions.adapters.forge import (
     _METADATA_URL,
+    _PROMOTIONS_URL,
     ForgeCatalog,
 )
 from mc_server_dashboard_api.versions.adapters.paper import _BASE, PaperCatalog
@@ -51,6 +59,8 @@ from mc_server_dashboard_api.versions.adapters.vanilla import (
     VanillaCatalog,
 )
 from mc_server_dashboard_api.versions.application.ensure_jar import EnsureJar
+from mc_server_dashboard_api.versions.domain.errors import CatalogUnavailableError
+from mc_server_dashboard_api.versions.domain.fetcher import FetchNotFoundError
 from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 from tests.identity.fakes import make_user
 from tests.versions.fakes import FakeDocumentFetcher, FakeJarPool, FakeJsonFetcher
@@ -198,3 +208,45 @@ async def test_create_validator_raises_typed_error_when_listing_404s(
     validator = CatalogVersionValidator(catalog=_listing_not_found_catalog())
     with pytest.raises(ServersCatalogUnavailableError):
         await validator.validate(server_type=server_type.value, version="1.21.1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("server_type", "listing_url"),
+    [
+        (ServerType.VANILLA, _MANIFEST_URL),
+        (ServerType.FABRIC, _LOADER_URL),
+        (ServerType.FABRIC, _INSTALLER_URL),
+        (ServerType.FORGE, _METADATA_URL),
+        (ServerType.FORGE, _PROMOTIONS_URL),
+    ],
+)
+async def test_resolve_raises_catalog_unavailable_when_listing_404s_cold_cache(
+    server_type: ServerType, listing_url: str
+) -> None:
+    # Every document before the listing URL is served, so resolve reaches it.
+    inner = FakeDocumentFetcher(
+        texts={
+            _METADATA_URL: (
+                "<metadata><versioning><versions>"
+                "<version>1.21.1-52.0.0</version>"
+                "</versions></versioning></metadata>"
+            )
+        },
+        payloads={
+            _loader_for_game_url("1.21.1"): [{"loader": {"version": "0.16.0"}}],
+            _LOADER_URL: [{"version": "0.16.0", "stable": True}],
+        },
+        not_found_urls={listing_url},
+    )
+    fetcher = RetryCachingFetcher(inner=inner, attempts=2, sleep=_no_sleep)
+    catalog = CompositeCatalog(
+        by_type={
+            ServerType.VANILLA: VanillaCatalog(fetcher=fetcher),
+            ServerType.FABRIC: FabricCatalog(fetcher=fetcher),
+            ServerType.FORGE: ForgeCatalog(fetcher=fetcher),
+        }
+    )
+    with pytest.raises(CatalogUnavailableError) as excinfo:
+        await catalog.resolve(server_type, "1.21.1")
+    assert isinstance(excinfo.value.__cause__, FetchNotFoundError)

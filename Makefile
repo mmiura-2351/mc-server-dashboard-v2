@@ -383,8 +383,8 @@ bench-webui:
 # `openapi` npm script chains the two generators: `openapi:export` dumps
 # `app.openapi()` to webui/openapi.json (deterministic — sorted keys, stable
 # formatting; see api/src/.../export_openapi.py and its determinism test), then
-# `openapi:generate` runs openapi-typescript over that JSON to webui/src/api/
-# schema.ts. Mirrors the proto-gen / proto-check pair.
+# `openapi:generate` runs api/src/.../emit_schema_ts.py over that JSON to
+# webui/src/api/schema.ts. Mirrors the proto-gen / proto-check pair.
 # ---------------------------------------------------------------------------
 
 openapi-gen:
@@ -422,7 +422,6 @@ $(GOLANGCI_STAMP):
 bootstrap: $(GOLANGCI)
 	cd api && uv sync
 	cd webui && npm ci
-	cd webui/tools/openapi && npm ci
 
 # ---------------------------------------------------------------------------
 # Git hooks

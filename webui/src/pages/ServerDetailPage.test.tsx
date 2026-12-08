@@ -11,7 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Fragment, type ReactNode, useSyncExternalStore } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import {
   afterEach,
   beforeEach,
@@ -49,6 +49,7 @@ const SID = "s1";
 const mockApi = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
   patch: vi.fn(),
   delete: vi.fn(),
 }));
@@ -196,6 +197,7 @@ beforeEach(() => {
   setAccessToken("tok-1");
   mockApi.get.mockReset();
   mockApi.post.mockReset();
+  mockApi.put.mockReset();
   mockApi.patch.mockReset();
   mockApi.delete.mockReset();
   mockDownload.downloadFile.mockReset();
@@ -5016,6 +5018,144 @@ describe("ServerDetailPage Console tab", () => {
         expect(notPrevented).toBe(true);
       },
     );
+  });
+});
+
+// The Back button, against the in-memory router.
+function BackProbe() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      router-back
+    </button>
+  );
+}
+
+describe("ServerDetailPage a direct jump to another server (#4302)", () => {
+  // s2 came before s1 in this tab's history with the same file open, and its
+  // page and file are still cached, so Back shows it straight away.
+  const S2 = "s2";
+  const atRest = {
+    desired_state: "stopped",
+    observed_state: "stopped",
+    assigned_worker_id: null,
+  };
+  const entry = (sid: string) =>
+    `/communities/${CID}/servers/${sid}?file=a.txt#files`;
+  const contentKey = (sid: string) => ["files", "content", CID, sid, "a.txt"];
+  const s2File = { path: "a.txt", content_base64: btoa("S2-text") };
+
+  let restoreWs: () => void;
+  beforeEach(() => {
+    restoreWs = installMockWebSocket();
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.endsWith("&list=true")) {
+        return Promise.resolve({
+          path: "",
+          truncated: false,
+          entries: [{ name: "a.txt", kind: "file", size: 0 }],
+        });
+      }
+      if (path.includes(`/servers/${SID}/files?`)) {
+        return Promise.resolve({
+          path: "a.txt",
+          content_base64: btoa("S1-old"),
+        });
+      }
+      // s2's file is read again on the jump: held, so only its cache shows.
+      if (path.includes(`/servers/${S2}/files?`)) {
+        return new Promise(() => {});
+      }
+      return Promise.resolve(
+        path.endsWith(`/servers/${S2}`)
+          ? server({ ...atRest, id: S2, name: "creative" })
+          : server(atRest),
+      );
+    });
+  });
+  afterEach(() => restoreWs());
+
+  function renderJump() {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(
+      serverKey(CID, S2),
+      server({ ...atRest, id: S2, name: "creative" }),
+    );
+    queryClient.setQueryData(contentKey(S2), s2File);
+    render(
+      <MemoryRouter initialEntries={[entry(S2), entry(SID)]} initialIndex={1}>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <Routes>
+              <Route
+                path="/communities/:cid/servers/:sid"
+                element={<ServerDetailPage />}
+              />
+            </Routes>
+            <BackProbe />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    return queryClient;
+  }
+
+  const editor = () =>
+    screen.getByLabelText(t("files.editorLabel")) as HTMLTextAreaElement;
+  const saveButton = () =>
+    screen.getByRole("button", { name: t("files.save") });
+
+  async function typeOnS1(text: string) {
+    await screen.findByDisplayValue("S1-old");
+    fireEvent.change(editor(), { target: { value: text } });
+  }
+
+  async function jumpToS2() {
+    fireEvent.click(screen.getByRole("button", { name: "router-back" }));
+    await screen.findByRole("heading", { level: 1, name: "creative" });
+  }
+
+  it("shows s2's file after a jump from s1's draft, and saves s2's text to s2", async () => {
+    mockApi.put.mockResolvedValue(undefined);
+    renderJump();
+    await typeOnS1("S1-draft");
+
+    await jumpToS2();
+
+    expect(editor().value).toBe("S2-text");
+    fireEvent.change(editor(), { target: { value: "S2-edit" } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
+    const [path, init] = mockApi.put.mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    expect(path).toContain(`/servers/${S2}/files?path=a.txt`);
+    expect(JSON.parse(init.body)).toEqual({ content_base64: btoa("S2-edit") });
+  });
+
+  it("leaves s2's cached file alone when s1's save answers after the jump", async () => {
+    let answer: () => void = () => {};
+    mockApi.put.mockReturnValue(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const queryClient = renderJump();
+    await typeOnS1("S1-saved");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalled());
+
+    await jumpToS2();
+    await act(async () => answer());
+    await screen.findByText(t("files.saved"));
+
+    expect(queryClient.getQueryData(contentKey(S2))).toEqual(s2File);
   });
 });
 
