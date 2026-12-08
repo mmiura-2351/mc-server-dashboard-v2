@@ -1,4 +1,10 @@
-import { expect, test } from "@playwright/test";
+import {
+  type APIRequestContext,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
 import {
   login,
   provisionCommunity,
@@ -79,23 +85,18 @@ test("a long MOTD line does not widen the dashboard", async ({
   }
 });
 
-// The browser's menu Redo after a keyboard undo in the MOTD text box (issue
-// #4386): it redoes, colours included. Chromium greys out its Redo, and fires
-// no `historyRedo`, unless it made the undo itself. The test sends the Redo as
-// the context menu does, as a Redo editing command, which only Chromium's
-// DevTools protocol can send.
-test("the browser's Redo redoes a keyboard undo in the MOTD text box", async ({
-  page,
-  request,
-  browserName,
-}) => {
-  test.skip(browserName !== "chromium", "sends Redo over the CDP");
-  const owner = uniqueUser("motdredo");
+// The MOTD text box on the Settings page of a new server whose MOTD is
+// `§aAB§cCD`: a green AB and a red CD.
+async function openMotdEditor(
+  page: Page,
+  request: APIRequestContext,
+): Promise<Locator> {
+  const owner = uniqueUser("motdedit");
   const { id: ownerId } = await registerUser(request, owner);
   const { id: communityId } = await provisionCommunity(
     request,
     ownerId,
-    uniqueName("MotdRedo"),
+    uniqueName("MotdEdit"),
   );
   const token = await login(request, owner.username, owner.password);
   const created = await request.post(
@@ -119,6 +120,29 @@ test("the browser's Redo redoes a keyboard undo in the MOTD text box", async ({
   await page.getByRole("tab", { name: "Settings" }).click();
   const box = page.getByRole("textbox", { name: "MOTD", exact: true });
   await expect(box).toHaveValue("ABCD");
+  return box;
+}
+
+// The MOTD with its codes, as raw mode shows it.
+async function expectRawMotd(page: Page, value: string): Promise<void> {
+  await page.getByRole("button", { name: "Raw codes" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "MOTD with its § codes" }),
+  ).toHaveValue(value);
+}
+
+// The browser's menu Redo after a keyboard undo in the MOTD text box (issue
+// #4386): it redoes, colours included. Chromium greys out its Redo, and fires
+// no `historyRedo`, unless it made the undo itself. The test sends the Redo as
+// the context menu does, as a Redo editing command, which only Chromium's
+// DevTools protocol can send.
+test("the browser's Redo redoes a keyboard undo in the MOTD text box", async ({
+  page,
+  request,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "sends Redo over the CDP");
+  const box = await openMotdEditor(page, request);
 
   // Delete the green B and the red C, then undo with the keyboard.
   await box.focus();
@@ -137,8 +161,22 @@ test("the browser's Redo redoes a keyboard undo in the MOTD text box", async ({
   });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
   await expect(box).toHaveValue("AD");
-  await page.getByRole("button", { name: "Raw codes" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "MOTD with its § codes" }),
-  ).toHaveValue("§aA§cD");
+  await expectRawMotd(page, "§aA§cD");
+});
+
+// Undoing a recolour keeps the selection, so the toolbar acts on it again,
+// also when the browser holds a step of its own for the text typed before.
+test("undoing a recolour in the MOTD text box keeps the selection", async ({
+  page,
+  request,
+}) => {
+  const box = await openMotdEditor(page, request);
+  await box.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" hi");
+  await page.keyboard.press("Control+a");
+  await page.getByRole("button", { name: "Gold", exact: true }).click();
+  await page.keyboard.press("Control+z");
+  await page.getByRole("button", { name: "Red", exact: true }).click();
+  await expectRawMotd(page, "§cABCD hi");
 });
