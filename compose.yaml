@@ -419,7 +419,8 @@ services:
       # because what compose puts in the container wins (issue #2585). Those are
       # DATABASE__URL (composed from the POSTGRES_* values), WEBUI__DIST_DIR and
       # STORAGE__FS__ROOT (paths inside the image / the mounted volume),
-      # STORAGE__OBJECT__ENDPOINT (the in-compose gateway) and
+      # STORAGE__OBJECT__ENDPOINT (the in-compose gateway),
+      # STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL (the in-compose volume server) and
       # CONTROL__TLS__INSECURE (the private-network posture) — each pinned for
       # the reason given where it appears. Every other entry is a knob an
       # operator sets in .env: a `${VAR:-default}`, or a bare name at the end of
