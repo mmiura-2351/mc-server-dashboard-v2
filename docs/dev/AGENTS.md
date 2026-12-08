@@ -177,13 +177,18 @@ Each one succeeds, or appears to; the damage surfaces later.
   A correct password has intermittently failed to verify against a hash the
   same process had just made (#3748). The api tests exposed to it (the logins
   in `tests/integration/test_auth_flow.py`, `test_register_user.py` and
-  `test_login_dummy_hash.py`, and the argon2 verifies in
-  `tests/identity/test_password_hasher.py`) then fail with
+  `test_login_dummy_hash.py`, the argon2 verifies in
+  `tests/identity/test_password_hasher.py`, and the report's own probes in
+  `tests/test_argon2_diagnostics.py`) then fail with
   an `AssertionError` whose message is a timestamped diagnostic report, in the
   api chain's log, and the gate's canary (below) writes `argon2-canary.log`
   beside it. Both are in `check-logs/`, or `check-logs.prev/` after one
   re-run, until the next gate run replaces them. Paste the whole report and
-  the canary log into #3748 before running the gate again. A login refused by
+  the canary log into #3748 before running the gate again.
+  `tests/tooling/test_argon2_canary.py::test_sigterm_stops_a_healthy_canary_with_its_totals`
+  is exposed too, and carries no report: it asserts that a canary of its own
+  counts no mismatch, so it fails with that canary's log as its message, a
+  `MISMATCH` line in it. A login refused by
   a lockout or throttle says so in its first line and skips the probes; that
   is not this flake. To read the report: if the stored hash verifies `True` on
   every re-verify, the refusal was a verify-time transient (for a login, only
@@ -204,7 +209,7 @@ Each one succeeds, or appears to; the damage surfaces later.
   native ones included. The printed hash can be re-verified in a fresh process
   at any time afterwards. `<password>` is the password the failing test used:
   its `_PASSWORD` constant (`_VALID_PASSWORD` in `test_register_user.py`, a
-  literal in `test_password_hasher.py`), `Wm7!qz#Lp2vT` in all four, except
+  literal in `test_password_hasher.py`), `Wm7!qz#Lp2vT` in all five, except
   that the login dummy-hash check in `test_password_hasher.py` verifies
   `_DUMMY_VERIFY_PLAINTEXT` from `dependencies.py`. This
   prints `True`, or raises `VerifyMismatchError` when the hash itself is bad:

@@ -623,7 +623,13 @@ walk keeps a member it has walked past (issue #3931): `tarfile` keeps every
 member it reads, its PAX records included, unless the `TarFile` is opened
 with `stream=True`, as every walk's now is, and the fs snapshot ingest
 extracts each member as it reaches it rather than through `extractall`, which
-kept every directory member. So the members a walk reads no longer grow its
+kept every directory member to set its modification time once its entries were
+in. (The fs ingest, `_extract_tar_into`, sets each member's modification time
+as it extracts it, and each entry it creates in a directory after that moves
+the directory's: a directory listed before its entries, as the Worker packs
+one, ends at the time its last entry was extracted, and an empty one, or one
+listed after its entries, keeps its member's.) So the members a walk reads
+no longer grow its
 memory: a walk of 1,000 members holding all the characters the limit allows, 8 Mi
 plus 16 Ki a member, peaked at 24 MiB with ASCII values and at 95 MiB with UCS-4
 ones, and peaks at 0.1 MiB and 0.9 MiB. What does grow with the member count is
