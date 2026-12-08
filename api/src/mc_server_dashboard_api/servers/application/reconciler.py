@@ -244,10 +244,11 @@ retry on the short grace rather than the full one. The registration that brought
 the Worker back marked the row ``unknown`` before it retired the snapshot (issue
 #4463), unless the row reads ``crashed``. So the retry sends the stop again, and
 the Worker's ``SERVER_NOT_FOUND`` answer takes the snapshot; a ``crashed`` row
-gets the snapshot again. Both floors hold: the Worker answered the stop, so that
-round trip is over, it is sending nothing of the snapshot, and a snapshot that
-fails waits for that upload (issue #4004). A session end the API saw as a drop
-is not recorded, so that row still waits a full grace from the drop.
+gets the snapshot again. Both floors hold: the Worker answered the stop or
+reported the process gone, so no stop of this flow is still running, it is
+sending nothing of the snapshot, and a snapshot that fails waits for that upload
+(issue #4004). A session end the API saw as a drop is not recorded, so that row
+still waits a full grace from the drop.
 
 Widening WHERE the predicate is true does not widen WHAT the short grace assumes.
 The two gates it rides on are unchanged, and they are what the long grace's floors

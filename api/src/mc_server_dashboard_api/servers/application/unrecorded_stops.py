@@ -40,9 +40,10 @@ So is a final snapshot that a reconnect retired (issue #4007): the Worker's new
 session registered before the API read it disconnected, so it reads connected
 with no drop instant. The row stays held, as after any session end. That
 registration marked it ``unknown`` first (issue #4463), unless it reads
-``crashed``, so the retry sends the stop again, which the Worker answered once
-already, and takes the snapshot on its ``SERVER_NOT_FOUND`` answer; a
-``crashed`` row gets the snapshot again. A session end the API saw as a drop is
+``crashed``, so the retry sends the stop again, which the #930 floor allows as
+the Worker answered the stop or reported the process gone, and takes the
+snapshot on its ``SERVER_NOT_FOUND`` answer; a ``crashed`` row gets the snapshot
+again. A session end the API saw as a drop is
 not recorded: that Worker may be back with the working set, and the row waits
 the full grace from the drop.
 

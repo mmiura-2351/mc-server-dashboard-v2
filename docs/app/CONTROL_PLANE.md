@@ -1788,7 +1788,8 @@ server whose container its boot sweep removed (Section 4.1). A server the Worker
 neither holds nor swept gets no report and stays `unknown` for the reconciler,
 even when the write at the drop failed, or when the API never read the drop
 before the Worker registered again: the registration makes the write before its
-ack (Section 4.1).
+ack, stamped with the session's end, or with its own instant for a session it
+supersedes (Section 4.1).
 After a reconnect, a `StatusChange` whose send failed as the previous session
 ended goes out first, before the re-report and anything newer for its server, so
 even a crash of an instance the Worker has since forgotten reaches the API, with
