@@ -1106,11 +1106,13 @@ Notes:
   it, so an operator who made one checks the server's files.
   A start's own instance records no row: the start clears the mark before it
   sends `StartServer`, so a start whose answer was lost converges without
-  one. Two cases record one for that instance anyway, since the server does
-  not record who set the mark a write clears. Both follow such a start with a
-  re-sent start that hydrates the Worker, and so marks the server again: that
-  hydrate gets no answer, which keeps the mark for the next `running` write
-  to clear, or the instance's `running` report lands while that hydrate is in
+  one. The server does not record who set the mark a write clears, though. A
+  re-sent start that hydrates the Worker marks the server again (the note
+  after next), and a `running` write that clears that mark records a row,
+  even for an instance the server already ran. This was seen for the instance
+  of a start whose answer was lost, in two ways: the re-sent start's hydrate
+  got no answer, which kept the mark for the next `running` write to clear,
+  or the instance's `running` report landed while that hydrate was in
   flight.
   For a stopped server, the API sends such an instance a stop when its Worker
   next reports it (Section 6), which narrows the window in which a start finds
