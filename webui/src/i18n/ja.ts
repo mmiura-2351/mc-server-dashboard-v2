@@ -1457,6 +1457,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバー停止（プラットフォーム管理者）",
   "communitySettings.audit.op.server:admin_delete":
     "サーバー削除（プラットフォーム管理者）",
+  "communitySettings.audit.op.server:set_worker": "サーバーのWorker選択",
   "communitySettings.audit.op.server:export": "サーバーエクスポート",
   "communitySettings.audit.op.server:import": "サーバーインポート",
   "communitySettings.audit.op.backup:create": "バックアップ作成",

@@ -68,10 +68,12 @@ from mc_server_dashboard_api.dependencies import (
     get_list_game_sessions,
     get_list_servers,
     get_read_server,
+    get_read_server_worker,
     get_release_held_server,
     get_resolve_server_export,
     get_restart_server,
     get_send_server_command,
+    get_set_server_worker,
     get_settings,
     get_start_server,
     get_stop_server,
@@ -136,6 +138,10 @@ from mc_server_dashboard_api.servers.application.manage_server import (
 )
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
+)
+from mc_server_dashboard_api.servers.application.server_worker import (
+    ReadServerWorker,
+    SetServerWorker,
 )
 from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigInvalidShapeError,
@@ -209,6 +215,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ServerId,
     ServerName,
+    WorkerId,
 )
 from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError,
@@ -292,6 +299,16 @@ class UpdateServerRequest(BaseModel):
     # every other key; 422 ``memory_limit_requires_config`` when ``config`` is
     # omitted.
     memory_limit_mb: int | None = None
+
+
+class ServerWorkerBody(BaseModel):
+    """The Worker the server is pinned to, or ``null`` for automatic (#4096).
+
+    The key is required: ``null`` is a choice, automatic placement, so a body
+    that leaves it out is a 422 rather than a clear.
+    """
+
+    worker_id: uuid.UUID | None
 
 
 class ServerCommandRequest(BaseModel):
@@ -1450,6 +1467,97 @@ async def update_server(
         has_enabled_geyser=await _has_enabled_geyser(server, join_config, bedrock),
         has_enabled_backup_schedule=await backup_schedules.for_server(server.id),
     )
+
+
+_SERVER_WORKER_PATH = "/communities/{community_id}/servers/{server_id}/worker"
+
+
+@router.get(_SERVER_WORKER_PATH)
+async def read_server_worker(
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    authz: Annotated[
+        DeferredAuthz,
+        Depends(
+            require_deferred_authz(
+                resource_type=_SERVER_RESOURCE_TYPE,
+                resource_id_param="server_id",
+            )
+        ),
+    ],
+    use_case: Annotated[ReadServerWorker, Depends(get_read_server_worker)],
+) -> ServerWorkerBody:
+    """The Worker the server is pinned to, or `null` for automatic (issue #4096).
+
+    Needs `server:read` and `worker:manage`, which only the platform-admin flag
+    gives: a member without it gets 403 naming the permission it lacks. A
+    non-member, a platform admin included, gets 404, as does another
+    community's server. The server read does not carry the pin.
+    """
+
+    try:
+        worker_id = await use_case(
+            community_id=CommunityId(community_id),
+            server_id=ServerId(server_id),
+            authorize=authz.authorize,
+        )
+    except ServerNotFoundError as exc:
+        raise _not_found() from exc
+    except PermissionDeniedError as exc:
+        raise _forbidden(exc.permission) from exc
+    return ServerWorkerBody(worker_id=None if worker_id is None else worker_id.value)
+
+
+@router.put(_SERVER_WORKER_PATH)
+async def set_server_worker(
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    body: ServerWorkerBody,
+    authz: Annotated[
+        DeferredAuthz,
+        Depends(
+            require_deferred_authz(
+                resource_type=_SERVER_RESOURCE_TYPE,
+                resource_id_param="server_id",
+            )
+        ),
+    ],
+    use_case: Annotated[SetServerWorker, Depends(get_set_server_worker)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+) -> ServerWorkerBody:
+    """Pin the server to a Worker, or back to automatic with `null` (issue #4096).
+
+    A pinned server is placed only on that Worker: a start it cannot take is
+    409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,
+    `draining` or `full`. Any well-formed id is accepted, a Worker that has not
+    registered included. Needs `server:update` and `worker:manage`, which only
+    the platform-admin flag gives (403 naming the one missing); a non-member
+    gets 404. The server must be stopped and released: 409
+    `server_not_stopped`, or 409 `server_assigned` while a stop still holds its
+    Worker. Audited as `server:set_worker`.
+    """
+
+    try:
+        await use_case(
+            community_id=CommunityId(community_id),
+            server_id=ServerId(server_id),
+            worker_id=None if body.worker_id is None else WorkerId(body.worker_id),
+            authorize=authz.authorize,
+        )
+    except ServerNotFoundError as exc:
+        raise _not_found() from exc
+    except PermissionDeniedError as exc:
+        raise _forbidden(exc.permission) from exc
+    except ServerNotStoppedError as exc:
+        raise _conflict("server_not_stopped") from exc
+    except ServerAssignedError as exc:
+        raise server_assigned() from exc
+    except ServerBusyError as exc:
+        raise _conflict("server_busy") from exc
+    await _record(
+        recorder, ops.SERVER_SET_WORKER, authz.auth_user, community_id, server_id
+    )
+    return ServerWorkerBody(worker_id=body.worker_id)
 
 
 @router.delete(
