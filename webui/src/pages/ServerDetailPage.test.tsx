@@ -3763,7 +3763,15 @@ describe("ServerDetailPage settings Worker (#4096)", () => {
   }
 
   // A stopped, released server, so Apply is not held.
-  function routeWorker({ admin, pin }: { admin: boolean; pin: string | null }) {
+  function routeWorker({
+    admin,
+    pin,
+    workers = [listedWorker(LISTED)],
+  }: {
+    admin: boolean;
+    pin: string | null;
+    workers?: ReturnType<typeof listedWorker>[];
+  }) {
     const srv = server({
       desired_state: "stopped",
       observed_state: "stopped",
@@ -3779,7 +3787,7 @@ describe("ServerDetailPage settings Worker (#4096)", () => {
         });
       }
       if (path === "/api/workers") {
-        return Promise.resolve({ workers: [listedWorker(LISTED)] });
+        return Promise.resolve({ workers });
       }
       if (path === WORKER_PATH) {
         return Promise.resolve({ worker_id: pin });
@@ -3861,6 +3869,38 @@ describe("ServerDetailPage settings Worker (#4096)", () => {
     await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(2));
     expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
       body: JSON.stringify({ worker_id: null }),
+    });
+  });
+
+  // A choice not applied yet whose Worker leaves the list shows as the pin
+  // does then, so Apply sends what the select shows.
+  it("keeps a pending choice the refetched fleet no longer lists as not connected", async () => {
+    routeWorker({ admin: true, pin: null });
+    mockApi.put.mockImplementation((_path: string, init: RequestInit) =>
+      Promise.resolve(JSON.parse(init.body as string)),
+    );
+    const { queryClient } = renderPage(
+      `/communities/${CID}/servers/${SID}#settings`,
+    );
+    const select = (await screen.findByLabelText(
+      t("serverDetail.worker.label"),
+    )) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: LISTED } });
+
+    routeWorker({ admin: true, pin: null, workers: [] });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["workers"] }));
+
+    const shown = t("serverDetail.worker.notConnected", { id: "a1b2c3d4" });
+    await waitFor(() =>
+      expect(select.selectedOptions[0].textContent).toBe(shown),
+    );
+    expect(select.value).toBe(LISTED);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.worker.apply") }),
+    );
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
+    expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
+      body: JSON.stringify({ worker_id: LISTED }),
     });
   });
 });
