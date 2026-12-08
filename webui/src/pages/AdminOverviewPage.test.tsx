@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../auth/tokenStore.ts";
 import { t } from "../i18n/index.ts";
@@ -245,8 +245,11 @@ describe("admin overview stats", () => {
 
       await screen.findByRole("heading", { name: t("admin.overview.fleet") });
       const storageTile = tileByLabel(t("admin.overview.storage"));
+      // The tile loads on its own, so the fleet heading does not wait for it.
+      await waitFor(() =>
+        expect(storageTile.querySelector(".hint")?.textContent).toBe(hint),
+      );
       expect(storageTile.querySelector(".value")?.textContent).toBe(value);
-      expect(storageTile.querySelector(".hint")?.textContent).toBe(hint);
     },
   );
 
@@ -282,10 +285,12 @@ describe("admin overview stats", () => {
         ?.textContent,
     ).toBe("31 · 12.4 GiB");
     const storageTile = tileByLabel(t("admin.overview.storage"));
-    expect(storageTile.querySelector(".value")?.textContent).toBe("—");
-    expect(storageTile.querySelector(".hint")?.textContent).toBe(
-      t("admin.overview.storageLoadError"),
+    await waitFor(() =>
+      expect(storageTile.querySelector(".hint")?.textContent).toBe(
+        t("admin.overview.storageLoadError"),
+      ),
     );
+    expect(storageTile.querySelector(".value")?.textContent).toBe("—");
   });
 
   it("shows the error state when a stats endpoint fails", async () => {

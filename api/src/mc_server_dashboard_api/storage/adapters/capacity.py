@@ -48,7 +48,7 @@ class StatvfsCapacityProbe(CapacityProbe):
         except OSError as exc:
             raise CapacityProbeError(f"statvfs({self._root}) failed: {exc}") from exc
         if stat.f_blocks == 0:
-            # A pseudo filesystem (/proc, a FUSE mount with no statfs) has no size.
+            # A pseudo filesystem such as /proc reports no size.
             raise CapacityProbeError(f"statvfs({self._root}) reported no size")
         return CapacityReading(
             total_bytes=stat.f_blocks * stat.f_frsize,
