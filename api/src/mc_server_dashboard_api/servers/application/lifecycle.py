@@ -1031,9 +1031,9 @@ class StartServer:
             # any other way, cancelled or interrupted included, leaves them owed.
             await _clear_applied_group_files(self.uow, server_id, owed_group_files)
             # Answer with the row as the launch left it (issue #3740). ``server``
-            # was read before the launch: it lacks what ``_launch`` wrote, the
-            # cleared ``awaiting_hydrate`` and the delivered JAR, and the Worker's
-            # reports of the start, which another writer commits.
+            # was read before the launch: it lacks the JAR ``_launch`` recorded as
+            # delivered, and the Worker's reports of the start, which another
+            # writer commits.
             async with self.uow:
                 return await _load(self.uow, community_id, server_id)
         if outcome.status is CommandStatus.INVALID_STATE:
