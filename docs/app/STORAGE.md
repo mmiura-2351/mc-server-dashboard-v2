@@ -2839,10 +2839,12 @@ does not.
 ### 7.5 Capacity reading
 
 The API reads how full the store's filesystem is, so that a platform admin sees
-it before the disk fills (issue #4151). This is one read-only measurement behind
-a Port of its own, `CapacityProbe` (`storage/domain/capacity.py`), not an
-operation of the `Storage` Port. No data operation depends on it, and a backend
-that cannot be measured has no probe.
+it before the disk fills, and so that scheduled backups stop before it does
+(issue #4151). This is one read-only measurement behind a Port of its own,
+`CapacityProbe` (`storage/domain/capacity.py`), not an operation of the
+`Storage` Port. The only data operation that depends on it is the scheduled
+backup, which is skipped at the level `low` and runs at every other level. A
+backend that cannot be measured has no probe.
 
 | Backend | What the probe reads | Reported as |
 |---|---|---|
@@ -2876,23 +2878,27 @@ seconds. Every reader gets the last reading and never waits on the probe; the
 platform-admin endpoint `GET /api/storage/capacity` is one (WEBUI_SPEC.md
 Section 2.4). The level is:
 
+- `low` below 10% free, where a scheduled backup that would write an archive
+  is skipped (CONFIGURATION.md Section 5.14);
 - `warn` below 15% free, `ok` at or above it;
 - `unknown` with no probe, before the first reading, and once the last reading
   is more than five minutes old. A failed reading keeps the last good one,
-  which sets the level until then.
+  which sets the level until then. Scheduled backups run at `unknown`.
 
-The 15% is a constant. Each change of level is logged once: a WARNING on
-entering `warn` (`store capacity low`) or `unknown` (`store capacity unknown`,
-with the last error), and an INFO on the return to `ok`. A store whose free
-space hovers at 15% logs once per crossing, at most once a minute.
+The 15% and the 10% are constants. Each change of level is logged once: a
+WARNING on entering `warn` or `low` (`store capacity low`, naming the threshold
+the reading is below: 15% at `warn`, 10% at `low`, whichever way it moved) or
+`unknown` (`store capacity unknown`, with the last error), and an INFO on the
+return to `ok`. A store whose free space hovers at a threshold logs
+once per crossing, at most once a minute.
 
 **The boundary it relaxes.** Issue #2251 kept SeaweedFS-specific calls out of
 app code, and issue #2267 left alerting to the deploy layer. Issue #4151 relaxes
 that for this one read-only GET, confined to the probe adapter
-(`storage/adapters/capacity.py`). The API alerts no one. The host check in
-DEPLOYMENT.md Section 5 stays: it is the check that mails, the one that runs
-while the API is down, and the only one that watches PostgreSQL's volume and the
-scratch directory when they are on another filesystem.
+(`storage/adapters/capacity.py`). The API mails and pages no one. The host
+check in DEPLOYMENT.md Section 5 stays: it is the check that mails, the one that
+runs while the API is down, and the only one that watches PostgreSQL's volume
+and the scratch directory when they are on another filesystem.
 
 Only the volume server at the configured URL is read: on a SeaweedFS with
 several volume servers, the figures are that one server's.

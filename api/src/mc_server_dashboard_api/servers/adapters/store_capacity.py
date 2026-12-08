@@ -5,7 +5,7 @@ once a minute, on a lifespan task, and answers every reader from the last one,
 so no request and no tick waits on the probe. A failed reading keeps the last
 good one, which sets the level for :data:`STALE_AFTER_SECONDS`; after that the
 level is ``unknown``. Each change of level is logged once: a WARNING on entering
-``warn`` or ``unknown``, an INFO on the return to ``ok``.
+``warn``, ``low`` or ``unknown``, an INFO on the return to ``ok``.
 
 ``UnmeasuredStoreCapacity`` stands for a backend with no probe (STORAGE.md
 Section 7.5): always ``unknown``, with no probe named.
@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from mc_server_dashboard_api.core.adapters.periodic_runner import run_periodic
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.store_capacity import (
+    REFUSE_BELOW_PERCENT,
     WARN_BELOW_PERCENT,
     CapacityLevel,
     CapacityStatus,
@@ -102,6 +103,16 @@ class WatchedStoreCapacity(StoreCapacity):
                 status.total_bytes,
                 _percent(status.free_bytes, status.total_bytes),
                 WARN_BELOW_PERCENT,
+            )
+        elif status.level is CapacityLevel.LOW:
+            assert status.total_bytes is not None and status.free_bytes is not None
+            _LOG.warning(
+                "store capacity low: %s of %s bytes free (%s%%), below %s%%;"
+                " scheduled backups are skipped",
+                status.free_bytes,
+                status.total_bytes,
+                _percent(status.free_bytes, status.total_bytes),
+                REFUSE_BELOW_PERCENT,
             )
         elif status.level is CapacityLevel.UNKNOWN:
             since = (

@@ -19,6 +19,12 @@ export const ja: Record<TranslationKey, string> = {
   "shell.language": "言語",
   "shell.language.en": "English",
   "shell.language.ja": "日本語",
+  // ストレージのバナー (#4151)。プラットフォーム管理者向け。
+  "shell.storageWarn":
+    "ストレージの空きが少なくなっています（空きが {percent}% を下回っています）。",
+  "shell.storageLow":
+    "ストレージの空きがほとんどありません（空きが {percent}% を下回っています）。スケジュールによるバックアップはスキップされます。",
+  "shell.storageBannerLink": "プラットフォーム概要を開く",
 
   // Sidebar navigation (WEBUI_SPEC.md Section 5)
   "nav.community": "コミュニティ",
@@ -940,6 +946,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.notice.unknown":
     "スケジュールによる{action}の結果を確認できませんでした",
   "schedules.notice.recovered": "スケジュールによる{action}が再び成功しました",
+  "schedules.notice.skipped": "スケジュールによる{action}をスキップしました",
   "schedules.notice.action.command": "コマンド送信",
   "schedules.notice.action.start": "起動",
   "schedules.notice.action.stop": "停止",
@@ -1766,9 +1773,12 @@ export const ja: Record<TranslationKey, string> = {
   "admin.overview.storageFreeOf": "空き / 全体 {total}（{percent}%）",
   "admin.overview.storageOk": "正常",
   "admin.overview.storageWarn": "残りわずか",
+  "admin.overview.storageLow": "危険",
   "admin.overview.storageUnknown": "不明",
   "admin.overview.storageWarnsBelow": "空きが {percent}% を下回ると警告します",
   "admin.overview.storageWarnBelow": "空きが {percent}% を下回っています",
+  "admin.overview.storageRefuseBelow":
+    "空きが {percent}% を下回っています。スケジュールによるバックアップはスキップされます",
   "admin.overview.storageNotMeasured":
     "このストレージバックエンドでは測定しません",
   "admin.overview.storageNoReadingYet": "まだ測定値がありません",

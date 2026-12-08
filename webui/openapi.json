@@ -733,6 +733,7 @@
         "enum": [
           "ok",
           "warn",
+          "low",
           "unknown"
         ],
         "title": "CapacityLevel",
@@ -3974,7 +3975,7 @@
         "type": "object"
       },
       "StoreCapacityResponse": {
-        "description": "The store's free space as last measured (issue #4151, STORAGE.md 7.5).\n\n``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a\nbackend with nothing to measure it. ``level`` is ``warn`` below\n``warn_below_percent`` free and ``ok`` at or above it; it is ``unknown``\nwith no probe, before the first reading, and once the last reading is more\nthan five minutes old. The figures are the last reading's, ``None`` before\nthere is one.",
+        "description": "The store's free space as last measured (issue #4151, STORAGE.md 7.5).\n\n``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a\nbackend with nothing to measure it. ``level`` is ``low`` below\n``refuse_below_percent`` free, where scheduled backups are skipped, ``warn``\nbelow ``warn_below_percent`` and ``ok`` at or above it; it is ``unknown``\nwith no probe, before the first reading, and once the last reading is more\nthan five minutes old. The figures are the last reading's, ``None`` before\nthere is one.",
         "properties": {
           "free_bytes": {
             "anyOf": [
@@ -4013,6 +4014,10 @@
             ],
             "title": "Probe"
           },
+          "refuse_below_percent": {
+            "title": "Refuse Below Percent",
+            "type": "integer"
+          },
           "total_bytes": {
             "anyOf": [
               {
@@ -4035,7 +4040,8 @@
           "total_bytes",
           "free_bytes",
           "measured_at",
-          "warn_below_percent"
+          "warn_below_percent",
+          "refuse_below_percent"
         ],
         "title": "StoreCapacityResponse",
         "type": "object"

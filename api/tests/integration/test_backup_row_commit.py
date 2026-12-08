@@ -31,6 +31,9 @@ from mc_server_dashboard_api.core.adapters.database import create_session_factor
 from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
 )
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
@@ -120,6 +123,7 @@ async def _back_up(
                 uow=ServersUnitOfWork(factory), control_plane=FakeControlPlane()
             ),
             clock=FakeClock(_NOW),
+            store_capacity=UnmeasuredStoreCapacity(),
         )(community_id=community, server_id=server, source=BackupSource.MANUAL)
     return await UploadBackup(
         uow=ServersUnitOfWork(factory), backup_store=store, clock=FakeClock(_NOW)
@@ -220,6 +224,7 @@ async def test_a_create_cancelled_between_its_insert_and_its_commit_leaves_neith
                 uow=ServersUnitOfWork(factory), control_plane=FakeControlPlane()
             ),
             clock=FakeClock(_NOW),
+            store_capacity=UnmeasuredStoreCapacity(),
         )(community_id=community, server_id=server, source=BackupSource.SCHEDULED)
     )
     await uow.entered.wait()

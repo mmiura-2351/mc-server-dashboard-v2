@@ -38,6 +38,10 @@ from mc_server_dashboard_api.servers.adapters.schedule_loop import (
     drain_schedule_loop,
     run_schedule_loop,
 )
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+    WatchedStoreCapacity,
+)
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     PruneScheduledBackups,
@@ -83,6 +87,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     ScheduleRunOutcome,
     WarningStep,
 )
+from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -91,6 +96,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.storage.domain.capacity import (
+    CapacityProbe,
+    CapacityReading,
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.fakes import (
@@ -196,6 +205,7 @@ def _env(
     backup_store: FakeBackupArchiveStore | None = None,
     clock: FakeClock | None = None,
     store_generation: FakeStoreGenerationReader | None = None,
+    store_capacity: StoreCapacity | None = None,
     history_cap: int = 50,
     backup_retry_delay: dt.timedelta = dt.timedelta(minutes=30),
     warning_grace: dt.timedelta = WARNING_GRACE_FLOOR,
@@ -232,6 +242,7 @@ def _env(
                 backup_store=store,
                 snapshot_server=SnapshotServer(uow=uow, control_plane=cp),
                 clock=the_clock,
+                store_capacity=store_capacity or UnmeasuredStoreCapacity(),
             ),
         )
 
@@ -522,6 +533,118 @@ async def test_a_publish_between_two_runs_archives_again() -> None:
         (ScheduleRunOutcome.SKIPPED, "unchanged"),
     ]
     assert _archive_attempts(store) == 2
+
+
+# --- a scheduled backup while the store is low (issue #4151) ----------------
+#
+# Below 10% free a scheduled backup writes nothing, so the store keeps headroom
+# for snapshots and compaction. Manual backups still run. The reading goes
+# through the real watch, so the threshold is the one the API applies.
+
+
+class _Probe(CapacityProbe):
+    """Reads ``free_bytes`` of a 1000-byte filesystem."""
+
+    def __init__(self, free_bytes: int) -> None:
+        self.free_bytes = free_bytes
+
+    @property
+    def name(self) -> str:
+        return "fake"
+
+    async def read(self) -> CapacityReading:
+        return CapacityReading(total_bytes=1000, free_bytes=self.free_bytes)
+
+
+async def _read(capacity: WatchedStoreCapacity, probe: _Probe, free_bytes: int) -> None:
+    probe.free_bytes = free_bytes
+    await capacity.probe_once()
+
+
+async def _store_at(free_bytes: int) -> tuple[WatchedStoreCapacity, _Probe]:
+    probe = _Probe(free_bytes)
+    capacity = WatchedStoreCapacity(probe, clock=FakeClock(_NOW))
+    await capacity.probe_once()
+    return capacity, probe
+
+
+async def test_below_ten_percent_a_scheduled_backup_skips_and_a_manual_one_runs() -> (
+    None
+):
+    store = FakeBackupArchiveStore()
+    capacity, _ = await _store_at(99)
+    env = _env(backup_store=store, store_capacity=capacity)
+    schedule = _interval_backup_of_a_stopped_server(env)
+
+    await env.runner.tick()
+
+    assert _rows(env, schedule) == [(ScheduleRunOutcome.SKIPPED, "storage low")]
+    assert _archive_attempts(store) == 0
+    assert await env.uow.backups.list_for_server(schedule.server_id) == []
+
+    server = env.uow.servers.by_id[schedule.server_id]
+    manual = await CreateBackup(
+        uow=env.uow,
+        backup_store=store,
+        snapshot_server=SnapshotServer(uow=env.uow, control_plane=env.control_plane),
+        clock=env.clock,
+        store_capacity=capacity,
+    )(
+        community_id=server.community_id,
+        server_id=server.id,
+        source=BackupSource.MANUAL,
+    )
+    assert manual.source is BackupSource.MANUAL
+    assert _archive_attempts(store) == 1
+
+
+async def test_an_unchanged_server_below_ten_percent_is_skipped_unchanged() -> None:
+    capacity, probe = await _store_at(500)
+    env = _env(store_capacity=capacity)
+    schedule = _interval_backup_of_a_stopped_server(env)
+    await _run_occurrences(env, schedule, 1)
+
+    await _read(capacity, probe, 99)
+    await _run_occurrences(env, schedule, 1)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+    ]
+
+
+async def test_storage_low_notifies_once_per_schedule_until_another_outcome() -> None:
+    capacity, probe = await _store_at(99)
+    env = _env(store_capacity=capacity)
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await _run_occurrences(env, schedule, 2)
+    await _read(capacity, probe, 500)
+    await _run_occurrences(env, schedule, 1)
+    await _read(capacity, probe, 99)
+    await _run_occurrences(env, schedule, 1)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+    ]
+    skipped = (
+        server.id,
+        "schedule_skipped",
+        ScheduleAction.BACKUP,
+        None,
+        "storage low",
+    )
+    assert env.notifier.notifications == [skipped, skipped]
 
 
 # --- a backup of a server a Worker still holds (issue #3998) ---------------

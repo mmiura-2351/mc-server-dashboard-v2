@@ -14,6 +14,11 @@ export const en = {
   "shell.language": "Language",
   "shell.language.en": "English",
   "shell.language.ja": "日本語",
+  // Storage banner (#4151), for platform admins.
+  "shell.storageWarn": "Storage is running low: below {percent}% free.",
+  "shell.storageLow":
+    "Storage is critically low: below {percent}% free. Scheduled backups are skipped.",
+  "shell.storageBannerLink": "Open the platform overview",
 
   // Sidebar navigation (WEBUI_SPEC.md Section 5)
   "nav.community": "Community",
@@ -1108,6 +1113,7 @@ export const en = {
   "schedules.notice.failed": "Scheduled {action} failed",
   "schedules.notice.unknown": "Scheduled {action}: outcome unknown",
   "schedules.notice.recovered": "Scheduled {action} recovered",
+  "schedules.notice.skipped": "Scheduled {action} skipped",
   "schedules.notice.action.command": "command",
   "schedules.notice.action.start": "start",
   "schedules.notice.action.stop": "stop",
@@ -1981,9 +1987,12 @@ export const en = {
   "admin.overview.storageFreeOf": "free of {total} ({percent}%)",
   "admin.overview.storageOk": "ok",
   "admin.overview.storageWarn": "low",
+  "admin.overview.storageLow": "critical",
   "admin.overview.storageUnknown": "unknown",
   "admin.overview.storageWarnsBelow": "Warns below {percent}% free",
   "admin.overview.storageWarnBelow": "Below {percent}% free",
+  "admin.overview.storageRefuseBelow":
+    "Below {percent}% free: scheduled backups are skipped",
   "admin.overview.storageNotMeasured": "Not measured on this storage backend",
   "admin.overview.storageNoReadingYet": "No reading yet",
   "admin.overview.storageNoReadingSince": "No reading since {time}",

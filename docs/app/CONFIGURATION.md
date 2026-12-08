@@ -995,6 +995,21 @@ snapshot moves the generation. Rows from before this rule carry no generation,
 so the first scheduled run after the upgrade writes one archive. Deleting the
 newest scheduled backup makes the next run write one again.
 
+**A backup while the store is low** (issue #4151). A due `backup` occurrence
+that would write an archive writes none while the store's capacity level is
+`low`, below 10% free ([`STORAGE.md`](STORAGE.md) Section 7.5). The check comes
+after the one above, so a server at rest that has not changed is still recorded
+`unchanged`; a running server's snapshot is taken first, as for every scheduled
+backup. The skip is recorded as a `skipped` run with the detail `storage low`,
+and the schedule advances; no retention prune follows. The one-shot retry of a
+failed backup is skipped the same way. At the level `unknown`, with no probe
+or no recent reading, the backup runs. Manual and uploaded backups always run.
+The 10% is a constant. Unlike every other skip, this one is notified: the first
+`storage low` skip of a schedule sends a `schedule_skipped` notice
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6), and later ones stay
+silent until the schedule records any other outcome. That state is kept in
+memory, so an API restart may send the notice once more.
+
 **A backup on a server a stop still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and an archive taken before then would lack
 that snapshot (REQUIREMENTS.md Section 6.9). A due `backup` occurrence on such a

@@ -442,7 +442,7 @@ Execution backend: `container` (the only backend provided).
 | GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). A `since` or `until` with no UTC instant is `422 validation_error`: one whose offset moves it before year 1 or past year 9999 in UTC, or one with no offset, which is read as the API host's local time, on the first or the last day of that range, as is an `offset` past 2^63-1, PostgreSQL's largest `bigint`, here and on `/communities/{cid}/audit`, `/admin/users`, `/admin/communities` and `…/{sid}/sessions` (#4521). |
 | GET | `/communities/{cid}/audit` | Community-scoped audit (same filters minus `community`). |
 | GET | `/backups/statistics` `[A]` | Global backup statistics. |
-| GET | `/storage/capacity` `[A]` | The store's free space as last measured (#4151): `{level, probe, total_bytes, free_bytes, measured_at, warn_below_percent}`. `level` is `warn` below `warn_below_percent` free, `ok` at or above it, and `unknown` with no probe (`probe` null), before the first reading, or when the last one is more than five minutes old; the figures are then the last reading's, null before there is one. Always 200: it answers from the API's cached reading ([`STORAGE.md`](../app/STORAGE.md) Section 7.5). |
+| GET | `/storage/capacity` `[A]` | The store's free space as last measured (#4151): `{level, probe, total_bytes, free_bytes, measured_at, warn_below_percent, refuse_below_percent}`. `level` is `low` below `refuse_below_percent` free, where scheduled backups are skipped ([`CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14), `warn` below `warn_below_percent`, `ok` at or above it, and `unknown` with no probe (`probe` null), before the first reading, or when the last one is more than five minutes old; the figures are then the last reading's, null before there is one. Always 200: it answers from the API's cached reading ([`STORAGE.md`](../app/STORAGE.md) Section 7.5). |
 | GET | `/healthz` · `/readyz` | Liveness / readiness (ops-facing, not UI-core). The Prometheus exposition is not on this API — it has its own listener. |
 | GET | `/meta` | Deployment facts the Web UI reads before a server exists: `{relay_enabled, bedrock_enabled, default_memory_limit_mb, max_memory_limit_mb}`. Requires authentication. Used by the create wizard to decide whether to surface the game-port control (relay mode auto-allocates), and by the plugins tab to decide whether to show the Bedrock/Geyser discovery hint (`bedrock_enabled` = `relay_enabled` AND the deployment's Bedrock capability flag). |
 
@@ -465,7 +465,7 @@ Global resource pack library (not community-scoped) and per-server assignment.
 
 | Path | Notes |
 |---|---|
-| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{working_set_condition}` for a snapshot publish refused for the server's working set, or the publish that ends it (`null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, working_set_condition, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
+| `WS /communities/{cid}/servers/{sid}/events?streams=status,log,metrics,notification` | Typed frames `{stream, ts, payload}`. `status`: `{state, detail, reason}` for an observed transition (`reason`: the crash reason the Worker classified — `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` / `java_incompatible` / `out_of_memory` — or `""`; CONTROL_PLANE.md Section 6), `{desired_state}` for a change of the server's intent, `{assigned_worker_id}` for a placement or release (a release also carries `final_snapshot_refusal: null`), `{final_snapshot_refusal}` for a refusal of a stop's final snapshot recorded or cleared, `{final_snapshot_failure, final_snapshot_failed_worker_id}` for a stop released without its final snapshot, or still held while its final snapshot keeps meeting a session end (both `null` once cleared), `{working_set_condition}` for a snapshot publish refused for the server's working set, or the publish that ends it (`null` once cleared), `{backup_retention}` for a write of the backup retention policy (`null` once cleared), `{creation_incomplete: false}` for the end of the server's creation, or `{has_enabled_backup_schedule}` for a write of one of its backup schedules, each carried by the frame of the write that changed it (see below) · `log`: `{line, stream}` · `metrics`: `{cpu_millis, memory_bytes, player_count}` · `notification`: an operator notice about a scheduled action, as fields the UI words in its own language: `{kind: "schedule_failed", action, outcome, detail}` for one that failed (`outcome`: `failure`, or `unknown` when it may have run) and `{kind: "schedule_recovered", action, detail}` for the success that ends them, and `{kind: "schedule_skipped", action, detail}` for a backup skipped because the store is low, with the detail `storage low`, sent once until the schedule records another outcome (#4151) (`action`: the schedule's `command` / `start` / `stop` / `restart` / `backup`; `detail`: the API's sanitized cause, English text, `""` when none; 6.13) · `gap`: client fell behind (always delivered) · `snapshot`: `{state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, working_set_condition, backup_retention, creation_incomplete, has_enabled_backup_schedule}` (see below). |
 | `WS /communities/{cid}/events` | Community-wide **status + notification + servers** firehose; frames carry `server_id`. `servers`: `{change}`, `created` or `deleted`: the server the frame names joined or left the community's server set (see below). `snapshot`: `{servers: [{server_id, state, desired_state, assigned_worker_id, crash_reason, crash_detail, crash_not_restarted, final_snapshot_refusal, final_snapshot_failure, final_snapshot_failed_worker_id, working_set_condition, backup_retention, creation_incomplete, has_enabled_backup_schedule}]}` with `server_id: null` (see below). |
 
 Missed frames are never replayed (delivery is best-effort), so a connection
@@ -1509,12 +1509,26 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   stats, jar-pool stats, and a Storage tile from `GET /storage/capacity`
   (#4151). The tile shows the free space, the total and the percent free, cut
   (not rounded) to one decimal, with a pill per level (`ok`, `low` at `warn`,
-  `unknown`) and the API's warn threshold. At `unknown` it shows no figures,
-  only "No reading since <time>", or "No reading yet". On a backend with no
+  `critical` at `low`, `unknown`) and the API's warn threshold; at `low` it
+  names the refuse threshold instead: "Below <threshold>% free: scheduled
+  backups are skipped". At `unknown` it shows no figures, only "No reading
+  since <time>", or "No reading yet". On a backend with no
   probe it reads "Not measured on this storage backend". The capacity request
   is not part of the page's loading and error states: while it loads the tile
-  reads "Loading…", and if it fails the tile reads "Could not load the free
-  space" and the rest of the Overview still renders.
+  reads "Loading…", and if the first load fails the tile reads "Could not load
+  the free space" and the rest of the Overview still renders. Once a reading
+  has loaded, a failed refresh keeps that reading and its pill (#1805).
+- **Storage banner** (#4151): for platform admins only, every page of the
+  shell, which is every page but sign-in, registration and the not-found page,
+  shows a banner under the top bar while `GET /storage/capacity` answers
+  `warn`: "Storage is running low: below <threshold>% free", with the API's
+  warn threshold and a link to the Overview. At `low` it reads "Storage is
+  critically low: below <threshold>% free. Scheduled backups are skipped.",
+  with the refuse threshold. The shell requests the endpoint
+  once the current user is known to be a platform admin, then every 60 s; a
+  non-admin never requests it. The banner shows nothing at `ok` and at
+  `unknown`. It also shows nothing while the last request failed, even after an
+  earlier `warn` or `low`, and the rest of the shell still renders.
 - **Users**: paginated table (username, email, active, admin flag,
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
   In the create dialog, an empty username, email or password, or a username
@@ -1631,7 +1645,8 @@ numbers): the UI for the general scheduler.
   have run or may still take effect, so it is not read as a failure. A backup
   skipped because the store of its stopped server has not changed since the
   server's newest scheduled backup shows the detail `unchanged` (CONFIGURATION.md Section 5.14, #4083),
-  shown as sent like the other skip reasons.
+  shown as sent like the other skip reasons. So does a backup skipped because
+  the store is below 10% free, with the detail `storage low` (#4151).
 - Permission gating (7.3): the tab body needs `schedule:read`; writes are
   two-layer — `schedule:manage` **and** the action's own permission gates the
   create button's action options and each row's edit/toggle/delete
@@ -1640,12 +1655,15 @@ numbers): the UI for the general scheduler.
 - Failure surfacing: `schedule_failed` NOTIFICATION frames from the community
   events socket (7.2, 2.6) render as error toasts while the dashboard is
   open, and the `schedule_recovered` frame that ends them as a success
-  toast, which closes on its own (7.4). The
+  toast, which closes on its own (7.4). A `schedule_skipped` frame, a backup
+  skipped for a low store and sent once for a run of them (#4151), renders as
+  an error toast too. The
   UI words each from the frame's action and outcome, in the viewer's
   language: "Scheduled <action> failed", for an `unknown` outcome "Scheduled
-  <action>: outcome unknown" (not "failed": the action may have run), and
-  "Scheduled <action> recovered". The frame's sanitized detail, the API's
-  English text, is the toast's line under the message (7.4). Each names its
+  <action>: outcome unknown" (not "failed": the action may have run),
+  "Scheduled <action> recovered", and "Scheduled <action> skipped". The
+  frame's sanitized detail, the API's English text, is the toast's line under
+  the message (7.4): `storage low` for a skip. Each names its
   server, and a failure collapses only with the same notice about that server,
   as lifecycle toasts do (7.4); a notice about a server the dashboard's list
   does not hold yet shows unnamed, still apart per server.
