@@ -1443,6 +1443,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Section 7), and one case table pins both readers. The API writes the
   value into `server.properties` as `\uXXXX` escapes, which pre-1.20 and
   1.20+ servers read alike.
+- **Worker** (#4096). A card shown only to a platform admin who holds
+  `server:update`; a member without the admin flag does not see it, and the
+  page sends neither of its reads for them. It reads the pin from
+  `GET …/{sid}/worker` and the fleet from `GET /workers`, and renders once
+  both have answered. Its select offers Automatic and each listed Worker, by
+  short id, status and `assigned / max` load. A pin that `/workers` does not
+  list still shows as the selected option, as `<short id> (not connected)`.
+  Apply sends `PUT …/{sid}/worker` with `{worker_id}`, `null` for Automatic.
+  It is held, with the reason, unless the server is at rest and released
+  (6.4): "stop the server" while it is not at rest, the release reason while a
+  Worker is still assigned.
 - Danger zone: delete server (typed confirm; held until the server is at rest
   with no Worker assigned, 6.4), export ZIP (needs the server at rest, and held with the release
   reason while a Worker is still assigned, 6.4).
@@ -1825,7 +1836,8 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `reason: "forbidden"` and carries the required permission code in a
   `permission` extension member, which the client names in the denial toast
   (7.3). A lifecycle 503 `worker_unavailable` may carry a `worker_state`
-  member (below). The client branches on exactly this shape — one body, one
+  member, and a start's 409 `pinned_worker_unavailable` carries one (below).
+  The client branches on exactly this shape — one body, one
   machine code, on every endpoint. The auth endpoints' reason codes and the
   `permission` and `worker_state` members are enumerated in
   [`AUTH_API.md`](../app/AUTH_API.md) Section 2.
@@ -2194,6 +2206,15 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   was started, to try again shortly, and to ask a platform administrator to
   check the storage if it keeps failing. Only a start answers either, so
   neither has a verb-specific form.
+- **A start refused by the server's pinned Worker** (#4096), a
+  `409 pinned_worker_unavailable`, gets one message per `worker_state`
+  instead of the state-changed toast: `not_connected`, `draining` or `full`.
+  Each says the server runs only on the host chosen for it, why that host
+  cannot take it, and that the server was not started, and names a platform
+  administrator, who can change the choice. Members cannot see the fleet, so
+  the message names the host's state, not the host. `not_connected` also says
+  to start again once the host is back, and `draining` that an administrator
+  can end the drain. The dashboard's quick actions show the same messages.
 - Destructive operations (delete server/community/user/backup-restore) use
   typed-confirm dialogs.
 
