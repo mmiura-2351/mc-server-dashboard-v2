@@ -784,11 +784,12 @@ class RunScheduleTick:
         async with self.uow:
             due = await self.uow.schedules.list_due(now)
             # A schedule deleted between ticks never reaches the claim or the record
-            # that forget it, so look up each one still notifying or deferred: the
-            # due poll lists only the due ones, and a failing schedule outlives the
-            # ticks between its occurrences (issue #3799), as a held one does its
-            # deferral (issue #4047). Only that state goes: a pending backup retry
-            # still reaches its claim, which logs the delete.
+            # that forget it, so look up each one still notifying (of failures or
+            # of a low store) or deferred: the due poll lists only the due ones,
+            # and a failing schedule outlives the ticks between its occurrences
+            # (issue #3799), as a held one does its deferral (issue #4047). Only
+            # that state goes: a pending backup retry still reaches its claim,
+            # which logs the delete.
             gone = [
                 schedule_id
                 for schedule_id in {
