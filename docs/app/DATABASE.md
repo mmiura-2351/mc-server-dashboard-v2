@@ -986,7 +986,16 @@ is a regular file answers `409 destination_exists` (#4233), on either backend
 directory (#4351), another file or a symlink on the fs backend that stays inside
 the server's files, dangling or not (#4680), on either backend, unless it is a
 file that holds the jar the row records or the same bytes as the file being
-moved: the copy a move stopped between its copy and its delete leaves.
+moved: the copy a move stopped between its copy and its delete leaves. So does
+the same at the name a side change, an install or a catalog install writes the
+jar to, or an update to a new file name writes the new version to (#4684),
+unless it is a file that holds the jar being written, the one the row records or
+the new one: the copy an install whose write landed but was taken back leaves.
+Enable, disable and side change check that name after the row's commit, and an
+outage on the check moves nothing. So they read it back by checking the name
+again: what that check refuses with `409 destination_exists` is refused so, with
+the row written back, rather than answered with the outage (#4699). Only a step
+that passed the check is read back at the clean or `.disabled` path as above.
 The one failure that is not undone is a jar missing from the content-addressed
 cache as well: no retry can bring its bytes back, so the change stands and
 enable, disable and side change answer `409 plugin_jar_missing` (#3437,

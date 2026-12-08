@@ -960,6 +960,26 @@ A server export leaves such root entries out of its archive the same way, with
 a `WARNING` for each member it leaves out, since a server import refuses an
 archive that holds one (issue #4539).
 
+**The object store's directory-marker name is reserved at every level.** On
+the object backend a directory `make_dir` creates is a zero-byte `<dir>/.dir`
+marker (the `make_dir` note above), which `list_dir` hides and every later `make_dir`
+of that directory writes again. So a user file named `.dir` is hidden from the
+listing and emptied by the next `make_dir` of its directory, and a directory
+named `.dir` shares its name with the marker key its parent's `make_dir`
+writes. The files-API doors therefore refuse a destination with any component
+named exactly `.dir`, at any depth and on both backends, with `422`
+`reserved_name` (issue #4538): the write (running too), make-dir, upload and
+its archive members, a rename's destination and a rollback. Reads, deletes and
+a rename *away* stay open, so a `.dir` entry made before the guard stays
+reachable. Only those doors refuse it. A backup of the object store holds the
+markers as `.dir` members, so a backup upload and a restore cannot refuse the
+name, and a server import and a snapshot of the running server's files do not
+either. A `.dir` file that arrives by one of those still collides with the
+marker on the object backend. So that such a backup still extracts through the
+files-API upload, an extract reads an empty member whose last component is
+`.dir` as the marker it is: it makes the folder, judged as a make-dir of it is,
+on both backends, and writes no file. A `.dir` member with content is refused.
+
 ### 3.5 File version retention / rollback
 
 Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
@@ -1522,10 +1542,14 @@ rollback restores is still there, as a failed edit evicts no version (Section
 5, issue #4475). A repeated delete or rename finishes it too, or answers what
 stands: a `404` once the source is gone, a `409 destination_exists` while both
 names stand. A plugin change reads
-the working set back, and keeps its row when its jar's change landed (#4231).
-A plugin removal deletes its jar before its row and reads the delete back the
-same way, so every plugin route answers an outage `503 storage_unavailable`
-(#3317).
+the working set back: one whose jar's change landed keeps its row and answers
+as on success (#4231), and one that did not is taken back. A plugin removal
+deletes its jar before its row and reads the delete back the same way, and a
+delete that landed finishes the removal. Otherwise a plugin route answers an
+outage `503 storage_unavailable` (#3317). The exception is an enable, a disable
+or a side change whose check of the name the jar goes to meets the outage: it
+checks that name again, and an entry in the jar's way answers
+`409 destination_exists` (#4699).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
 destination and a file in the way of `make_dir` are probed before it rather than

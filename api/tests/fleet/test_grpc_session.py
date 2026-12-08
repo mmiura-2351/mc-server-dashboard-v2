@@ -734,7 +734,9 @@ async def test_stale_session_teardown_does_not_mark_servers_unknown(
         pass
 
     # The stale teardown must not have marked the live worker's servers unknown.
-    assert harness.state_sink.unknown_for == []
+    # B's registration did, before its ack, stamped at its own instant (issue
+    # #4463); a teardown's write would carry no stamp.
+    assert harness.state_sink.unknown_stamps == [_T0]
     await call_b.done_writing()
 
 
@@ -1314,10 +1316,11 @@ async def test_watchdog_ends_superseded_session() -> None:
         await _drain_to_eof(call_a)
 
         # Session B's worker must stay ONLINE: the stale watchdog exited
-        # without marking disconnected or marking servers unknown.
+        # without marking disconnected or marking servers unknown. The only
+        # mark is B's registration's, stamped at its instant (issue #4463).
         snapshot = h.registry.list_workers()[0]
         assert snapshot.status is WorkerStatus.ONLINE
-        assert h.state_sink.unknown_for == []
+        assert h.state_sink.unknown_stamps == [_T0]
         await call_b.done_writing()
     finally:
         await h.stop()
@@ -1632,11 +1635,12 @@ async def test_a_session_superseded_during_the_held_lookup_ends_like_a_later_one
         assert await asyncio.wait_for(call_a.read(), timeout=5) is aio.EOF
         assert await asyncio.wait_for(call_a.code(), timeout=5) == grpc.StatusCode.OK
 
-        # C stays current, the Worker online and none of its servers unknown, and a
-        # later report reaches the Worker on C.
+        # C stays current, the Worker online, and its servers marked unknown only
+        # by C's registration, stamped at its instant (issue #4463), not by A's
+        # teardown; and a later report reaches the Worker on C.
         assert state.outbound_for(worker) is queue_c
         assert h.registry.list_workers()[0].status is WorkerStatus.ONLINE
-        assert sink.unknown_for == []
+        assert sink.unknown_stamps == [_T0]
         await control_plane.dispatch_fire_and_forget(
             worker_id=worker, server_id=_SERVER_B, command=ReclaimDeletedServerCommand()
         )
@@ -2594,7 +2598,8 @@ async def test_cancelled_stale_teardown_does_not_mark_servers_unknown(
             await asyncio.sleep(0.01)
 
         assert len(_disconnect_logs(caplog)) == 1, "A's teardown should finish"
-        assert sink.unknown_for == []
+        # Only B's registration marked, stamped at its instant (issue #4463).
+        assert sink.unknown_stamps == [_T0]
         assert h.registry.list_workers()[0].status is WorkerStatus.ONLINE
         await call_b.done_writing()
     finally:

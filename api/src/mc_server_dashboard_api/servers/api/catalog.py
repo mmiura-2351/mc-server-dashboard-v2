@@ -345,8 +345,9 @@ async def install_from_catalog(
     except PluginAlreadyExistsError as exc:
         raise _conflict("plugin_already_exists") from exc
     except FileAlreadyExistsError as exc:
-        # The server's content directory is a regular file (issue #4233): the
-        # files routes' answer to the same conflict.
+        # The server's content directory is a regular file (issue #4233), or
+        # something that is not the jar has its name (issue #4684): the files
+        # routes' answer to the same conflict.
         raise _conflict("destination_exists") from exc
     except PortRangeExhaustedError as exc:
         # A Geyser install found no free port in the Bedrock UDP window (issue

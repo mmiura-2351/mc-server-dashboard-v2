@@ -1204,7 +1204,7 @@ export const en = {
   "files.error.platformManagedPath":
     "server.properties is managed by the platform; a directory cannot stand at that path.",
   "files.error.reservedName":
-    "Names starting with .mcsd_generation are reserved for the platform at the top level of the server's files. Choose another name.",
+    "The name .dir, at any level of the server's files, and names starting with .mcsd_generation at the top level are reserved for the platform. Choose another name.",
   "files.error.invalidArchive":
     "The archive could not be read. It may be damaged, incomplete or password-protected. Nothing was extracted.",
   // A save into a file read as latin-1: it is not UTF-8, or it is a pre-1.20
@@ -2275,11 +2275,10 @@ export const en = {
   "plugins.error.busy": "Another operation is in progress. Please wait.",
   "plugins.error.invalidPath":
     "Invalid file. Only .jar files can be uploaded as {nouns}.",
-  "plugins.error.contentDirIsFile":
-    "A file stands where the server's {nouns} folder should be, so the {noun} cannot be stored there.",
-  // An enable or disable refused by what stands in the way of the jar's new
-  // name (#4419). The Files tab refuses to change anything at a jar's name, so
-  // only a file where the content folder should be has a remedy there.
+  // An enable, a disable, a side change, an install or an update refused by
+  // what stands in the way of the jar's file (#4419, #4684). The Files tab
+  // refuses to change anything at a jar's name, so only a file where the content
+  // folder should be has a remedy there.
   "plugins.error.inTheWay":
     "Something in the server's files is in the way of the {noun}'s file: a file, folder or link at the name the file takes, or a file where the {nouns} folder should be. If it is a file where the {nouns} folder should be, move or delete it in the Files tab, then try again.",
   "plugins.error.invalidFilename":
