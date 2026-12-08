@@ -132,13 +132,8 @@ async def _reconcile_working_set(
     file always matches the plugin's recorded state and the rename branch never
     targets its own path.
 
-    A materialize or a rename creates ``desired_path``, so it is judged by the
-    member-name rule first, as a files-API door judges a name it creates (issue
-    #4008). It is the stored ``rel_path`` with or without ``.disabled``, and not
-    every door that records a row bounds that name: a restore's ghost jar keeps
-    the name it came with. A materialize, a rename, or the write that stands in
-    for it, also refuses a ``desired_path`` that anything but a copy of the jar
-    occupies (:func:`refuse_what_is_in_the_way`, issues #4680, #4684).
+    The name a materialize or a rename creates is checked before this step
+    (:func:`_reconcile_or_take_back`).
     """
 
     if current_path == desired_path:
@@ -156,19 +151,10 @@ async def _reconcile_working_set(
             pass
         return
 
-    _refuse_unstorable(desired_path, is_dir=False)
-
     if current_path is None:
         # Materialize from the content-addressed cache.
         if sha256 is None:
             return
-        await refuse_what_is_in_the_way(
-            file_store,
-            community_id=community_id,
-            server_id=server_id,
-            rel_path=desired_path,
-            sha256=sha256,
-        )
         content = b"".join([chunk async for chunk in cache.open(sha256)])
         await file_store.write_file(
             community_id=community_id,
@@ -177,17 +163,6 @@ async def _reconcile_working_set(
             content=content,
         )
         return
-
-    # A copy of the jar at the name it moves to may also have been left by a
-    # rename stopped between its copy and its delete (issue #4680).
-    await refuse_what_is_in_the_way(
-        file_store,
-        community_id=community_id,
-        server_id=server_id,
-        rel_path=desired_path,
-        sha256=sha256,
-        moved_from=current_path,
-    )
 
     # Rename within the working set (issue #1164): use rename_file to avoid
     # reading the full JAR into memory and to skip version retention (a rename
@@ -211,6 +186,84 @@ async def _reconcile_working_set(
             server_id=server_id,
             rel_path=desired_path,
             content=content,
+        )
+
+
+async def _reconcile_or_take_back(
+    uow: UnitOfWork,
+    undo: Callable[[], Awaitable[None]],
+    *,
+    file_store: FileStore,
+    cache: PluginCacheStore,
+    community_id: CommunityId,
+    server_id: ServerId,
+    sha256: str | None,
+    clean_path: str,
+    current_path: str | None,
+    desired_path: str | None,
+) -> None:
+    """Reconcile the working set after an enable, a disable or a side change.
+
+    The row is committed, so a failed step takes it back with ``undo``
+    (:func:`undo_on_failure`). A materialize or a rename creates
+    ``desired_path``, so it checks the name first. The name must pass the
+    member-name rule, as a name a files-API door creates must (issue #4008): it
+    is the stored ``rel_path`` with or without ``.disabled``, and not every door
+    that records a row bounds that name, as a restore's ghost jar keeps the name
+    it came with. Anything at the name but a copy of the jar is refused
+    (:func:`refuse_what_is_in_the_way`, issues #4680, #4684).
+
+    The check runs in an undo of its own (issue #4699). It changes nothing, so
+    an outage there is read back by checking the name again, and anything in
+    the way is refused as without the outage. The step itself is read back by
+    :func:`reconciled`, which takes what stands at the name for the jar, and
+    that holds only once the name has been checked.
+    """
+
+    async def check() -> None:
+        if desired_path is None or desired_path == current_path:
+            return
+        _refuse_unstorable(desired_path, is_dir=False)
+        if current_path is None and sha256 is None:
+            return
+        # A copy of the jar at the name it moves to may also have been left by
+        # a rename stopped between its copy and its delete (issue #4680).
+        await refuse_what_is_in_the_way(
+            file_store,
+            community_id=community_id,
+            server_id=server_id,
+            rel_path=desired_path,
+            sha256=sha256,
+            moved_from=current_path,
+        )
+
+    async def checked_again() -> bool:
+        await check()
+        return False
+
+    async with undo_on_failure(uow, undo, landed=checked_again, server_id=server_id):
+        await check()
+    async with undo_on_failure(
+        uow,
+        undo,
+        landed=lambda: reconciled(
+            file_store,
+            community_id=community_id,
+            server_id=server_id,
+            clean_path=clean_path,
+            current_path=current_path,
+            desired_path=desired_path,
+        ),
+        server_id=server_id,
+    ):
+        await _reconcile_working_set(
+            file_store=file_store,
+            cache=cache,
+            community_id=community_id,
+            server_id=server_id,
+            sha256=sha256,
+            current_path=current_path,
+            desired_path=desired_path,
         )
 
 
@@ -273,7 +326,10 @@ async def undo_on_failure(
     storage_unavailable`` (issue #3317). An update removes its old file in a
     block of its own, after the write's: a failure there takes the row back to
     the old version and leaves the new file beside the old one, and a repeat
-    writes the new file again and removes the old one (issue #4472).
+    writes the new file again and removes the old one (issue #4472). A
+    read-back that finds a file in the jar's way, as checking a name again
+    can (issue #4699), takes the row back too, and the edge answers that
+    refusal, ``409 destination_exists``.
 
     A jar missing from the content-addressed cache as well is not undone (issue
     #3437): no retry can bring its bytes back, so the change stands, and the edge
@@ -285,26 +341,34 @@ async def undo_on_failure(
     except PluginCacheBlobNotFoundError:
         raise
     except Exception as exc:
-        if isinstance(exc, ServerFileStorageUnavailableError) and await _read_back(
-            landed
-        ):
-            _LOG.warning(
-                "the store answered a plugin's working-set step with an outage, "
-                "but the step landed; the change stands",
-                exc_info=True,
-                extra={"server_id": str(server_id.value)},
-            )
-            return
+        answer: Exception = exc
+        if isinstance(exc, ServerFileStorageUnavailableError):
+            try:
+                if await _read_back(landed):
+                    _LOG.warning(
+                        "the store answered a plugin's working-set step with an "
+                        "outage, but the step landed; the change stands",
+                        exc_info=True,
+                        extra={"server_id": str(server_id.value)},
+                    )
+                    return
+            except PluginJarNameTakenError as refusal:
+                answer = refusal
         await undo()
         await uow.commit()
-        raise
+        raise answer
 
 
 async def _read_back(landed: Callable[[], Awaitable[bool]]) -> bool:
-    """``landed()``, or ``False`` when the read-back fails too: unsure is undone."""
+    """``landed()``, or ``False`` when the read-back fails too: unsure is undone.
+
+    A read-back that finds a file in the jar's way raises that refusal.
+    """
 
     try:
         return await landed()
+    except PluginJarNameTakenError:
+        raise
     except Exception:
         return False
 
@@ -427,7 +491,9 @@ async def reconciled(
     name the server loads, and otherwise at the one path the step touches. The
     step landed when that path is present exactly when it is the desired one. A
     rename stopped between its copy and its delete leaves both names, and the
-    clean one decides: the ``.disabled`` copy is inert.
+    clean one decides: the ``.disabled`` copy is inert. It takes what stands at
+    the desired path for the jar, so a step that creates that path is read back
+    this way only once the name has been checked (issue #4699).
     """
 
     touched = [path for path in (current_path, desired_path) if path is not None]
@@ -872,28 +938,18 @@ class TogglePlugin:
                 # commit failure does not leave rel_path diverged (#1706), and
                 # put the row back when the reconcile fails (#4001) unless it
                 # landed (#4231).
-                async with undo_on_failure(
+                await _reconcile_or_take_back(
                     self.uow,
                     lambda: self.uow.plugins.update(previous),
-                    landed=lambda: reconciled(
-                        self.file_store,
-                        community_id=community_id,
-                        server_id=server_id,
-                        clean_path=clean_path,
-                        current_path=current_path,
-                        desired_path=new_path,
-                    ),
+                    file_store=self.file_store,
+                    cache=self.cache,
+                    community_id=community_id,
                     server_id=server_id,
-                ):
-                    await _reconcile_working_set(
-                        file_store=self.file_store,
-                        cache=self.cache,
-                        community_id=community_id,
-                        server_id=server_id,
-                        sha256=plugin.sha256,
-                        current_path=current_path,
-                        desired_path=new_path,
-                    )
+                    sha256=plugin.sha256,
+                    clean_path=clean_path,
+                    current_path=current_path,
+                    desired_path=new_path,
+                )
                 return plugin
 
 
@@ -981,26 +1037,16 @@ class SetPluginSide:
                 # commit failure does not leave the file diverged (#1706), and
                 # put the row back when the reconcile fails (#4001) unless it
                 # landed (#4231).
-                async with undo_on_failure(
+                await _reconcile_or_take_back(
                     self.uow,
                     lambda: self.uow.plugins.update(previous),
-                    landed=lambda: reconciled(
-                        self.file_store,
-                        community_id=community_id,
-                        server_id=server_id,
-                        clean_path=clean_path,
-                        current_path=current_path,
-                        desired_path=desired_path,
-                    ),
+                    file_store=self.file_store,
+                    cache=self.cache,
+                    community_id=community_id,
                     server_id=server_id,
-                ):
-                    await _reconcile_working_set(
-                        file_store=self.file_store,
-                        cache=self.cache,
-                        community_id=community_id,
-                        server_id=server_id,
-                        sha256=plugin.sha256,
-                        current_path=current_path,
-                        desired_path=desired_path,
-                    )
+                    sha256=plugin.sha256,
+                    clean_path=clean_path,
+                    current_path=current_path,
+                    desired_path=desired_path,
+                )
                 return plugin
