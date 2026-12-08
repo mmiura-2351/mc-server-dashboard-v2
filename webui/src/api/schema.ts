@@ -3066,6 +3066,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/storage/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Store Capacity
+         * @description The store's capacity for the admin Overview (platform-admin axis, #4151).
+         *
+         *     Answers from the reading the lifespan's watch took last, so it never waits
+         *     on the store and never fails for want of a reading: that is ``unknown``.
+         */
+        get: operations["store_capacity_api_storage_capacity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -4858,6 +4881,31 @@ export interface components {
             only_if_unset: boolean;
             /** Weekly */
             weekly?: number | null;
+        };
+        /**
+         * StoreCapacityResponse
+         * @description The store's free space as last measured (issue #4151, STORAGE.md 7.5).
+         *
+         *     ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
+         *     backend with nothing to measure it. ``level`` is ``warn`` below
+         *     ``warn_below_percent`` free and ``ok`` at or above it; it is ``unknown``
+         *     with no probe, before the first reading, and once the last reading is more
+         *     than five minutes old. The figures are the last reading's, ``None`` before
+         *     there is one.
+         */
+        StoreCapacityResponse: {
+            /** Free Bytes */
+            free_bytes: number | null;
+            /** Level */
+            level: string;
+            /** Measured At */
+            measured_at: string | null;
+            /** Probe */
+            probe: string | null;
+            /** Total Bytes */
+            total_bytes: number | null;
+            /** Warn Below Percent */
+            warn_below_percent: number;
         };
         /**
          * TokenResponse
@@ -11511,6 +11559,44 @@ export interface operations {
             };
             /** @description Validation Error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    store_capacity_api_storage_capacity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCapacityResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
