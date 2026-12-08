@@ -548,13 +548,15 @@ class WorkerSessionServicer(WorkerServiceServicer):
                 async with asyncio.timeout_at(deadline):
                     await self._rebuild_assignments(worker_id, session)
                     # Repeat the previous session's teardown write, which may
-                    # have failed (issue #3745): the resync after the ack
-                    # reports only the servers the Worker still holds, so a
-                    # server it forgot meanwhile would keep its last report.
-                    # Stamped with that session's end, the write is earlier
-                    # than every report of this session or a newer one, so it
-                    # needs no session guard, and it selects no server that
-                    # the teardown's write, if it landed, already marked.
+                    # have failed (issue #3745), or which a session this
+                    # registration superseded never makes (issue #4463): the
+                    # resync after the ack reports only the servers the Worker
+                    # still holds, so a server it forgot meanwhile would keep
+                    # its last report. Stamped with that session's end, the
+                    # write is earlier than every report of this session or a
+                    # newer one, so it needs no session guard, and it selects
+                    # no server that the teardown's write, if it landed,
+                    # already marked.
                     if previous_end is not None:
                         await self._state_sink.mark_worker_servers_unknown(
                             worker_id=worker_id.value, observed_at=previous_end
@@ -1186,11 +1188,15 @@ class WorkerSessionServicer(WorkerServiceServicer):
 
         # The end of the Worker's previous session, whose teardown's write the
         # registration repeats (issue #3745). ``None`` when this process has no
-        # record of the Worker, or while that session is still open: this
-        # registration supersedes it, and its teardown then writes nothing.
+        # record of the Worker. A session still open ends at this registration's
+        # instant, which supersedes it: its teardown then writes nothing, so the
+        # registration makes the write itself (issue #4463). No await comes
+        # between this instant and the registry write, after which the old
+        # session handles nothing more, so every report it handles was stamped
+        # earlier, and every report of this session is read after the ack.
         previous = self._registry.get(worker_id)
-        previous_end = None if previous is None else previous.disconnected_at
         now = self._clock.now()
+        previous_end = None if previous is None else previous.disconnected_at or now
         held_servers = {hs.server_id: hs.generation for hs in register.held_servers}
         session = self._registry.register(
             Worker(
