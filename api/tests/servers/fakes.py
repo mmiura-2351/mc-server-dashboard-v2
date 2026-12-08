@@ -1001,6 +1001,15 @@ class FakeServerRepository(ServerRepository):
         server.backup_retention = deepcopy(retention)
         return True
 
+    async def update_pinned_worker(
+        self, server_id: ServerId, worker_id: WorkerId | None
+    ) -> None:
+        # Mirror the real adapter's narrow single-column write (issue #4096): a
+        # missing id matches no row.
+        server = self.by_id.get(server_id)
+        if server is not None:
+            server.pinned_worker_id = worker_id
+
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # Mirror the real adapter's narrow single-column write (issue #4065): a
         # missing id matches no row.
