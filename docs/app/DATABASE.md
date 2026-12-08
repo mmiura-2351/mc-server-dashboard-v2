@@ -491,6 +491,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `observed_state` | text | last state reported by the Worker: `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
 | `assigned_worker_id` | uuid nullable | the assigned Worker (FR-WRK-3); **no FK** — there is no `worker` table (Section 7). A soft reference to the in-memory fleet registry; kept when the Worker disconnects, and cleared when a stop releases the server or a failed start is undone (FR-WRK-4) |
+| `pinned_worker_id` | uuid nullable | the Worker a platform admin pinned the server to (issue #4096); `NULL` is automatic placement. A pinned server is placed only on that Worker: a start it cannot take answers `409 pinned_worker_unavailable` ([`AUTH_API.md`](AUTH_API.md) Section 2) and leaves the row stopped and unassigned, and the reconciler's placement of a pinned server with no Worker counts as a failed attempt. Written only by `PUT …/servers/{sid}/worker`, in a single-column write that publishes no status frame, and only while the server is stopped and released, so a server that runs runs on its pin. Any well-formed id is accepted: the fleet registry is in memory, so the id need not be a Worker the running API knows. Not on the server read, which every `server:read` holder gets; only `GET …/servers/{sid}/worker` reads it, behind `worker:manage`. **No FK**, as `assigned_worker_id`. Existing rows read `NULL` |
 | `crash_reason` | text nullable | the last crash's reason as the Worker classified it: `forge_install_failed` / `forge_install_out_of_memory` / `forge_install_java_incompatible` for a crash of the Forge install, `java_incompatible` / `out_of_memory` for a crash of the server process (CHECK enum, mirroring the control-plane `CrashReason`, [`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 6). `NULL` for an unclassified crash, and whenever `observed_state` is not `crashed` |
 | `crash_detail` | text nullable | the last crash's free-text detail from the Worker, bounded to **4 KiB** of UTF-8: a longer one is cut on a character boundary and ends ` … [truncated]`, and NUL is dropped. `NULL` when the Worker sent none, and whenever `observed_state` is not `crashed` |
 | `awaiting_hydrate` | boolean, default `false` | whether the assigned Worker is not known to hold the store's working set (issue #3890). Set by the write that places the server on a Worker for a start, and by a start re-sent to that Worker before it hydrates it (issue #4024), which puts back the value it found when that hydrate cannot have replaced the Worker's working set: it was refused before the pull, its transfer failed before the swap, as the Worker said (issue #4041), or it was never sent (best effort when a stop or drain withdrew the start: the stop may read the mark first). Cleared by that start once that Worker holds the store's working set (its hydrate succeeded, or the generation it holds is at least the store's or the base of its own publish of the store's, issue #4005), guarded on the placement it read so a newer placement keeps its own mark, when it reports the server `running`, and with the assignment by every release. While set, nothing publishes a snapshot from that Worker ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). Existing rows read `false`, what the API assumed of an assigned Worker before the column |
@@ -609,7 +610,7 @@ tell a crash that recurs on every attempt from one a restart may fix. A stop of
 a crashed server keeps both, as it keeps `observed=crashed`.
 
 **`assigned_worker_id` nullability and the missing FK.** A server is not
-permanently pinned to a Worker (FR-WRK-6). The column is null when stopped/unplaced,
+permanently assigned to a Worker (FR-WRK-6). The column is null when stopped/unplaced,
 set on placement (FR-WRK-3), and cleared when a stop releases the server, so it
 can be re-placed after hydrate (FR-WRK-4), or when a failed start is undone
 (`StartServer._compensate`, `_unassign`). A stop whose final snapshot the Worker
@@ -621,7 +622,8 @@ releases the server without it, or its Worker stays away a full grace (issue
 the API marks the Worker's servers `observed=unknown` (a crashed one stays
 `crashed`) and they stay assigned to it. A server whose Worker never comes back
 is released by an operator stop (one held by a refused final snapshot, by the
-release without it) and re-placed by a start ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6,
+release without it) and re-placed by a start, a server pinned to that Worker
+once a platform admin has changed its pin ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6,
 "A Worker that never reconnects"; whether the API should do it on its own is
 issue #3809).
 The server row survives the Worker; the Worker holds no authoritative state. The
