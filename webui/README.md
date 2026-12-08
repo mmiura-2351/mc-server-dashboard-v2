@@ -100,7 +100,8 @@ The UI codes against a TypeScript client generated from the API's OpenAPI schema
 
 - [`openapi.json`](openapi.json) — the schema, exported from the FastAPI app.
 - [`src/api/schema.ts`](src/api/schema.ts) — generated types
-  ([openapi-typescript](https://openapi-ts.dev/)); do not edit by hand.
+  ([`emit_schema_ts.py`](../api/src/mc_server_dashboard_api/emit_schema_ts.py));
+  do not edit by hand.
 - [`src/api/client.ts`](src/api/client.ts) — a thin typed `fetch` helper keyed
   off the generated `paths`. Feature call sites build on this.
 
@@ -114,8 +115,14 @@ npm run openapi
 This runs two steps (also runnable on their own): `openapi:export` shells out to
 `api/` (`uv run python -m mc_server_dashboard_api.export_openapi`) to dump the
 schema hermetically — no running server, database, or network — then
-`openapi:generate` runs `openapi-typescript`. A clean working tree after
-`npm run openapi` means the committed client is up to date.
+`openapi:generate` runs `uv run python -m mc_server_dashboard_api.emit_schema_ts`
+to write `schema.ts` from it. A clean working tree after `npm run openapi` means
+the committed client is up to date.
+
+The emitter translates only the OpenAPI constructs the API uses today. When a
+route brings in one it does not know, such as `const` or `oneOf`, generation
+stops with an error that names the place in `openapi.json`, and nothing is
+written: teach the emitter that construct in the same change.
 
 Freshness is enforced by a drift gate: `make openapi-check` (run by `make check`
 and the `openapi` CI workflow) regenerates these files and fails if they drift

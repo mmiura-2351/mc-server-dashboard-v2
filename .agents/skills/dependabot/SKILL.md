@@ -117,7 +117,7 @@ seven days.
    `uv.lock` by hand. Run `gh workflow run python-lock-refresh.yml`: it
    rebuilds the lock on current `main` and updates the pull request, or closes
    it when `main` already has everything.
-7. `npm` (`/webui`, `/webui/tools/openapi`).
+7. `npm` (`/webui`).
 
 ## Companion commits
 
