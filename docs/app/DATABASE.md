@@ -1358,13 +1358,18 @@ killed in between leaves a server with no `server:create` or `server:import`
 event (issue #4070). One killed before the creation finished also leaves the
 server's `creation_incomplete` set (Section 7). The window is accepted.
 
-**A user's start whose hydrate finds the server live records two rows.** Its
-placed Worker refused the hydrate because it already runs the server, and the
-start kept that instance ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). The start answers
-`409 invalid_transition`, so the route records `server:start` `denied`, and the
-start itself records `server:adopt_instance` `success` (issue #4004). A
-scheduled start or the reconciler's placement records only the second, with no
-actor.
+**A live instance a start keeps is recorded as `server:adopt_instance`.** The
+Worker the server is placed on already runs it, and the server keeps that
+instance instead of launching one ([`CONTROL_PLANE.md`](CONTROL_PLANE.md)
+Section 5). The row, outcome `success`, is written with the write of
+`observed=running` that clears the server's `awaiting_hydrate`: the start's
+own, or the Worker's `running` report when that lands first (issues #4004 and
+#4728). Its actor is the user only when a user's start writes it. A scheduled
+start, the reconciler's placement and its re-sent start, and a report write it
+with no actor. A user's start whose own hydrate finds the server live answers
+`409 invalid_transition`, so the route also records `server:start` `denied`.
+The row is written after the commit of that write, so the window above applies
+to it too.
 
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes

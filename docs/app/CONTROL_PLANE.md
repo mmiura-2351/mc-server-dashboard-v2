@@ -1089,18 +1089,34 @@ Notes:
   file edit or a backup restore made while the instance ran under a record
   that did not name its Worker is therefore overwritten. The decision is
   tracked in issue #3889 (option A applied).
-  A start or placement whose own hydrate is refused so records a
-  `server:adopt_instance` audit row, outcome `success`, targeting the server
-  (issue #4004). Its actor is the user whose start it was, and none for a
-  scheduled start or the reconciler's placement. A user's start records it
-  beside its own `server:start` `denied` row. The row says only that the start
-  kept an instance. The API does not know whether a restore or edit was made
-  before it, so an operator who made one checks the server's files. A start
-  the reconciler re-sends to a Worker it kept after another refusal (the next
-  note) records no such row when that Worker then refuses the hydrate
-  `INVALID_STATE`. For a stopped server, the API sends such an instance a stop
-  when its Worker next reports it (Section 6), which narrows the window in
-  which a start finds one.
+  The API records the adoption as a `server:adopt_instance` audit row, outcome
+  `success`, targeting the server (issues #4004 and #4728). The write of
+  `observed=running` that clears the server's `awaiting_hydrate` (the note
+  after next) records it: the Worker is not known to hold the store's working
+  set, and from then on the instance's snapshots publish its own. That write
+  is the start's or placement's own when its hydrate is refused so. It is
+  also a start the reconciler re-sends to a Worker it kept after another
+  refusal (the next note), when that Worker then refuses the hydrate
+  `INVALID_STATE`, and the `running` report that Worker sends. Its actor is
+  the user whose start it was, and none for a scheduled start, the
+  reconciler or a report. A user's start records it beside its own
+  `server:start` `denied` row; when the Worker's report lands first, the
+  report records it, with no actor. The row says only that the server kept an
+  instance. The API does not know whether a restore or edit was made before
+  it, so an operator who made one checks the server's files.
+  A start's own instance records no row: the start clears the mark before it
+  sends `StartServer`, so a start whose answer was lost converges without
+  one. The server does not record who set the mark a write clears, though. A
+  re-sent start that hydrates the Worker marks the server again (the note
+  after next), and a `running` write that clears that mark records a row,
+  even for an instance the server already ran. This was seen for the instance
+  of a start whose answer was lost, in two ways: the re-sent start's hydrate
+  got no answer, which kept the mark for the next `running` write to clear,
+  or the instance's `running` report landed while that hydrate was in
+  flight.
+  For a stopped server, the API sends such an instance a stop when its Worker
+  next reports it (Section 6), which narrows the window in which a start finds
+  one.
   The player files that operator and whitelist groups manage are the
   exception: the start regenerated them into the store before the hydrate was
   refused, so in the same write that records `observed=running` the API owes

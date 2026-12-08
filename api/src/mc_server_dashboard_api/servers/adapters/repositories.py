@@ -938,6 +938,16 @@ class SqlAlchemyServerRepository(ServerRepository):
         result = await self._session.execute(stmt)
         return cast("CursorResult[Any]", result).rowcount == 1
 
+    async def lock_awaiting_hydrate(self, server_id: ServerId) -> bool:
+        # FOR UPDATE, the lock the observed-state write takes, so that write
+        # needs no stronger one later in the transaction.
+        marked = await self._session.scalar(
+            select(ServerModel.awaiting_hydrate)
+            .where(ServerModel.id == server_id.value)
+            .with_for_update()
+        )
+        return marked is True
+
     async def set_final_snapshot_refusal(
         self,
         server_id: ServerId,

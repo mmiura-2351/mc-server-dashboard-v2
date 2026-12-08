@@ -38,6 +38,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from mc_server_dashboard_api.audit.domain import operations as ops
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.community.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as CommunityUnitOfWork,
 )
@@ -129,6 +131,7 @@ from mc_server_dashboard_api.storage.domain.value_objects import (
     ServerId as StorageServerId,
 )
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.integration.migrate import downgrade_base, upgrade_head
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
@@ -2932,3 +2935,68 @@ async def test_a_held_server_stays_held_through_a_drop_until_its_worker_returns(
         assert row is not None
         assert row.assigned_worker_id is None
         assert row.final_snapshot_refusal is None
+
+
+# --- A Worker's report adopts the instance a kept start found (issue #4728) --
+
+
+async def test_a_running_report_that_adopts_a_kept_servers_instance_audits_it(
+    engine: AsyncEngine,
+) -> None:
+    """start whose hydrate the Worker refuses BUSY: the server is kept on that
+    Worker and awaits its hydrate -> the Worker reports the instance it runs as
+    running: the report adopts that instance, so it clears the mark and records
+    one ``server:adopt_instance`` row, with no actor.
+    """
+
+    clock = _AdvancingClock(_NOW)
+    server = await _create_server(engine, FakeFileStore(), clock)
+    worker = WorkerId(uuid.uuid4())
+    refusing = FakeControlPlane(
+        place_to=worker,
+        outcomes={
+            "hydrate": CommandOutcome(
+                status=worker_status("HydrateTrigger", "command_in_flight"),
+                message="instancemanager: a lifecycle command is already in flight",
+            )
+        },
+    )
+    with pytest.raises(CommandDispatchError):
+        await _start_server_use_case(engine, refusing, clock)(
+            community_id=server.community_id, server_id=server.id
+        )
+    kept = await _load(engine, server.id)
+    assert kept is not None
+    assert (kept.assigned_worker_id, kept.awaiting_hydrate) == (worker, True)
+    recorder = RecordingAuditRecorder()
+    sink = ServersServerStateSink(
+        create_session_factory(engine),
+        clock=clock,
+        real_time_events=InProcessRealTimeEvents(),
+        audit=recorder,
+    )
+
+    applied = await sink.record_observed_state(
+        server_id=str(server.id.value),
+        worker_id=str(worker.value),
+        state="running",
+        observed_at=clock.now(),
+    )
+
+    assert applied is True
+    adopted = await _load(engine, server.id)
+    assert adopted is not None
+    assert (adopted.observed_state, adopted.awaiting_hydrate) == (
+        ObservedState.RUNNING,
+        False,
+    )
+    assert recorder.events == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=None,
+            community_id=server.community_id.value,
+            target_type=ops.TARGET_SERVER,
+            target_id=server.id.value,
+        )
+    ]

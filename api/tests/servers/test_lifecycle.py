@@ -1992,7 +1992,9 @@ async def test_a_resent_start_whose_intent_was_withdrawn_marks_nothing() -> None
 async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
     # The Worker answers the retried hydrate INVALID_STATE: an instance of the
     # server runs there, and its snapshots capture its own working set, as the
-    # adoption decides (#3888). Nothing is owed a hydrate any more.
+    # adoption decides (#3888). Nothing is owed a hydrate any more. No start
+    # launched that instance, so the trail names the adoption, with no actor:
+    # no user is behind the reconciler's re-sent start (issue #4728).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_kept_row(community, server_id, worker))
@@ -2004,8 +2006,9 @@ async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
             )
         }
     )
+    recorder = RecordingAuditRecorder()
 
-    await _start_server(uow, cp).redispatch_start(
+    await dataclasses.replace(_start_server(uow, cp), audit=recorder).redispatch_start(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
 
@@ -2014,6 +2017,48 @@ async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
         ObservedState.RUNNING,
         False,
     )
+    assert recorder.events == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=None,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server_id,
+        )
+    ]
+
+
+async def test_a_start_whose_answer_was_lost_converges_without_an_adoption() -> None:
+    # The start hydrated the Worker and sent the launch, whose answer was lost.
+    # The re-sent start finds no record of what the Worker holds (a fresh
+    # control plane, as after an API restart), so it hydrates, and the Worker
+    # refuses because it runs the instance that start launched. The row
+    # converges to running, and the trail names no adoption (issue #4728): the
+    # launch cleared the placement's mark, and the re-sent start puts back its
+    # own mark once its hydrate is refused.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+    recorder = RecordingAuditRecorder()
+    lost = FakeControlPlane(place_to=WorkerId(worker), unavailable_kinds={"start"})
+    with pytest.raises(WorkerUnavailableError):
+        await dataclasses.replace(_start_server(uow, lost), audit=recorder)(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+    cp = FakeControlPlane(outcomes={"hydrate": _HYDRATE_OVER_LIVE_INSTANCE})
+
+    await dataclasses.replace(_start_server(uow, cp), audit=recorder).redispatch_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    assert [k for k, _, _ in cp.dispatched] == ["hydrate"]
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.observed_state, stored.awaiting_hydrate) == (
+        ObservedState.RUNNING,
+        False,
+    )
+    assert recorder.events == []
 
 
 async def test_a_skipped_hydrate_the_worker_disproves_is_owed_again() -> None:
