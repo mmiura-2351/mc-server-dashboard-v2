@@ -512,6 +512,62 @@ async def test_a_path_with_no_utf8_encoding_is_an_invalid_path_at_every_door(
         await doors.read("a\udcffb")
 
 
+# --- the directory-marker name (issue #4538) --------------------------------------
+
+# The object store keeps a directory make-dir creates as a zero-byte
+# ``<dir>/.dir`` marker: its listing hides that name and every make-dir of the
+# directory writes it again. A user's file there would be hidden, then emptied,
+# so every door that creates a name refuses a ``.dir`` component on both
+# backends. ``path_exists`` asks the store itself, which the listing does not.
+_MARKER_NAMED = "d/.dir"
+
+
+async def _rollback_to_a_deleted_marker_name(doors: _Doors) -> None:
+    # The name exists only as a version, written below the doors: a rollback to
+    # it creates the name again.
+    await doors.store.write_file(
+        community_id=doors.community,
+        server_id=doors.server,
+        rel_path=_MARKER_NAMED,
+        content=b"v",
+    )
+    await doors.store.delete_file(
+        community_id=doors.community, server_id=doors.server, rel_path=_MARKER_NAMED
+    )
+    [version] = await doors.store.list_versions(
+        community_id=doors.community, server_id=doors.server, rel_path=_MARKER_NAMED
+    )
+    await doors.rollback(_MARKER_NAMED, version)
+
+
+_MARKER_NAME_DOORS: dict[str, Callable[[_Doors], Awaitable[None]]] = {
+    "write": lambda doors: doors.write(_MARKER_NAMED),
+    "mkdir": lambda doors: doors.mkdir(_MARKER_NAMED),
+    "upload": lambda doors: doors.upload("d", ".dir", b"u", extract=False),
+    "upload-into": lambda doors: doors.upload(
+        _MARKER_NAMED, "f.txt", b"u", extract=False
+    ),
+    "extract": lambda doors: doors.upload(
+        ".", "a.zip", _zip({_MARKER_NAMED: b"u"}), extract=True
+    ),
+    "rename": lambda doors: doors.rename("seed.txt", _MARKER_NAMED),
+    "rollback": _rollback_to_a_deleted_marker_name,
+}
+
+
+@pytest.mark.parametrize(
+    "door", _MARKER_NAME_DOORS.values(), ids=_MARKER_NAME_DOORS.keys()
+)
+async def test_the_directory_marker_name_is_reserved_at_every_door(
+    doors: _Doors, door: Callable[[_Doors], Awaitable[None]]
+) -> None:
+    assert await _refusal(door(doors)) == "reserved_name"
+    assert not await doors.store.path_exists(
+        community_id=doors.community, server_id=doors.server, rel_path=_MARKER_NAMED
+    )
+    assert await doors.read("seed.txt") == b"s"
+
+
 # --- the running write ----------------------------------------------------------
 
 
