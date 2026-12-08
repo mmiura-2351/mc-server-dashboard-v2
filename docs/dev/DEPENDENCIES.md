@@ -205,7 +205,7 @@ the API does not take:
 
 - `pip` ignores `protobuf` semver-major version updates (#1147). The protobuf
   runtime is bounded to the major its generator emits code for: `grpcio-tools`
-  1.85 emits protobuf-7 code and requires `protobuf<8`. A protobuf major
+  1.86 emits protobuf-7 code and requires `protobuf<8`. A protobuf major
   therefore moves only together with `grpcio-tools`, as both did in #4219.
 - `docker` ignores `python` versions `>=3.14` (#1147), since `requires-python`
   in `api/pyproject.toml` is `>=3.13,<3.14`. The rule lists versions, not
