@@ -86,14 +86,21 @@ describe("backupErrorPresentation", () => {
   });
 
   // A running server's backup whose files hold a folder the host cannot save
-  // (issue #3342): nothing was saved, and a retry fails the same way until the
-  // folder is gone, so the message names the bounds instead of asking for one.
+  // (issue #3342): nothing was saved, and a retry fails the same way while the
+  // folder is there, so the message names the bounds instead of asking for one.
+  // The dashboard cannot remove the folder, so the message says the Files tab
+  // cannot, and names no removal it cannot perform.
   it("names the member-name bounds for a 409 member_name_refused", () => {
     const key = backupErrorPresentation(409, "member_name_refused");
     expect(key).toBe("backups.error.memberNameRefused");
     expect(en[key]).toMatch(/128 folders.*847 bytes/);
-    expect(en[key]).not.toMatch(/try again/i);
+    expect(en[key]).toMatch(/Files tab cannot remove that folder/);
+    expect(en[key]).not.toMatch(/try again|deleted or moved/i);
     expect(ja[key]).toMatch(/128 階層.*847 バイト/);
+    expect(ja[key]).toMatch(
+      /「ファイル」タブではこのフォルダーを削除できません/,
+    );
+    expect(ja[key]).not.toMatch(/削除または移動されるまで/);
   });
 
   // Too many archive uploads at once (issue #3843): nothing was stored, and

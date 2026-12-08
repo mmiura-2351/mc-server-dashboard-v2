@@ -934,11 +934,14 @@ export const en = {
   // 409 member_name_refused (#3342): only a running server's backup takes a
   // snapshot, and the server made such a folder while it ran: the Files tab's
   // writes hold the same bounds, and a hydrate refuses stored files past them.
-  // Every snapshot of the host's files fails on it until it is gone: the
-  // periodic one and the stop's final one too. A backup of the stopped server
-  // archives the stored files instead, so the copy claims nothing about it.
+  // Every snapshot of the host's files fails on it, whole, while it is there:
+  // the periodic one and the stop's final one too. A backup of the stopped
+  // server archives the stored files instead, so the copy claims nothing about
+  // it. The copy names no remedy, since the dashboard has none: the Files tab
+  // deletes only while the server is stopped, and the stop's failed final
+  // snapshot leaves the folder out of the stored files the tab then shows.
   "backups.error.memberNameRefused":
-    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. Nothing was saved. The server made that folder while it ran, and until it is deleted or moved, the host's other saves of these files fail too: its automatic saves, and the save when the server stops.",
+    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // A row action the API answers 404 not_found: the list is read again (#4530).
   "backups.error.gone": "This backup no longer exists.",
