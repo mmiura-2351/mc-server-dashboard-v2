@@ -2839,7 +2839,7 @@ that cannot be measured has no probe.
 
 | Backend | What the probe reads | Reported as |
 |---|---|---|
-| `fs`, `remote-fs` | `statvfs` of `storage.fs.root`: total `f_blocks` x `f_frsize`, free `f_bavail` x `f_frsize`. | `fs` |
+| `fs`, `remote-fs` | `statvfs` of `storage.fs.root`: total `f_blocks` x `f_frsize`, free `f_bavail` x `f_frsize`. A filesystem that reports 0 blocks, such as `/proc`, is a failed reading. | `fs` |
 | `object`, with `storage.object.seaweedfs_volume_url` set | The SeaweedFS volume server's `GET /status`: the sums of `all` and `free` over its `DiskStatuses`, each a statfs of one volume directory (`Blocks` x `Bsize`, `Bavail` x `Bsize`). | `seaweedfs` |
 | `object`, without it (a generic S3 store included) | Nothing: S3 has no call that reports capacity. | no probe |
 

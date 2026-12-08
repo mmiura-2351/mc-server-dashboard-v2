@@ -30,6 +30,7 @@ from mc_server_dashboard_api.storage.adapters.capacity import (
     SeaweedVolumeCapacityProbe,
     StatvfsCapacityProbe,
 )
+from mc_server_dashboard_api.storage.domain.capacity import CapacityProbeError
 from tests.servers.fakes import FakeClock
 
 _STATUS = (
@@ -104,3 +105,29 @@ async def test_statvfs_probe_reports_the_root_filesystem(
     assert asked == [tmp_path]
     assert reading.total_bytes == 1000 * 1024
     assert reading.free_bytes == 200 * 1024
+
+
+@pytest.mark.asyncio
+async def test_a_filesystem_with_no_blocks_is_a_failed_reading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A pseudo filesystem such as /proc reports 0 blocks: no size to judge by.
+    figures = [os.statvfs_result((4096, 4096, 1000, 100, 100, 0, 0, 0, 0, 255))]
+    monkeypatch.setattr(os, "statvfs", lambda _path: figures[0])
+    probe = StatvfsCapacityProbe(tmp_path)
+    clock = FakeClock(dt.datetime(2026, 12, 8, tzinfo=dt.UTC))
+    capacity = WatchedStoreCapacity(probe, clock=clock)
+    await capacity.probe_once()
+
+    figures[0] = os.statvfs_result((4096, 4096, 0, 0, 0, 0, 0, 0, 0, 255))
+    with pytest.raises(CapacityProbeError):
+        await probe.read()
+
+    # Like any failed reading: the last good one holds, then the level is unknown.
+    await capacity.probe_once()
+    held = capacity.status()
+    assert held.level is CapacityLevel.WARN
+    assert held.total_bytes == 1000 * 4096
+    clock.advance_monotonic(301)
+    await capacity.probe_once()
+    assert capacity.status().level is CapacityLevel.UNKNOWN

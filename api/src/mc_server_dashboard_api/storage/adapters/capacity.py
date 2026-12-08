@@ -47,6 +47,9 @@ class StatvfsCapacityProbe(CapacityProbe):
             stat = await asyncio.to_thread(os.statvfs, self._root)
         except OSError as exc:
             raise CapacityProbeError(f"statvfs({self._root}) failed: {exc}") from exc
+        if stat.f_blocks == 0:
+            # A pseudo filesystem (/proc, a FUSE mount with no statfs) has no size.
+            raise CapacityProbeError(f"statvfs({self._root}) reported no size")
         return CapacityReading(
             total_bytes=stat.f_blocks * stat.f_frsize,
             free_bytes=stat.f_bavail * stat.f_frsize,
