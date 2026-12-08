@@ -20,6 +20,11 @@ Outcome taxonomy (owner-confirmed):
   ``backup`` of a server at rest whose store is still at the generation of its
   newest scheduled backup, with the detail ``unchanged`` (issue #4083):
   :class:`CreateBackup` decides it under the lifecycle lock and writes nothing.
+  A ``backup`` it refuses because the store's capacity is ``low`` is the one
+  skip that is notified (issue #4151), with the detail ``storage low``: once
+  per schedule, as a ``schedule_skipped`` notice, on the edge. Later ``storage
+  low`` skips stay silent until the schedule records any other outcome, which
+  re-arms it. In-memory, like ``_notifying`` below.
 * **failure** — the dispatch reached the Worker / use case and was refused or the
   Worker was unavailable. Recorded and audited every occurrence; notified only on
   the failing *edge* (issue #2269): a schedule stuck failing every interval emits
@@ -205,6 +210,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     BackupCorruptError,
+    BackupStorageLowError,
     BackupStorageUnavailableError,
     BackupTooLargeError,
     BackupUnchangedError,
@@ -255,6 +261,12 @@ _NOTIFY_KIND = "schedule_failed"
 # The one-shot recovery discriminator, fired when a schedule that was notifying
 # failures produces a success again (issue #2269). Its notice carries the action.
 _NOTIFY_KIND_RECOVERED = "schedule_recovered"
+# The discriminator of a backup skipped because the store is low (issue #4151).
+# Its notice carries the action and the skip's detail.
+_NOTIFY_KIND_SKIPPED = "schedule_skipped"
+# The skip detail of a backup CreateBackup refused for a low store, the only
+# skip that is notified.
+_STORAGE_LOW = "storage low"
 
 # How late a non-backup occurrence may still execute. Generous against the
 # runner's tick resolution (~20 s) and a brief API restart, yet small against any
@@ -297,15 +309,16 @@ def effective_warning_grace(tick_seconds: float) -> dt.timedelta:
 
 
 # Use-case exceptions that mean the action's precondition was unmet at dispatch
-# time (a state change raced the runner's pre-check, or a backup found nothing
-# changed, issue #4083): classified as a skip, not a failure, so no spurious
-# notification fires.
+# time (a state change raced the runner's pre-check, a backup found nothing
+# changed, issue #4083, or the store low, issue #4151): classified as a skip,
+# not a failure, so no failure notification fires.
 _SKIP_ERRORS = (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     ServerNotRunningError,
     BackupUnsettledError,
     BackupUnchangedError,
+    BackupStorageLowError,
 )
 
 
@@ -353,6 +366,8 @@ def _skip_detail(exc: ServerError) -> str:
         return "server transitional"
     if isinstance(exc, BackupUnchangedError):
         return "unchanged"
+    if isinstance(exc, BackupStorageLowError):
+        return _STORAGE_LOW
     return "precondition changed"
 
 
@@ -740,6 +755,10 @@ class RunScheduleTick:
     # In-memory — same accepted "lost on api restart" trade as _backup_retry /
     # _warned above (a restart may re-notify one failure).
     _notifying: dict[ScheduleId, ScheduleRunOutcome] = field(default_factory=dict)
+    # Schedules whose ``storage low`` skip has been notified (issue #4151): the
+    # next one stays silent until the schedule records any other outcome. Kept
+    # and dropped like _notifying.
+    _skip_notified: set[ScheduleId] = field(default_factory=set)
     # Warnings already sent this process, keyed by (schedule, occurrence, offset):
     # each step fires once (issue #1839). In-memory — a restart may re-send a step
     # still within its grace window at most once. Pruned as occurrences pass.
@@ -772,7 +791,11 @@ class RunScheduleTick:
             # still reaches its claim, which logs the delete.
             gone = [
                 schedule_id
-                for schedule_id in {*self._notifying, *self._deferred}
+                for schedule_id in {
+                    *self._notifying,
+                    *self._deferred,
+                    *self._skip_notified,
+                }
                 if await self.uow.schedules.get_ref(schedule_id) is None
             ]
             # Commit the poll transaction: list_due may have quarantined a corrupt
@@ -782,6 +805,7 @@ class RunScheduleTick:
         for schedule_id in gone:
             self._notifying.pop(schedule_id, None)
             self._deferred.pop(schedule_id, None)
+            self._skip_notified.discard(schedule_id)
         handled: set[ScheduleId] = set()
 
         # Group due schedules by server so same-server schedules stay serial,
@@ -1191,6 +1215,7 @@ class RunScheduleTick:
         """Drop the in-memory state of a schedule that no longer exists."""
 
         self._notifying.pop(schedule_id, None)
+        self._skip_notified.discard(schedule_id)
         self._backup_retry.pop(schedule_id, None)
         self._taken_retry.pop(schedule_id, None)
         self._retry_unclaimed.pop(schedule_id, None)
@@ -1419,6 +1444,22 @@ class RunScheduleTick:
                     outcome=result.outcome,
                     detail=result.detail or "",
                 )
+        # A ``storage low`` skip notifies on its edge (issue #4151); any other
+        # outcome re-arms it.
+        if (
+            result.outcome is ScheduleRunOutcome.SKIPPED
+            and result.detail == _STORAGE_LOW
+        ):
+            if schedule.id not in self._skip_notified:
+                self._skip_notified.add(schedule.id)
+                self.notifier.notify(
+                    server_id=schedule.server_id,
+                    kind=_NOTIFY_KIND_SKIPPED,
+                    action=schedule.action,
+                    detail=_STORAGE_LOW,
+                )
+        else:
+            self._skip_notified.discard(schedule.id)
         if not recorded:
             self._forget(schedule.id)
         return recorded

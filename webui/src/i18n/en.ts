@@ -1984,9 +1984,12 @@ export const en = {
   "admin.overview.storageFreeOf": "free of {total} ({percent}%)",
   "admin.overview.storageOk": "ok",
   "admin.overview.storageWarn": "low",
+  "admin.overview.storageLow": "critical",
   "admin.overview.storageUnknown": "unknown",
   "admin.overview.storageWarnsBelow": "Warns below {percent}% free",
   "admin.overview.storageWarnBelow": "Below {percent}% free",
+  "admin.overview.storageRefuseBelow":
+    "Below {percent}% free: scheduled backups are skipped",
   "admin.overview.storageNotMeasured": "Not measured on this storage backend",
   "admin.overview.storageNoReadingYet": "No reading yet",
   "admin.overview.storageNoReadingSince": "No reading since {time}",

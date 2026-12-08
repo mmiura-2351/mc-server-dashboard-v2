@@ -57,6 +57,9 @@ from mc_server_dashboard_api.dependencies import (
     get_upload_file,
     get_write_file,
 )
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     DeleteBackup,
@@ -232,6 +235,7 @@ _ROUTES: dict[str, _Route] = {
             backup_store=FakeBackupArchiveStore(),
             snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
             clock=FakeClock(_NOW),
+            store_capacity=UnmeasuredStoreCapacity(),
             lifecycle_lock=lock,
         ),
         "POST",

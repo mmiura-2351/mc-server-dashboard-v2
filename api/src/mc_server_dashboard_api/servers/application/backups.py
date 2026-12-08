@@ -144,6 +144,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     BackupNotFoundError,
     BackupRestoreIncompleteError,
     BackupRestorePartiallyPublishedError,
+    BackupStorageLowError,
     BackupUnchangedError,
     BackupUnreadableError,
     BackupUnsettledError,
@@ -186,6 +187,10 @@ from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCach
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     new_rcon_password,
+)
+from mc_server_dashboard_api.servers.domain.store_capacity import (
+    CapacityLevel,
+    StoreCapacity,
 )
 from mc_server_dashboard_api.servers.domain.store_ownership import StoreOwnership
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
@@ -271,14 +276,17 @@ class CreateBackup:
     A scheduled create records the store generation it read before its archive,
     and of a server at rest it writes nothing when the newest scheduled backup
     not found unreadable or quarantined since already holds that generation: it
-    raises :class:`BackupUnchangedError` instead (issue #4083). Every other
-    source writes its archive as before.
+    raises :class:`BackupUnchangedError` instead (issue #4083). Past that check,
+    it writes nothing either while the store's capacity is ``low``: it raises
+    :class:`BackupStorageLowError` (issue #4151). At ``unknown`` it writes its
+    archive. Every other source writes its archive as before.
     """
 
     uow: UnitOfWork
     backup_store: BackupArchiveStore
     snapshot_server: SnapshotServer
     clock: Clock
+    store_capacity: StoreCapacity
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
 
     async def __call__(
@@ -325,6 +333,10 @@ class CreateBackup:
                 # moving until a snapshot publishes it.
                 if not running and await self._unchanged(server_id, generation):
                     raise BackupUnchangedError(str(server_id.value))
+                # After the unchanged check, so an idle world keeps reporting
+                # ``unchanged``; only a backup that would write is refused.
+                if self.store_capacity.status().level is CapacityLevel.LOW:
+                    raise BackupStorageLowError(str(server_id.value))
 
             # Write the archive BEFORE recording its row (issue #4086), so no row
             # is recorded ahead of its archive. A failure after the write and

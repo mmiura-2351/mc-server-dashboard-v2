@@ -225,6 +225,10 @@ function StorageReading({ capacity }: { capacity: StoreCapacityResponse }) {
         : t("admin.overview.storageNoReadingSince", {
             time: formatDateTime(measured_at),
           });
+  } else if (level === "low") {
+    hint = t("admin.overview.storageRefuseBelow", {
+      percent: capacity.refuse_below_percent,
+    });
   } else {
     hint = t(
       level === "warn"
@@ -273,6 +277,7 @@ const STORAGE_LEVELS: Record<
 > = {
   ok: { pill: "running", label: "admin.overview.storageOk" },
   warn: { pill: "starting", label: "admin.overview.storageWarn" },
+  low: { pill: "crashed", label: "admin.overview.storageLow" },
   unknown: { pill: "unknown", label: "admin.overview.storageUnknown" },
 };
 
