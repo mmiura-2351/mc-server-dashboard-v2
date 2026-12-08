@@ -171,6 +171,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
     PermissionDeniedError,
+    PinnedWorkerUnavailableError,
     PortAlreadyTakenError,
     PortOutOfRangeError,
     PortRangeExhaustedError,
@@ -1998,6 +1999,9 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     FinalSnapshotRefusedError: (Outcome.DENIED, "final_snapshot_refused"),
     ServerNotRunningError: (Outcome.DENIED, "server_not_running"),
     NoEligibleWorkerError: (Outcome.ERROR, "no_eligible_worker"),
+    # The Worker a pinned server is placed on cannot take it (issue #4096): a
+    # refusal, since the server runs nowhere else until the pin changes.
+    PinnedWorkerUnavailableError: (Outcome.DENIED, "pinned_worker_unavailable"),
     WorkerUnavailableError: (Outcome.ERROR, "worker_unavailable"),
     # A stop of a server held by a refused final snapshot whose Worker is not
     # connected (issue #4111): it releases nothing, and the 503 says what does.
@@ -2062,6 +2066,13 @@ def _lifecycle_http_error(
     exc: Exception, *, name_worker_state: bool = False
 ) -> ProblemException:
     _, reason = _lifecycle_classification(exc)
+    if isinstance(exc, PinnedWorkerUnavailableError):
+        # Names why the pinned Worker cannot take the server (issue #4096).
+        return problem(
+            status.HTTP_409_CONFLICT,
+            reason,
+            extensions={"worker_state": exc.worker_state.value},
+        )
     if isinstance(exc, WorkerNotYetReconnectedError):
         return problem(
             status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -57,6 +57,7 @@ from mc_server_dashboard_api.servers.domain.committed_resources import (
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
+    PinnedWorkerState,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -1257,6 +1258,96 @@ async def test_place_memory_gate_survives_confirm_between_snapshot_and_place() -
     )
 
     assert chosen_b is None
+
+
+# --- a pinned server is placed only on its Worker (issue #4096) ---------------
+
+
+def _load(registry: InMemoryWorkerRegistry, worker_uuid: uuid.UUID) -> tuple[int, int]:
+    """The Worker's placement load and its reserved memory."""
+
+    fleet_id = FleetWorkerId(str(worker_uuid))
+    snapshot = registry.get(fleet_id)
+    assert snapshot is not None
+    return snapshot.assigned_count, registry.reserved_memory_mb(fleet_id)
+
+
+async def test_place_reserves_the_pinned_worker_over_the_automatic_choice() -> None:
+    # Automatic placement takes the least-loaded Worker, here the idle one; the
+    # pin takes the busier one, and reserves it as automatic placement would.
+    pinned = uuid.uuid4()
+    idle = uuid.uuid4()
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    registry.register(make_worker(worker_id=str(pinned), at=_T0))
+    registry.register(make_worker(worker_id=str(idle), at=_T0))
+    _commit_memory(registry, pinned, 512)
+    adapter = _registry_adapter(registry)
+
+    chosen = await adapter.place(
+        server_id=ServerId(uuid.uuid4()),
+        memory_limit_mb=1024,
+        committed_by_worker={},
+        pinned_worker_id=WorkerId(pinned),
+    )
+
+    assert chosen == WorkerId(pinned)
+    assert _load(registry, pinned) == (2, 1024)
+    assert _load(registry, idle) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("pin_state", "expected"),
+    [
+        ("unregistered", PinnedWorkerState.NOT_CONNECTED),
+        ("offline", PinnedWorkerState.NOT_CONNECTED),
+        ("draining", PinnedWorkerState.DRAINING),
+        ("server_cap", PinnedWorkerState.FULL),
+        ("memory", PinnedWorkerState.FULL),
+    ],
+)
+async def test_place_refuses_a_pinned_worker_that_cannot_take_the_server(
+    pin_state: str, expected: PinnedWorkerState
+) -> None:
+    # Another Worker could take the server, but a pinned server is placed only on
+    # its own (strict pin): the refusal names why, and nothing is reserved.
+    pinned = uuid.uuid4()
+    other = uuid.uuid4()
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    registry.register(make_worker(worker_id=str(other), at=_T0))
+    if pin_state != "unregistered":
+        session = registry.register(
+            make_worker(
+                worker_id=str(pinned),
+                max_servers=1 if pin_state == "server_cap" else 4,
+                resources=_4GIB,
+                at=_T0,
+            )
+        )
+    if pin_state == "offline":
+        registry.mark_disconnected(FleetWorkerId(str(pinned)), session)
+    elif pin_state == "draining":
+        registry.set_draining(FleetWorkerId(str(pinned)), True)
+    elif pin_state == "server_cap":
+        _commit_memory(registry, pinned, 0)
+    elif pin_state == "memory":
+        # 2048 committed + 2048 requested = 4096 > 3072 usable.
+        _commit_memory(registry, pinned, 2048)
+    before = {
+        worker: _load(registry, worker)
+        for worker in (pinned, other)
+        if registry.get(FleetWorkerId(str(worker))) is not None
+    }
+    adapter = _registry_adapter(registry)
+
+    chosen = await adapter.place(
+        server_id=ServerId(uuid.uuid4()),
+        memory_limit_mb=2048,
+        committed_by_worker={},
+        pinned_worker_id=WorkerId(pinned),
+    )
+
+    assert chosen is expected
+    assert {worker: _load(registry, worker) for worker in before} == before
 
 
 # --- a publish records a held generation only when the Worker declared it (#2481) ---
