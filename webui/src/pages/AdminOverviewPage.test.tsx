@@ -250,6 +250,44 @@ describe("admin overview stats", () => {
     },
   );
 
+  it("keeps the Overview when only the capacity request fails (#4151)", async () => {
+    signedInAs(ADMIN);
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/storage/capacity")
+        return Promise.resolve(
+          new Response("boom", {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      return answer?.(input);
+    });
+
+    renderApp({ path: "/admin" });
+
+    await screen.findByRole("heading", { name: t("admin.overview.fleet") });
+    expect(screen.getByText("worker-a")).toBeInTheDocument();
+    expect(
+      tileByLabel(t("admin.overview.workers")).querySelector(".value")
+        ?.textContent,
+    ).toBe(`1 / 3 ${t("admin.overview.workersOnline")}`);
+    expect(
+      tileByLabel(t("admin.overview.servers")).querySelector(".value")
+        ?.textContent,
+    ).toBe("3");
+    expect(
+      tileByLabel(t("admin.overview.backups")).querySelector(".value")
+        ?.textContent,
+    ).toBe("31 · 12.4 GiB");
+    const storageTile = tileByLabel(t("admin.overview.storage"));
+    expect(storageTile.querySelector(".value")?.textContent).toBe("—");
+    expect(storageTile.querySelector(".hint")?.textContent).toBe(
+      t("admin.overview.storageLoadError"),
+    );
+  });
+
   it("shows the error state when a stats endpoint fails", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();

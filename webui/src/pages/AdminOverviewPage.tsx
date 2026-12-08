@@ -9,7 +9,7 @@ import {
   workerLoad,
 } from "../format.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
-import { classifyQueryResult } from "../queryState.ts";
+import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 
 // Platform admin Overview (WEBUI_SPEC.md 6.12): worker count by status, total
 // servers running, global backup stats, jar-pool stats, and the store's free
@@ -63,19 +63,18 @@ export function AdminOverviewPage() {
 
       {workersState.kind === "pending" ||
       backupsState.kind === "pending" ||
-      jarPoolState.kind === "pending" ||
-      capacityState.kind === "pending" ? (
+      jarPoolState.kind === "pending" ? (
         <p className="sub" role="status">
           {t("admin.overview.loading")}
         </p>
       ) : /* Error only when there is nothing to show (an initial load
            failed). A failed background refetch (including polling blips)
            retains `data`, so the cached overview keeps rendering through
-           transient API outages (#1805). */
+           transient API outages (#1805). The Storage tile is left out of
+           both: it shows its own loading and error state (#4151). */
       workersState.kind === "error" ||
         backupsState.kind === "error" ||
-        jarPoolState.kind === "error" ||
-        capacityState.kind === "error" ? (
+        jarPoolState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.overview.loadError")}
         </p>
@@ -84,7 +83,7 @@ export function AdminOverviewPage() {
           workers={workersState.data.workers}
           backups={backupsState.data}
           jarPool={jarPoolState.data}
-          capacity={capacityState.data}
+          capacity={capacityState}
         />
       )}
     </div>
@@ -95,7 +94,7 @@ interface LoadedProps {
   workers: WorkerResponse[];
   backups: components["schemas"]["BackupStatisticsResponse"] | undefined;
   jarPool: components["schemas"]["JarPoolStatsResponse"] | undefined;
-  capacity: StoreCapacityResponse | undefined;
+  capacity: QueryResultState<StoreCapacityResponse>;
 }
 
 function Loaded({ workers, backups, jarPool, capacity }: LoadedProps) {
@@ -141,7 +140,7 @@ function Loaded({ workers, backups, jarPool, capacity }: LoadedProps) {
             {humanizeBytes(jarPool?.total_bytes ?? 0)}
           </div>
         </div>
-        {capacity !== undefined && <StorageTile capacity={capacity} />}
+        <StorageTile state={capacity} />
       </div>
 
       <div className="card">
@@ -181,10 +180,38 @@ function Loaded({ workers, backups, jarPool, capacity }: LoadedProps) {
   );
 }
 
-// The store's free space (#4151). The API sets the level and the threshold, so
-// nothing here hardcodes one. At `unknown` the last figures may be stale, so
-// the tile says since when there has been no reading instead of showing them.
-function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
+// The store's free space (#4151). Its request is not in the page's gates, so
+// a failed one leaves the rest of the Overview in place.
+function StorageTile({
+  state,
+}: {
+  state: QueryResultState<StoreCapacityResponse>;
+}) {
+  return (
+    <div className="card metric-tile">
+      <div className="label">{t("admin.overview.storage")}</div>
+      {state.kind === "data" ? (
+        <StorageReading capacity={state.data} />
+      ) : (
+        <>
+          <div className="value">—</div>
+          <div className="hint">
+            {t(
+              state.kind === "error"
+                ? "admin.overview.storageLoadError"
+                : "admin.overview.storageLoading",
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// The API sets the level and the threshold, so nothing here hardcodes one. At
+// `unknown` the last figures may be stale, so the tile says since when there
+// has been no reading instead of showing them.
+function StorageReading({ capacity }: { capacity: StoreCapacityResponse }) {
   const { level, probe, total_bytes, free_bytes, measured_at } = capacity;
   const measured =
     level !== "unknown" && total_bytes !== null && free_bytes !== null;
@@ -207,8 +234,7 @@ function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
     );
   }
   return (
-    <div className="card metric-tile">
-      <div className="label">{t("admin.overview.storage")}</div>
+    <>
       <div className="value">
         {measured ? (
           <>
@@ -235,7 +261,7 @@ function StorageTile({ capacity }: { capacity: StoreCapacityResponse }) {
         )}
         {hint}
       </div>
-    </div>
+    </>
   );
 }
 

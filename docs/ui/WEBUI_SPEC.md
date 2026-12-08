@@ -1488,7 +1488,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   (not rounded) to one decimal, with a pill per level (`ok`, `low` at `warn`,
   `unknown`) and the API's warn threshold. At `unknown` it shows no figures,
   only "No reading since <time>", or "No reading yet". On a backend with no
-  probe it reads "Not measured on this storage backend".
+  probe it reads "Not measured on this storage backend". The capacity request
+  is not part of the page's loading and error states: while it loads the tile
+  reads "Loading…", and if it fails the tile reads "Could not load the free
+  space" and the rest of the Overview still renders.
 - **Users**: paginated table (username, email, active, admin flag,
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
 - **Communities**: paginated table of all communities (name, id, member/server

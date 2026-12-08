@@ -1760,6 +1760,8 @@ export const ja: Record<TranslationKey, string> = {
     "このストレージバックエンドでは測定しません",
   "admin.overview.storageNoReadingYet": "まだ測定値がありません",
   "admin.overview.storageNoReadingSince": "{time} 以降、測定値がありません",
+  "admin.overview.storageLoading": "読み込み中…",
+  "admin.overview.storageLoadError": "空き容量を読み込めませんでした",
   "admin.overview.fleet": "Worker一覧",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "ステータス",

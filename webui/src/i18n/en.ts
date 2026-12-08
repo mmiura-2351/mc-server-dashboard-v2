@@ -1960,6 +1960,8 @@ export const en = {
   "admin.overview.storageNotMeasured": "Not measured on this storage backend",
   "admin.overview.storageNoReadingYet": "No reading yet",
   "admin.overview.storageNoReadingSince": "No reading since {time}",
+  "admin.overview.storageLoading": "Loading…",
+  "admin.overview.storageLoadError": "Could not load the free space",
   "admin.overview.fleet": "All workers",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "Status",
