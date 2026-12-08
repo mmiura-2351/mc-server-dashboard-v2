@@ -69,6 +69,12 @@ _LOG = logging.getLogger(__name__)
 # and the edge renders it 503 the same way: a transient condition the client
 # retries. Unlike ``worker_busy`` no other command holds the id, so nothing
 # promises the next attempt succeeds, and the reconciler backs its retries off.
+#
+# ``working_set_torn`` (issue #3204): the Worker refused a start's hydrate or
+# launch, or a restart's relaunch, because a region check of the server's
+# working set at rest found a corrupt region file. The set may hold the only
+# copy of the world, so the Worker neither boots it nor replaces it, and no
+# retry succeeds until an operator has recovered it (STORAGE.md Section 4.7).
 WORKER_BUSY_REASON = "worker_busy"
 WORKER_UNAVAILABLE_REASON = "worker_unavailable"
 _SANITIZED_REASONS: dict[CommandStatus, str] = {
@@ -79,6 +85,7 @@ _SANITIZED_REASONS: dict[CommandStatus, str] = {
     CommandStatus.SERVER_PROPERTIES_UNREADABLE: "server_properties_unreadable",
     CommandStatus.EXPIRED: "command_expired",
     CommandStatus.UNAVAILABLE: WORKER_UNAVAILABLE_REASON,
+    CommandStatus.WORKING_SET_TORN: "working_set_torn",
 }
 
 # The transfer failures the Worker names, each with its reason (issue #3976).

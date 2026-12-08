@@ -317,9 +317,11 @@ _HYDRATE_REFUSALS_KEEPING_THE_WORKER = frozenset(
 # the Worker refused the hydrate before the pull, or never ran it. A failed transfer
 # is not one of them by its code: the Worker can report it after its swap renamed the
 # new tree in. It says which in the outcome's ``swap_began`` (issue #4041), and only a
-# ``False`` there says the swap never began.
+# ``False`` there says the swap never began. ``WORKING_SET_TORN`` is refused before
+# any transfer (issue #3204).
 _HYDRATE_REFUSALS_BEFORE_THE_SWAP = _HYDRATE_REFUSALS_KEEPING_THE_WORKER | {
-    CommandStatus.INVALID_STATE
+    CommandStatus.INVALID_STATE,
+    CommandStatus.WORKING_SET_TORN,
 }
 
 # The final-snapshot refusals that keep the Worker assigned (issue #3697, the
