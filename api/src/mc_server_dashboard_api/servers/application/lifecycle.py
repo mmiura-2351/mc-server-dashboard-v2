@@ -88,8 +88,8 @@ own working set, and its snapshots publish that set's files over the store.
 ``place_and_start`` then returns, as nothing failed; ``__call__`` answers
 ``InvalidLifecycleTransitionError``, since its start launched nothing and the
 instance may run an older working set than the store's. Both write a
-``server:adopt_instance`` audit row (issue #4004): that working set is published
-over any restore or file edit made before the start.
+``server:adopt_instance`` audit row (issue #4004), since that working set may be
+published over a restore or file edit made before the start.
 
 A hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` is not a failure before
 dispatch in that sense either (issue #3890). It proves no instance, but it does not
@@ -1930,10 +1930,10 @@ class StartServer:
 
         Called once the placed Worker refused the hydrate ``INVALID_STATE`` and
         :meth:`_record_running` returned. The instance's snapshots publish its own
-        working set over the store, overwriting a restore or file edit made before
-        the start (CONTROL_PLANE.md Section 5). The row is written whether or not
-        that write applied: this start found and kept the instance even when a
-        fresher report or a stop's release won the write.
+        working set over the store, which may overwrite a restore or file edit
+        made before the start (CONTROL_PLANE.md Section 5). The row is written
+        whether or not that write applied: this start found and kept the instance
+        even when a fresher report or a stop's release won the write.
         """
 
         await self.audit.record(
