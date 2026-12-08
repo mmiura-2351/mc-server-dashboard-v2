@@ -1089,6 +1089,15 @@ Notes:
   file edit or a backup restore made while the instance ran under a record
   that did not name its Worker is therefore overwritten. The decision is
   tracked in issue #3889 (option A applied).
+  Each such start records a `server:adopt_instance` audit row, outcome
+  `success`, targeting the server (issue #4004). Its actor is the user whose
+  start it was, and none for a scheduled start or the reconciler's placement.
+  A user's start records it beside its own `server:start` `denied` row. The
+  row says only that the start kept an instance. The API does not know whether
+  a restore or edit was made before it, so an operator who made one checks
+  the server's files. For a stopped server, the API stops such an instance
+  when its Worker next reports it (Section 6), so a start finds one only
+  before that report.
   The player files that operator and whitelist groups manage are the
   exception: the start regenerated them into the store before the hydrate was
   refused, so in the same write that records `observed=running` the API owes

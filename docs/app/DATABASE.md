@@ -1358,6 +1358,14 @@ killed in between leaves a server with no `server:create` or `server:import`
 event (issue #4070). One killed before the creation finished also leaves the
 server's `creation_incomplete` set (Section 7). The window is accepted.
 
+**A start that adopts a live instance records two rows.** Its placed Worker
+refused the hydrate because it already runs the server, and the start kept that
+instance ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5). The start answers
+`409 invalid_transition`, so the route records `server:start` `denied`, and the
+start itself records `server:adopt_instance` `success` (issue #4004). A
+scheduled start or the reconciler's placement records only the second, with no
+actor.
+
 **No foreign keys on purpose.** `actor_id`, `community_id`, and `target_id` are
 deliberately *not* FKs: an audit trail must outlive the entities it describes
 (deleting a user or Community must not erase the record of what they did, and must

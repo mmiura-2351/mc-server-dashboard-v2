@@ -643,7 +643,8 @@ async def publish_snapshot(
     adoption: the doors refuse a server still assigned to a worker
     (``Server.is_quiescent``, issue #3998), so none lands under a stop's final
     snapshot, but one made after the release is still published over when a start
-    then adopts a live instance from before it (issue #4004, item 4). A
+    then adopts a live instance from before it, which that start records as a
+    ``server:adopt_instance`` audit row (issue #4004). A
     commit-time fence re-reads the assignment AFTER the
     upload stream and refuses when the publisher is NOT the currently-assigned worker
     (409 ``publisher_not_assigned``): this prevents a late commit from a re-placed
@@ -785,9 +786,9 @@ async def publish_snapshot(
                     # whose base lags the ``api-edit`` of that start's EULA or group
                     # write. A restore or an at-rest edit reaches here only that way:
                     # one made after the release, then a start that adopts a live
-                    # instance from before it (issue #4004, item 4). Those doors
-                    # refuse a server still assigned (issue #3998), so none lands
-                    # under a stop's final snapshot.
+                    # instance from before it, which that start audits (issue
+                    # #4004). Those doors refuse a server still assigned (issue
+                    # #3998), so none lands under a stop's final snapshot.
                     # That holds only once the worker has hydrated the server under
                     # its assignment (issue #3890). The check above refused a
                     # marked assigned worker, but this read is a second one: a
