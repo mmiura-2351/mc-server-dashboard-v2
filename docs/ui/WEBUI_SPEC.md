@@ -1820,7 +1820,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
 - Capabilities come from `GET /communities/{cid}/me/permissions`:
   fetched on community switch, cached for the session, re-fetched on a 403
   (the set may have changed since cache). Controls render from
-  `permissions ∪ (matching resource grant)`.
+  `permissions ∪ (matching resource grant)`. That set never holds a
+  platform-axis code: roles cannot carry one, and an admin's set is computed
+  as any member's. So a control that needs `worker:manage`, the Settings
+  tab's Worker card (6.9), renders from the `is_platform_admin` flag of
+  `GET /users/me` instead.
 - Every denied action is still handled at response time (403 toast "you lack
   server:start", named from the `permission` extension member — see 7.4; 404
   treated as nonexistence per the no-existence-signal posture). UI never invents
