@@ -25,6 +25,7 @@ from mc_server_dashboard_api.audit.domain.operations import (
     SCHEDULE_RUN,
     TARGET_SCHEDULE,
 )
+from mc_server_dashboard_api.core.adapters.database import DatabaseConnectError
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
@@ -3781,6 +3782,56 @@ async def test_a_start_whose_outcome_check_raised_fails_and_advances() -> None:
     assert _run_details(env, schedule) == ["outcome check failed"]
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
+
+
+class _NextReadFails(FakeServerRepository):
+    """A server store whose next read raises once ``fail_next`` is set."""
+
+    fail_next = False
+
+    async def get_by_id(self, server_id: ServerId) -> Server | None:
+        if self.fail_next:
+            self.fail_next = False
+            raise DatabaseConnectError("database unavailable")
+        return await super().get_by_id(server_id)
+
+
+class _StartsThenNextReadFails(FakeControlPlane):
+    """Runs the start, then fails the next server read once."""
+
+    def __init__(self, servers: _NextReadFails) -> None:
+        super().__init__(place_to=_WORKER)
+        self._servers = servers
+
+    async def _record(
+        self, kind: str, worker_id: WorkerId, server_id: ServerId
+    ) -> CommandOutcome:
+        outcome = await super()._record(kind, worker_id, server_id)
+        if kind == "start":
+            self._servers.fail_next = True
+        return outcome
+
+
+async def test_a_start_the_worker_ran_succeeds_though_a_read_after_it_fails() -> None:
+    # Issue #3740 (PR #4731 review). The Worker ran the start, so the occurrence
+    # succeeded: a read after the launch, which only a response body needs, must
+    # not turn it into a failure.
+    servers = _NextReadFails()
+    env = _env(control_plane=_StartsThenNextReadFails(servers))
+    env.uow.servers = servers
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert [kind for kind, *_ in env.control_plane.dispatched] == ["hydrate", "start"]
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
 
 
 async def test_a_stop_the_worker_answered_busy_is_unknown() -> None:

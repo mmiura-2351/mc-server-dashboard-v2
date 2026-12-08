@@ -218,6 +218,7 @@ def _app(
     member: bool,
     allow: bool,
     start: _FakeUseCase | None = None,
+    read: _FakeUseCase | None = None,
     stop: _FakeUseCase | None = None,
     restart: _FakeUseCase | None = None,
     command: _FakeUseCase | None = None,
@@ -233,6 +234,8 @@ def _app(
     app.dependency_overrides[get_permission_checker] = lambda: _FakeChecker(allow=allow)
     if start is not None:
         app.dependency_overrides[get_start_server] = lambda: start
+    if read is not None:
+        app.dependency_overrides[get_read_server] = lambda: read
     if stop is not None:
         app.dependency_overrides[get_stop_server] = lambda: stop
     if restart is not None:
@@ -277,7 +280,12 @@ def test_member_without_permission_gets_403_on_command() -> None:
 
 def test_start_success_returns_server() -> None:
     community = uuid.uuid4()
-    app = _app(member=True, allow=True, start=_FakeUseCase(result=_server(community)))
+    app = _app(
+        member=True,
+        allow=True,
+        start=_FakeUseCase(result=_server(community)),
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(_url(community, uuid.uuid4(), "start"))
     assert resp.status_code == 200
@@ -700,7 +708,12 @@ def test_start_eula_not_accepted_is_409() -> None:
 def test_start_accept_eula_forwards_to_use_case() -> None:
     community = uuid.uuid4()
     start = _FakeUseCase(result=_server(community))
-    app = _app(member=True, allow=True, start=start)
+    app = _app(
+        member=True,
+        allow=True,
+        start=start,
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(
         _url(community, uuid.uuid4(), "start"), params={"accept_eula": "true"}
@@ -712,7 +725,12 @@ def test_start_accept_eula_forwards_to_use_case() -> None:
 def test_start_defaults_accept_eula_false() -> None:
     community = uuid.uuid4()
     start = _FakeUseCase(result=_server(community))
-    app = _app(member=True, allow=True, start=start)
+    app = _app(
+        member=True,
+        allow=True,
+        start=start,
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(_url(community, uuid.uuid4(), "start"))
     assert resp.status_code == 200
@@ -1392,6 +1410,7 @@ def test_start_answers_each_row_as_the_web_ui_expects(row: dict[str, Any]) -> No
     )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_read_server] = lambda: ReadServer(uow=uow)
 
     resp = _client(app).post(_url(community, server.id.value, "start"))
 

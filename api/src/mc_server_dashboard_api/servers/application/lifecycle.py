@@ -1030,12 +1030,7 @@ class StartServer:
             # runs, so their marks clear only here (issue #3901). A start that ends
             # any other way, cancelled or interrupted included, leaves them owed.
             await _clear_applied_group_files(self.uow, server_id, owed_group_files)
-            # Answer with the row as the launch left it (issue #3740). ``server``
-            # was read before the launch: it lacks the JAR ``_launch`` recorded as
-            # delivered, and the Worker's reports of the start, which another
-            # writer commits.
-            async with self.uow:
-                return await _load(self.uow, community_id, server_id)
+            return server
         if outcome.status is CommandStatus.INVALID_STATE:
             # The Worker refused the START, or its HYDRATE, because an instance for
             # this server is ALREADY live on the assigned Worker. That is the code's
@@ -1059,9 +1054,7 @@ class StartServer:
                 await self._record_running(
                     server, worker_id, answered_at=outcome.answered_at
                 )
-                # As on success (issue #3740).
-                async with self.uow:
-                    return await _load(self.uow, community_id, server_id)
+                return server
             # A refused hydrate means this start launched nothing: the instance was
             # there before it, on whatever working set it had, which may be older
             # than the store's. So the player files are owed again (see
