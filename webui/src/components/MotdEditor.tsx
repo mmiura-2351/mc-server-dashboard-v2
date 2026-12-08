@@ -280,21 +280,28 @@ export function MotdEditor({
         onSelect={() => setSelection(readSelection())}
         onKeyDown={(e) => {
           // Ctrl+Z (Cmd+Z on a Mac) undoes, and with Shift, or as Ctrl+Y,
-          // redoes. The browser would not see a recolour, nor redo an undo it
-          // did not make. Cmd+Y stays the browser's: on a Mac it is History.
+          // redoes. Cmd+Y stays the browser's: on a Mac it is History.
           if (raw || composing.current || !(e.ctrlKey || e.metaKey)) {
             return;
           }
           const key = e.key.toLowerCase();
+          let command: "undo" | "redo" | null = null;
           if (key === "z") {
-            e.preventDefault();
-            if (e.shiftKey) {
-              redo();
-            } else {
-              undo();
-            }
+            command = e.shiftKey ? "redo" : "undo";
           } else if (key === "y" && e.ctrlKey) {
-            e.preventDefault();
+            command = "redo";
+          }
+          // When the browser has a step of its own, it undoes or redoes, and
+          // the input event puts back the editor's value. Its menu Redo then
+          // has the step to redo after a keyboard undo (issue #4386). It has
+          // none after a recolour, so the editor acts here.
+          if (command === null || document.queryCommandEnabled(command)) {
+            return;
+          }
+          e.preventDefault();
+          if (command === "undo") {
+            undo();
+          } else {
             redo();
           }
         }}
