@@ -2,10 +2,10 @@
 beneath it, :class:`CappedReader` (issue #3810), and the gzip stream beneath
 both, :class:`GzipReader` (issue #3835).
 
-Each archive is walked as the upload gates walk one: ``tarfile.open(mode="r:")``
-over the reader, the members through ``members()`` with their data read, then
-the read past the marker. Every case runs over the plain tar and over
-:class:`GzipReader`.
+Each archive is walked as the upload gates walk one:
+``tarfile.TarFile(mode="r", stream=True)`` over the reader, the members through
+``members()`` with their data read, then the read past the marker. Every case
+runs over the plain tar and over :class:`GzipReader`.
 
 This module imports only the standard library, pytest, ``archive_member`` and
 ``tests.gzip_shapes`` (standard library only too), so it also runs outside the
@@ -137,7 +137,7 @@ def _walk(
         header_limits=header_limits,
     )
     names: list[str] = []
-    with tarfile.open(fileobj=stream, mode="r:") as tar:
+    with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
         for member in stream.members(tar):
             names.append(member.name)
             reader = None if data == "skipped" else tar.extractfile(member)
@@ -475,7 +475,7 @@ def test_reading_past_the_marker_checks_the_gzip_trailer(
     stream = EndCheckedReader(
         GzipReader(io.BytesIO(body)), header_limits=STORAGE_HEADER_LIMITS
     )
-    with tarfile.open(fileobj=stream, mode="r:") as tar:
+    with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
         assert _names(stream, tar) == ["a.txt", "b.txt"]
         with pytest.raises(error):
             for _chunk in stream.read_past_end_marker():
@@ -495,7 +495,7 @@ def test_a_gzip_stream_gzip_itself_reads_is_accepted(body: bytes) -> None:
     stream = EndCheckedReader(
         GzipReader(io.BytesIO(body)), header_limits=STORAGE_HEADER_LIMITS
     )
-    with tarfile.open(fileobj=stream, mode="r:") as tar:
+    with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
         assert _names(stream, tar) == ["a.txt", "b.txt"]
         assert sum(len(chunk) for chunk in stream.read_past_end_marker()) > 0
 
@@ -694,7 +694,7 @@ def test_an_extended_header_is_read_one_byte_past_the_budget_at_most() -> None:
     stream = EndCheckedReader(source, header_limits=UPLOAD_HEADER_LIMITS)
 
     with pytest.raises(HeaderLimitError, match="headers before a member"):
-        with tarfile.open(fileobj=stream, mode="r:") as tar:
+        with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
             _names(stream, tar)
     assert source.tell() == _MIB + 1
 
@@ -702,9 +702,11 @@ def test_an_extended_header_is_read_one_byte_past_the_budget_at_most() -> None:
 # --- what the members handed out hold (issue #3810) -------------------------
 #
 # ``tarfile`` keeps every member it hands out, with its name, its link name and
-# a copy of the global PAX records dict. So a member may hold at most 32 PAX
-# records, global and its own, and the members' names, link names, PAX keys and
-# PAX values together at most 8 Mi characters.
+# a copy of the global PAX records dict, unless the ``TarFile`` is opened with
+# ``stream=True``, as these walks are (issue #3931). The bounds hold all the
+# same: a member may hold at most 32 PAX records, global and its own, and the
+# members' names, link names, PAX keys and PAX values together at most 8 Mi
+# characters.
 _HELD = 8 * _MIB
 
 
@@ -960,7 +962,7 @@ def test_the_storage_walks_take_the_workers_largest_member_headers() -> None:
     archive = _workers_largest_member_headers(1100)
     stream = EndCheckedReader(io.BytesIO(archive), header_limits=STORAGE_HEADER_LIMITS)
 
-    with tarfile.open(fileobj=stream, mode="r:") as tar:
+    with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
         members = []
         for member in stream.members(tar):
             members.append(member)
@@ -976,13 +978,26 @@ def test_the_storage_walks_take_the_workers_largest_member_headers() -> None:
         _WORKER_LONGEST_PATH,
         _SNAPSHOT_BYTES,
     )
-    with tarfile.open(
+    # The 8 Mi the walk above is allowed as well hides a smaller allowance a
+    # member (it still passes at 600), so each member is held to the allowance
+    # itself (issue #3975): its name, link name and PAX records, as the walk
+    # counts them.
+    held = {
+        len(m.name)
+        + len(m.linkname)
+        + sum(len(key) + len(value) for key, value in m.pax_headers.items())
+        for m in members
+    }
+    assert held == {8195, 8209}
+    assert max(held) <= STORAGE_HEADER_LIMITS.characters_a_member
+    with tarfile.TarFile(
         fileobj=(
             upload := EndCheckedReader(
                 io.BytesIO(archive), header_limits=UPLOAD_HEADER_LIMITS
             )
         ),
-        mode="r:",
+        mode="r",
+        stream=True,
     ) as tar:
         with pytest.raises(HeaderLimitError, match="characters of names"):
             for _member in upload.members(tar):
@@ -1060,7 +1075,7 @@ def test_a_member_is_checked_before_it_is_handed_out(
     names: list[str] = []
 
     with pytest.raises(HeaderLimitError):
-        with tarfile.open(fileobj=stream, mode="r:") as tar:
+        with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as tar:
             for member in stream.members(tar):
                 names.append(member.name)
     assert names == handed_out

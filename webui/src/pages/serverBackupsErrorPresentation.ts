@@ -61,6 +61,12 @@ export function backupErrorPresentation(
       // (issue #3932): nothing was written, and a retry fails the same way
       // until the files are smaller, so the generic "try again" would mislead.
       return "backups.error.workingSetTooLarge";
+    case "member_name_refused":
+      // A running server's backup whose files hold a folder nested deeper
+      // than 128 levels or a path longer than 847 bytes, which the host's
+      // snapshot cannot save (issue #3342). Nothing was saved, and a retry
+      // fails the same way until that folder is gone.
+      return "backups.error.memberNameRefused";
     case "invalid_archive":
       return "backups.error.invalidArchive";
     case "platform_managed_path":

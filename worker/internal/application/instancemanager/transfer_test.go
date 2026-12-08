@@ -316,6 +316,31 @@ func TestSnapshotTriggerTransferFailureIsCoded(t *testing.T) {
 	}
 }
 
+// A stopped id's snapshot of a working set nested deeper than the member-name
+// rule's depth is refused by the real pack, after the region check skipped the
+// same tree, and the refusal carries MEMBER_NAME_REFUSED (issue #3342), as the
+// hydrate's does (issue #3976). Nothing reaches the data plane.
+func TestStoppedSnapshotOfAnOverDepthTreeIsMemberNameRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the refused snapshot reached the data plane: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	m := newManager(t, &fakeDriver{}, nil).WithTransfer(datatransfer.New(srv.Client()))
+	root := seedScratch(t, m, s1)
+	if err := os.MkdirAll(filepath.Join(root, strings.Repeat("d/", settleScanMaxDepth+1)), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := snapshotCmd()
+	snapshot.TransferURL = srv.URL
+
+	res := m.Handle(context.Background(), snapshot)
+	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
+		res.TransferFailureReason != session.TransferFailureReasonMemberNameRefused {
+		t.Fatalf("SnapshotTrigger = %+v, want TRANSFER_FAILED with MEMBER_NAME_REFUSED", res)
+	}
+}
+
 // A stopped-id snapshot over a scratch that holds NO WORKING SET is refused before
 // any pack or upload (issue #2813). The guard was a bare existence stat, so a
 // scratch emptied in place — or one holding only the generation marker — passed it:

@@ -31,7 +31,9 @@
 
 The `Storage` Port is the API-side authoritative store for **world data, server
 JARs, and backups** (REQUIREMENTS.md FR-DATA-1). It is the **only** component
-that touches the pluggable backend; the Worker is storage-backend-agnostic and
+that touches the pluggable backend, apart from the capacity probe, which only
+measures how full the backend's filesystem is (Section 7.5); the Worker is
+storage-backend-agnostic and
 reaches authoritative data exclusively through the API-mediated data plane
 (FR-DATA-3). The backend is config-selected — filesystem, remote filesystem, or
 object storage — and switching it is a configuration change, not a code change
@@ -623,7 +625,13 @@ walk keeps a member it has walked past (issue #3931): `tarfile` keeps every
 member it reads, its PAX records included, unless the `TarFile` is opened
 with `stream=True`, as every walk's now is, and the fs snapshot ingest
 extracts each member as it reaches it rather than through `extractall`, which
-kept every directory member. So the members a walk reads no longer grow its
+kept every directory member to set its modification time once its entries were
+in. (The fs ingest, `_extract_tar_into`, sets each member's modification time
+as it extracts it, and each entry it creates in a directory after that moves
+the directory's: a directory listed before its entries, as the Worker packs
+one, ends at the time its last entry was extracted, and an empty one, or one
+listed after its entries, keeps its member's.) So the members a walk reads
+no longer grow its
 memory: a walk of 1,000 members holding all the characters the limit allows, 8 Mi
 plus 16 Ki a member, peaked at 24 MiB with ASCII values and at 95 MiB with UCS-4
 ones, and peaks at 0.1 MiB and 0.9 MiB. What does grow with the member count is
@@ -2420,13 +2428,14 @@ answers `409 member_name_refused` ([CONTROL_PLANE.md](CONTROL_PLANE.md)
 Section 7). A running write (`EditFile`) refuses a path past either bound
 before it creates a directory. A name the running server's game or a plugin
 creates past a bound fails every snapshot of it, whole, with nothing
-published: a periodic snapshot logs a WARNING in the API log only, a backup of
-the running server fails, and the stop's final snapshot answers
-`TRANSFER_FAILED`, so the stop releases the server with `final_snapshot_failure`
-set (DATABASE.md Section 7). The Worker keeps the newer files, but with more
-than one Worker the next start can hydrate the older stored world on another
-one. A depth past 128 did this on both backends before issue #3979, and a path
-past about 884 bytes on object.
+published. A running server's settle scan or the pack refuses it, and the
+Worker answers that refusal `TRANSFER_FAILED` with `MEMBER_NAME_REFUSED` (issue
+#3342): a periodic snapshot logs a WARNING in the API log only, a backup of
+the running server answers `409 member_name_refused`, and the stop releases
+the server with `final_snapshot_failure` set (DATABASE.md Section 7). The
+Worker keeps the newer files, but with more than one Worker the next start can
+hydrate the older stored world on another one. A depth past 128 did this on
+both backends before issue #3979, and a path past about 884 bytes on object.
 
 On fs the write's temp sibling is not named after its target, so a 255-byte
 name is written there as on object (issue #3973); named after it, the temp was
@@ -2826,6 +2835,67 @@ adapter is bound at the edge wiring (ARCHITECTURE.md Section 2.1), changing the
 configured backend re-binds a different adapter with **no change to any use
 case** (FR-DATA-2). The publish mechanism differs, but the guarantee it delivers
 does not.
+
+### 7.5 Capacity reading
+
+The API reads how full the store's filesystem is, so that a platform admin sees
+it before the disk fills (issue #4151). This is one read-only measurement behind
+a Port of its own, `CapacityProbe` (`storage/domain/capacity.py`), not an
+operation of the `Storage` Port. No data operation depends on it, and a backend
+that cannot be measured has no probe.
+
+| Backend | What the probe reads | Reported as |
+|---|---|---|
+| `fs`, `remote-fs` | `statvfs` of `storage.fs.root`: total `f_blocks` x `f_frsize`, free `f_bavail` x `f_frsize`. A filesystem that reports 0 blocks, such as `/proc`, is a failed reading. | `fs` |
+| `object`, with `storage.object.seaweedfs_volume_url` set | The SeaweedFS volume server's `GET /status`: the sums of `all` and `free` over its `DiskStatuses`, each a statfs of one volume directory (`Blocks` x `Bsize`, `Bavail` x `Bsize`). | `seaweedfs` |
+| `object`, without it (a generic S3 store included) | Nothing: S3 has no call that reports capacity. | no probe |
+
+Both measure free space as `df`'s `Avail` over its `Size`, the scale of
+SeaweedFS's `-volume.minFreeSpace` and of the host check in DEPLOYMENT.md
+Section 5.
+
+**The SeaweedFS answer.** Its shape was read from the SeaweedFS source at tag
+4.55, the version `compose.yaml` pins: `DiskStatus` in `volume_server.pb.go`,
+written by the volume server's `statusHandler` with `encoding/json`. Tag 4.56
+has the same code. Two live answers had that shape: 4.41 on the canonical host,
+and 4.55 run on its own outside compose (2026-12-08). A full disk has not been
+probed. Every field is `omitempty`, and the volume server drops a failed statfs
+silently:
+
+- A full disk has `Bavail` 0, so `free` is missing. The probe reads that as 0
+  free, not as a failure.
+- A failed statfs leaves `all` missing. The probe reports a failed reading.
+
+A missing or empty `DiskStatuses`, an answer other than 200, a body that is not
+JSON or is over 1 MiB, and no answer within 5 seconds are failed readings too.
+The GET ignores the HTTP proxy variables, like the catalog fetches
+(CONFIGURATION.md Section 2).
+
+**The watch.** A lifespan task takes a reading at startup and then every 60
+seconds. Every reader gets the last reading and never waits on the probe; the
+platform-admin endpoint `GET /api/storage/capacity` is one (WEBUI_SPEC.md
+Section 2.4). The level is:
+
+- `warn` below 15% free, `ok` at or above it;
+- `unknown` with no probe, before the first reading, and once the last reading
+  is more than five minutes old. A failed reading keeps the last good one,
+  which sets the level until then.
+
+The 15% is a constant. Each change of level is logged once: a WARNING on
+entering `warn` (`store capacity low`) or `unknown` (`store capacity unknown`,
+with the last error), and an INFO on the return to `ok`. A store whose free
+space hovers at 15% logs once per crossing, at most once a minute.
+
+**The boundary it relaxes.** Issue #2251 kept SeaweedFS-specific calls out of
+app code, and issue #2267 left alerting to the deploy layer. Issue #4151 relaxes
+that for this one read-only GET, confined to the probe adapter
+(`storage/adapters/capacity.py`). The API alerts no one. The host check in
+DEPLOYMENT.md Section 5 stays: it is the check that mails, the one that runs
+while the API is down, and the only one that watches PostgreSQL's volume and the
+scratch directory when they are on another filesystem.
+
+Only the volume server at the configured URL is read: on a SeaweedFS with
+several volume servers, the figures are that one server's.
 
 ---
 

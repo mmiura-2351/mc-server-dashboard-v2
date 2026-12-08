@@ -787,6 +787,9 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
+  // 409 member_name_refused (#3342); see en.ts.
+  "backups.error.memberNameRefused":
+    "バックアップを取得できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。バックアップ全体が失敗し、何も保存されていません。このフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、サーバーホストによるこれらのファイルのほかの保存（自動保存と、サーバー停止時の保存）も失敗します。「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできませんが、停止したサーバーのファイルとしてタブに表示される中には、このフォルダーは含まれません。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
   "backups.error.gone": "このバックアップはもう存在しません。",
 
@@ -1756,6 +1759,20 @@ export const ja: Record<TranslationKey, string> = {
   "admin.overview.backups": "バックアップ（全体）",
   "admin.overview.jarPool": "サーバーダウンロード",
   "admin.overview.jars": "JAR",
+  // ストレージのタイル (#4151): GET /storage/capacity の空き容量。
+  "admin.overview.storage": "ストレージ",
+  "admin.overview.storageFreeOf": "空き / 全体 {total}（{percent}%）",
+  "admin.overview.storageOk": "正常",
+  "admin.overview.storageWarn": "残りわずか",
+  "admin.overview.storageUnknown": "不明",
+  "admin.overview.storageWarnsBelow": "空きが {percent}% を下回ると警告します",
+  "admin.overview.storageWarnBelow": "空きが {percent}% を下回っています",
+  "admin.overview.storageNotMeasured":
+    "このストレージバックエンドでは測定しません",
+  "admin.overview.storageNoReadingYet": "まだ測定値がありません",
+  "admin.overview.storageNoReadingSince": "{time} 以降、測定値がありません",
+  "admin.overview.storageLoading": "読み込み中…",
+  "admin.overview.storageLoadError": "空き容量を読み込めませんでした",
   "admin.overview.fleet": "Worker一覧",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "ステータス",

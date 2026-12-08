@@ -134,7 +134,7 @@ Platform axis (flag-driven, not assignable to roles): `worker:manage`,
 | GET | `…/{sid}/files/history?path=` | Retained version ids. |
 | GET | `…/{sid}/files/version?path=&version_id=` | One retained version's content (base64), read-only, for a preview before a rollback. Gated by `file:read`, as the current-file read is: `file:history` lists versions but grants no content. |
 | POST | `…/{sid}/files/rollback?path=` | `{version_id}`. Rolling the root `server.properties` back to a version whose platform-managed keys differ from the file's current ones — a stale `server-port` or `rcon.password` — is a `422` (`platform_managed_key`); a version differing only in the user's own keys rolls back normally. A path at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), even for a version retained before the name was reserved, and so is a path with a component named exactly `.dir`, at any depth (#4538). A rollback of a file that no longer exists creates its name again, so a path the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) is a `422` (`path_too_deep`, `name_too_long` or `path_too_long`) then (#4008); a file still there rolls back in place whatever its name. A rollback whose path now lies below a file — `a/b.txt` after `a` became one — is a `409` (`destination_exists`) on either storage backend, with nothing written (#4318). One whose path is now a directory is a `422` (`invalid_path`) on either backend, with nothing written. |
-| GET / POST | `…/{sid}/backups` | List / create on-demand backup. A working set whose archive would decompress past the 8 GiB backup cap is a `409` (`working_set_too_large`), with nothing written: such a backup could be neither restored nor uploaded again (#3859). So is one whose archive would hold more than 1,000,000 members, files and folders, the upload's entry cap: such a backup could not be uploaded again (#3932). |
+| GET / POST | `…/{sid}/backups` | List / create on-demand backup. A working set whose archive would decompress past the 8 GiB backup cap is a `409` (`working_set_too_large`), with nothing written: such a backup could be neither restored nor uploaded again (#3859). So is one whose archive would hold more than 1,000,000 members, files and folders, the upload's entry cap: such a backup could not be uploaded again (#3932). A backup of a running server whose files hold a folder nested deeper than 128 levels or a path longer than 847 bytes is `409 member_name_refused`, with nothing written: the Worker's snapshot refused that tree, and no retry clears it while the folder is there (#3342). |
 | GET | `…/{sid}/backups/statistics` | count / total bytes / newest / oldest. |
 | POST | `…/{sid}/backups/upload` | Upload an off-host backup archive. A restore republishes the archive's members verbatim as the working set, so a member named `server.properties/…` — or a directory member named `server.properties` — is a `422` (`platform_managed_path`), refused before the archive is stored; a nested `backups/server.properties/…` member is ordinary user data. A member at a root name starting `.mcsd_generation`, or under one, is a `422` (`reserved_name`), refused before the archive is stored. A member the member-name rule refuses ([`STORAGE.md`](../app/STORAGE.md) Section 6.2) — more than 128 directory levels deep, a component over 255 bytes in UTF-8 or a path over 847 bytes — is a `422` (`invalid_archive`) whose `detail` names the member and the reason (`path_too_deep`, `name_too_long` or `path_too_long`), refused before the archive is stored (#3973). The characters the files-API writes refuse are not refused here: a backup the platform wrote of names a running server created uploads again. A non-archive or otherwise unsafe member stays a `422` (`invalid_archive`), whose `detail` names the refusal (for a member, its name and the reason; a name over 256 characters is cut to its first 256 and marked `…(truncated, N chars)`). An archive of more than 1,000,000 members, files and directories, is a `422` (`invalid_archive`) too; no backup the platform writes holds more (#3932). The archive is read to its gzip end, so a header past the first that does not read, no end-of-archive marker, anything but zeros past it, a gzip CRC32 or ISIZE that does not match, or bytes after the gzip stream that are neither another gzip member nor zero padding is a `422` (`invalid_archive`) too (#3778), and so are a sparse member whose map reaches past its stored data, which would make the reader seek back, or has more than 10,000 regions (#3869), a chain of extended headers too long for the reader, and a walk over the header limits, whose `detail` names the limit: more than 1 MiB of headers before a member, extended headers (PAX records, long names) included, or members that hold more than 32 PAX records each, global ones included, or more than 8 Mi characters of names, link names and PAX records plus 16 Ki a member, or more than 1,000,000 GNU sparse regions in all, the limits restore holds a backup to (#3810, #3932, #3869). The archive is published under the server's lifecycle lock, so while another lifecycle operation holds that lock past its acquire budget the upload is a `409` (`server_busy`), refused without being stored; the operator retries. The upload counts toward the archive-upload limit it shares with `…/files/upload?extract=true` and `…/servers/import`: at most four archive uploads at a time across the three routes. One past that is a `503` (`upload_busy`), refused before its archive is read and without being stored; sending it again shortly is the remedy (#3843). Once its body is read, an upload whose client disconnects still runs to its end and is stored. |
 | GET / HEAD | `…/{sid}/backups/{bid}/download` | Download archive. Accepts the Bearer access token, or a `?grant=` download grant so the browser can stream a multi-GB archive straight to disk, or the `HttpOnly` download cookie a redemption sets so an interrupted transfer can be retried. **Resumable**: the response declares `Accept-Ranges: bytes` and a strong `ETag`, and a single `Range` request is served `206` with `Content-Range` over a ranged read (`416` + `Content-Range: bytes */<size>` when unsatisfiable; a malformed or multi-range `Range` is ignored and the whole archive served). `If-Range` is honoured, so a resumed request that names a stale representation gets the current archive whole. The browser's own retry of an interrupted transfer authenticates with the `HttpOnly` download cookie a grant redemption sets, since the `?grant=` in the retried URL has expired by then (AUTH_API.md Section 3). The response declares `Cache-Control: no-store` on both the `200` and the `206`, under every credential. `HEAD` is the metadata probe a resumable client sends first: the same gate and the same headers with no body, so `Content-Length`, `Accept-Ranges` and the `ETag` are learned without starting a transfer. It never opens the archive stream and records no `backup:download` audit event; `Range` is not honoured on it (RFC 9110 Section 14.2 defines range handling for `GET` only), so a probe always reports the whole archive. |
@@ -442,6 +442,7 @@ Execution backend: `container` (the only backend provided).
 | GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). A `since` or `until` with no UTC instant is `422 validation_error`: one whose offset moves it before year 1 or past year 9999 in UTC, or one with no offset, which is read as the API host's local time, on the first or the last day of that range, as is an `offset` past 2^63-1, PostgreSQL's largest `bigint`, here and on `/communities/{cid}/audit`, `/admin/users`, `/admin/communities` and `…/{sid}/sessions` (#4521). |
 | GET | `/communities/{cid}/audit` | Community-scoped audit (same filters minus `community`). |
 | GET | `/backups/statistics` `[A]` | Global backup statistics. |
+| GET | `/storage/capacity` `[A]` | The store's free space as last measured (#4151): `{level, probe, total_bytes, free_bytes, measured_at, warn_below_percent}`. `level` is `warn` below `warn_below_percent` free, `ok` at or above it, and `unknown` with no probe (`probe` null), before the first reading, or when the last one is more than five minutes old; the figures are then the last reading's, null before there is one. Always 200: it answers from the API's cached reading ([`STORAGE.md`](../app/STORAGE.md) Section 7.5). |
 | GET | `/healthz` · `/readyz` | Liveness / readiness (ops-facing, not UI-core). The Prometheus exposition is not on this API — it has its own listener. |
 | GET | `/meta` | Deployment facts the Web UI reads before a server exists: `{relay_enabled, bedrock_enabled, default_memory_limit_mb, max_memory_limit_mb}`. Requires authentication. Used by the create wizard to decide whether to surface the game-port control (relay mode auto-allocates), and by the plugins tab to decide whether to show the Bedrock/Geyser discovery hint (`bedrock_enabled` = `relay_enabled` AND the deployment's Bedrock capability flag). |
 
@@ -1341,7 +1342,16 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   fewer or smaller, since retrying as they are fails the same way. A create
   answering 409 `command_expired` (the busy host did not get to the running
   server's snapshot in time) says the backup was not taken and asks the user
-  to try again (#4547). An
+  to try again (#4547). A create answering 409 `member_name_refused` (the
+  running server's files hold a folder nested deeper than 128 levels or a path
+  longer than 847 bytes, which the Worker's snapshot refused, #3342) wrote
+  nothing; its message names both bounds, says that the whole backup failed,
+  that the server made that folder while it ran, and that while it is there
+  the host's automatic saves of those files and the save when the server
+  stops fail too, so it asks for no retry. It names no remedy, since the
+  dashboard has none: it says the Files tab cannot remove the folder, which
+  it deletes only while the server is stopped, and a stopped server's files
+  in the tab do not include it, since the stop's final snapshot fails too. An
   upload answering 503 `upload_busy` (too many archive uploads being checked
   at once, #3843) was not stored; its message asks the user to try again
   shortly rather than naming a server host. An upload answering 422
@@ -1496,9 +1506,20 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.12 Admin area
 - **Overview**: worker count by status, total servers running, global backup
-  stats, jar-pool stats.
+  stats, jar-pool stats, and a Storage tile from `GET /storage/capacity`
+  (#4151). The tile shows the free space, the total and the percent free, cut
+  (not rounded) to one decimal, with a pill per level (`ok`, `low` at `warn`,
+  `unknown`) and the API's warn threshold. At `unknown` it shows no figures,
+  only "No reading since <time>", or "No reading yet". On a backend with no
+  probe it reads "Not measured on this storage backend". The capacity request
+  is not part of the page's loading and error states: while it loads the tile
+  reads "Loading…", and if it fails the tile reads "Could not load the free
+  space" and the rest of the Overview still renders.
 - **Users**: paginated table (username, email, active, admin flag,
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
+  In the create dialog, an empty username, email or password, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4719).
 - **Communities**: paginated table of all communities (name, id, member/server
   counts) from `GET /admin/communities`; provision dialog (name + initial owner
   user; a name over 100 characters is an inline error before anything is sent,
@@ -2006,7 +2027,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   `member_name_refused` on a start says the server's files hold a folder
   nested deeper than 128 levels or a path longer than 847 bytes, which the
   host cannot save, and to delete or move that folder in the Files tab while
-  the server is stopped (#3976);
+  the server is stopped (#3976); on a backup of the running server it names
+  the same bounds, says the whole backup failed and nothing was saved, that
+  the server made that folder while it ran, that while it is there the host's
+  automatic saves of those files and the save when the server stops fail too,
+  and that the Files tab cannot remove it (6.7, #3342);
   `launch_file_is_a_directory` on a start or a restart says the server's
   `ops.json` or `whitelist.json` is a folder, so its player-group change
   could not be written, and to stop the server if Stop is offered, then
