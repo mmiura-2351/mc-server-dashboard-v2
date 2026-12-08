@@ -162,23 +162,43 @@ export function MotdEditor({
   const undo = () => step(history.current.undo, history.current.redo);
   const redo = () => step(history.current.redo, history.current.undo);
 
-  // The browser keeps one history for the whole page. With the text box
-  // focused, its undo or redo can be another field's step, which would change
-  // that field and move the focus there. The editor takes it instead.
+  // With the text box focused, the editor takes the browser's undo or redo,
+  // instead of the input event putting back its value after the browser's
+  // own step, when that step would be wrong for it:
+  // - the browser keeps one history for the whole page, so its step can be
+  //   another field's, which would change that field and move the focus
+  //   there;
+  // - the editor's step can leave the text as it is, as a recolour does. The
+  //   browser's step would then only move the selection, and the toolbar
+  //   would no longer act on the text that was selected.
   useEffect(() => {
     if (raw) {
       return;
     }
     const onBeforeInput = (e: InputEvent) => {
       const box = textarea.current;
-      if (box === null || document.activeElement !== box || e.target === box) {
+      if (box === null || document.activeElement !== box) {
         return;
       }
+      let from: string[];
       if (e.inputType === "historyUndo") {
-        e.preventDefault();
-        undo();
+        from = history.current.undo;
       } else if (e.inputType === "historyRedo") {
-        e.preventDefault();
+        from = history.current.redo;
+      } else {
+        return;
+      }
+      const next = from.at(-1);
+      if (
+        e.target === box &&
+        (next === undefined || motdPlainText(next) !== plain)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.inputType === "historyUndo") {
+        undo();
+      } else {
         redo();
       }
     };
