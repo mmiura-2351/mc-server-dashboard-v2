@@ -23,6 +23,7 @@ import uuid
 import zoneinfo
 from dataclasses import dataclass
 
+from mc_server_dashboard_api.name_characters import MAX_NAME_LENGTH
 from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
 )
@@ -57,6 +58,12 @@ MAX_WARNING_MESSAGE_BYTES = MAX_CONSOLE_LINE_BYTES - len(WARNING_COMMAND_PREFIX)
 # ever saw them. Validated here as the single source of truth; the CRUD layer
 # surfaces it as a 422 automatically.
 MIN_INTERVAL_SECONDS = 60
+
+# The interval-cadence ceiling (issue #4521): the largest value of the
+# ``interval_seconds`` column, a PostgreSQL ``integer`` (about 68 years). The
+# HTTP schema holds a new interval to it; a stored one cannot exceed it. At it,
+# preview's five occurrences stay inside ``datetime``'s range.
+MAX_INTERVAL_SECONDS = 2**31 - 1
 
 # The interval jitter is at most this fraction of the interval, so it staggers
 # schedules sharing a cadence without meaningfully changing that cadence (the
@@ -287,6 +294,20 @@ class ScheduleRun:
     finished_at: dt.datetime
     outcome: ScheduleRunOutcome
     detail: str | None
+
+
+def require_name_fits(name: str) -> None:
+    """Refuse a sent name longer than :data:`MAX_NAME_LENGTH` once trimmed.
+
+    A create and a rename check the name they send, as a server's is checked
+    (issue #4521). :class:`Schedule` does not, so a row stored before the bound
+    still loads.
+    """
+
+    if len(name.strip()) > MAX_NAME_LENGTH:
+        raise InvalidScheduleNameError(
+            f"schedule name must be at most {MAX_NAME_LENGTH} characters"
+        )
 
 
 def _validate_timezone(name: str) -> None:

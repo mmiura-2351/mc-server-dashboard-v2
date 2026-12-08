@@ -1120,9 +1120,10 @@ describe("ServerPluginsTab missing jar over a committed change (#3437)", () => {
 });
 
 // An enable or disable puts the jar's file at a new name: it moves the file,
-// or writes it from the cache when the working set lacks it. A folder at that
-// name refuses the move with 409 destination_exists and the write with 422
-// invalid_path (#4419).
+// or writes it from the cache when the working set lacks it. A file, folder or
+// symlink at that name that is not a copy of the jar refuses either with 409
+// destination_exists, and a symlink there that points out of the server's files
+// with 422 invalid_path (#4419, #4680).
 describe("ServerPluginsTab an enable or disable something is in the way of", () => {
   beforeEach(() => {
     vi.clearAllMocks();

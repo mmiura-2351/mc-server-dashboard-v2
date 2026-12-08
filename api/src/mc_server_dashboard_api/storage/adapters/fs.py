@@ -3517,7 +3517,8 @@ class FsStorage(Storage):
         self, community_id: CommunityId, server_id: ServerId, rel_path: RelPath
     ) -> list[VersionId]:
         versions = self._versions_dir(community_id, server_id, rel_path)
-        if not await asyncio.to_thread(versions.is_dir):
+        # An over-long path names no ring: no versions, not ENAMETOOLONG (#4521).
+        if not await asyncio.to_thread(_existing_dir, versions):
             return []
         names = await asyncio.to_thread(_ring_members, versions)
         # Newest-first (Section 3.5); version ids are time-ordered (_new_version_id).
@@ -3532,7 +3533,9 @@ class FsStorage(Storage):
     ) -> bytes:
         versions = self._versions_dir(community_id, server_id, rel_path)
         path = versions / version_id.value
-        if not await asyncio.to_thread(path.is_file):
+        # An over-long path or version id names no version: a miss, as a read of
+        # an over-long name is (#2394), not ENAMETOOLONG (#4521).
+        if not await asyncio.to_thread(_existing_file, path):
             raise NotFoundError(f"version not found: {version_id.value}")
         return await asyncio.to_thread(path.read_bytes)
 

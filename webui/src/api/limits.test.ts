@@ -3,10 +3,11 @@ import openapi from "../../openapi.json";
 import {
   MAX_CONSOLE_LINE_BYTES,
   MAX_EDIT_BYTES,
+  MAX_INTERVAL_SECONDS,
   MAX_RETENTION_COUNT,
   MAX_WARNING_MESSAGE_BYTES,
+  nameFits,
   serverNameBlank,
-  serverNameFits,
   utf8ByteLength,
 } from "./limits.ts";
 
@@ -48,11 +49,23 @@ describe("limits", () => {
     }
   });
 
+  it("holds the interval bound the API declares", () => {
+    for (const schema of [
+      "CreateScheduleRequest",
+      "UpdateScheduleRequest",
+      "PreviewScheduleRequest",
+    ]) {
+      expect(
+        schemas[schema].properties.interval_seconds.anyOf?.[0].maximum,
+      ).toBe(MAX_INTERVAL_SECONDS);
+    }
+  });
+
   // The API trims a name with Python's `str.strip()`, which keeps U+FEFF and
   // strips U+0085; JavaScript's `trim()` does the opposite (#4511).
-  it("counts a server name once trimmed of what the API trims", () => {
-    expect(serverNameFits(`${"a".repeat(100)}\ufeff`)).toBe(false);
-    expect(serverNameFits(`${"a".repeat(100)}\x85`)).toBe(true);
+  it("counts a name once trimmed of what the API trims", () => {
+    expect(nameFits(`${"a".repeat(100)}\ufeff`)).toBe(false);
+    expect(nameFits(`${"a".repeat(100)}\x85`)).toBe(true);
   });
 
   // The API trims U+001C, and refuses a name of format characters only, such
