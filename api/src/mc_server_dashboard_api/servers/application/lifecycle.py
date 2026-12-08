@@ -3122,9 +3122,12 @@ class StopServer:
         the set in the Worker's scratch while a start placed the server from the older
         store. A Worker the reconnect left connected, with no drop instant, sends
         nothing more of the snapshot, so the stop is also recorded for the reconciler
-        (``unrecorded_stops``), which retries the snapshot on the short grace (issue
-        #4007): the retry only takes the snapshot again, and one that fails waits for
-        any upload of it the data plane still commits (``_unless_upload_in_flight``). A
+        (``unrecorded_stops``), which retries on the short grace (issue #4007). The
+        reconnect's registration marked the row ``unknown`` before it retired the
+        snapshot (issue #4463), unless the row reads ``crashed``, so the retry sends
+        the stop again and takes the snapshot on its ``SERVER_NOT_FOUND`` answer; a
+        ``crashed`` row gets the snapshot again. A snapshot that fails waits for any
+        upload of it the data plane still commits (``_unless_upload_in_flight``). A
         drop the API saw is never recorded: that Worker may be back with the working
         set, and its row waits a full grace from the drop.
 
@@ -3268,13 +3271,15 @@ class StopServer:
                 # new session, which retired this snapshot (issue #4007). The
                 # Worker sends nothing more of it, though the data plane may
                 # still commit a body of it that it holds (``uploads.py``). The
-                # reconciler retries it on the short grace, which only takes the
-                # snapshot again, and a retry that fails waits for that upload
-                # (``_unless_upload_in_flight``, issue #4004). A
+                # reconciler retries on the short grace: the stop again, as that
+                # session's registration marked the row unknown (issue #4463),
+                # or the snapshot again for a crashed row. A snapshot that fails
+                # waits for that upload (``_unless_upload_in_flight``, #4004). A
                 # real drop never passes: the teardown fails the snapshot and
                 # marks the Worker disconnected with no await between them. The
                 # instant is taken before the reads, so any later drop is no
-                # earlier than the record.
+                # earlier than the record, and after the retirement, so the
+                # registration's mark is no later than it and leaves it standing.
                 at = self.clock.now()
                 if (
                     self.control_plane.is_worker_connected(worker_id=worker_id)

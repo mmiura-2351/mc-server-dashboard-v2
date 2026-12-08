@@ -62,6 +62,7 @@ from mc_server_dashboard_api.dependencies import (
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
+from mc_server_dashboard_api.name_characters import MAX_NAME_LENGTH
 from mc_server_dashboard_api.servers.api.servers import (
     JoinHostnameConfig,
     get_join_hostname_config,
@@ -126,7 +127,9 @@ from mc_server_dashboard_api.servers.domain.schedule import (
 )
 from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
 from mc_server_dashboard_api.servers.domain.value_objects import (
-    MAX_SERVER_NAME_LENGTH,
+    CommunityId as ServersCommunityId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
     CrashReason,
     DesiredState,
     FinalSnapshotFailure,
@@ -139,9 +142,6 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     WorkerId,
     WorkingSetCondition,
     WorkingSetConditionReason,
-)
-from mc_server_dashboard_api.servers.domain.value_objects import (
-    CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError,
@@ -968,16 +968,13 @@ def test_create_takes_a_name_of_100_characters() -> None:
     assert resp.json()["name"] == name
 
 
-def test_the_web_ui_holds_the_server_name_limit() -> None:
-    # The Web UI stops a longer name before it sends it (issue #3915). The limit
-    # is not in the OpenAPI document, so the client mirrors it.
+def test_the_web_ui_holds_the_name_limit() -> None:
+    # The Web UI stops a longer name before it sends it (issues #3915, #4521).
+    # The limit is not in the OpenAPI document, so the client mirrors it.
     limits = pathlib.Path(__file__).resolve().parents[3] / "webui/src/api/limits.ts"
 
-    assert MAX_SERVER_NAME_LENGTH == 100
-    assert (
-        f"export const MAX_SERVER_NAME_LENGTH = {MAX_SERVER_NAME_LENGTH};"
-        in limits.read_text()
-    )
+    assert MAX_NAME_LENGTH == 100
+    assert f"export const MAX_NAME_LENGTH = {MAX_NAME_LENGTH};" in limits.read_text()
 
 
 def test_create_game_port_out_of_schema_bound_is_422() -> None:

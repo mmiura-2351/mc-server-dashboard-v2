@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, api } from "../api/client.ts";
 import { membersKeys, rolesKeys } from "../api/communityQueryKeys.ts";
+import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { Modal } from "../components/Modal.tsx";
@@ -281,11 +282,16 @@ function RoleEditor({
       setError(t("communitySettings.roles.nameEmpty"));
       return;
     }
-    setError(null);
     // An edit sends the name only when it changed (#3988), so a role stored
     // with a name the rule now refuses can still have its permissions edited.
+    const sendName = role === null || trimmed !== role.name;
+    if (sendName && !nameFits(trimmed)) {
+      setError(t("common.nameTooLong", { max: MAX_NAME_LENGTH }));
+      return;
+    }
+    setError(null);
     save.mutate({
-      ...(role === null || trimmed !== role.name ? { name: trimmed } : {}),
+      ...(sendName ? { name: trimmed } : {}),
       permissions: [...selected],
     });
   };

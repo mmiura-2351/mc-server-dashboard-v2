@@ -15,7 +15,7 @@ dependencies = [
     # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.85.3
     # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
     # outside the 7-day cooldown when it moved (#4196).
-    "grpcio>=1.85.4,<1.86",
+    "grpcio>=1.86.0,<1.87",
     "protobuf>=7.36.2,<8",
     # API framework stack (ARCHITECTURE.md Section 7.4). 0.x libraries cap the
     # next minor; 1.x+/2.x cap the next major (docs/dev/DEPENDENCIES.md Section 1). All
@@ -712,6 +712,7 @@ forbidden_modules = [
     "mc_server_dashboard_api.http_content_disposition",
     "mc_server_dashboard_api.http_datetime",
     "mc_server_dashboard_api.http_head",
+    "mc_server_dashboard_api.http_offset",
     "mc_server_dashboard_api.http_problem",
     "mc_server_dashboard_api.http_range",
     "mc_server_dashboard_api.http_request_text",

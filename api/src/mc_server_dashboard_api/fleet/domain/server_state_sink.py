@@ -93,7 +93,9 @@ class ServerStateSink(abc.ABC):
         session's report is stamped later and survives the write however late
         it lands. The worker's next registration repeats a write that session
         owed with the session's end as the stamp, which comes before every
-        report of the registering session (issue #3745).
+        report of the registering session (issue #3745). A session still open
+        ends at the registration that supersedes it, whose instant is then the
+        stamp: that session's teardown writes nothing (issue #4463).
         """
 
     @abc.abstractmethod

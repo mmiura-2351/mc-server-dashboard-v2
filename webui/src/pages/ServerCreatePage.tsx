@@ -7,11 +7,7 @@ import {
   isUploadAbortError,
   postFormWithProgress,
 } from "../api/client.ts";
-import {
-  MAX_SERVER_NAME_LENGTH,
-  serverNameBlank,
-  serverNameFits,
-} from "../api/limits.ts";
+import { MAX_NAME_LENGTH, nameFits, serverNameBlank } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { FilePicker } from "../components/FilePicker.tsx";
@@ -337,7 +333,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
   const memoryLimitOk = memoryLimitValid(memoryLimit, maxMemoryLimitMb);
   const cpuAllocationOk = cpuAllocationValid(cpuAllocation);
   const slugOk = slugCreateValid(slug);
-  const nameOk = serverNameFits(name);
+  const nameOk = nameFits(name);
 
   async function onCreate() {
     setSubmitting(true);
@@ -500,7 +496,7 @@ function NewServerWizard({ communityId }: { communityId: string }) {
             {!nameOk ? (
               <div className="error" role="alert">
                 {t("serverCreate.nameTooLong", {
-                  max: MAX_SERVER_NAME_LENGTH,
+                  max: MAX_NAME_LENGTH,
                 })}
               </div>
             ) : (
@@ -844,7 +840,7 @@ function ImportForm({ communityId }: { communityId: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
-  const nameOk = serverNameFits(name);
+  const nameOk = nameFits(name);
   const progress = useUploadProgress();
 
   async function onSubmit(event: FormEvent) {
@@ -902,7 +898,7 @@ function ImportForm({ communityId }: { communityId: string }) {
         />
         {!nameOk ? (
           <div className="error" role="alert">
-            {t("serverCreate.nameTooLong", { max: MAX_SERVER_NAME_LENGTH })}
+            {t("serverCreate.nameTooLong", { max: MAX_NAME_LENGTH })}
           </div>
         ) : (
           nameError !== undefined && (
