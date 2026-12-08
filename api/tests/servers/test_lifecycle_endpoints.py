@@ -76,6 +76,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileAccessReason,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -340,6 +341,53 @@ def test_start_no_eligible_worker_is_503() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "no_eligible_worker"
+
+
+def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The fake places
+    # any other request on ``elsewhere``, so a start that dropped the pin would
+    # succeed there.
+    community = uuid.uuid4()
+    pinned = WorkerId(uuid.uuid4())
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+        pinned_worker_id=pinned,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        pin_refusals={pinned: PinnedWorkerState.DRAINING},
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    recorder = RecordingAuditRecorder()
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "pinned_worker_unavailable"
+    assert resp.json()["worker_state"] == "draining"
+    stored = uow.servers.by_id[server.id]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.STOPPED,
+        None,
+    )
+    assert cp.dispatched == []
+    [event] = recorder.events
+    assert event.operation == ops.SERVER_START
+    assert event.outcome is Outcome.DENIED
 
 
 def test_start_owed_player_file_write_failure_is_503() -> None:

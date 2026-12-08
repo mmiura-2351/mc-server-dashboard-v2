@@ -156,6 +156,19 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def update_pinned_worker(
+        self, server_id: ServerId, worker_id: WorkerId | None
+    ) -> None:
+        """Set a server's pinned Worker, or clear it with ``None`` (#4096).
+
+        A narrow single-column write, like :meth:`update_backup_retention`, so
+        no entity-wide write built from an older read can overwrite it. Not
+        announced: the pin is shown only to platform admins, and every
+        ``server:read`` holder receives the status frames. A missing id matches
+        no row (a no-op).
+        """
+
+    @abc.abstractmethod
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         """End the server's creation: clear ``creation_incomplete`` (#4065).
 
