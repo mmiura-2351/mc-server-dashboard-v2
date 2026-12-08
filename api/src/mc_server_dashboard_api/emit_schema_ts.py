@@ -52,7 +52,7 @@ LINE_BREAK = re.compile(r"\r?\n")
 # line feed (a carriage return only in a CRLF), the Unicode line and paragraph
 # separators, and the byte order mark. Python and the TypeScript printer split
 # and trim lines at different ones of them, so the emitter stops instead.
-COMMENT_UNSUPPORTED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ﻿]")
+COMMENT_UNSUPPORTED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 PRIMITIVES = {
     "string": "string",
     "integer": "number",

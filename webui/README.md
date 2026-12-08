@@ -120,20 +120,25 @@ to write `schema.ts` from it. A clean working tree after `npm run openapi` means
 the committed client is up to date.
 
 The emitter translates a fixed list of keys for each kind of OpenAPI object. The
-list holds every key the API's document uses today and seven more:
+list holds every key the API's document uses today, and these:
 
 - `pattern`, `minItems`, `maxItems` and `exclusiveMaximum`, which only validate
   values;
 - `description` on a parameter or a request body;
-- `required` on a response header.
+- `required` on a response header;
+- the `options` and `trace` operations of a path.
 
 Generation stops when a route brings in any other key, such as `const` or
-`oneOf`. It also stops when a title, summary, description, format or default
-holds a character the emitter does not put in a comment: a control character
-other than tab and line break, U+2028, U+2029 or a byte order mark. The error names the place in
-`openapi.json`, and `schema.ts` is left as it was. Through `npm run openapi`,
-`openapi.json` has already been rewritten by then. Teach the emitter the new
-construct in the same change.
+`oneOf`. It also stops on a character the emitter does not put in a JSDoc
+comment: a control character other than tab, line feed and a CRLF, U+2028,
+U+2029 or a byte order mark. It looks for these only in text that becomes a
+comment: the title, summary, description, format and default of a property,
+parameter, header, request body, response, operation or component schema, with
+an object or array default taken as its JSON text. Text that never becomes a
+comment, such as the description of an `items` schema, is not checked. The
+error names the place in `openapi.json`, and `schema.ts` is left as it was.
+Through `npm run openapi`, `openapi.json` has already been rewritten by then.
+Teach the emitter the new construct in the same change.
 
 Freshness is enforced by a drift gate: `make openapi-check` (run by `make check`
 and the `openapi` CI workflow) regenerates these files and fails if they drift
