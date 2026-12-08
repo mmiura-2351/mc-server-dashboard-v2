@@ -148,6 +148,12 @@ _PROPERTIES_REL_PATH = "server.properties"
 # does not unpack them (issue #3433). So the prefix is reserved at the root.
 _GENERATION_MARKER_PREFIX = ".mcsd_generation"
 
+# The object store's directory marker (object_store._DIR_MARKER): make-dir keeps
+# a directory as a zero-byte ``<dir>/.dir`` object, which its listing hides and
+# every later make-dir of that directory writes again (issue #4538). So the name
+# is reserved at every level, on both backends.
+_DIR_MARKER_NAME = ".dir"
+
 # The upload-size cap. Unlike an interactive edit (which rides the control plane,
 # hence the small MAX_EDIT_BYTES), an upload is an at-rest Storage-side operation
 # that bypasses the control-plane edit path, so it carries a much larger cap:
@@ -414,6 +420,25 @@ def _refuse_reserved_root_name(rel_path: str) -> None:
 
     parts = PurePosixPath(rel_path).parts
     if parts and parts[0].startswith(_GENERATION_MARKER_PREFIX):
+        raise InvalidFilePathError(rel_path, reason="reserved_name")
+
+
+def _refuse_dir_marker_name(rel_path: str) -> None:
+    """Refuse a files-API mutation naming an entry ``.dir`` (issue #4538).
+
+    ``rel_path`` is the full destination, as for
+    :func:`_refuse_reserved_root_name`. On the object store a ``.dir`` file is
+    hidden from every listing and emptied by the next make-dir of its directory,
+    and a ``.dir`` directory stands beside the marker key of the same name, so
+    any component named exactly ``.dir`` is refused, on both backends. Only the
+    files-API doors ask: a backup holds the store's own markers as ``.dir``
+    members, so a backup upload and a restore cannot refuse the name, and an
+    extract reads an empty one as the folder it marks (:func:`_marked_folder`).
+    Reads, deletes and a rename AWAY stay open, so an entry made before this
+    guard stays reachable.
+    """
+
+    if _DIR_MARKER_NAME in PurePosixPath(rel_path).parts:
         raise InvalidFilePathError(rel_path, reason="reserved_name")
 
 
@@ -753,6 +778,7 @@ class WriteFile:
         # Before the running/at-rest branch: a running write would overwrite the
         # Worker's own marker in the live working set (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        _refuse_dir_marker_name(rel_path)
         # The name rule, before the branch too (issue #3973): a running write
         # creates the name in the live working set, which the stop-time
         # snapshot publishes. It judges a path the traversal check accepted.
@@ -1004,6 +1030,7 @@ class RollbackFile:
         # A version retained before the guard would republish a reserved root
         # entry, a child path recreating the directory (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        _refuse_dir_marker_name(rel_path)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)
@@ -1250,23 +1277,48 @@ class _SpilledBytes:
         return b"".join(chunks)
 
 
+def _marked_folder(target: str, size: int) -> str | None:
+    """The folder an extracted member stands for, or ``None`` for a file (#4538).
+
+    A backup of the object store holds a folder make-dir created as its marker,
+    an empty ``<folder>/.dir`` member. An extract reads such a member as that
+    folder, as a restore does, and makes the folder rather than write the
+    member. A ``.dir`` member with content is no marker: it is a file the
+    reserved name refuses.
+    """
+
+    path = PurePosixPath(target)
+    if size == 0 and path.name == _DIR_MARKER_NAME:
+        return str(path.parent)
+    return None
+
+
 def _judge_extract_target(
-    file_store: FileStore, server_type: ServerType, target: str
+    file_store: FileStore, server_type: ServerType, target: str, size: int
 ) -> None:
     """Refuse an archive member by the path it extracts to, before any write.
 
-    ``target`` is the member joined to the upload's directory. A member named
+    ``target`` is the member joined to the upload's directory, ``size`` its
+    length. A member named
     ``server.properties/x`` (or any member under a directory of that name)
     extracts through the same parent-creating write, leaving a DIRECTORY at the
     guarded path (issue #2846); the same member under a subdirectory is ordinary
     user data. The name rule runs after the traversal check the write would
     make (issue #3973), so a member that fails either refuses the archive before
-    anything is written. Pure, so the extract runs it on the archive pool.
+    anything is written. A folder marker (:func:`_marked_folder`) is judged as
+    a make-dir of its folder is. Pure, so the extract runs it on the archive
+    pool.
     """
 
+    folder = _marked_folder(target, size)
+    if folder is not None:
+        _judge_made_dir(file_store, folder)
+        _guard_content_dir(server_type, folder)
+        return
     _guard_content_dir(server_type, target)
     _refuse_dir_at_root_properties(str(PurePosixPath(target).parent))
     _refuse_reserved_root_name(target)
+    _refuse_dir_marker_name(target)
     file_store.validate_rel_path(target)
     _refuse_unnamable(target, is_dir=False)
 
@@ -1547,6 +1599,7 @@ class UploadFile:
                             self.file_store,
                             server_type,
                             _join(dir_path, member.path),
+                            member.size,
                         )
 
                 await run_archive_validation(judged_entries, spill)
@@ -1585,7 +1638,9 @@ class UploadFile:
                             )
                     # A member landing on the root or a directory, or below a file,
                     # is refused by the store only at its own write: judge them all
-                    # against the store first (issue #4317).
+                    # against the store first (issue #4317). A folder marker is
+                    # judged at its own path: like a file there, its make-dir
+                    # needs the folder to be, or become, a directory.
                     await _refuse_unwritable_targets(
                         self.file_store,
                         community_id,
@@ -1602,6 +1657,16 @@ class UploadFile:
                         # Each member's write relies on the lifecycle lock (issue
                         # #3927); a loss stops the rest.
                         await lock.ensure_held()
+                        folder = _marked_folder(
+                            _join(dir_path, member.path), member.size
+                        )
+                        if folder is not None:
+                            await self.file_store.make_dir(
+                                community_id=community_id,
+                                server_id=server_id,
+                                rel_path=folder,
+                            )
+                            continue
                         await self.file_store.write_file(
                             community_id=community_id,
                             server_id=server_id,
@@ -1613,6 +1678,7 @@ class UploadFile:
                     str(PurePosixPath(_join(dir_path, filename)).parent)
                 )
                 _refuse_reserved_root_name(_join(dir_path, filename))
+                _refuse_dir_marker_name(_join(dir_path, filename))
                 _refuse_unnamable(_join(dir_path, filename), is_dir=False)
                 if _is_root_server_properties(_join(dir_path, filename)):
                     # The guard refuses more than MAX_EDIT_BYTES, so no more than that
@@ -1943,6 +2009,25 @@ class DeleteFile:
                 )
 
 
+def _judge_made_dir(file_store: FileStore, rel_path: str) -> None:
+    """Refuse a directory no make-dir may create, before any write (pure).
+
+    The make-dir's own judgment, which an extract's folder marker
+    (:func:`_marked_folder`) is held to as well.
+    """
+
+    file_store.validate_rel_path(rel_path)
+    # The root directory always exists; creating it writes a poisoned marker
+    # key that the worker's safeJoin rejects (issue #1944).
+    _refuse_root(rel_path)
+    _refuse_dir_at_root_properties(rel_path)
+    _refuse_reserved_root_name(rel_path)
+    _refuse_dir_marker_name(rel_path)
+    _refuse_unnamable(rel_path, is_dir=True)
+    if path_size(rel_path)[1] > MAX_MADE_DIRECTORY_PATH_BYTES:
+        raise InvalidFilePathError(rel_path, reason=PATH_TOO_LONG)
+
+
 @dataclass(frozen=True)
 class MakeDir:
     """Create an (empty) directory at rest (file:edit, issue #259).
@@ -1967,15 +2052,7 @@ class MakeDir:
     async def __call__(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
     ) -> None:
-        self.file_store.validate_rel_path(rel_path)
-        # The root directory always exists; creating it writes a poisoned marker
-        # key that the worker's safeJoin rejects (issue #1944).
-        _refuse_root(rel_path)
-        _refuse_dir_at_root_properties(rel_path)
-        _refuse_reserved_root_name(rel_path)
-        _refuse_unnamable(rel_path, is_dir=True)
-        if path_size(rel_path)[1] > MAX_MADE_DIRECTORY_PATH_BYTES:
-            raise InvalidFilePathError(rel_path, reason=PATH_TOO_LONG)
+        _judge_made_dir(self.file_store, rel_path)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)
@@ -2090,6 +2167,7 @@ class RenameFile:
         # Only the destination: moving a marker-named entry AWAY is how one planted
         # before the guard is cleared (issue #3433).
         _refuse_reserved_root_name(to_path)
+        _refuse_dir_marker_name(to_path)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)

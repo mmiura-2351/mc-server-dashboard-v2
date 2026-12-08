@@ -1040,7 +1040,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.platformManagedPath":
     "server.properties はプラットフォームが管理しているため、そのパスにディレクトリを置くことはできません。",
   "files.error.reservedName":
-    "サーバーファイルの最上位では、.mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
+    "サーバーファイルでは、どの階層でも .dir という名前と、最上位で .mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
   "files.error.invalidArchive":
     "アーカイブを読み取れませんでした。破損している、途中で切れている、またはパスワードで保護されている可能性があります。何も展開されていません。",
   "files.error.unencodableText":
