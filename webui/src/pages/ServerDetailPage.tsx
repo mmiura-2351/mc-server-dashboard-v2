@@ -48,6 +48,7 @@ import { ServerPlayersTab } from "./ServerPlayersTab.tsx";
 import { ServerPluginsTab } from "./ServerPluginsTab.tsx";
 import { ServerResourcePackSection } from "./ServerResourcePackSection.tsx";
 import { ServerSchedulesTab } from "./ServerSchedulesTab.tsx";
+import { ServerWorkerSection } from "./ServerWorkerSection.tsx";
 import { consoleCommandErrorPresentation } from "./serverConsoleErrorPresentation.ts";
 import { serverKey } from "./serverKey.ts";
 import { serverSettingsErrorPresentation } from "./serverSettingsErrorPresentation.ts";
@@ -2177,6 +2178,12 @@ function Settings({
       </div>
 
       <ServerResourcePackSection
+        server={server}
+        communityId={communityId}
+        can={can}
+      />
+
+      <ServerWorkerSection
         server={server}
         communityId={communityId}
         can={can}

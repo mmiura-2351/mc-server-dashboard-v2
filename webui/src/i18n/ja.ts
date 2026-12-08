@@ -314,6 +314,13 @@ export const ja: Record<TranslationKey, string> = {
   // 409 launch_file_is_a_directory on start or restart (#3299); see en.ts.
   "dashboard.lifecycle.launchFileIsADirectory":
     "起動できませんでした: サーバーの ops.json または whitelist.json がフォルダーになっているため、プレイヤーグループの変更を書き込めませんでした。「停止」が使える場合は、先にサーバーを停止してください。そのうえで「ファイル」タブからそのフォルダーを削除し、もう一度起動してください。「ファイル」タブにそのフォルダーが表示されない場合は、そのままもう一度起動してください。",
+  // 409 pinned_worker_unavailable on start (#4096); see en.ts.
+  "dashboard.lifecycle.pinnedWorkerNotConnected":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストが接続されていません。サーバーは起動していません。ホストが戻ってからもう一度起動するか、プラットフォーム管理者に選択の変更を依頼してください。",
+  "dashboard.lifecycle.pinnedWorkerDraining":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストはドレイン中のため、サーバーを受け付けません。サーバーは起動していません。プラットフォーム管理者に、ドレインの解除か選択の変更を依頼してください。",
+  "dashboard.lifecycle.pinnedWorkerFull":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストに空きがありません。受け付けるサーバー数の上限に達しているか、このサーバーのメモリ上限に対して空きメモリが足りません。サーバーは起動していません。プラットフォーム管理者に選択の変更を依頼してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -2230,6 +2237,20 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.resourcePack.removeDialog.body":
     "このサーバーからリソースパックの割り当てを解除しますか？",
   "serverDetail.resourcePack.removeDialog.confirm": "解除",
+
+  // The Worker a platform admin pins the server to (#4096); see en.ts.
+  "serverDetail.worker.heading": "Worker",
+  "serverDetail.worker.label": "このサーバーを実行するWorker",
+  "serverDetail.worker.automatic": "自動",
+  "serverDetail.worker.option": "{id}（{status}、サーバー {load}）",
+  "serverDetail.worker.notConnected": "{id}（未接続）",
+  "serverDetail.worker.hint":
+    "「自動」では、起動のたびにシステムがWorkerを選びます。Workerを指定したサーバーはそのWorkerでのみ起動し、そのWorkerが未接続・ドレイン中・空きなしの間は起動が拒否されます。この設定はプラットフォーム管理者にのみ表示されます。",
+  "serverDetail.worker.apply": "適用",
+  "serverDetail.worker.saved": "Workerの設定を保存しました。",
+  "serverDetail.worker.notAtRest":
+    "Workerを変更するにはサーバーを停止してください。",
+  "serverDetail.worker.loadError": "Workerの設定を読み込めませんでした。",
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "この操作を行う権限がありません。",
