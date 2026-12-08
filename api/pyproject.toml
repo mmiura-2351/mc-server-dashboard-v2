@@ -45,7 +45,7 @@ dependencies = [
     # major (Section 1). uvicorn 0.48 drives the `websockets.legacy` API, which 17
     # still ships (deprecated since 14.0) — dropping it is what would break #507,
     # so the guard test there stays the tripwire.
-    "websockets>=16.0,<18",             # 2026-07-31
+    "websockets>=17.4,<18",             # 2026-07-31
     "pydantic-settings>=2.16.3,<3",     # 2026-06-19
     # FastAPI multipart parsing for the file-upload endpoint (issue #259):
     # ``UploadFile``/``Form`` need python-multipart. 0.0.x library, so the
