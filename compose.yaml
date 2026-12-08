@@ -124,7 +124,7 @@ services:
     # CopyObject-heavy and small-object-heavy (thousands of region/.mca per world).
     # Pinned to an explicit version tag (never `latest`) so a rebuild is
     # reproducible.
-    image: chrislusf/seaweedfs:4.55
+    image: chrislusf/seaweedfs:4.56
     restart: unless-stopped
     logging: *bounded-logging
     # Gated behind the `object` compose profile so an fs-backend operator can drop
