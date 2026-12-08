@@ -1169,6 +1169,8 @@ reads the filesystem of `storage.fs.root`. Below 15% free:
 
 - The Storage tile on the admin Overview shows `low`, with the free space and
   the total.
+- Every page of the WebUI shows platform admins a banner with a link to the
+  Overview ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.12).
 - The API log gets one WARNING, `store capacity low`, when the level enters
   it, and one INFO, `store capacity ok`, when it returns.
 

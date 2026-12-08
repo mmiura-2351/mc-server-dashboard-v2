@@ -1513,8 +1513,17 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   only "No reading since <time>", or "No reading yet". On a backend with no
   probe it reads "Not measured on this storage backend". The capacity request
   is not part of the page's loading and error states: while it loads the tile
-  reads "Loading…", and if it fails the tile reads "Could not load the free
-  space" and the rest of the Overview still renders.
+  reads "Loading…", and if the first load fails the tile reads "Could not load
+  the free space" and the rest of the Overview still renders. Once a reading
+  has loaded, a failed refresh keeps that reading and its pill (#1805).
+- **Storage banner** (#4151): for platform admins only, every page of the
+  shell shows a banner under the top bar while `GET /storage/capacity` answers
+  `warn`: "Storage is running low: below <threshold>% free", with the API's
+  warn threshold and a link to the Overview. The shell requests the endpoint
+  once the current user is known to be a platform admin, then every 60 s; a
+  non-admin never requests it. The banner shows nothing at `ok` and at
+  `unknown`. It also shows nothing while the last request failed, even after an
+  earlier `warn`, and the rest of the shell still renders.
 - **Users**: paginated table (username, email, active, admin flag,
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
   In the create dialog, an empty username, email or password, or a username

@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { Suspense, useEffect } from "react";
 import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router";
+import { api } from "../api/client.ts";
+import type { components } from "../api/schema";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import {
   getLanguage,
@@ -163,6 +166,42 @@ function LanguageSwitcher() {
   );
 }
 
+// The message the storage banner shows at each capacity level, or null where
+// it shows none (#4151). Keyed by the API's level enum, so a new level fails
+// typecheck until it is given an entry here.
+const STORAGE_BANNER: Record<
+  components["schemas"]["CapacityLevel"],
+  TranslationKey | null
+> = {
+  ok: null,
+  warn: "shell.storageWarn",
+  unknown: null,
+};
+
+// The store's free space, on every page, for platform admins only (WEBUI_SPEC.md
+// 6.12). It shares the Overview's Storage tile query. A failed request hides
+// it, even with an earlier answer cached.
+function StorageBanner() {
+  const capacity = useQuery({
+    queryKey: ["storage", "capacity"],
+    queryFn: ({ signal }) => api.get("/api/storage/capacity", { signal }),
+    refetchInterval: 60_000,
+  });
+  if (capacity.isError || capacity.data === undefined) {
+    return null;
+  }
+  const message = STORAGE_BANNER[capacity.data.level];
+  if (!message) {
+    return null;
+  }
+  return (
+    <div className="storage-banner" role="alert">
+      {t(message, { percent: capacity.data.warn_below_percent })}{" "}
+      <Link to="/admin">{t("shell.storageBannerLink")}</Link>
+    </div>
+  );
+}
+
 export function AppShell() {
   const { communityId } = useActiveCommunity();
   // The admin nav group renders only for platform admins (#474). Same shared
@@ -220,6 +259,9 @@ export function AppShell() {
             <span className="label">{t("shell.account")}</span>
           </NavLink>
         </header>
+        {/* Mounted only once the admin flag is known, so a non-admin never
+            requests the [A] endpoint (#4151). */}
+        {isAdmin && <StorageBanner />}
         <main className="content">
           {/* The lazy-route Suspense boundary lives here, around <Outlet>, so a
               not-yet-cached page chunk (#553) suspends only the content area —
