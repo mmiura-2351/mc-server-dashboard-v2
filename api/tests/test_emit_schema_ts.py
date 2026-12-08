@@ -35,3 +35,20 @@ def test_unknown_construct_stops_generation(
 
     assert not out.exists()
     assert "#/components/schemas/Kind: key(s) ['const']" in capsys.readouterr().err
+
+
+def test_comment_end_in_a_description_is_escaped() -> None:
+    cron = {"type": "string", "description": "Cron line, for example */15 * * * *."}
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {},
+        "components": {
+            "schemas": {"Schedule": {"type": "object", "properties": {"cron": cron}}}
+        },
+    }
+
+    emitted = emit(document)
+
+    assert "/** @description Cron line, for example *\\/15 * * * *. */\n" in emitted
+    assert "*/15" not in emitted

@@ -119,10 +119,21 @@ schema hermetically — no running server, database, or network — then
 to write `schema.ts` from it. A clean working tree after `npm run openapi` means
 the committed client is up to date.
 
-The emitter translates only the OpenAPI constructs the API uses today. When a
-route brings in one it does not know, such as `const` or `oneOf`, generation
-stops with an error that names the place in `openapi.json`, and nothing is
-written: teach the emitter that construct in the same change.
+The emitter translates a fixed list of keys for each kind of OpenAPI object. The
+list holds every key the API's document uses today and seven more:
+
+- `pattern`, `minItems`, `maxItems` and `exclusiveMaximum`, which only validate
+  values;
+- `description` on a parameter or a request body;
+- `required` on a response header.
+
+Generation stops when a route brings in any other key, such as `const` or
+`oneOf`. It also stops when a title, summary, description, format or default
+holds a character the emitter does not put in a comment: a control character
+other than tab and line break, U+2028, U+2029 or a byte order mark. The error names the place in
+`openapi.json`, and `schema.ts` is left as it was. Through `npm run openapi`,
+`openapi.json` has already been rewritten by then. Teach the emitter the new
+construct in the same change.
 
 Freshness is enforced by a drift gate: `make openapi-check` (run by `make check`
 and the `openapi` CI workflow) regenerates these files and fails if they drift

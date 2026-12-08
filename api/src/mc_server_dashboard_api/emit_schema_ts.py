@@ -13,11 +13,14 @@ shape written here is a contract:
   (parameters and request bodies), where the client may leave it out;
 - a nullable value is ``T | null``, and a string enum a union of literals.
 
-The emitter covers the part of OpenAPI 3.1 that this API's document uses, not
-the whole specification. Every object it reads has a list of the keys it
-translates, and any other key stops the run with an error that names the place.
-It never guesses: a new construct in a route fails generation until the emitter
-learns it, instead of silently changing the types.
+The emitter covers the part of OpenAPI 3.1 that this API's document uses, and a
+few neighbouring keys, not the whole specification. Every object it reads has a
+list of the keys it translates, and any other key stops the run with an error
+that names the place. So does a character in ``COMMENT_UNSUPPORTED`` in a
+title, summary, description, format or default, the texts that go into JSDoc
+comments; a ``*/`` in them is written as ``*\\/``. It never guesses: a new
+construct in a route fails generation until the emitter learns it, instead of
+silently changing the types.
 
 Usage::
 
@@ -44,6 +47,12 @@ INDENT = "    "
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 PARAMETER_LOCATIONS = ("query", "header", "path", "cookie")
 IDENTIFIER = re.compile(r"^[A-Za-z_$][A-Za-z_$0-9]*$")
+LINE_BREAK = re.compile(r"\r?\n")
+# Characters a comment does not carry: control characters other than tab and
+# line feed (a carriage return only in a CRLF), the Unicode line and paragraph
+# separators, and the byte order mark. Python and the TypeScript printer split
+# and trim lines at different ones of them, so the emitter stops instead.
+COMMENT_UNSUPPORTED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ﻿]")
 PRIMITIVES = {
     "string": "string",
     "integer": "number",
@@ -141,7 +150,11 @@ def check_keys(node: Json, allowed: set[str], where: str) -> None:
 
 
 def js_string(value: Any) -> str:
-    """JavaScript's ``String(value)`` for the JSON values a ``default`` holds."""
+    """The text of a JSON value that a ``default`` holds, for a comment.
+
+    Booleans, null, objects and arrays are written as JavaScript's
+    ``String(value)`` writes them; a number is written as Python writes it.
+    """
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
@@ -151,26 +164,36 @@ def js_string(value: Any) -> str:
     return str(value)
 
 
-def comment(node: Json) -> str | None:
+def comment(node: Json, where: str) -> str | None:
     """The JSDoc text for a schema, operation, parameter, header or response."""
+    for key in ("title", "summary", "format", "description", "default"):
+        text = js_string(node[key]).replace("\r\n", "\n") if key in node else ""
+        unsupported = COMMENT_UNSUPPORTED.search(text)
+        if unsupported:
+            raise Unsupported(
+                f"{where}: character {unsupported.group()!r} in {key} of a comment"
+            )
     out: list[str] = []
     for key in ("title", "summary"):
         if node.get(key):
-            out.append(node[key].strip().replace("\n", "\n *     "))
+            out.append(LINE_BREAK.sub("\n *     ", node[key].strip()))
     if node.get("format"):
         out.append(f"Format: {node['format']}")
     for key in ("description", "default"):
         if key not in node or (key == "description" and node[key] == ""):
             continue
         text = f"@{key} {js_string(node[key]).strip()}"
-        out.append(text.replace("\n", "\n *     "))
+        out.append(LINE_BREAK.sub("\n *     ", text))
     if "enum" in node:
         out.append(f"@enum {{{node['type']}}}")
     if not out:
         return None
     if len(out) == 1 and "\n" not in out[0]:
-        return f"/** {out[0]} */"
-    return "/**\n * " + "\n * ".join(out) + "\n */"
+        body = f"* {out[0]} "
+    else:
+        body = "*\n * " + "\n * ".join(out) + "\n "
+    # A "*/" in the text would end the comment early.
+    return "/*" + body.replace("*/", "*\\/") + "*/"
 
 
 def property_name(name: str) -> str:
@@ -252,7 +275,7 @@ def core_type(schema: Json, where: str, *, request: bool) -> TsType | None:
             name=property_name(name),
             type=schema_type(prop, f"{where}/{name}", request=request),
             optional=name not in required and ("default" not in prop or request),
-            doc=comment(prop),
+            doc=comment(prop, f"{where}/{name}"),
         )
         for name, prop in schema.get("properties", {}).items()
     ]
@@ -285,7 +308,7 @@ def parameters_member(parameters: list[Json], where: str) -> Member:
                     name=property_name(parameter["name"]),
                     type=schema_type(parameter["schema"], inner, request=True),
                     optional=location != "path" and not parameter.get("required"),
-                    doc=comment(parameter),
+                    doc=comment(parameter, inner),
                 )
             )
         locations.append(
@@ -321,7 +344,7 @@ def headers_member(headers: Json, where: str) -> Member:
                 name=property_name(name),
                 type=schema_type(header["schema"], inner, request=False),
                 optional=not header.get("required"),
-                doc=comment(header),
+                doc=comment(header, inner),
             )
         )
     # Every response may carry headers the document does not name.
@@ -344,7 +367,7 @@ def operation_members(operation: Json, where: str) -> list[Member]:
                 name="requestBody",
                 type=Object([Member("content", Object(content))]),
                 optional=not body.get("required"),
-                doc=comment(body),
+                doc=comment(body, inner),
             )
         )
 
@@ -362,7 +385,7 @@ def operation_members(operation: Json, where: str) -> list[Member]:
             Member(
                 property_name(status),
                 Object([headers, body_member]),
-                doc=comment(response),
+                doc=comment(response, inner),
             )
         )
     members.append(Member("responses", Object(responses)))
@@ -396,7 +419,7 @@ def emit(document: Json) -> str:
                 Member(
                     method,
                     f"operations[{json.dumps(operation_id)}]",
-                    doc=comment(operation),
+                    doc=comment(operation, where),
                 )
             )
         paths.append(Member(property_name(url), Object(members)))
@@ -407,7 +430,7 @@ def emit(document: Json) -> str:
         Member(
             name=property_name(name),
             type=schema_type(schema, f"#/components/schemas/{name}", request=False),
-            doc=comment(schema),
+            doc=comment(schema, f"#/components/schemas/{name}"),
         )
         for name, schema in components["schemas"].items()
     ]
