@@ -91,6 +91,7 @@ from mc_server_dashboard_api.http_body_limit import (
 from mc_server_dashboard_api.http_content_disposition import content_disposition
 from mc_server_dashboard_api.http_datetime import UtcDatetime
 from mc_server_dashboard_api.http_head import head_response
+from mc_server_dashboard_api.http_offset import QueryOffset
 from mc_server_dashboard_api.http_problem import ProblemException, problem
 from mc_server_dashboard_api.http_streaming import (
     ClosingStreamingResponse,
@@ -1014,7 +1015,7 @@ async def list_sessions(
     ],
     use_case: Annotated[ListGameSessions, Depends(get_list_game_sessions)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: QueryOffset = 0,
 ) -> GameSessionListResponse:
     """List a server's recorded game sessions newest-first (``session:read``).
 

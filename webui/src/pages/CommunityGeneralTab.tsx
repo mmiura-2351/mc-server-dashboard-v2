@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api } from "../api/client.ts";
+import { MAX_NAME_LENGTH, nameFits } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -50,6 +51,7 @@ export function CommunityGeneralTab({
 
   const canUpdate = can("community:update");
   const canDelete = can("community:delete");
+  const nameOk = nameFits(name);
 
   const rename = useMutation({
     mutationFn: () =>
@@ -120,11 +122,21 @@ export function CommunityGeneralTab({
             disabled={!canUpdate}
             onChange={(e) => setName(e.target.value)}
           />
+          {!nameOk && (
+            <span className="field-error">
+              {t("common.nameTooLong", { max: MAX_NAME_LENGTH })}
+            </span>
+          )}
         </label>
         <button
           type="button"
           className="btn primary"
-          disabled={!canUpdate || rename.isPending || name.trim().length === 0}
+          disabled={
+            !canUpdate ||
+            rename.isPending ||
+            name.trim().length === 0 ||
+            !nameOk
+          }
           onClick={() => rename.mutate()}
         >
           {t("communitySettings.general.save")}

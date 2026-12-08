@@ -74,6 +74,18 @@ def test_any_range_over_an_empty_representation_is_unsatisfiable() -> None:
         parse_byte_range("bytes=0-", size=0)
 
 
+def test_a_position_of_5000_digits_is_read_as_a_position() -> None:
+    # ``int()`` refuses more than 4,300 digits, so each of these raised
+    # ValueError, a 500 at the edge (issue #4521). A first position that long is
+    # past the end (416); a last position or a suffix that long reaches it.
+    huge = "9" * 5000
+    with pytest.raises(RangeNotSatisfiableError):
+        parse_byte_range(f"bytes={huge}-", size=_SIZE)
+    assert parse_byte_range(f"bytes=0-{huge}", size=_SIZE) == ByteRange(0, 999)
+    assert parse_byte_range(f"bytes=-{huge}", size=_SIZE) == ByteRange(0, 999)
+    assert parse_byte_range(f"bytes={'0' * 5000}5-", size=_SIZE) == ByteRange(5, 999)
+
+
 @pytest.mark.parametrize(
     "header",
     [
