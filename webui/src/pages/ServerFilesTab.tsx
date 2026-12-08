@@ -393,6 +393,7 @@ export function ServerFilesTab({
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   type PendingAction =
     | { type: "navigate"; state: NavState }
+    | { type: "close" }
     | { type: "back" }
     | { type: "forward" }
     | null;
@@ -464,6 +465,18 @@ export function ServerFilesTab({
     goForward();
   }, [hasDraft, goForward]);
 
+  // Close the open file. Behind a draft, Discard closes it in the folder the
+  // tab shows then, not the one it showed when asked: a step-up out of a
+  // folder the change emptied moves the tab while the prompt is open (#4714).
+  const guardedClose = useCallback(() => {
+    if (hasDraft) {
+      pendingActionRef.current = { type: "close" };
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    navigate({ dir, openFile: null });
+  }, [hasDraft, dir, navigate]);
+
   const confirmDiscard = useCallback(() => {
     setDiscardConfirmOpen(false);
     setHasDraft(false);
@@ -479,6 +492,9 @@ export function ServerFilesTab({
         break;
       case "navigate":
         navigate(pending.state);
+        break;
+      case "close":
+        navigate({ dir: navRef.current.dir, openFile: null });
         break;
     }
   }, [navigate, goBack, goForward]);
@@ -601,7 +617,7 @@ export function ServerFilesTab({
   };
 
   // Close the open file when a delete or rename took it away: when it is one
-  // of `paths`, or lies inside one of them. Through guardedNavigate, so an
+  // of `paths`, or lies inside one of them. Through guardedClose, so an
   // unsaved draft asks first; a change to another file leaves it open (#4490).
   // A change finishes renders after it began, and the user may have opened
   // another file, typed a draft or entered another folder meanwhile. Its
@@ -613,7 +629,7 @@ export function ServerFilesTab({
       openFile !== null &&
       paths.some((path) => openFile === path || openFile.startsWith(`${path}/`))
     ) {
-      guardedNavigate({ dir, openFile: null });
+      guardedClose();
     }
   };
   const closeIfTaken = (paths: string[]) => closeIfTakenRef.current(paths);
