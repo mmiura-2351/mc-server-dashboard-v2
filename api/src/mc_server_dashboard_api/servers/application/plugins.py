@@ -416,26 +416,28 @@ async def refuse_what_is_in_the_way(
     such a copy, and so does a move stopped between its copy and its delete.
     At the plugin's ``own_name``, which an update that keeps its file name
     writes the new jar to, any file is the plugin's own jar, whatever its
-    bytes, and only a folder or a symlink is in the way (issue #4679).
+    bytes, and is not read through: only a folder or a symlink is in the way
+    (issue #4679).
     """
 
     if not await file_store.path_exists(
         community_id=community_id, server_id=server_id, rel_path=rel_path
     ):
         return
-    try:
-        found = await _sha256_of(
-            file_store,
-            community_id=community_id,
-            server_id=server_id,
-            rel_path=rel_path,
-        )
-    except InvalidFilePathError:
-        # A symlink: the read refuses it, and it is not the jar.
-        found = None
+    if not await _is_a_file(
+        file_store, community_id=community_id, server_id=server_id, rel_path=rel_path
+    ):
+        raise PluginJarNameTakenError(rel_path)
+    if own_name:
+        return
+    found = await _sha256_of(
+        file_store,
+        community_id=community_id,
+        server_id=server_id,
+        rel_path=rel_path,
+    )
     own_copy = found is not None and (
-        own_name
-        or found == sha256
+        found == sha256
         or (
             moved_from is not None
             and found
@@ -449,6 +451,34 @@ async def refuse_what_is_in_the_way(
     )
     if not own_copy:
         raise PluginJarNameTakenError(rel_path)
+
+
+async def _is_a_file(
+    file_store: FileStore,
+    *,
+    community_id: CommunityId,
+    server_id: ServerId,
+    rel_path: str,
+) -> bool:
+    """Whether the entry that stands at ``rel_path`` is a file.
+
+    The store names no entry's kind without reading it (a listing describes a
+    symlink as a file), so this opens the file and reads its first chunk at
+    most: a folder reads as missing, and the read refuses a symlink.
+    """
+
+    stream = cast(
+        "AsyncGenerator[bytes, None]",
+        file_store.open_file_stream(
+            community_id=community_id, server_id=server_id, rel_path=rel_path
+        ),
+    )
+    try:
+        async with contextlib.aclosing(stream):
+            await anext(stream, b"")
+    except (ServerFileNotFoundError, InvalidFilePathError):
+        return False
+    return True
 
 
 async def _sha256_of(
