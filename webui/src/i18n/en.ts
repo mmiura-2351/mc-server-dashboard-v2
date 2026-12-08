@@ -364,6 +364,16 @@ export const en = {
   // stored, so the Files tab may not show it, and starting again then works.
   "dashboard.lifecycle.launchFileIsADirectory":
     "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
+  // 409 pinned_worker_unavailable on start (#4096), one per worker_state: a
+  // platform admin pinned the server to one Worker, which cannot take it, and
+  // no other Worker is tried. The server stays stopped. Members cannot see the
+  // fleet, so the copy names the host's state and who can change the choice.
+  "dashboard.lifecycle.pinnedWorkerNotConnected":
+    "Could not start: this server runs only on the server host chosen for it, and that host is not connected. The server was not started. Start it again once the host is back, or ask a platform administrator to change the choice.",
+  "dashboard.lifecycle.pinnedWorkerDraining":
+    "Could not start: this server runs only on the server host chosen for it, and that host is being drained, so it takes no servers. The server was not started. Ask a platform administrator to end the drain or change the choice.",
+  "dashboard.lifecycle.pinnedWorkerFull":
+    "Could not start: this server runs only on the server host chosen for it, and that host has no room for it: it already runs as many servers as it takes, or has too little memory free for this server's memory limit. The server was not started. Ask a platform administrator to change the choice.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -1679,6 +1689,10 @@ export const en = {
   "communitySettings.audit.op.server:command": "Send console command",
   "communitySettings.audit.op.server:release_without_snapshot":
     "Release server without final save",
+  // A start that kept the instance its Worker already ran, instead of
+  // launching one from the saved world (#4004).
+  "communitySettings.audit.op.server:adopt_instance":
+    "Take over running server instance",
   // A platform admin's stop or delete from the admin cleanup routes (#3275).
   "communitySettings.audit.op.server:admin_stop":
     "Stop server (platform admin)",
@@ -2478,6 +2492,22 @@ export const en = {
   "serverDetail.resourcePack.removeDialog.body":
     "Remove the resource pack assignment from this server?",
   "serverDetail.resourcePack.removeDialog.confirm": "Remove",
+
+  // The Worker a platform admin pins the server to (#4096), a card in the
+  // server detail Settings tab shown only to platform admins.
+  "serverDetail.worker.heading": "Worker",
+  "serverDetail.worker.label": "Run this server on",
+  "serverDetail.worker.automatic": "Automatic",
+  // A listed Worker: its short id, status and "assigned / max" load.
+  "serverDetail.worker.option": "{id} ({status}, {load} servers)",
+  // The pinned Worker when /workers does not list it.
+  "serverDetail.worker.notConnected": "{id} (not connected)",
+  "serverDetail.worker.hint":
+    "Automatic lets the system choose a Worker at each start. A server pinned to a Worker starts only there: while that Worker is not connected, draining or full, its start is refused. Only platform administrators see this setting.",
+  "serverDetail.worker.apply": "Apply",
+  "serverDetail.worker.saved": "Worker setting saved.",
+  "serverDetail.worker.notAtRest": "Stop the server to change its Worker.",
+  "serverDetail.worker.loadError": "Could not load the Worker setting.",
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "You do not have permission to do that.",

@@ -351,9 +351,12 @@ class NoEligibleWorkerError(ServerError):
 class PinnedWorkerUnavailableError(ServerError):
     """The Worker the server is pinned to cannot take it (issue #4096).
 
-    A pinned server is placed only on that Worker, so the start fails before it
-    writes anything, and the reconciler's placement of a pinned orphan counts it
-    as a failure. ``worker_state`` says why. The edge maps it to 409
+    A pinned server is placed only on that Worker, so the start fails at
+    placement, with no Worker reserved or assigned and nothing dispatched. The
+    working-set writes made before placement stand, as for any start that fails
+    there: an accepted ``eula.txt`` and the owed player-group files. The
+    reconciler's placement of a pinned orphan counts it as a failure.
+    ``worker_state`` says why. The edge maps it to 409
     ``pinned_worker_unavailable``: no retry clears it while the Worker stays as
     it is, and a platform admin may change the pin.
     """
