@@ -48,7 +48,7 @@ const API_TRIMMED = new Set(
 );
 
 /** `name` trimmed of {@link API_TRIMMED} at both ends, as the API trims it. */
-function trimAsApi(name: string): string {
+export function trimAsApi(name: string): string {
   let start = 0;
   let end = name.length;
   while (start < end && API_TRIMMED.has(name[start])) start++;

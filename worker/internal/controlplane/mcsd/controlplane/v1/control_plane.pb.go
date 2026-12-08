@@ -216,7 +216,10 @@ const (
 	// the Worker's snapshot walk would refuse to pack: a directory deeper than the
 	// member-name rule's depth or a path longer than its path bound
 	// (proto/contract/member_name_limits.json). The Worker refuses it before its
-	// swap, so swap_began is false and the working dir is as it was.
+	// swap, so swap_began is false and the working dir is as it was. A
+	// SnapshotTrigger carries it too when the snapshot walk, or a running
+	// server's settle scan, refused the working set for such a member (issue
+	// #3342). Nothing was uploaded.
 	TransferFailureReason_TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED TransferFailureReason = 1
 	// A SnapshotTrigger refused the working set because its pre-pack region check
 	// found corrupt region files (issue #900): the at-rest check, or the running

@@ -128,6 +128,11 @@ class ServerModel(Base):
     assigned_worker_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # The Worker a platform admin pinned the server to (issue #4096), or NULL
+    # for automatic placement. No FK, as ``assigned_worker_id``.
+    pinned_worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

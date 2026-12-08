@@ -3826,6 +3826,28 @@
         "title": "ServerTypesResponse",
         "type": "object"
       },
+      "ServerWorkerBody": {
+        "description": "The Worker the server is pinned to, or ``null`` for automatic (#4096).\n\nThe key is required: ``null`` is a choice, automatic placement, so a body\nthat leaves it out is a 422 rather than a clear.",
+        "properties": {
+          "worker_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Id"
+          }
+        },
+        "required": [
+          "worker_id"
+        ],
+        "title": "ServerWorkerBody",
+        "type": "object"
+      },
       "SessionResponse": {
         "description": "Safe metadata for one active refresh-token session (issue #387).\n\nAddressed by the row ``id`` (an opaque session id); the token hash/secret is\ndeliberately never exposed. No client-hint field is included because none is\nstored on the row.",
         "properties": {
@@ -13688,6 +13710,166 @@
           }
         ],
         "summary": "Stop Server"
+      }
+    },
+    "/api/communities/{community_id}/servers/{server_id}/worker": {
+      "get": {
+        "description": "The Worker the server is pinned to, or `null` for automatic (issue #4096).\n\nNeeds `server:read` and `worker:manage`, which only the platform-admin flag\ngives: a member without it gets 403 naming the permission it lacks. A\nnon-member, a platform admin included, gets 404, as does another\ncommunity's server. The server read does not carry the pin.",
+        "operationId": "read_server_worker_api_communities__community_id__servers__server_id__worker_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerWorkerBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Server Worker"
+      },
+      "put": {
+        "description": "Pin the server to a Worker, or back to automatic with `null` (issue #4096).\n\nA pinned server is placed only on that Worker: a start it cannot take is\n409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,\n`draining` or `full`. Any well-formed id is accepted, a Worker that has not\nregistered included. Needs `server:update` and `worker:manage`, which only\nthe platform-admin flag gives (403 naming the one missing); a non-member\ngets 404. The server must be stopped and released: 409\n`server_not_stopped`, or 409 `server_assigned` while a stop still holds its\nWorker. Audited as `server:set_worker`.",
+        "operationId": "set_server_worker_api_communities__community_id__servers__server_id__worker_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerWorkerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerWorkerBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Server Worker"
       }
     },
     "/api/data-plane/communities/{community_id}/servers/{server_id}/snapshot": {

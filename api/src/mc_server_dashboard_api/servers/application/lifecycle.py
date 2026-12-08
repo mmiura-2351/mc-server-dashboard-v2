@@ -178,6 +178,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     ControlPlane,
     FileEdit,
     HeldServerWorkerNotConnectedError,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -194,6 +195,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -815,8 +817,6 @@ class StartServer:
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
-            if worker_id is None:
-                raise NoEligibleWorkerError(str(server_id.value))
             server.desired_state = DesiredState.RUNNING
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -1186,8 +1186,6 @@ class StartServer:
             )
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
-            if worker_id is None:
-                raise NoEligibleWorkerError(str(server_id.value))
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
             if provisioned.source is not None:
@@ -2058,7 +2056,7 @@ class StartServer:
             return None
         return stamp.generation
 
-    async def _place(self, server: Server) -> WorkerId | None:
+    async def _place(self, server: Server) -> WorkerId:
         """Place ``server`` with commit-based resource awareness (#710).
 
         Sums the declared resources of the servers already running on each Worker
@@ -2066,16 +2064,29 @@ class StartServer:
         request, through the control-plane seam so placement can avoid grossly
         oversubscribing a host's advertised memory. The DB read lives here at the
         application boundary; the pure placement filter stays free of I/O.
+
+        A pinned server is placed only on its Worker (issue #4096). Raises
+        :class:`NoEligibleWorkerError` when no Worker can take an unpinned
+        server, and :class:`PinnedWorkerUnavailableError` when the pinned one
+        cannot; neither reserves anything.
         """
 
         committed = committed_resources_by_worker(
             await self.uow.servers.list_desired_running_assigned()
         )
-        return await self.control_plane.place(
+        placed = await self.control_plane.place(
             server_id=server.id,
             memory_limit_mb=memory_limit_from_config(server.config),
             committed_by_worker=committed,
+            pinned_worker_id=server.pinned_worker_id,
         )
+        if placed is None:
+            raise NoEligibleWorkerError(str(server.id.value))
+        if isinstance(placed, PinnedWorkerState):
+            raise PinnedWorkerUnavailableError(
+                str(server.id.value), worker_state=placed
+            )
+        return placed
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
         """Verify eula.txt contains ``eula=true``; raise if missing or unsigned."""

@@ -111,6 +111,11 @@ class Server:
     # working set has returned, so a create seed or import that failed or was
     # interrupted leaves it set, and a start refuses the row.
     creation_incomplete: bool = False
+    # The Worker a platform admin pinned the server to (issue #4096), or
+    # ``None`` for automatic placement. A pinned server is placed only on that
+    # Worker. Written only by :meth:`ServerRepository.update_pinned_worker`,
+    # while the server is quiescent.
+    pinned_worker_id: WorkerId | None = None
 
     def observe(self, state: ObservedState, at: dt.datetime) -> None:
         """Reflect an observed-state write that landed (issues #292, #3281).
