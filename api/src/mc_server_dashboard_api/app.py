@@ -184,6 +184,11 @@ from mc_server_dashboard_api.servers.adapters.server_state_sink import (
 )
 from mc_server_dashboard_api.servers.adapters.session_sink import ServersSessionSink
 from mc_server_dashboard_api.servers.adapters.snapshot_loop import run_snapshot_loop
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+    WatchedStoreCapacity,
+    run_store_capacity_loop,
+)
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
 )
@@ -266,6 +271,10 @@ from mc_server_dashboard_api.servers.application.warn_missing_ports import (
 )
 from mc_server_dashboard_api.servers.domain.errors import LifecycleLockLostError
 from mc_server_dashboard_api.servers.domain.ports import PortRange
+from mc_server_dashboard_api.storage.adapters.capacity import (
+    SeaweedVolumeCapacityProbe,
+    StatvfsCapacityProbe,
+)
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_client import (
     make_s3_client_factory,
@@ -278,6 +287,7 @@ from mc_server_dashboard_api.storage.adapters.ownership import (
 from mc_server_dashboard_api.storage.adapters.sweep_loop import (
     run_storage_sweep_loop,
 )
+from mc_server_dashboard_api.storage.domain.capacity import CapacityProbe
 from mc_server_dashboard_api.versions.adapters.clock import (
     SystemClock as VersionsSystemClock,
 )
@@ -386,6 +396,21 @@ def _build_storage(
         ownership=object_ownership,
     )
     return object_storage, object_ownership
+
+
+def _build_capacity_probe(settings: Settings) -> CapacityProbe | None:
+    """Bind the capacity probe that measures the store's filesystem (issue #4151).
+
+    ``fs`` and ``remote-fs`` read their root's filesystem. ``object`` reads the
+    SeaweedFS volume server when ``storage.object.seaweedfs_volume_url`` is set,
+    and has no probe otherwise: a generic S3 store reports no capacity
+    (STORAGE.md Section 7.5).
+    """
+
+    if settings.storage.backend in ("fs", "remote-fs"):
+        return StatvfsCapacityProbe(Path(settings.storage.fs.root))
+    url = (settings.storage.object.seaweedfs_volume_url or "").strip()
+    return SeaweedVolumeCapacityProbe(url) if url else None
 
 
 def _build_resource_pack_store(
@@ -767,6 +792,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # than on first use (CONFIGURATION.md Section 3; STORAGE.md Section 7).
     storage, store_ownership = _build_storage(settings)
 
+    # The store's capacity (issue #4151): watched once a minute on a lifespan task
+    # below, when the backend has a probe.
+    capacity_probe = _build_capacity_probe(settings)
+
     # Build the resource pack store (issue #1176): only available for the object
     # backend; None for fs/remote-fs.
     resource_pack_store = _build_resource_pack_store(settings)
@@ -1101,6 +1130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         plugin_cache_gc_task: asyncio.Task[None] | None = None
         resource_pack_gc_task: asyncio.Task[None] | None = None
         storage_sweep_task: asyncio.Task[None] | None = None
+        store_capacity_task: asyncio.Task[None] | None = None
         session_prune_task: asyncio.Task[None] | None = None
         # Periodic login_attempt prune (SECURITY.md Section 3). Ungated on the
         # control plane: unlike the snapshot/schedule loops it drives only the
@@ -1581,6 +1611,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         )
         logging.getLogger(__name__).info("storage sweep loop started")
+        # Watch the store's capacity (issue #4151): a reading at once and then
+        # every minute, for the admin Overview. Not gated on the control plane:
+        # the store fills from uploads and backups too.
+        if capacity_probe is None:
+            app.state.store_capacity = UnmeasuredStoreCapacity()
+        else:
+            store_capacity = WatchedStoreCapacity(
+                capacity_probe, clock=ServersSystemClock()
+            )
+            app.state.store_capacity = store_capacity
+            store_capacity_task = asyncio.create_task(
+                run_store_capacity_loop(store_capacity)
+            )
+            logging.getLogger(__name__).info("store capacity watch started")
         # The Prometheus exposition is served on its OWN listener, never on the
         # public HTTP port (issue #2565): ``cloudflared`` forwards the whole
         # public hostname to ``api:8000``, so a route there is a route on the
@@ -1630,6 +1674,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 storage_sweep_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await storage_sweep_task
+            if store_capacity_task is not None:
+                store_capacity_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await store_capacity_task
             if plugin_cache_gc_task is not None:
                 plugin_cache_gc_task.cancel()
                 with suppress(asyncio.CancelledError):

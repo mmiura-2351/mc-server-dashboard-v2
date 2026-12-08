@@ -486,6 +486,11 @@ services:
       # blank-key identities file when the `object` profile is active (#702).
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
+      # The volume server's HTTP port, whose GET /status reports the free space
+      # of the store's /data filesystem (issue #4151). The API reads it once a
+      # minute to warn before the disk fills (docs/app/STORAGE.md Section 7.5).
+      # Read only when backend=object.
+      MCD_API_STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL: http://seaweedfs:8080
       # Relay API-side settings (lands with #956). `:-` defaults so default
       # bring-up is unchanged: ENABLED defaults to `false` and the credential /
       # base domain to empty, leaving the relay off unless explicitly configured.

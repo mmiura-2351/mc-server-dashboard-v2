@@ -393,6 +393,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
+from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.servers.domain.value_objects import WorkingSetCondition
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.versions.adapters.clock import (
@@ -2859,6 +2860,13 @@ def get_global_backup_statistics(request: Request) -> GlobalBackupStatistics:
 
     session_factory = create_session_factory(get_engine(request))
     return GlobalBackupStatistics(uow=ServersUnitOfWork(session_factory))
+
+
+def get_store_capacity(request: Request) -> StoreCapacity:
+    """The store's capacity as the lifespan's watch last read it (issue #4151)."""
+
+    capacity: StoreCapacity = request.app.state.store_capacity
+    return capacity
 
 
 def get_list_plugins(request: Request) -> ListPlugins:

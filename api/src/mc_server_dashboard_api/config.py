@@ -410,6 +410,10 @@ class StorageObjectSettings(_Section):
     # replaces botocore's legacy mode with capped exponential backoff and a
     # broader retryable-error set. 5 matches the legacy de-facto attempt count.
     retry_max_attempts: int = Field(default=5, ge=1)
+    # The SeaweedFS volume server's HTTP base URL, whose ``/status`` the capacity
+    # probe reads (STORAGE.md Section 7.5, issue #4151). Unset or blank: the
+    # object store's capacity is not measured.
+    seaweedfs_volume_url: str | None = None
 
 
 class StorageSettings(_Section):
