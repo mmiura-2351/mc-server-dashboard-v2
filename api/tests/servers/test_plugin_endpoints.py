@@ -2088,6 +2088,86 @@ async def test_a_file_at_the_name_a_jar_is_written_to_is_a_named_409(
     assert state() == before
 
 
+class _DownForTheFirstCheck(StorageFileStoreAdapter):
+    """The real store, whose first ``path_exists`` answers an outage."""
+
+    def __init__(self, *, storage: Any) -> None:
+        super().__init__(storage=storage)
+        self.down = True
+
+    async def path_exists(self, **kwargs: Any) -> bool:
+        if self.down:
+            self.down = False
+            raise ServerFileStorageUnavailableError("down")
+        return await super().path_exists(**kwargs)
+
+
+@pytest.mark.parametrize("backend", ["fs", "object"])
+@pytest.mark.parametrize(
+    ("request_name", "rig_args", "target"),
+    [
+        pytest.param("enable", {"enabled": False}, "mods/old.jar", id="enable"),
+        pytest.param(
+            "enable",
+            {"enabled": False, "jar_in_working_set": False},
+            "mods/old.jar",
+            id="enable-jar-missing",
+        ),
+        pytest.param(
+            "disable",
+            {"jar_in_working_set": False},
+            "mods/old.jar.disabled",
+            id="disable-jar-missing",
+        ),
+        pytest.param("side", {"side": "client"}, "mods/old.jar", id="side"),
+        pytest.param(
+            "side",
+            {"side": "client", "enabled": False},
+            "mods/old.jar.disabled",
+            id="side-while-disabled",
+        ),
+    ],
+)
+async def test_an_outage_on_the_check_of_a_name_another_file_holds_is_a_named_409(
+    request_name: str,
+    rig_args: dict[str, Any],
+    target: str,
+    backend: str,
+    tmp_path: Path,
+) -> None:
+    # The first thing these requests ask the store is whether the name the jar
+    # goes to is taken, and the store answers that with one outage. Nothing has
+    # moved, so the file at the name is not taken for the jar (issue #4699): it
+    # is refused as without the outage (issues #4680, #4684), on either
+    # backend, with the row and the store unchanged.
+    rig = _WriteFailureRig(AssertionError("the real store is used"), **rig_args)
+    s3 = FakeS3Store()
+    storage = (
+        FsStorage(tmp_path) if backend == "fs" else ObjectStorage(fake_s3_factory(s3))
+    )
+    community = StorageCommunityId(rig.server.community_id.value)
+    server = StorageServerId(rig.server.id.value)
+    for rel_path, content in rig.file_store.files.items():
+        await storage.write_file(community, server, RelPath(rel_path), content)
+    await storage.write_file(community, server, RelPath(target), b"not the jar")
+
+    def state() -> tuple[list[ServerPlugin], dict[Any, bytes | None]]:
+        if backend == "object":
+            return rig.state()[0], dict(s3.objects)
+        tree = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        return rig.state()[0], tree
+
+    before = state()
+    store = _DownForTheFirstCheck(storage=storage)
+
+    resp = rig.send(request_name, store)
+
+    assert not store.down
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "destination_exists"
+    assert state() == before
+
+
 # --- the install reads the jar as a stream (issue #3365) --------------------
 #
 # The install reads the part where the request spooled it, a chunk at a time,

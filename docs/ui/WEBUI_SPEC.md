@@ -783,7 +783,11 @@ writes the new version to, are the same `409 destination_exists`, with the rows
 and the working set as they were (#4684), unless it is a file that holds the jar
 being written: the one the row records for a side change, the new one for an
 install or an update. An install whose write landed but was taken back, as its
-read-back failed too, leaves that copy, and the repeat goes on over it. Enable, disable and side change ask the
+read-back failed too, leaves that copy, and the repeat goes on over it. Enable,
+disable and side change check that name after recording the change, and an
+outage on the check moves nothing, so they read it back by checking the name
+again: an entry the check refuses as in the way is the same `409
+destination_exists`, with the record taken back, rather than the 503 (#4699). Enable, disable and side change ask the
 member-name rule of the name they move or write the jar to as well, so a name it
 refuses is the same `422` with the rule's reason (`path_too_deep`,
 `name_too_long` or `path_too_long`) on either storage backend (#4008).

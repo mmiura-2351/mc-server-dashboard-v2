@@ -1542,10 +1542,14 @@ rollback restores is still there, as a failed edit evicts no version (Section
 5, issue #4475). A repeated delete or rename finishes it too, or answers what
 stands: a `404` once the source is gone, a `409 destination_exists` while both
 names stand. A plugin change reads
-the working set back, and keeps its row when its jar's change landed (#4231).
-A plugin removal deletes its jar before its row and reads the delete back the
-same way, so every plugin route answers an outage `503 storage_unavailable`
-(#3317).
+the working set back: one whose jar's change landed keeps its row and answers
+as on success (#4231), and one that did not is taken back. A plugin removal
+deletes its jar before its row and reads the delete back the same way, and a
+delete that landed finishes the removal. Otherwise a plugin route answers an
+outage `503 storage_unavailable` (#3317). The exception is an enable, a disable
+or a side change whose check of the name the jar goes to meets the outage: it
+checks that name again, and an entry in the jar's way answers
+`409 destination_exists` (#4699).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
 destination and a file in the way of `make_dir` are probed before it rather than

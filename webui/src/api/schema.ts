@@ -2239,8 +2239,11 @@ export interface paths {
          *     unless a store outage struck after the step landed: then the state stands
          *     and the route answers as on success (issue #4231). A store outage otherwise
          *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317); a path the store or the member-name rule refuses (issue
-         *     #4008) is a 422 that names it, such as ``name_too_long``.
+         *     again (issue #3317), unless it struck the check of the name the jar goes
+         *     to: the name is checked again, and an entry it refuses as in the way is a
+         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
+         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
+         *     ``name_too_long``.
          *     When that step needs the plugin's jar -- the working-set file is gone -- and
          *     the jar is missing from the content-addressed cache too, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -2273,8 +2276,11 @@ export interface paths {
          *     unless a store outage struck after the step landed: then the state stands
          *     and the route answers as on success (issue #4231). A store outage otherwise
          *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317); a path the store or the member-name rule refuses (issue
-         *     #4008) is a 422 that names it, such as ``name_too_long``.
+         *     again (issue #3317), unless it struck the check of the name the jar goes
+         *     to: the name is checked again, and an entry it refuses as in the way is a
+         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
+         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
+         *     ``name_too_long``.
          *     When that step needs the plugin's jar -- the working-set file is gone -- and
          *     the jar is missing from the content-addressed cache too, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed state: the
@@ -2311,8 +2317,11 @@ export interface paths {
          *     unless a store outage struck after the step landed: then the side stands
          *     and the route answers as on success (issue #4231). A store outage otherwise
          *     answers ``503`` ``storage_unavailable``, and the request is safe to send
-         *     again (issue #3317); a path the store or the member-name rule refuses (issue
-         *     #4008) is a 422 that names it, such as ``name_too_long``.
+         *     again (issue #3317), unless it struck the check of the name the jar goes
+         *     to: the name is checked again, and an entry it refuses as in the way is a
+         *     ``409`` ``destination_exists`` (issue #4699). A path the store or the
+         *     member-name rule refuses (issue #4008) is a 422 that names it, such as
+         *     ``name_too_long``.
          *     When the jar to materialize is missing from the cache, the route answers
          *     ``409`` ``plugin_jar_missing`` (issue #3323) over the committed side: the
          *     plugin list shows it, the working set holds no file for the plugin, and
