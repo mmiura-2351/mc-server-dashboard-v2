@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
     ControlPlane,
     FileEdit,
+    PinnedWorkerState,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
@@ -1000,6 +1001,15 @@ class FakeServerRepository(ServerRepository):
             return False
         server.backup_retention = deepcopy(retention)
         return True
+
+    async def update_pinned_worker(
+        self, server_id: ServerId, worker_id: WorkerId | None
+    ) -> None:
+        # Mirror the real adapter's narrow single-column write (issue #4096): a
+        # missing id matches no row.
+        server = self.by_id.get(server_id)
+        if server is not None:
+            server.pinned_worker_id = worker_id
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # Mirror the real adapter's narrow single-column write (issue #4065): a
@@ -2473,8 +2483,13 @@ class FakeControlPlane(ControlPlane):
         offline_since: dict[WorkerId, dt.datetime] | None = None,
         session_ended_at: dict[WorkerId, dt.datetime] | None = None,
         hydrate_timeout_seconds: float = 600.0,
+        pin_refusals: dict[WorkerId, PinnedWorkerState] | None = None,
     ) -> None:
         self._place_to = place_to
+        # The pinned Workers that refuse a placement, and why (issue #4096): a
+        # placement pinned to one of them returns its state and reserves
+        # nothing, while any other placement still lands on ``place_to``.
+        self._pin_refusals = pin_refusals or {}
         # The start's hydrate budget, and the timeout each hydrate was handed out
         # of it (issue #3950): ``None`` is the whole budget.
         self._hydrate_timeout_seconds = hydrate_timeout_seconds
@@ -2530,13 +2545,16 @@ class FakeControlPlane(ControlPlane):
         server_id: ServerId,
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
-    ) -> WorkerId | None:
+        pinned_worker_id: WorkerId | None = None,
+    ) -> WorkerId | PinnedWorkerState | None:
         # Record the resource-aware placement inputs (#710) so a test can assert
         # the use case summed the committed accounting and forwarded the request's
         # memory; the placement decision itself stays the configured stub. Record
         # the reservation (#778) so a test can assert the chosen worker was reserved.
         self.place_memory_limit_mb = memory_limit_mb
         self.place_committed_by_worker = committed_by_worker or {}
+        if pinned_worker_id is not None and pinned_worker_id in self._pin_refusals:
+            return self._pin_refusals[pinned_worker_id]
         if self._place_to is not None:
             self.reserved.append((self._place_to, server_id))
         return self._place_to
@@ -2745,11 +2763,13 @@ class PlacementSequenceControlPlane(FakeControlPlane):
         server_id: ServerId,
         memory_limit_mb: int | None = None,
         committed_by_worker: dict[WorkerId, CommittedResources] | None = None,
-    ) -> WorkerId | None:
+        pinned_worker_id: WorkerId | None = None,
+    ) -> WorkerId | PinnedWorkerState | None:
         chosen = await super().place(
             server_id=server_id,
             memory_limit_mb=memory_limit_mb,
             committed_by_worker=committed_by_worker,
+            pinned_worker_id=pinned_worker_id,
         )
         if self._next_places:
             self._place_to = self._next_places.pop(0)

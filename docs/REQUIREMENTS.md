@@ -364,17 +364,26 @@ Requirements:
   `cpu_millis` and never excludes. Memory hard-gates because it is OOM-enforced;
   CPU soft-ranks because shares oversubscribe. The placement function is
   isolated so a richer scheduler can replace it later without changing callers.
+  A platform administrator may pin a server to one Worker (issue #4096); the
+  default is automatic placement. A pinned server is placed only on that
+  Worker: when it is not connected, is draining, or fails the capacity or
+  memory filter, the start fails with `409 pinned_worker_unavailable` naming
+  which, and no other Worker is tried.
 - FR-WRK-4: Workers are stateless and replaceable. If a Worker disconnects, its
   servers are marked `unknown` (a crashed one stays `crashed`), and a running
   one stays assigned to it. If it does not come back, an operator stop and then
   a start moves each server to another eligible Worker after hydrate from
-  authoritative storage
+  authoritative storage, except a server pinned to that Worker (FR-WRK-3),
+  which moves only once a platform administrator changes its pin
   ([docs/app/CONFIGURATION.md](app/CONFIGURATION.md) Section 5.6). Whether the
   API should move them automatically is an open decision.
 - FR-WRK-5: A Worker can be drained/decommissioned: its servers are stopped
-  (a final snapshot is taken) and may be relocated to another Worker.
-- FR-WRK-6: A server is not permanently pinned to a Worker; relocation is
-  supported via stop → snapshot → hydrate → start.
+  (a final snapshot is taken) and may be relocated to another Worker, a server
+  pinned to it (FR-WRK-3) only once its pin changes.
+- FR-WRK-6: A server can move to another Worker; relocation is supported via
+  stop → snapshot → hydrate → start. A pinned server (FR-WRK-3) moves once a
+  platform administrator changes its pin, which is allowed only while the
+  server is stopped and released.
 
 ### 6.8 Data & Storage
 
@@ -587,7 +596,7 @@ The requirement-level design questions and their decisions:
 | 3 | File/backup semantics for running servers | **State-branching policy** (read/edit read-through to the Worker when running; backup via worker-quiesced snapshot→archive; restore requires stop). | 6.9, FR-FILE-2, FR-BAK-4 |
 | 4 | Snapshot interval policy | **Periodic default + per-server override + event-driven** (graceful stop, on-demand backup). | FR-DATA-7 |
 | 5 | Transport | **gRPC bidirectional stream** for the control plane; **API-terminated HTTP** for the bulk data plane. | 5.1, 5.2 |
-| 6 | Worker placement | **Resource-aware, advisory**: capability filter, then commit-based memory gate (hard, OOM-enforced) and CPU least-loaded rank (soft, oversubscribed) against advertised `HostResources`; `NoEligibleWorker` if memory cannot fit. Placement is isolated so a richer scheduler can replace it. | FR-WRK-3 |
+| 6 | Worker placement | **Resource-aware, advisory**: capability filter, then commit-based memory gate (hard, OOM-enforced) and CPU least-loaded rank (soft, oversubscribed) against advertised `HostResources`; `NoEligibleWorker` if memory cannot fit. Placement is isolated so a richer scheduler can replace it. **Automatic by default; a platform admin may pin a server to one Worker**, and a pinned server is placed only there (a strict pin: `409 pinned_worker_unavailable` instead of a fallback). | FR-WRK-3 |
 | 7 | Repository topology | **Monorepo** (`api/`, `worker/`, shared `proto/`). | 1.2 |
 | 8 | Platform-admin authentication | **Same identity system + administrator role/flag.** | FR-AUTH-6 |
 | 9 | Quotas | **Deferred**; the Community data model leaves room for optional limit fields (reserved, unused). | Appendix B |

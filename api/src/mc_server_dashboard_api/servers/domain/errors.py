@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # Annotation only: control_plane imports this module.
-    from mc_server_dashboard_api.servers.domain.control_plane import CommandStatus
+    from mc_server_dashboard_api.servers.domain.control_plane import (
+        CommandStatus,
+        PinnedWorkerState,
+    )
 
 
 class ServerError(Exception):
@@ -343,6 +346,21 @@ class NoEligibleWorkerError(ServerError):
     condition rather than a client-state conflict, so the edge maps this to 503
     ``no_eligible_worker``.
     """
+
+
+class PinnedWorkerUnavailableError(ServerError):
+    """The Worker the server is pinned to cannot take it (issue #4096).
+
+    A pinned server is placed only on that Worker, so the start fails before it
+    writes anything, and the reconciler's placement of a pinned orphan counts it
+    as a failure. ``worker_state`` says why. The edge maps it to 409
+    ``pinned_worker_unavailable``: no retry clears it while the Worker stays as
+    it is, and a platform admin may change the pin.
+    """
+
+    def __init__(self, server_id: str, *, worker_state: PinnedWorkerState) -> None:
+        super().__init__(server_id)
+        self.worker_state = worker_state
 
 
 class ServerNotRunningError(ServerError):

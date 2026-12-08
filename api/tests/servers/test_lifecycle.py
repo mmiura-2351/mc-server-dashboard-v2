@@ -77,6 +77,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileEdit,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -89,6 +90,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
     ServerNotFoundError,
     ServerNotRunningError,
@@ -659,6 +661,49 @@ async def test_place_and_start_persists_both_jar_config_fields() -> None:
     stored = uow.servers.by_id[ServerId(server_id)]
     assert stored.config[JAR_KEY_CONFIG_FIELD] == "a" * 64
     assert stored.config[JAR_SOURCE_CONFIG_FIELD] == "sha1:abc123"
+
+
+async def test_place_and_start_of_an_orphan_its_pin_refuses_places_nothing() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The fake places
+    # any other request on ``elsewhere``, so a placement that dropped the pin
+    # would start the orphan there.
+    community, server_id, pinned = _ids()
+    elsewhere = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    orphan = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.UNKNOWN,
+    )
+    orphan.pinned_worker_id = WorkerId(pinned)
+    uow.servers.seed(orphan)
+    cp = FakeControlPlane(
+        place_to=elsewhere,
+        pin_refusals={WorkerId(pinned): PinnedWorkerState.NOT_CONNECTED},
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+
+    with pytest.raises(PinnedWorkerUnavailableError) as excinfo:
+        await use_case.place_and_start(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert excinfo.value.worker_state is PinnedWorkerState.NOT_CONNECTED
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        None,
+    )
+    assert cp.dispatched == []
+    assert cp.reserved == []
 
 
 async def test_start_fails_before_placement_when_jar_provisioning_fails() -> None:

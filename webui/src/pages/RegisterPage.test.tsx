@@ -144,11 +144,10 @@ describe("RegisterPage", () => {
   });
 
   it("maps a structural 422 validation_error to inline field errors in the active language", async () => {
-    // Empty username/email with a long-enough password passes localValidate and
-    // submits, where Pydantic's min_length=1 rejects it as a structural
-    // validation_error carrying the per-field errors list (#410, #395 shape:
-    // loc/msg/type, input/ctx scrubbed). The field error is chosen by `type`,
-    // never the English `msg` (#4517).
+    // A value Pydantic rejects passes localValidate and submits, and comes back
+    // as a structural validation_error carrying the per-field errors list (#410,
+    // #395 shape: loc/msg/type, input/ctx scrubbed). The field error is chosen
+    // by `type`, never the English `msg` (#4517).
     queueUsers(
       new Response(
         JSON.stringify({
@@ -289,6 +288,28 @@ describe("RegisterPage", () => {
     ).toBeInTheDocument();
     // Submission is blocked before any /api/users request goes out.
     expect(fetchMock).not.toHaveBeenCalledWith("/api/users", expect.anything());
+  });
+
+  it.each([
+    ["username", "auth.fieldUsername"],
+    ["email", "auth.fieldEmail"],
+  ] as const)("blocks submission with an empty %s", (_field, labelKey) => {
+    renderRegister();
+    fillValid();
+    const input = screen.getByLabelText(t(labelKey));
+    fireEvent.change(input, { target: { value: "" } });
+    submit();
+
+    expect(
+      within(input.closest(".field") as HTMLElement).getByText(
+        t("common.fieldError.required"),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith("/api/users"),
+      ),
+    ).toEqual([]);
   });
 
   it("auto-logs in and lands on the dashboard after a 201 (#537)", async () => {
