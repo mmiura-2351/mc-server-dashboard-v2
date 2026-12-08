@@ -823,7 +823,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.34,<0.0.35" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<3" },
     { name = "uvicorn", specifier = ">=0.55.0,<0.56" },
-    { name = "websockets", specifier = ">=16.0,<18" },
+    { name = "websockets", specifier = ">=17.4,<18" },
 ]
 
 [package.metadata.requires-dev]
