@@ -451,6 +451,57 @@ describe("AdminUsersPage", () => {
     },
   );
 
+  // A value past the request's max_length is refused as a structural 422
+  // (#4727). The field error is chosen by `type`, never the English `msg`.
+  it.each([
+    ["username", "admin.users.usernameLabel"],
+    ["email", "admin.users.emailLabel"],
+    ["password", "admin.users.passwordLabel"],
+  ] as const)(
+    "shows a structural 422 on %s under that field",
+    async (field, labelKey) => {
+      mockApi.post.mockRejectedValue(
+        new ApiError(422, {
+          reason: "validation_error",
+          status: 422,
+          errors: [
+            {
+              loc: ["body", field],
+              msg: "String should have at most 64 characters",
+              type: "string_too_long",
+            },
+          ],
+        }),
+      );
+      renderPage();
+      await screen.findByText("alice");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.create") }),
+      );
+      fireEvent.change(screen.getByLabelText(t("admin.users.usernameLabel")), {
+        target: { value: "bob" },
+      });
+      fireEvent.change(screen.getByLabelText(t("admin.users.emailLabel")), {
+        target: { value: "bob@example.com" },
+      });
+      fireEvent.change(screen.getByLabelText(t("admin.users.passwordLabel")), {
+        target: { value: "Sup3rSecret!pw" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("admin.users.createSubmit") }),
+      );
+
+      const input = screen.getByLabelText(t(labelKey));
+      expect(
+        await within(input.closest(".field") as HTMLElement).findByText(
+          t("common.fieldError.tooLong"),
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(t("admin.users.error.generic"))).toBeNull();
+    },
+  );
+
   it("shows a password-policy 422 reason inline on the password field", async () => {
     mockApi.post.mockRejectedValue(new ApiError(422, { reason: "too_short" }));
     renderPage();
