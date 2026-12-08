@@ -395,7 +395,8 @@ const (
 	TransferFailureReasonUnspecified TransferFailureReason = iota
 	// TransferFailureReasonMemberNameRefused marks a hydrate that refused the
 	// stored working set because it holds a member the snapshot walk would refuse
-	// to pack (scratchformat.ErrMemberNameRefused).
+	// to pack, and a snapshot refused for such a member (issue #3342)
+	// (scratchformat.ErrMemberNameRefused).
 	TransferFailureReasonMemberNameRefused
 	// TransferFailureReasonWorkingSetCorrupt marks a snapshot refused because the
 	// pre-pack region check found corrupt region files (issue #900).

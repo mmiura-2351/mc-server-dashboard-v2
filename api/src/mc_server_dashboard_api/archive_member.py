@@ -469,12 +469,13 @@ class EndCheckedReader(io.RawIOBase):
     should start, for the end of the archive, so the member list is silently cut
     short there.
 
-    Pass it as ``tarfile.open(fileobj=reader, mode="r:")`` over the decompressed
-    stream (:class:`GzipReader` for a ``tar.gz``), walk the archive through
-    :meth:`members`, then iterate :meth:`read_past_end_marker`. Every walk opens
-    ``tarfile.TarFile(fileobj=reader, mode="r", stream=True)``, the same read,
-    so that ``tarfile`` keeps no member it hands out (issue #3931): typeshed's
-    ``tarfile.open`` does not take ``stream``.
+    Pass it as ``tarfile.TarFile(fileobj=reader, mode="r", stream=True)`` over
+    the decompressed stream (:class:`GzipReader` for a ``tar.gz``), walk the
+    archive through :meth:`members`, then iterate :meth:`read_past_end_marker`,
+    as every walk does. That is the read of
+    ``tarfile.open(fileobj=reader, mode="r:")``, except that ``tarfile`` keeps
+    no member it hands out (issue #3931): typeshed's ``tarfile.open`` does not
+    take ``stream``.
 
     The walk counts as having stopped at the marker only when everything it read
     after handing out its last member is one block of 512 zeros, after at most

@@ -29,7 +29,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.audit.domain import operations as ops
-from mc_server_dashboard_api.audit.domain.events import Outcome
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.community.domain.permission_checker import (
     MembershipVisibility,
     PermissionChecker,
@@ -46,6 +46,7 @@ from mc_server_dashboard_api.dependencies import (
     get_current_user,
     get_membership_visibility,
     get_permission_checker,
+    get_read_server,
     get_release_held_server,
     get_restart_server,
     get_send_server_command,
@@ -62,6 +63,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.manage_server import ReadServer
 from mc_server_dashboard_api.servers.application.release_held_server import (
     ReleaseHeldServer,
 )
@@ -76,6 +78,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileAccessReason,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -100,9 +103,7 @@ from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     LifecycleLock,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
-    CommunityId as ServersCommunityId,
-)
-from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
     DesiredState,
     FinalSnapshotRefusal,
     ObservedState,
@@ -110,6 +111,9 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServersCommunityId,
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
@@ -214,6 +218,7 @@ def _app(
     member: bool,
     allow: bool,
     start: _FakeUseCase | None = None,
+    read: _FakeUseCase | None = None,
     stop: _FakeUseCase | None = None,
     restart: _FakeUseCase | None = None,
     command: _FakeUseCase | None = None,
@@ -229,6 +234,8 @@ def _app(
     app.dependency_overrides[get_permission_checker] = lambda: _FakeChecker(allow=allow)
     if start is not None:
         app.dependency_overrides[get_start_server] = lambda: start
+    if read is not None:
+        app.dependency_overrides[get_read_server] = lambda: read
     if stop is not None:
         app.dependency_overrides[get_stop_server] = lambda: stop
     if restart is not None:
@@ -273,7 +280,12 @@ def test_member_without_permission_gets_403_on_command() -> None:
 
 def test_start_success_returns_server() -> None:
     community = uuid.uuid4()
-    app = _app(member=True, allow=True, start=_FakeUseCase(result=_server(community)))
+    app = _app(
+        member=True,
+        allow=True,
+        start=_FakeUseCase(result=_server(community)),
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(_url(community, uuid.uuid4(), "start"))
     assert resp.status_code == 200
@@ -340,6 +352,170 @@ def test_start_no_eligible_worker_is_503() -> None:
     resp = client.post(_url(uuid.uuid4(), uuid.uuid4(), "start"))
     assert resp.status_code == 503
     assert resp.json()["reason"] == "no_eligible_worker"
+
+
+def test_a_start_its_pinned_worker_refuses_is_409_naming_the_worker_state() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The fake places
+    # any other request on ``elsewhere``, so a start that dropped the pin would
+    # succeed there.
+    community = uuid.uuid4()
+    pinned = WorkerId(uuid.uuid4())
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+        pinned_worker_id=pinned,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        pin_refusals={pinned: PinnedWorkerState.DRAINING},
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    recorder = RecordingAuditRecorder()
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "pinned_worker_unavailable"
+    assert resp.json()["worker_state"] == "draining"
+    stored = uow.servers.by_id[server.id]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.STOPPED,
+        None,
+    )
+    assert cp.dispatched == []
+    [event] = recorder.events
+    assert event.operation == ops.SERVER_START
+    assert event.outcome is Outcome.DENIED
+
+
+def test_a_start_that_adopts_a_live_instance_audits_it_as_its_user() -> None:
+    # Issue #4004. The placed Worker refused the hydrate because it already runs
+    # an instance of the server, and the start kept it (#3865). That instance's
+    # snapshots publish its own working set over the store, so a restore or file
+    # edit made before the start may be lost: the trail names the adoption, with
+    # the user whose start it was. The start's own refused row stays as it was.
+    from tests.identity.fakes import make_user
+
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    cp = FakeControlPlane(
+        place_to=WorkerId(uuid.uuid4()),
+        outcomes={
+            "hydrate": CommandOutcome(
+                status=worker_status("HydrateTrigger", "instance_running"),
+                message="instancemanager: server already running",
+            )
+        },
+    )
+    recorder = RecordingAuditRecorder()
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+        audit=recorder,
+    )
+    app = _app(member=True, allow=True)
+    user = make_user()
+    _shared_app.dependency_overrides[get_current_user] = lambda: user
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_audit_recorder] = lambda: recorder
+
+    resp = _client(app).post(_url(community, server.id.value, "start"))
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "invalid_transition"
+    assert [
+        event
+        for event in recorder.events
+        if event.operation == ops.SERVER_ADOPT_INSTANCE
+    ] == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=user.id.value,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server.id.value,
+        )
+    ]
+
+
+class _ReportsStartingAsItStarts(FakeControlPlane):
+    """The Worker's ``starting`` report lands on the row during the start."""
+
+    def __init__(self, uow: FakeUnitOfWork, *, reported: dt.datetime, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._uow = uow
+        self._reported = reported
+
+    async def start(self, **kwargs: Any) -> CommandOutcome:
+        await self._uow.servers.record_observed_state(
+            kwargs["server_id"],
+            ObservedState.STARTING,
+            self._reported,
+            expected_worker=kwargs["worker_id"],
+        )
+        return await super().start(**kwargs)
+
+
+def test_a_start_answers_with_the_row_as_its_launch_left_it() -> None:
+    # Issue #3740. The launch writes the row after the start read it: it records
+    # the JAR its hydrate delivered, and the Worker's report of the start lands.
+    # The 200 is the row as a read after the start returns it, not the entity
+    # the start read before its launch.
+    community = uuid.uuid4()
+    server = dataclasses.replace(
+        _server(community),
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    worker = WorkerId(uuid.uuid4())
+    use_case = StartServer(
+        uow=uow,
+        control_plane=_ReportsStartingAsItStarts(
+            uow, reported=_NOW + dt.timedelta(seconds=5), place_to=worker
+        ),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_read_server] = lambda: ReadServer(uow=uow)
+    client = _client(app)
+
+    started = client.post(_url(community, server.id.value, "start"))
+    read = client.get(f"/api/communities/{community}/servers/{server.id.value}")
+
+    assert started.status_code == 200
+    assert started.json() == read.json()
+    assert started.json()["observed_state"] == "starting"
+    assert started.json()["config"][JAR_DELIVERED_CONFIG_FIELD] == "f" * 64
 
 
 def test_start_owed_player_file_write_failure_is_503() -> None:
@@ -532,7 +708,12 @@ def test_start_eula_not_accepted_is_409() -> None:
 def test_start_accept_eula_forwards_to_use_case() -> None:
     community = uuid.uuid4()
     start = _FakeUseCase(result=_server(community))
-    app = _app(member=True, allow=True, start=start)
+    app = _app(
+        member=True,
+        allow=True,
+        start=start,
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(
         _url(community, uuid.uuid4(), "start"), params={"accept_eula": "true"}
@@ -544,7 +725,12 @@ def test_start_accept_eula_forwards_to_use_case() -> None:
 def test_start_defaults_accept_eula_false() -> None:
     community = uuid.uuid4()
     start = _FakeUseCase(result=_server(community))
-    app = _app(member=True, allow=True, start=start)
+    app = _app(
+        member=True,
+        allow=True,
+        start=start,
+        read=_FakeUseCase(result=_server(community)),
+    )
     client = _client(app)
     resp = client.post(_url(community, uuid.uuid4(), "start"))
     assert resp.status_code == 200
@@ -1224,6 +1410,7 @@ def test_start_answers_each_row_as_the_web_ui_expects(row: dict[str, Any]) -> No
     )
     app = _app(member=True, allow=True)
     _shared_app.dependency_overrides[get_start_server] = lambda: use_case
+    _shared_app.dependency_overrides[get_read_server] = lambda: ReadServer(uow=uow)
 
     resp = _client(app).post(_url(community, server.id.value, "start"))
 

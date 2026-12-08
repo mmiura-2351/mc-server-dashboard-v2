@@ -693,6 +693,31 @@ describe("ServerSchedulesTab create/edit dialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("refuses an empty name before saving", async () => {
+    routeGet({ schedules: [] });
+    routePost();
+    renderTab(canFor(ALL_CODES));
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("schedules.create") }),
+    );
+    const nameField = screen
+      .getByLabelText(t("schedules.dialog.nameLabel"))
+      .closest(".field") as HTMLElement;
+    fireEvent.click(
+      screen.getByRole("button", { name: t("schedules.dialog.create") }),
+    );
+
+    expect(
+      await within(nameField).findByText(t("common.fieldError.required")),
+    ).toBeInTheDocument();
+    expect(
+      mockApi.post.mock.calls.filter(
+        (call) => !(call[0] as string).includes("/preview"),
+      ),
+    ).toEqual([]);
+  });
+
   it("rejects a sub-60-second interval client-side without a request", async () => {
     routeGet({ schedules: [] });
     routePost();

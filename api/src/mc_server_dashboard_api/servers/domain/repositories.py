@@ -156,6 +156,19 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def update_pinned_worker(
+        self, server_id: ServerId, worker_id: WorkerId | None
+    ) -> None:
+        """Set a server's pinned Worker, or clear it with ``None`` (#4096).
+
+        A narrow single-column write, like :meth:`update_backup_retention`, so
+        no entity-wide write built from an older read can overwrite it. Not
+        announced: the pin is shown only to platform admins, and every
+        ``server:read`` holder receives the status frames. A missing id matches
+        no row (a no-op).
+        """
+
+    @abc.abstractmethod
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         """End the server's creation: clear ``creation_incomplete`` (#4065).
 
@@ -421,6 +434,16 @@ class ServerRepository(abc.ABC):
         the caller's load: the caller re-reads the row and checks that the intent
         is still its own in the same unit of work. Returns ``True`` when the row
         changed. Not announced.
+        """
+
+    @abc.abstractmethod
+    async def lock_awaiting_hydrate(self, server_id: ServerId) -> bool:
+        """Hold the server's row until the transaction ends; return its mark.
+
+        The mark is ``awaiting_hydrate`` (issue #4728). A ``running`` write of
+        :meth:`record_observed_state` that lands later in the same transaction
+        clears exactly the mark this returns, since no other write can change
+        the row in between. ``False`` for a missing id.
         """
 
     @abc.abstractmethod

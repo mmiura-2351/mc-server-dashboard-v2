@@ -42,6 +42,7 @@ from mc_server_dashboard_api.dependencies import (
     get_restore_backup,
     get_server_backup_statistics,
     get_set_backup_retention,
+    get_store_capacity,
     get_token_service,
     get_upload_backup,
     path_uuid,
@@ -130,6 +131,12 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotStoppedError,
     UploadBusyError,
     WorkingSetSeedFailedError,
+)
+from mc_server_dashboard_api.servers.domain.store_capacity import (
+    REFUSE_BELOW_PERCENT,
+    WARN_BELOW_PERCENT,
+    CapacityLevel,
+    StoreCapacity,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
 
@@ -251,6 +258,27 @@ class BackupStatisticsResponse(BaseModel):
             newest=stats.newest,
             oldest=stats.oldest,
         )
+
+
+class StoreCapacityResponse(BaseModel):
+    """The store's free space as last measured (issue #4151, STORAGE.md 7.5).
+
+    ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
+    backend with nothing to measure it. ``level`` is ``low`` below
+    ``refuse_below_percent`` free, where scheduled backups are skipped, ``warn``
+    below ``warn_below_percent`` and ``ok`` at or above it; it is ``unknown``
+    with no probe, before the first reading, and once the last reading is more
+    than five minutes old. The figures are the last reading's, ``None`` before
+    there is one.
+    """
+
+    level: CapacityLevel
+    probe: str | None
+    total_bytes: int | None
+    free_bytes: int | None
+    measured_at: UtcDatetime | None
+    warn_below_percent: int
+    refuse_below_percent: int
 
 
 @router.post(
@@ -1293,6 +1321,28 @@ async def global_backup_statistics(
 
     stats = await use_case()
     return BackupStatisticsResponse.from_stats(stats)
+
+
+@router.get("/storage/capacity", dependencies=[Depends(require_platform_admin)])
+async def store_capacity(
+    capacity: Annotated[StoreCapacity, Depends(get_store_capacity)],
+) -> StoreCapacityResponse:
+    """The store's capacity for the admin Overview (platform-admin axis, #4151).
+
+    Answers from the reading the lifespan's watch took last, so it never waits
+    on the store and never fails for want of a reading: that is ``unknown``.
+    """
+
+    current = capacity.status()
+    return StoreCapacityResponse(
+        level=current.level,
+        probe=current.probe,
+        total_bytes=current.total_bytes,
+        free_bytes=current.free_bytes,
+        measured_at=current.measured_at,
+        warn_below_percent=WARN_BELOW_PERCENT,
+        refuse_below_percent=REFUSE_BELOW_PERCENT,
+    )
 
 
 def _download_headers(

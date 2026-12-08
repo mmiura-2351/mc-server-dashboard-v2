@@ -14,6 +14,11 @@ export const en = {
   "shell.language": "Language",
   "shell.language.en": "English",
   "shell.language.ja": "日本語",
+  // Storage banner (#4151), for platform admins.
+  "shell.storageWarn": "Storage is running low: below {percent}% free.",
+  "shell.storageLow":
+    "Storage is critically low: below {percent}% free. Scheduled backups are skipped.",
+  "shell.storageBannerLink": "Open the platform overview",
 
   // Sidebar navigation (WEBUI_SPEC.md Section 5)
   "nav.community": "Community",
@@ -361,6 +366,16 @@ export const en = {
   // stored, so the Files tab may not show it, and starting again then works.
   "dashboard.lifecycle.launchFileIsADirectory":
     "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
+  // 409 pinned_worker_unavailable on start (#4096), one per worker_state: a
+  // platform admin pinned the server to one Worker, which cannot take it, and
+  // no other Worker is tried. The server stays stopped. Members cannot see the
+  // fleet, so the copy names the host's state and who can change the choice.
+  "dashboard.lifecycle.pinnedWorkerNotConnected":
+    "Could not start: this server runs only on the server host chosen for it, and that host is not connected. The server was not started. Start it again once the host is back, or ask a platform administrator to change the choice.",
+  "dashboard.lifecycle.pinnedWorkerDraining":
+    "Could not start: this server runs only on the server host chosen for it, and that host is being drained, so it takes no servers. The server was not started. Ask a platform administrator to end the drain or change the choice.",
+  "dashboard.lifecycle.pinnedWorkerFull":
+    "Could not start: this server runs only on the server host chosen for it, and that host has no room for it: it already runs as many servers as it takes, or has too little memory free for this server's memory limit. The server was not started. Ask a platform administrator to change the choice.",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the server's process may still be running — it never went down, and
   // repeating the same action is refused identically. Asking the operator to stop
@@ -931,6 +946,17 @@ export const en = {
   "backups.error.tooLarge": "That file exceeds the 8 GiB upload limit.",
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
+  // 409 member_name_refused (#3342): only a running server's backup takes a
+  // snapshot, and the server made such a folder while it ran: the Files tab's
+  // writes hold the same bounds, and a hydrate refuses stored files past them.
+  // Every snapshot of the host's files fails on it, whole, while it is there:
+  // the periodic one and the stop's final one too. A backup of the stopped
+  // server archives the stored files instead, so the copy claims nothing about
+  // it. The copy names no remedy, since the dashboard has none: the Files tab
+  // deletes only while the server is stopped, and the stop's failed final
+  // snapshot leaves the folder out of the stored files the tab then shows.
+  "backups.error.memberNameRefused":
+    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // A row action the API answers 404 not_found: the list is read again (#4530).
   "backups.error.gone": "This backup no longer exists.",
@@ -1087,6 +1113,7 @@ export const en = {
   "schedules.notice.failed": "Scheduled {action} failed",
   "schedules.notice.unknown": "Scheduled {action}: outcome unknown",
   "schedules.notice.recovered": "Scheduled {action} recovered",
+  "schedules.notice.skipped": "Scheduled {action} skipped",
   "schedules.notice.action.command": "command",
   "schedules.notice.action.start": "start",
   "schedules.notice.action.stop": "stop",
@@ -1665,11 +1692,17 @@ export const en = {
   "communitySettings.audit.op.server:command": "Send console command",
   "communitySettings.audit.op.server:release_without_snapshot":
     "Release server without final save",
+  // A start that kept the instance its Worker already ran, instead of
+  // launching one from the saved world (#4004).
+  "communitySettings.audit.op.server:adopt_instance":
+    "Take over running server instance",
   // A platform admin's stop or delete from the admin cleanup routes (#3275).
   "communitySettings.audit.op.server:admin_stop":
     "Stop server (platform admin)",
   "communitySettings.audit.op.server:admin_delete":
     "Delete server (platform admin)",
+  // A platform admin choosing the server's Worker, or Automatic (#4096).
+  "communitySettings.audit.op.server:set_worker": "Choose server Worker",
   "communitySettings.audit.op.server:export": "Export server",
   "communitySettings.audit.op.server:import": "Import server",
   "communitySettings.audit.op.backup:create": "Create backup",
@@ -1949,6 +1982,22 @@ export const en = {
   "admin.overview.backups": "Backups (global)",
   "admin.overview.jarPool": "Server downloads",
   "admin.overview.jars": "jars",
+  // Storage tile (#4151): the store's free space from GET /storage/capacity.
+  "admin.overview.storage": "Storage",
+  "admin.overview.storageFreeOf": "free of {total} ({percent}%)",
+  "admin.overview.storageOk": "ok",
+  "admin.overview.storageWarn": "low",
+  "admin.overview.storageLow": "critical",
+  "admin.overview.storageUnknown": "unknown",
+  "admin.overview.storageWarnsBelow": "Warns below {percent}% free",
+  "admin.overview.storageWarnBelow": "Below {percent}% free",
+  "admin.overview.storageRefuseBelow":
+    "Below {percent}% free: scheduled backups are skipped",
+  "admin.overview.storageNotMeasured": "Not measured on this storage backend",
+  "admin.overview.storageNoReadingYet": "No reading yet",
+  "admin.overview.storageNoReadingSince": "No reading since {time}",
+  "admin.overview.storageLoading": "Loading…",
+  "admin.overview.storageLoadError": "Could not load the free space",
   "admin.overview.fleet": "All workers",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "Status",
@@ -2449,6 +2498,22 @@ export const en = {
   "serverDetail.resourcePack.removeDialog.body":
     "Remove the resource pack assignment from this server?",
   "serverDetail.resourcePack.removeDialog.confirm": "Remove",
+
+  // The Worker a platform admin pins the server to (#4096), a card in the
+  // server detail Settings tab shown only to platform admins.
+  "serverDetail.worker.heading": "Worker",
+  "serverDetail.worker.label": "Run this server on",
+  "serverDetail.worker.automatic": "Automatic",
+  // A listed Worker: its short id, status and "assigned / max" load.
+  "serverDetail.worker.option": "{id} ({status}, {load} servers)",
+  // The pinned Worker when /workers does not list it.
+  "serverDetail.worker.notConnected": "{id} (not connected)",
+  "serverDetail.worker.hint":
+    "Automatic lets the system choose a Worker at each start. A server pinned to a Worker starts only there: while that Worker is not connected, draining or full, its start is refused. Only platform administrators see this setting.",
+  "serverDetail.worker.apply": "Apply",
+  "serverDetail.worker.saved": "Worker setting saved.",
+  "serverDetail.worker.notAtRest": "Stop the server to change its Worker.",
+  "serverDetail.worker.loadError": "Could not load the Worker setting.",
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "You do not have permission to do that.",

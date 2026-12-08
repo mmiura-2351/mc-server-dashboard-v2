@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 
+from mc_server_dashboard_api.audit.domain import operations as ops
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
@@ -77,6 +79,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
     CommandStatus,
     FileEdit,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -89,6 +92,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
     ServerNotFoundError,
     ServerNotRunningError,
@@ -117,6 +121,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
+from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.contract_table import worker_message, worker_status
 from tests.servers.fakes import (
     CommitAnswerLostUnitOfWork,
@@ -659,6 +664,49 @@ async def test_place_and_start_persists_both_jar_config_fields() -> None:
     stored = uow.servers.by_id[ServerId(server_id)]
     assert stored.config[JAR_KEY_CONFIG_FIELD] == "a" * 64
     assert stored.config[JAR_SOURCE_CONFIG_FIELD] == "sha1:abc123"
+
+
+async def test_place_and_start_of_an_orphan_its_pin_refuses_places_nothing() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The fake places
+    # any other request on ``elsewhere``, so a placement that dropped the pin
+    # would start the orphan there.
+    community, server_id, pinned = _ids()
+    elsewhere = WorkerId(uuid.uuid4())
+    uow = FakeUnitOfWork()
+    orphan = _server(
+        community_id=community,
+        server_id=server_id,
+        desired=DesiredState.RUNNING,
+        observed=ObservedState.UNKNOWN,
+    )
+    orphan.pinned_worker_id = WorkerId(pinned)
+    uow.servers.seed(orphan)
+    cp = FakeControlPlane(
+        place_to=elsewhere,
+        pin_refusals={WorkerId(pinned): PinnedWorkerState.NOT_CONNECTED},
+    )
+    use_case = StartServer(
+        uow=uow,
+        control_plane=cp,
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=FakeFileStore(seed_eula=True),
+    )
+
+    with pytest.raises(PinnedWorkerUnavailableError) as excinfo:
+        await use_case.place_and_start(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert excinfo.value.worker_state is PinnedWorkerState.NOT_CONNECTED
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.desired_state, stored.assigned_worker_id) == (
+        DesiredState.RUNNING,
+        None,
+    )
+    assert cp.dispatched == []
+    assert cp.reserved == []
 
 
 async def test_start_fails_before_placement_when_jar_provisioning_fails() -> None:
@@ -1944,7 +1992,9 @@ async def test_a_resent_start_whose_intent_was_withdrawn_marks_nothing() -> None
 async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
     # The Worker answers the retried hydrate INVALID_STATE: an instance of the
     # server runs there, and its snapshots capture its own working set, as the
-    # adoption decides (#3888). Nothing is owed a hydrate any more.
+    # adoption decides (#3888). Nothing is owed a hydrate any more. No start
+    # launched that instance, so the trail names the adoption, with no actor:
+    # no user is behind the reconciler's re-sent start (issue #4728).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_kept_row(community, server_id, worker))
@@ -1956,8 +2006,9 @@ async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
             )
         }
     )
+    recorder = RecordingAuditRecorder()
 
-    await _start_server(uow, cp).redispatch_start(
+    await dataclasses.replace(_start_server(uow, cp), audit=recorder).redispatch_start(
         community_id=CommunityId(community), server_id=ServerId(server_id)
     )
 
@@ -1966,6 +2017,48 @@ async def test_adopting_an_instance_on_a_kept_worker_clears_the_mark() -> None:
         ObservedState.RUNNING,
         False,
     )
+    assert recorder.events == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=None,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server_id,
+        )
+    ]
+
+
+async def test_a_start_whose_answer_was_lost_converges_without_an_adoption() -> None:
+    # The start hydrated the Worker and sent the launch, whose answer was lost.
+    # The re-sent start finds no record of what the Worker holds (a fresh
+    # control plane, as after an API restart), so it hydrates, and the Worker
+    # refuses because it runs the instance that start launched. The row
+    # converges to running, and the trail names no adoption (issue #4728): the
+    # launch cleared the placement's mark, and the re-sent start puts back its
+    # own mark once its hydrate is refused.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+    recorder = RecordingAuditRecorder()
+    lost = FakeControlPlane(place_to=WorkerId(worker), unavailable_kinds={"start"})
+    with pytest.raises(WorkerUnavailableError):
+        await dataclasses.replace(_start_server(uow, lost), audit=recorder)(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+    cp = FakeControlPlane(outcomes={"hydrate": _HYDRATE_OVER_LIVE_INSTANCE})
+
+    await dataclasses.replace(_start_server(uow, cp), audit=recorder).redispatch_start(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    assert [k for k, _, _ in cp.dispatched] == ["hydrate"]
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert (stored.observed_state, stored.awaiting_hydrate) == (
+        ObservedState.RUNNING,
+        False,
+    )
+    assert recorder.events == []
 
 
 async def test_a_skipped_hydrate_the_worker_disproves_is_owed_again() -> None:
@@ -6190,6 +6283,8 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
     # server on another Worker while that instance runs. So the placement keeps
     # the Worker, sends no start, records observed=running as redispatch_start
     # does, and returns: nothing failed, and the tunnel follows the instance.
+    # The trail names the adoption, with no actor: no user is behind the
+    # reconciler's placement (issue #4004).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
@@ -6206,6 +6301,7 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
         place_to=WorkerId(worker), outcomes={"hydrate": _HYDRATE_OVER_LIVE_INSTANCE}
     )
     tunnel_sync = FakeBedrockTunnelSync()
+    recorder = RecordingAuditRecorder()
     use_case = StartServer(
         uow=uow,
         control_plane=cp,
@@ -6214,6 +6310,7 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
         store_generation=FakeStoreGenerationReader(),
         file_store=FakeFileStore(seed_eula=True),
         bedrock_tunnel_sync=tunnel_sync,
+        audit=recorder,
     )
 
     result = await use_case.place_and_start(
@@ -6231,6 +6328,16 @@ async def test_place_and_start_whose_hydrate_finds_the_server_live_keeps_it() ->
     assert cp.decremented == []
     assert use_case.stop_intents.current(ServerId(server_id)) == 0
     assert tunnel_sync.calls == [(ServerId(server_id), WorkerId(worker), 19132, True)]
+    assert recorder.events == [
+        AuditEvent(
+            operation=ops.SERVER_ADOPT_INSTANCE,
+            outcome=Outcome.SUCCESS,
+            actor_id=None,
+            community_id=community,
+            target_type=ops.TARGET_SERVER,
+            target_id=server_id,
+        )
+    ]
 
 
 class _ReleasedWhileHydrating(FakeControlPlane):

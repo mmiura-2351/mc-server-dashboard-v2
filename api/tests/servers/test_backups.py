@@ -33,6 +33,9 @@ from typing import Any, BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.application import backups as backups_module
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
@@ -176,6 +179,7 @@ def _make_create(
         backup_store=archive,
         snapshot_server=SnapshotServer(uow=uow, control_plane=control_plane),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
     )
 
 

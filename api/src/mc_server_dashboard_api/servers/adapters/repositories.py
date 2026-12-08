@@ -106,6 +106,9 @@ def _to_server(row: ServerModel) -> Server:
         ),
         working_set_condition=_to_working_set_condition(row),
         creation_incomplete=row.creation_incomplete,
+        pinned_worker_id=(
+            None if row.pinned_worker_id is None else WorkerId(row.pinned_worker_id)
+        ),
     )
 
 
@@ -433,6 +436,17 @@ class SqlAlchemyServerRepository(ServerRepository):
                 )
             )
         return written
+
+    async def update_pinned_worker(
+        self, server_id: ServerId, worker_id: WorkerId | None
+    ) -> None:
+        # A narrow single-column write, as update_backup_retention is, and
+        # staging no status frame (issue #4096).
+        await self._session.execute(
+            update(ServerModel)
+            .where(ServerModel.id == server_id.value)
+            .values(pinned_worker_id=None if worker_id is None else worker_id.value)
+        )
 
     async def clear_creation_incomplete(self, server_id: ServerId) -> None:
         # A narrow single-column write, as update_backup_retention is, so no
@@ -923,6 +937,16 @@ class SqlAlchemyServerRepository(ServerRepository):
         )
         result = await self._session.execute(stmt)
         return cast("CursorResult[Any]", result).rowcount == 1
+
+    async def lock_awaiting_hydrate(self, server_id: ServerId) -> bool:
+        # FOR UPDATE, the lock the observed-state write takes, so that write
+        # needs no stronger one later in the transaction.
+        marked = await self._session.scalar(
+            select(ServerModel.awaiting_hydrate)
+            .where(ServerModel.id == server_id.value)
+            .with_for_update()
+        )
+        return marked is True
 
     async def set_final_snapshot_refusal(
         self,

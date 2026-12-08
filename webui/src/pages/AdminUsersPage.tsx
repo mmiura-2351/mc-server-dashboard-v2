@@ -6,8 +6,10 @@ import {
 } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
+import { trimAsApi } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
+import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -68,6 +70,10 @@ interface CreateFieldErrors {
   // the dialog never sits silent (#475).
   general?: string;
 }
+
+// The request's fields, which a structural 422's `loc` names; they map 1:1 to
+// the form's inputs.
+const CREATE_VALIDATION_FIELDS = ["username", "email", "password"] as const;
 
 function createFieldForReason(reason: string): keyof CreateFieldErrors {
   if (reason === "username_taken" || reason === "invalid_username") {
@@ -460,15 +466,30 @@ function CreateUserDialog({
       onCreated();
     },
     onError: (err) => {
-      // Map a problem `reason` to its inline field; structural 422s are not
-      // reachable here (all three fields are required and non-empty). An
-      // unmapped reason or a non-problem failure (500/network) falls back to a
-      // generic inline error so the dialog never sits silent.
+      // Map a problem `reason` to its inline field. A structural 422
+      // `validation_error` arrives for what onSubmit does not check: a
+      // username over 64 characters, an email over 254 or a password over 1024
+      // (the request's max_length), or a NUL or lone surrogate in any field
+      // (#4520). Its entries go under their fields, worded by validator type
+      // (an over-length value as too long, a NUL or lone surrogate as invalid;
+      // #4727). One that names none of these fields, an unmapped reason, and
+      // a non-problem failure (500/network) fall back to a generic inline error
+      // so the dialog never sits silent.
       if (err instanceof ApiError && err.reason !== undefined) {
         const key = CREATE_REASON_KEY[err.reason];
         if (key !== undefined) {
           setErrors({ [createFieldForReason(err.reason)]: t(key) });
           return;
+        }
+        if (err.reason === "validation_error") {
+          const fieldErrors = fieldErrorsFromValidation(
+            err.body,
+            CREATE_VALIDATION_FIELDS,
+          );
+          if (fieldErrors !== null) {
+            setErrors(fieldErrors);
+            return;
+          }
         }
       }
       setErrors({ general: t("admin.users.error.generic") });
@@ -483,6 +504,21 @@ function CreateUserDialog({
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    // The API refuses an empty field; it trims the username and email first.
+    const local: CreateFieldErrors = {};
+    if (trimAsApi(username) === "") {
+      local.username = t("common.fieldError.required");
+    }
+    if (trimAsApi(email) === "") {
+      local.email = t("common.fieldError.required");
+    }
+    if (password === "") {
+      local.password = t("common.fieldError.required");
+    }
+    if (Object.keys(local).length > 0) {
+      setErrors(local);
+      return;
+    }
     setErrors({});
     mutation.mutate();
   };

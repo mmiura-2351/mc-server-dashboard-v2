@@ -364,6 +364,10 @@ from mc_server_dashboard_api.servers.application.schedules import (
     ReadSchedule,
     UpdateSchedule,
 )
+from mc_server_dashboard_api.servers.application.server_worker import (
+    ReadServerWorker,
+    SetServerWorker,
+)
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
@@ -393,6 +397,7 @@ from mc_server_dashboard_api.servers.domain.resource_pack_store import (
     ResourcePackStore,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import RCON_PORT
+from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.servers.domain.value_objects import WorkingSetCondition
 from mc_server_dashboard_api.storage.domain.port import Storage
 from mc_server_dashboard_api.versions.adapters.clock import (
@@ -1895,6 +1900,27 @@ def get_read_server(connection: HTTPConnection) -> ReadServer:
     return ReadServer(uow=ServersUnitOfWork(session_factory))
 
 
+def get_read_server_worker(request: Request) -> ReadServerWorker:
+    """Assemble the :class:`ReadServerWorker` use case (issue #4096)."""
+
+    session_factory = create_session_factory(get_engine(request))
+    return ReadServerWorker(uow=ServersUnitOfWork(session_factory))
+
+
+def get_set_server_worker(request: Request) -> SetServerWorker:
+    """Assemble the :class:`SetServerWorker` use case (issue #4096).
+
+    It holds the per-server lifecycle lock a start takes, so no start places the
+    server between its quiescence check and its write.
+    """
+
+    session_factory = create_session_factory(get_engine(request))
+    return SetServerWorker(
+        uow=ServersUnitOfWork(session_factory),
+        lifecycle_lock=get_lifecycle_lock(request),
+    )
+
+
 def get_list_servers(connection: HTTPConnection) -> ListServers:
     """Assemble the :class:`ListServers` use case (server:read).
 
@@ -2251,11 +2277,14 @@ def get_start_server(
     control_plane: Annotated[ServersControlPlane, Depends(get_servers_control_plane)],
     ensure_jar: Annotated[EnsureJar, Depends(get_ensure_jar)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StartServer:
     """Assemble the :class:`StartServer` use case (server:start).
 
     Binds the JAR-provisioning seam to the versions ``EnsureJar`` use case so start
-    ensures the resolved JAR is pooled before placement (FR-VER-3).
+    ensures the resolved JAR is pooled before placement (FR-VER-3), and the
+    route's audit recorder so a start that adopts a live instance records it
+    (issue #4004).
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2274,6 +2303,7 @@ def get_start_server(
         stop_intents=request.app.state.stop_intents,
         start_intent_lock=request.app.state.start_intent_lock,
         nothing_held=request.app.state.nothing_held,
+        audit=recorder,
     )
 
 
@@ -2687,6 +2717,7 @@ def get_create_backup(
             control_plane=control_plane,
         ),
         clock=ServersSystemClock(),
+        store_capacity=get_store_capacity(request),
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
@@ -2859,6 +2890,13 @@ def get_global_backup_statistics(request: Request) -> GlobalBackupStatistics:
 
     session_factory = create_session_factory(get_engine(request))
     return GlobalBackupStatistics(uow=ServersUnitOfWork(session_factory))
+
+
+def get_store_capacity(request: Request) -> StoreCapacity:
+    """The store's capacity as the lifespan's watch last read it (issue #4151)."""
+
+    capacity: StoreCapacity = request.app.state.store_capacity
+    return capacity
 
 
 def get_list_plugins(request: Request) -> ListPlugins:

@@ -41,6 +41,9 @@ from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     DeleteBackup,
@@ -547,6 +550,7 @@ async def test_create_backup_takes_lock_around_its_work() -> None:
         backup_store=archive,
         snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL)
 
@@ -1079,6 +1083,7 @@ async def test_create_backup_that_lost_the_lock_writes_no_row_and_no_archive() -
             backup_store=archive,
             snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
             clock=FakeClock(_NOW),
+            store_capacity=UnmeasuredStoreCapacity(),
             lifecycle_lock=lock,
         )(community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL)
 
@@ -1101,6 +1106,7 @@ async def test_create_backup_confirms_the_lock_right_before_its_archive_and_row(
         backup_store=archive,
         snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL)
 
@@ -1121,6 +1127,7 @@ async def test_create_backup_that_lost_the_lock_mid_archive_deletes_it() -> None
             backup_store=archive,
             snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
             clock=FakeClock(_NOW),
+            store_capacity=UnmeasuredStoreCapacity(),
             lifecycle_lock=lock,
         )(community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL)
 

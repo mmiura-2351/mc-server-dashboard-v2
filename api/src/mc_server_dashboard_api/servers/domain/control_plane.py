@@ -118,6 +118,23 @@ class UnavailableWorkerState(enum.Enum):
     NO_ANSWER = "no_answer"
 
 
+class PinnedWorkerState(enum.Enum):
+    """Why a server's pinned Worker cannot take it (issue #4096).
+
+    The value is the ``worker_state`` member of a start's 409
+    ``pinned_worker_unavailable`` (AUTH_API.md Section 2). A pinned server is
+    placed only on its Worker, so each of these refuses the start.
+    """
+
+    # Not registered with this API process, or its session is gone.
+    NOT_CONNECTED = "not_connected"
+    # Connected, but drained: it takes no placement.
+    DRAINING = "draining"
+    # Connected, but at its advertised server cap or without the memory the
+    # server declares.
+    FULL = "full"
+
+
 class HeldServerWorkerNotConnectedError(WorkerUnavailableError):
     """A stop of a server held by a refused final snapshot found its Worker gone.
 
@@ -298,7 +315,8 @@ class ControlPlane(abc.ABC):
         server_id: ServerId,
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
-    ) -> WorkerId | None:
+        pinned_worker_id: WorkerId | None = None,
+    ) -> WorkerId | PinnedWorkerState | None:
         """Choose an eligible Worker, or ``None`` if none.
 
         Resource-aware placement (#710): ``memory_limit_mb`` is the new server's
@@ -319,6 +337,11 @@ class ControlPlane(abc.ABC):
         ``None`` is the typed no-eligible-worker outcome (FR-WRK-3); the use case
         maps it to a transport error rather than treating placement failure as
         an exception. No reservation is made when ``None`` is returned.
+
+        ``pinned_worker_id`` is the server's pin (issue #4096). When it is set,
+        only that Worker is considered, in the same await-free section, and a
+        :class:`PinnedWorkerState` says why it cannot take the server; nothing
+        is reserved then either. ``None`` is never returned for a pinned server.
         """
 
     @abc.abstractmethod

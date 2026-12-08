@@ -1172,7 +1172,7 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 		}
 		if scratchformat.PathBytes(entryRel) > maxMemberPath {
 			return fmt.Errorf("datatransfer: snapshot member path is longer than %d bytes at %q: %w",
-				maxMemberPath, entryRel, unix.ENAMETOOLONG)
+				maxMemberPath, entryRel, scratchformat.ErrMemberNameRefused)
 		}
 
 		var hint unix.Stat_t
@@ -1211,7 +1211,8 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 // everything beneath it. depth is the level of the directory being archived.
 func packDir(ctx context.Context, tw *tar.Writer, parentFd int, name, rel string, depth int, log *slog.Logger) error {
 	if depth > maxPackDepth {
-		return fmt.Errorf("datatransfer: snapshot source is nested deeper than %d directories at %q", maxPackDepth, rel)
+		return fmt.Errorf("datatransfer: snapshot source is nested deeper than %d directories at %q: %w",
+			maxPackDepth, rel, scratchformat.ErrMemberNameRefused)
 	}
 	// Open before writing the header, so the member describes the directory that
 	// is then walked.
