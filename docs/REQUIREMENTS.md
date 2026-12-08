@@ -494,7 +494,10 @@ the snapshot and gives up what that snapshot would have saved.
   the server stopped is recorded as a `skipped` run, not archived; turning it
   off backs up a stopped server too. A scheduled backup of a stopped server whose
   store has not changed since its newest scheduled backup writes no archive: it
-  is recorded as a `skipped` run with the reason `unchanged`.
+  is recorded as a `skipped` run with the reason `unchanged`. Nor does one that
+  would write an archive while the store's filesystem is below 10% free: it is
+  recorded as a `skipped` run with the reason `storage low`, and notified once
+  (issue #4151).
 - FR-BAK-4: Restore replaces a server's authoritative working set and **requires
   the server to be stopped** (per the 6.9 policy); hot-restore of a running
   server is not supported.
