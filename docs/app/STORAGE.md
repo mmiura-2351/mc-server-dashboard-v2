@@ -1694,7 +1694,8 @@ not overwrite that scratch dir with the authoritative snapshot; it **renames it
 aside**: the old scratch `<scratch>/<id>` is moved to `<scratch>/.displaced-<id>`
 before the new working set is unpacked in its place. The displaced tree is the
 retained-for-recovery copy of the world as it stood before the failed final
-snapshot.
+snapshot. A set whose region check finds a corrupt region file is the exception: the
+hydrate refuses it and leaves it in place (Section 4.7).
 
 **Location on the Worker.** `<worker.scratch_dir>/.displaced-<server-id>` — a
 dot-prefixed sibling of the server's normal scratch dir. Only one displaced tree
@@ -2144,8 +2145,7 @@ later refusal logs `start refused: the working set carries a torn verdict` or
    stop releases it and the Worker keeps the set (Section 4.6).
 2. **Archive `<scratch>/<id>` whole,** marker and verdict included, then move the
    directory out of the scratch root. With the directory gone, the Worker holds
-   nothing for the server: its next registration does not advertise it, and nothing
-   is left for a hydrate to refuse.
+   nothing for the server, and nothing is left for a hydrate or a launch to refuse.
 3. **Recover the world,** in one of three ways:
    - repair the archived world offline, then upload it as a backup and restore it
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
@@ -2154,12 +2154,22 @@ later refusal logs `start refused: the working set carries a torn verdict` or
    - accept the store's copy, the last snapshot that published, and lose what the game
      wrote since.
 4. **Start the server.** Its start hydrates the store's copy, the restored world in the
-   first two cases.
+   first two cases. Until the Worker next registers, the API may still count the moved
+   set as held and send the start without a hydrate; the Worker refuses that start for
+   the missing directory, and the API sends it again with the hydrate (CONTROL_PLANE.md
+   Section 5.1).
 
 Repair in place is not supported: a store write, such as a backup restore, makes the
 server's next start hydrate over the repaired set. The server's own code can write in the
 working-set root, so it can create the verdict file on a sound set too. That blocks only
 that server, and the same steps recover it.
+
+**A forced restore of a damaged backup.** A restore with `?force=true` of a backup the
+region check quarantined puts a torn world in the store
+([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). The next start hydrates it, and the
+launch refuses it and records the verdict, so the server is blocked until the steps
+above (owner decision on issue #3204). So repair the restored world's damaged region
+files at rest, in the Files tab while the server is stopped, before its first start.
 
 **What this does not cover yet.** The verdict lives on the Worker that holds the set.
 The API does not read it yet (`HeldServer.torn` is advertised and ignored), so it does
@@ -3329,7 +3339,8 @@ which leaves markers that read as 0 or an unusable key.
     ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6). A stop of it while
     the Worker is down releases nothing (issue #4111). One that fails any
     other way, such as `TRANSFER_FAILED`, releases the server and keeps the
-    working set (Section 4.6), and the upgrade then hydrates over it; the
+    working set (Section 4.6), and the upgrade then hydrates over it, unless
+    the set is torn, which the Worker keeps in place (Section 4.7); the
     server's page shows that failure (`final_snapshot_failure`). So check
     that no stopped server is still assigned to the Worker, and that no `<id>`
     directory is left in the scratch root, before upgrading. Alternatively,
