@@ -22,10 +22,12 @@ root. The ``chown`` before it re-owns a volume the root-run weed wrote, so an
 existing deployment keeps working.
 
 The store sets its own volume budget (issue #2786). Unset, ``-volume.max``
-defaults to 8. The bucket and the filer's metadata log are two collections,
-and each asks for 7 volumes at once, so the first to ask took 7 and the other
-got 1: the live store sat at 8/8 with no slot left to grow. DEPLOYMENT.md
-Section 5, "Disk headroom", gives the reason for the number.
+defaults to 10 on SeaweedFS 4.56, and the bucket's first 7 volumes and the
+metadata log's 2 leave one slot. Through 4.55 it defaulted to 8, and the
+bucket and the filer's metadata log each asked for 7 volumes at once, so the
+first to ask took 7 and the other got 1: the live store sat at 8/8 with no
+slot left to grow. DEPLOYMENT.md Section 5, "Disk headroom", gives the reason
+for the number.
 
 The store keeps a ``\\`` in an object key (issues #4499, #4500). Without
 ``-s3.allowBackslashInKey``, SeaweedFS rewrites it to ``/``, while storage

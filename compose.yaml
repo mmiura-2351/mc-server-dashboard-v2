@@ -295,20 +295,26 @@ services:
         # they still have room (issue #4149, from #4085). Reads, deletes and vacuum
         # keep working, and the volumes turn writable again once space is back
         # (docs/dev/DEPLOYMENT.md Section 5, "Disk headroom").
-        # -volume.max=70 is the store's volume budget, 8 when unset (issue
-        # #2786). The bucket `mcsd` and the filer's metadata log (collection
-        # "") are two collections, and each asks for 7 volumes at its first
-        # write. At 8, the first to ask took 7 and the other got 1 ("create 7
-        # volume, created 1: Not enough data nodes found!"), and the store sat
-        # at 8/8 with no slot left to grow; the live store was mcsd 7 + log 1.
-        # 14 slots give both their 7 in either order. The other 56 leave the
-        # bucket up to 63 volumes of 30 GiB, 1890 GiB, more than a 2 TB disk
-        # holds, so the 5% minimum above stops the store before the count
-        # does. A slot costs nothing until a volume is grown into it. 0 (one
-        # slot per 30 GiB of free disk) is not used: on a 200 GiB filesystem it
-        # gave 6 slots, the bucket took all 6, and the metadata log got none
-        # and failed every write (docs/dev/DEPLOYMENT.md Section 5, "Disk
-        # headroom").
+        # -volume.max=70 is the store's volume budget (issue #2786). Unset, it
+        # is 10 on 4.56 and was 8 through 4.55. Each collection gets its
+        # volumes in batches: 7 for the bucket `mcsd` at its first write, and
+        # 2 for the filer's metadata log, which 4.56 keeps in the collection
+        # `_meta`. When the `_meta` request fails, or is slow to answer, the
+        # filer asks for collection "" instead, where 4.55 kept the log, and
+        # "" takes 7. So a fresh store holds 9 volumes, or 16 when "" has its
+        # 7, and a store that ran 4.55 keeps its 7 "" volumes and holds 16.
+        # Through 4.55 the log's batch was 7 as well: at the budget of 8 the
+        # first to ask took 7 and the other got 1 ("create 7 volume, created
+        # 1: Not enough data nodes found!"), and the live store sat at 8/8,
+        # mcsd 7 + log 1, with no slot left to grow. At 70, a store holding 16
+        # has 54 slots left, so the bucket can reach 61 volumes of 30 GiB,
+        # 1830 GiB. A 2 TB disk is 1863 GiB, and the 5% minimum above stops
+        # writes once about 1770 GiB of it are used, so the minimum stops the
+        # store before the count does. A slot costs nothing until a volume is
+        # grown into it. 0 (one slot per 30 GiB of free disk) is not used: on
+        # a 200 GiB filesystem it gave 6 slots, the bucket took all 6, and the
+        # metadata log got none and failed every write
+        # (docs/dev/DEPLOYMENT.md Section 5, "Disk headroom").
         exec su-exec seaweed weed -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey -volume.minFreeSpace=5 -volume.max=70
     environment:
       # `:-` (empty default), NOT `:?`: compose interpolates a service's env even

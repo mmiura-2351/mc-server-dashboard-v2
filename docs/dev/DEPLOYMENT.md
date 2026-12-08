@@ -678,13 +678,15 @@ SeaweedFS backs every S3 bucket with a *collection* and grows a batch of
 up to seven volumes into it out of the `-volume.max` budget, which it does not
 reclaim while the collection lives; three collections are in play here (the
 `mcsd` bucket, the bucketless-store test's own bucket, and the filer's internal
-metadata log), so the stock budget of 8 cannot hold them: after a few runs the
-filer's metadata log claims the last free volume, and every run from then on
-fails with `No writable volumes and no free volumes left`. At 24 repeated runs
-pass with the volume count flat. The deployment has one bucket, but the
-metadata log is a second collection there too, and the stock budget of 8 left
-the live store at 8/8 with no slot to grow (issue #2786). `compose.yaml`
-therefore sets its own budget ([Disk headroom](#disk-headroom)).
+metadata log, which gets a batch of 2 on 4.56), so the stock budget, 10 on
+4.56, cannot hold them. Through 4.55 the stock budget was 8 and the metadata
+log's batch 7: after a few runs the filer's metadata log claimed the last free
+volume, and every run from then on failed with `No writable volumes and no free
+volumes left`. At 24 repeated runs pass with the volume count flat. The
+deployment has one bucket, but the metadata log is a second collection there
+too, and through 4.55 the stock budget of 8 left the live store at 8/8 with no
+slot to grow (issue #2786). `compose.yaml` therefore sets its own budget
+([Disk headroom](#disk-headroom)).
 
 ### Vacuum tuning and manual recovery
 
@@ -1033,41 +1035,65 @@ is less than that: plan for the larger of 5% and 30 GiB free.
 **Volume slots.** `compose.yaml` runs `weed server` with `-volume.max=70`, so
 the store holds at most 70 volumes, each up to 30 GiB, garbage included until it
 is vacuumed. SeaweedFS does not create volumes one at a time: a collection that
-needs a volume gets 7 at once by default, and the bucket (`mcsd`) and the
-filer's metadata log (collection `""`) are separate collections. The filer
-normally first writes its metadata log a minute after it starts, so which of the
-two asks first depends on when the first S3 write comes. The number is chosen
-this way (issue #2786):
+needs a volume gets a batch, and each collection has its own volumes. Three
+collections take part:
 
-- **At SeaweedFS's default of 8, the first to ask took 7 and the other got what
-  was left.** The live store was measured at 8/8 under that default: `mcsd`
-  held 7 volumes and the metadata log 1, with no slot left to grow, so the
-  bucket's ceiling was about 210 GiB. Had the metadata log asked first, the
-  bucket would have had one volume, about 30 GiB.
-- **14 slots give both collections their 7 in either order.** The other 56
-  leave the bucket up to 63 volumes, 1890 GiB, more than a 2 TB disk holds
-  (1863 GiB). On such a disk the 5% minimum above stops the store before the
-  slot count does. A host whose `seaweedfs-data` filesystem is larger raises
-  the number in `compose.yaml`.
+- **The bucket, `mcsd`,** gets 7 volumes at its first write.
+- **The filer's metadata log, `_meta`,** gets 2. The filer first writes the
+  log a minute after it starts. SeaweedFS 4.56 keeps the log in this
+  collection.
+- **The empty collection, `""`,** is where 4.55 kept the metadata log, in a
+  batch of 7. 4.56 still asks for it when its `_meta` request fails, or is
+  slow to answer, and `""` then takes its 7. A store that ran 4.55 keeps the
+  `""` volumes it has: 4.56 left them as they were and wrote its log to
+  `_meta`, so after the update such a store holds 16 volumes, `mcsd` 7, `""` 7
+  and `_meta` 2.
+
+So a store holds 9 volumes after its first writes, or 16 when `""` has its 7.
+The number is chosen this way (issue #2786):
+
+- **Through 4.55, the default of 8 starved one collection.** The bucket and
+  the metadata log each asked for 7, so the first to ask took 7 and the other
+  got what was left. The live store was measured at 8/8 under that default:
+  `mcsd` held 7 volumes and the metadata log 1, with no slot left to grow, so
+  the bucket's ceiling was about 210 GiB. Had the metadata log asked first,
+  the bucket would have had one volume, about 30 GiB.
+- **4.56's default is 10, which leaves one slot.** It holds the bucket's 7
+  and `_meta`'s 2 in either order. When `""` asked as well, it got that last
+  slot, and the store sat at 10/10.
+- **16 slots hold all three collections.** The other 54 leave the bucket up
+  to 61 volumes, 1830 GiB. A 2 TB disk is 1863 GiB, and the 5% minimum above
+  stops writes once about 1770 GiB of it are used, so on such a disk the
+  minimum stops the store before the slot count does. A host whose
+  `seaweedfs-data` filesystem is larger raises the number in `compose.yaml`.
 - **A slot costs nothing until a volume is grown into it**, and a new volume is
-  a few bytes: the whole `/data` of the probe below, 14 volumes and the filer's
-  and master's own stores, was 268 KiB.
+  a few bytes: the whole `/data` of a probe store below, 9 volumes and the
+  filer's and master's own stores, was 228 KiB.
 - **`0`, one slot per 30 GiB of free disk, is not used.** On a fresh store on a
   200 GiB filesystem it gave 6 slots. The first S3 write took all 6 for `mcsd`,
-  and the metadata log got none: from its first flush on, every metadata-log
-  write failed with `No writable volumes and no free volumes left`, about
-  every 0.75 s.
+  and the metadata log got none, in `_meta` or in `""`: from its first flush
+  on, every metadata-log write failed with `No writable volumes and no free
+  volumes left`, about every 0.75 s.
 
-Probe numbers, not the deployment's: 2026-11-28, `chrislusf/seaweedfs:4.54`,
-the compose entrypoint and command line, on a fresh 2 GiB tmpfs store outside
-compose. After a first S3 PUT and the filer's first metadata-log flush (60.0 s
-after the filer started), the master's `/dir/status` showed `Max` 70 and
-`Free` 56, with 7 volumes for `mcsd` and 7 for `""`. That held in both orders:
-the PUT before the flush, and the flush before any PUT. Neither run logged
-`Not enough data nodes`; the same PUT-first run at the default of 8 logged
-`create 7 volume, created 1: Not enough data nodes found!` and ended at `Max` 8,
-`Free` 0, `mcsd` 7 and `""` 1. The numbers read on the deployment after the
-update are recorded on issue #2786.
+Probe numbers, not the deployment's: 2026-12-08, `chrislusf/seaweedfs:4.56`,
+the compose entrypoint and command line, on fresh stores outside compose (a
+2 GiB tmpfs, and a Docker volume on ext4). After a first S3 PUT and the
+filer's first metadata-log flush (60.0 s after the filer started), the
+master's `/dir/status` showed `Max` 70 and `Free` 61, with 7 volumes for
+`mcsd` and 2 for `_meta`. That held in both orders: the PUT before the flush,
+and the flush before any PUT. One PUT-first run started while 12 other probe
+stores were starting on the host, and its bucket's 7 volumes took 40 s to
+create. There the master logged a request for `""` 10.0 s after the one for
+`_meta`, and the run ended at `Free` 54, with 7 volumes for `""` that stayed
+empty. A store that 4.55 had left at `mcsd` 7 and `""` 7 came up healthy on
+4.56, read its objects back, took new writes, and ended at `Free` 54 as well:
+`mcsd` 7, `""` 7, `_meta` 2. None of these runs logged `Not enough data
+nodes`. With the flag unset, 4.56 showed `Max` 10 and ended at `Free` 1,
+`mcsd` 7 and `_meta` 2, in both orders. The unset run started beside the 12
+other stores ended at `Free` 0, with 1 volume for `""`, and logged `create 7
+volume, created 1: Not enough data nodes found!`. On 4.55 the same unset run
+ended at `Max` 8, `Free` 0, `mcsd` 7 and `""` 1 with that line. The numbers
+read on the deployment after the update are recorded on issue #2786.
 
 Read the budget from the master:
 
@@ -1077,7 +1103,8 @@ docker compose exec seaweedfs curl -s http://localhost:9333/dir/status
 
 `Topology.Max` is the budget and `Topology.Free` the slots left; under
 `Layouts`, each collection lists its writable volume ids. `volume.list` shows
-the same counts; on the probe they read `volume:14/70 active:14 free:56`.
+the same counts; on the probe they read `volume:9/70 active:9 free:61`, and
+`volume:16/70 active:16 free:54` on the store upgraded from 4.55.
 
 The signal that the slots have run out is `Free` at 0 while writes fail with
 `No writable volumes and no free volumes left for …` and no
@@ -1211,16 +1238,19 @@ MAILTO=ops@example.com
 
 The store's own log shows when it has stopped writing. While the store is low,
 the filer retries its metadata-log write about every 0.75 s, and each retry
-logs `No writable volumes` twice: on the filer's `metadata log write failed`
-line, and on the master's assign line. Both name the metadata log's empty
-collection, as `for collection: replication:…`, where a write to the bucket
-names it, as `for collection:mcsd replication:…`. The second `grep` drops both
-kinds:
+logs `No writable volumes` three times. The master's assign line for the
+metadata log's collection names it as `for collection:_meta replication:…`.
+The filer then asks for the empty collection instead, so a second assign line
+and the filer's own `metadata log write failed` line both read
+`for collection: replication:…`. A write to the bucket reads
+`for collection:mcsd replication:…`. The second `grep` drops the three
+metadata-log lines:
 
 ```sh
 docker compose logs seaweedfs \
   | grep -i -E 'disk free .* < required|disk status:|no writable volumes' \
-  | grep -v -e 'for collection: replication:' -e 'metadata log write failed'
+  | grep -v -e 'for collection:_meta replication:' \
+      -e 'for collection: replication:' -e 'metadata log write failed'
 ```
 
 - `dir /data disk free 3.21% < required 5.00%`: the volumes are read-only for
