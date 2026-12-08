@@ -148,6 +148,12 @@ _PROPERTIES_REL_PATH = "server.properties"
 # does not unpack them (issue #3433). So the prefix is reserved at the root.
 _GENERATION_MARKER_PREFIX = ".mcsd_generation"
 
+# The object store's directory marker (object_store._DIR_MARKER): make-dir keeps
+# a directory as a zero-byte ``<dir>/.dir`` object, which its listing hides and
+# every later make-dir of that directory writes again (issue #4538). So the name
+# is reserved at every level, on both backends.
+_DIR_MARKER_NAME = ".dir"
+
 # The upload-size cap. Unlike an interactive edit (which rides the control plane,
 # hence the small MAX_EDIT_BYTES), an upload is an at-rest Storage-side operation
 # that bypasses the control-plane edit path, so it carries a much larger cap:
@@ -414,6 +420,23 @@ def _refuse_reserved_root_name(rel_path: str) -> None:
 
     parts = PurePosixPath(rel_path).parts
     if parts and parts[0].startswith(_GENERATION_MARKER_PREFIX):
+        raise InvalidFilePathError(rel_path, reason="reserved_name")
+
+
+def _refuse_dir_marker_name(rel_path: str) -> None:
+    """Refuse a files-API mutation naming an entry ``.dir`` (issue #4538).
+
+    ``rel_path`` is the full destination, as for
+    :func:`_refuse_reserved_root_name`. On the object store a ``.dir`` file is
+    hidden from every listing and emptied by the next make-dir of its directory,
+    and a ``.dir`` directory stands beside the marker key of the same name, so
+    any component named exactly ``.dir`` is refused, on both backends. Only the
+    files-API doors ask: a restore, a backup upload and a server import carry
+    the store's own markers as ``.dir`` members. Reads, deletes and a rename
+    AWAY stay open, so an entry made before this guard stays reachable.
+    """
+
+    if _DIR_MARKER_NAME in PurePosixPath(rel_path).parts:
         raise InvalidFilePathError(rel_path, reason="reserved_name")
 
 
@@ -753,6 +776,7 @@ class WriteFile:
         # Before the running/at-rest branch: a running write would overwrite the
         # Worker's own marker in the live working set (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        _refuse_dir_marker_name(rel_path)
         # The name rule, before the branch too (issue #3973): a running write
         # creates the name in the live working set, which the stop-time
         # snapshot publishes. It judges a path the traversal check accepted.
@@ -1004,6 +1028,7 @@ class RollbackFile:
         # A version retained before the guard would republish a reserved root
         # entry, a child path recreating the directory (issue #3433).
         _refuse_reserved_root_name(rel_path)
+        _refuse_dir_marker_name(rel_path)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)
@@ -1267,6 +1292,7 @@ def _judge_extract_target(
     _guard_content_dir(server_type, target)
     _refuse_dir_at_root_properties(str(PurePosixPath(target).parent))
     _refuse_reserved_root_name(target)
+    _refuse_dir_marker_name(target)
     file_store.validate_rel_path(target)
     _refuse_unnamable(target, is_dir=False)
 
@@ -1613,6 +1639,7 @@ class UploadFile:
                     str(PurePosixPath(_join(dir_path, filename)).parent)
                 )
                 _refuse_reserved_root_name(_join(dir_path, filename))
+                _refuse_dir_marker_name(_join(dir_path, filename))
                 _refuse_unnamable(_join(dir_path, filename), is_dir=False)
                 if _is_root_server_properties(_join(dir_path, filename)):
                     # The guard refuses more than MAX_EDIT_BYTES, so no more than that
@@ -1973,6 +2000,7 @@ class MakeDir:
         _refuse_root(rel_path)
         _refuse_dir_at_root_properties(rel_path)
         _refuse_reserved_root_name(rel_path)
+        _refuse_dir_marker_name(rel_path)
         _refuse_unnamable(rel_path, is_dir=True)
         if path_size(rel_path)[1] > MAX_MADE_DIRECTORY_PATH_BYTES:
             raise InvalidFilePathError(rel_path, reason=PATH_TOO_LONG)
@@ -2090,6 +2118,7 @@ class RenameFile:
         # Only the destination: moving a marker-named entry AWAY is how one planted
         # before the guard is cleared (issue #3433).
         _refuse_reserved_root_name(to_path)
+        _refuse_dir_marker_name(to_path)
         # Another community's server is not found before the lock (issue #4220).
         async with self.uow:
             await _load(self.uow, community_id, server_id)
