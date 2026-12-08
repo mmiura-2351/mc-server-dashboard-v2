@@ -1282,17 +1282,21 @@ describe("ServerFilesTab operations", () => {
   // plugins/Bar.jar, and every delete lands. The object backend drops a folder
   // with its last file, and a parent that held only that folder with it: once
   // config.yml is deleted, their listings answer 404, and so does the file.
+  // Setting `pluginsGone` drops plugins too, as a delete of Bar.jar after
+  // config.yml's would.
   function routeObjectBackendTree() {
     let deleted = false;
+    const tree = { pluginsGone: false };
     mockApi.get.mockImplementation((url: string) => {
       if (!url.includes("/files?path=")) return Promise.resolve(server());
       const params = new URL(url, "http://x").searchParams;
       const dir = params.get("path");
       if (
-        deleted &&
-        (dir === "plugins/Foo/data" ||
-          dir === "plugins/Foo" ||
-          dir === "plugins/Foo/data/config.yml")
+        (deleted &&
+          (dir === "plugins/Foo/data" ||
+            dir === "plugins/Foo" ||
+            dir === "plugins/Foo/data/config.yml")) ||
+        (tree.pluginsGone && dir === "plugins")
       ) {
         return Promise.reject(new ApiError(404, { reason: "not_found" }));
       }
@@ -1303,7 +1307,9 @@ describe("ServerFilesTab operations", () => {
         });
       }
       const entries = {
-        "": [{ name: "plugins", kind: "directory" as const }],
+        "": tree.pluginsGone
+          ? []
+          : [{ name: "plugins", kind: "directory" as const }],
         plugins: [
           { name: "Foo", kind: "directory" as const },
           { name: "Bar.jar", kind: "file" as const },
@@ -1323,6 +1329,7 @@ describe("ServerFilesTab operations", () => {
       deleted = true;
       return Promise.resolve(undefined);
     });
+    return tree;
   }
 
   it("moves to the nearest folder still there when a delete empties the viewed one (#4271)", async () => {
@@ -1418,6 +1425,101 @@ describe("ServerFilesTab operations", () => {
     await browserGo(-1);
     expect(urlParam("file")).toBe("plugins/Foo/data/config.yml");
     expect(fileViewer()).not.toBeNull();
+  });
+
+  it("closes the open file on Discard after its Close in the folder the tab shows then, not the one it left (#4717)", async () => {
+    const tree = routeObjectBackendTree();
+    renderPageInBrowser();
+    await openFiles();
+    fireEvent.click(await screen.findByText(/plugins/));
+    fireEvent.click(await screen.findByText(/Foo/));
+    fireEvent.click(await screen.findByText(/data/));
+    fireEvent.click(await screen.findByText(/config\.yml/));
+    fireEvent.change(await screen.findByLabelText(t("files.editorLabel")), {
+      target: { value: "DRAFT" },
+    });
+
+    // The #4508 delete steps the tab up to plugins behind the prompt; Cancel
+    // keeps the draft open.
+    fireEvent.contextMenu(
+      screen
+        .getByRole("checkbox", { name: "config.yml" })
+        .closest("li") as HTMLElement,
+      { clientX: 100, clientY: 200 },
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.delete.confirm") }),
+    );
+    await screen.findByText(t("files.unsaved.title"));
+    await waitFor(() => expect(urlParam("dir")).toBe("plugins"));
+    await screen.findByText(/Bar\.jar/);
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(t("files.unsaved.title")),
+      ).not.toBeInTheDocument(),
+    );
+
+    // A bulk delete of Bar.jar, plugins' last file, is in flight while Close
+    // asks first. It lands, and the tab steps up to the root.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => {
+        tree.pluginsGone = true;
+        resolve();
+      };
+    });
+    mockApi.delete.mockImplementationOnce(() => held);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Bar.jar" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.bulk.delete.confirm") }),
+    );
+    await waitFor(() => expect(mockApi.delete).toHaveBeenCalledTimes(2));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.closeViewer") }),
+    );
+    await screen.findByText(t("files.unsaved.title"));
+    await act(async () => release());
+    await waitFor(() => expect(urlParam("dir")).toBeNull());
+    await screen.findByText(t("files.empty"));
+
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    const requested = mockApi.get.mock.calls.length;
+    fireEvent.click(
+      screen.getByRole("button", { name: t("files.unsaved.discard") }),
+    );
+    await waitFor(() => expect(fileViewer()).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+    // Neither the URL nor a listing goes back into plugins, which the tab
+    // left while the prompt was open.
+    const param = (url: unknown, name: string) =>
+      new URL(String(url), "http://x").searchParams.get(name);
+    const inPlugins = (path: string | null) =>
+      path === "plugins" || Boolean(path?.startsWith("plugins/"));
+    expect(
+      [...pushState.mock.calls, ...replaceState.mock.calls]
+        .map((call) => call[2])
+        .filter((url) => inPlugins(param(url, "dir"))),
+    ).toEqual([]);
+    expect(
+      mockApi.get.mock.calls
+        .slice(requested)
+        .map(([url]) => url)
+        .filter(
+          (url) => param(url, "list") !== null && inPlugins(param(url, "path")),
+        ),
+    ).toEqual([]);
+    expect(screen.getByText(t("files.empty"))).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("files.unsaved.title")),
+    ).not.toBeInTheDocument();
   });
 
   it("shows a file deleted elsewhere as not found, not its old content, on Back to its entry (#4383)", async () => {
