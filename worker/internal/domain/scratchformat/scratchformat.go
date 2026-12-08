@@ -25,9 +25,10 @@ var ErrBeforeSwap = errors.New("before the swap")
 // ErrMemberNameRefused marks a working-set member the member-name rule refuses
 // (proto/contract/member_name_limits.json, issue #3976): a directory deeper than
 // 128 levels, a name longer than 255 bytes, or a path longer than 847 bytes as
-// PathBytes counts it. The snapshot walk refuses to pack a name longer than 255
-// bytes with it, and a hydrate refuses with it, before its swap, a stored working
-// set the walk would refuse to pack.
+// PathBytes counts it. The snapshot walk refuses to pack such a member with it, as
+// does the running snapshot's settle scan a directory past the depth (issue
+// #3342), and a hydrate refuses with it, before its swap, a stored working set the
+// walk would refuse to pack.
 var ErrMemberNameRefused = errors.New("refused by the member-name rule")
 
 // PathBytes is the length the member-name rule gives path: the bytes of the

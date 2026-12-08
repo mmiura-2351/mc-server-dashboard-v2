@@ -314,6 +314,13 @@ export const ja: Record<TranslationKey, string> = {
   // 409 launch_file_is_a_directory on start or restart (#3299); see en.ts.
   "dashboard.lifecycle.launchFileIsADirectory":
     "起動できませんでした: サーバーの ops.json または whitelist.json がフォルダーになっているため、プレイヤーグループの変更を書き込めませんでした。「停止」が使える場合は、先にサーバーを停止してください。そのうえで「ファイル」タブからそのフォルダーを削除し、もう一度起動してください。「ファイル」タブにそのフォルダーが表示されない場合は、そのままもう一度起動してください。",
+  // 409 pinned_worker_unavailable on start (#4096); see en.ts.
+  "dashboard.lifecycle.pinnedWorkerNotConnected":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストが接続されていません。サーバーは起動していません。ホストが戻ってからもう一度起動するか、プラットフォーム管理者に選択の変更を依頼してください。",
+  "dashboard.lifecycle.pinnedWorkerDraining":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストはドレイン中のため、サーバーを受け付けません。サーバーは起動していません。プラットフォーム管理者に、ドレインの解除か選択の変更を依頼してください。",
+  "dashboard.lifecycle.pinnedWorkerFull":
+    "起動できませんでした: このサーバーは選ばれた1台のサーバーホストでのみ動作しますが、そのホストに空きがありません。受け付けるサーバー数の上限に達しているか、このサーバーのメモリ上限に対して空きメモリが足りません。サーバーは起動していません。プラットフォーム管理者に選択の変更を依頼してください。",
   // 409 failed_stop_orphan (issue #2466): the host could not confirm an earlier
   // stop, so the process may still be running. A retry of the same action is
   // refused identically, and since issue #2475 the host converges the orphan on
@@ -780,6 +787,9 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
+  // 409 member_name_refused (#3342); see en.ts.
+  "backups.error.memberNameRefused":
+    "バックアップを取得できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。バックアップ全体が失敗し、何も保存されていません。このフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、サーバーホストによるこれらのファイルのほかの保存（自動保存と、サーバー停止時の保存）も失敗します。「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできませんが、停止したサーバーのファイルとしてタブに表示される中には、このフォルダーは含まれません。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
   "backups.error.gone": "このバックアップはもう存在しません。",
 
@@ -1751,6 +1761,20 @@ export const ja: Record<TranslationKey, string> = {
   "admin.overview.backups": "バックアップ（全体）",
   "admin.overview.jarPool": "サーバーダウンロード",
   "admin.overview.jars": "JAR",
+  // ストレージのタイル (#4151): GET /storage/capacity の空き容量。
+  "admin.overview.storage": "ストレージ",
+  "admin.overview.storageFreeOf": "空き / 全体 {total}（{percent}%）",
+  "admin.overview.storageOk": "正常",
+  "admin.overview.storageWarn": "残りわずか",
+  "admin.overview.storageUnknown": "不明",
+  "admin.overview.storageWarnsBelow": "空きが {percent}% を下回ると警告します",
+  "admin.overview.storageWarnBelow": "空きが {percent}% を下回っています",
+  "admin.overview.storageNotMeasured":
+    "このストレージバックエンドでは測定しません",
+  "admin.overview.storageNoReadingYet": "まだ測定値がありません",
+  "admin.overview.storageNoReadingSince": "{time} 以降、測定値がありません",
+  "admin.overview.storageLoading": "読み込み中…",
+  "admin.overview.storageLoadError": "空き容量を読み込めませんでした",
   "admin.overview.fleet": "Worker一覧",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "ステータス",
@@ -2215,6 +2239,20 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.resourcePack.removeDialog.body":
     "このサーバーからリソースパックの割り当てを解除しますか？",
   "serverDetail.resourcePack.removeDialog.confirm": "解除",
+
+  // The Worker a platform admin pins the server to (#4096); see en.ts.
+  "serverDetail.worker.heading": "Worker",
+  "serverDetail.worker.label": "このサーバーを実行するWorker",
+  "serverDetail.worker.automatic": "自動",
+  "serverDetail.worker.option": "{id}（{status}、サーバー {load}）",
+  "serverDetail.worker.notConnected": "{id}（未接続）",
+  "serverDetail.worker.hint":
+    "「自動」では、起動のたびにシステムがWorkerを選びます。Workerを指定したサーバーはそのWorkerでのみ起動し、そのWorkerが未接続・ドレイン中・空きなしの間は起動が拒否されます。この設定はプラットフォーム管理者にのみ表示されます。",
+  "serverDetail.worker.apply": "適用",
+  "serverDetail.worker.saved": "Workerの設定を保存しました。",
+  "serverDetail.worker.notAtRest":
+    "Workerを変更するにはサーバーを停止してください。",
+  "serverDetail.worker.loadError": "Workerの設定を読み込めませんでした。",
 
   // Permission / authorization feedback (WEBUI_SPEC.md 7.3 / 7.4)
   "permissions.denied": "この操作を行う権限がありません。",

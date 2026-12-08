@@ -729,6 +729,15 @@
         "title": "CapabilitiesResponse",
         "type": "object"
       },
+      "CapacityLevel": {
+        "enum": [
+          "ok",
+          "warn",
+          "unknown"
+        ],
+        "title": "CapacityLevel",
+        "type": "string"
+      },
       "CatalogDependencyItem": {
         "properties": {
           "dependency_type": {
@@ -3962,6 +3971,73 @@
           }
         },
         "title": "SetRetentionPolicyRequest",
+        "type": "object"
+      },
+      "StoreCapacityResponse": {
+        "description": "The store's free space as last measured (issue #4151, STORAGE.md 7.5).\n\n``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a\nbackend with nothing to measure it. ``level`` is ``warn`` below\n``warn_below_percent`` free and ``ok`` at or above it; it is ``unknown``\nwith no probe, before the first reading, and once the last reading is more\nthan five minutes old. The figures are the last reading's, ``None`` before\nthere is one.",
+        "properties": {
+          "free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Bytes"
+          },
+          "level": {
+            "$ref": "#/components/schemas/CapacityLevel"
+          },
+          "measured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured At"
+          },
+          "probe": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "warn_below_percent": {
+            "title": "Warn Below Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "probe",
+          "total_bytes",
+          "free_bytes",
+          "measured_at",
+          "warn_below_percent"
+        ],
+        "title": "StoreCapacityResponse",
         "type": "object"
       },
       "TokenResponse": {
@@ -14667,6 +14743,50 @@
           }
         ],
         "summary": "Download Resource Pack"
+      }
+    },
+    "/api/storage/capacity": {
+      "get": {
+        "description": "The store's capacity for the admin Overview (platform-admin axis, #4151).\n\nAnswers from the reading the lifespan's watch took last, so it never waits\non the store and never fails for want of a reading: that is ``unknown``.",
+        "operationId": "store_capacity_api_storage_capacity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreCapacityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Store Capacity"
       }
     },
     "/api/users": {

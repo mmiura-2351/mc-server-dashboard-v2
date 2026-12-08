@@ -18,9 +18,11 @@
  * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
  * (issue #4068) — `member_name_refused`, a start whose stored files hold a
- * folder or path the host could not save (issue #3976) — and
+ * folder or path the host could not save (issue #3976) —
  * `launch_file_is_a_directory`, a start or restart whose player-group file
- * has a folder at its name (issue #3299).
+ * has a folder at its name (issue #3299) — and `pinned_worker_unavailable`,
+ * a start of a server pinned to a Worker that cannot take it, worded by its
+ * `worker_state` (issue #4096).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -202,6 +204,18 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
   member_name_refused: "dashboard.lifecycle.memberNameRefused",
   launch_file_is_a_directory: "dashboard.lifecycle.launchFileIsADirectory",
+};
+
+// `pinned_worker_unavailable` is a start of a server a platform admin pinned to
+// one Worker, which cannot take it (issue #4096). The API tries no other
+// Worker, so the server stays stopped and unassigned and nothing is
+// dispatched. The `worker_state` member says why, and the message follows it.
+// Members cannot see the fleet, so each names the host's state and who can
+// change the choice.
+const PINNED_WORKER_409_MESSAGE: Record<string, TranslationKey> = {
+  not_connected: "dashboard.lifecycle.pinnedWorkerNotConnected",
+  draining: "dashboard.lifecycle.pinnedWorkerDraining",
+  full: "dashboard.lifecycle.pinnedWorkerFull",
 };
 
 // Reasons whose honest message depends on the verb, consulted before
@@ -528,6 +542,13 @@ export function lifecycleErrorMessage(
   refusal?: FinalSnapshotRefusal | null,
 ): TranslationKey {
   if (error instanceof ApiError && error.status === 409) {
+    if (
+      error.reason === "pinned_worker_unavailable" &&
+      error.workerState !== undefined &&
+      error.workerState in PINNED_WORKER_409_MESSAGE
+    ) {
+      return PINNED_WORKER_409_MESSAGE[error.workerState];
+    }
     if (error.reason !== undefined) {
       const byVerb = verbSpecificMessage(
         VERB_SPECIFIC_409_MESSAGE,

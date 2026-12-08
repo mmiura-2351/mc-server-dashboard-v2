@@ -223,7 +223,8 @@ func TestSnapshotQuiesceRefusesASaveStillWritingAfter180Seconds(t *testing.T) {
 // A settle scan that fails, other than on an entry changed under it, can never
 // certify the save, so the quiesce gives up at that scan and the refusal names the
 // cause, instead of polling out the 180 s cap into a bare quiesce_unavailable
-// (issue #3977).
+// (issue #3977). A scan refused by the member-name rule's depth also carries
+// MEMBER_NAME_REFUSED, so a backup of the server answers with it (issue #3342).
 func TestSnapshotQuiesceRefusesAtOnceNamingAFailedSettleScan(t *testing.T) {
 	tr := &fakeTransfer{}
 	m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)
@@ -245,8 +246,9 @@ func TestSnapshotQuiesceRefusesAtOnceNamingAFailedSettleScan(t *testing.T) {
 
 	res := m.Handle(context.Background(), snapshotCmd())
 	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
-		!strings.Contains(res.ErrorMessage, "nested deeper than 128 directories") {
-		t.Fatalf("SnapshotTrigger = %+v, want a transfer failure naming the depth", res)
+		!strings.Contains(res.ErrorMessage, "nested deeper than 128 directories") ||
+		res.TransferFailureReason != session.TransferFailureReasonMemberNameRefused {
+		t.Fatalf("SnapshotTrigger = %+v, want a transfer failure naming the depth and MEMBER_NAME_REFUSED", res)
 	}
 	if waited := clk.Now().Sub(start); scans != 1 || waited != 0 {
 		t.Fatalf("refused after %d scans and %v, want the first scan and no wait", scans, waited)
