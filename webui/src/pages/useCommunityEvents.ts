@@ -85,6 +85,8 @@ const NOTICE_VARIANT: Record<
 > = {
   schedule_failed: "error",
   schedule_recovered: "success",
+  // Sent once for a run of skips (#4151), so it stays until dismissed.
+  schedule_skipped: "error",
 };
 
 /**
@@ -95,6 +97,9 @@ function noticeMessage(event: NotificationEvent): string {
   const action = t(NOTICE_ACTION[event.action]);
   if (event.notificationKind === "schedule_recovered") {
     return t("schedules.notice.recovered", { action });
+  }
+  if (event.notificationKind === "schedule_skipped") {
+    return t("schedules.notice.skipped", { action });
   }
   return t(
     event.outcome === "unknown"

@@ -1111,6 +1111,7 @@ export const en = {
   "schedules.notice.failed": "Scheduled {action} failed",
   "schedules.notice.unknown": "Scheduled {action}: outcome unknown",
   "schedules.notice.recovered": "Scheduled {action} recovered",
+  "schedules.notice.skipped": "Scheduled {action} skipped",
   "schedules.notice.action.command": "command",
   "schedules.notice.action.start": "start",
   "schedules.notice.action.stop": "stop",

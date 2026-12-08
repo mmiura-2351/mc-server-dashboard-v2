@@ -944,6 +944,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.notice.unknown":
     "スケジュールによる{action}の結果を確認できませんでした",
   "schedules.notice.recovered": "スケジュールによる{action}が再び成功しました",
+  "schedules.notice.skipped": "スケジュールによる{action}をスキップしました",
   "schedules.notice.action.command": "コマンド送信",
   "schedules.notice.action.start": "起動",
   "schedules.notice.action.stop": "停止",

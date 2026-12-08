@@ -652,6 +652,14 @@ describe("useCommunityEvents", () => {
             detail: "",
           }),
         );
+        // A backup skipped because the store is low (#4151).
+        MockWebSocket.last().message(
+          notificationFrame("s1", {
+            kind: "schedule_skipped",
+            action: "backup",
+            detail: "storage low",
+          }),
+        );
       });
 
       const about = (notice: TranslationKey, action: TranslationKey) =>
@@ -668,6 +676,9 @@ describe("useCommunityEvents", () => {
       const recovered = screen.getByText(
         about("schedules.notice.recovered", "schedules.notice.action.backup"),
       );
+      const skipped = screen.getByText(
+        about("schedules.notice.skipped", "schedules.notice.action.backup"),
+      );
       expect(within(failed).getByText("worker unavailable")).toHaveAttribute(
         "lang",
         "en",
@@ -677,16 +688,22 @@ describe("useCommunityEvents", () => {
         "en",
       );
       expect(recovered.querySelector(".toast-detail")).toBeNull();
+      expect(within(skipped).getByText("storage low")).toHaveAttribute(
+        "lang",
+        "en",
+      );
     },
   );
 
   // A notice of a failure is an error toast, which stays until it is
   // dismissed; the one that ends them is a success, which closes on its own
-  // (#4267). The same for a server the list does not hold yet.
+  // (#4267). A backup skipped for a low store is notified once, so it stays
+  // too (#4151). The same for a server the list does not hold yet.
   it.each([
     ["schedule_failed", "failure", "alert"],
     ["schedule_failed", "unknown", "alert"],
     ["schedule_recovered", undefined, "status"],
+    ["schedule_skipped", undefined, "alert"],
   ] as const)(
     "shows a %s notice (outcome %s) with role %s",
     (kind, outcome, role) => {
