@@ -2122,8 +2122,9 @@ hold the only copy of the world: what the game wrote since the last snapshot tha
 published, which the tear kept from publishing. So the Worker neither boots it, which
 would let the game rewrite the regions it cannot read, nor replaces it with the store's
 copy. It writes nothing to the set but the verdict, and the verdict leaves only with the
-directory: when an operator moves the directory away (below), or when the server's
-delete reclaims it.
+directory: when an operator moves the directory away (below), when the server's delete
+reclaims it, or when a snapshot of the stopped server publishes and the Worker removes
+the directory, which only a set that checks sound reaches.
 
 **What the operator sees.** A start or a restart answered `409 working_set_torn`, and,
 once a snapshot was refused, the server page's corrupt notice
@@ -2162,7 +2163,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 Repair in place is not supported: a store write, such as a backup restore, makes the
 server's next start hydrate over the repaired set. The server's own code can write in the
 working-set root, so it can create the verdict file on a sound set too. That blocks only
-that server, and the same steps recover it.
+that server. A stop of it removes the verdict with the set, since its final snapshot
+publishes; the same steps recover it too.
 
 **A forced restore of a damaged backup.** A restore with `?force=true` of a backup the
 region check quarantined puts a torn world in the store

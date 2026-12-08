@@ -282,9 +282,10 @@ refused), so the Worker neither boots it nor lets a hydrate replace it. It makes
 that verdict stick by writing a **verdict file** beside the marker
 (`.mcsd_generation.torn`, atomically and fsynced), because what every `Register`
 carries, the first included, is a fresh read of the scratch with no fsck: the boot
-verdict reaches the API only through that file. It leaves only with the set: an
-operator's recovery moves the set away, or the server's delete reclaims it
-([`STORAGE.md`](STORAGE.md) Section 4.7). The boot `WARN` that reports the corrupt
+verdict reaches the API only through that file. It leaves only with the set's
+directory: an operator's recovery moves it away, the server's delete reclaims it, and
+a stopped server's snapshot that publishes, which only a set that checks sound
+reaches, removes it ([`STORAGE.md`](STORAGE.md) Section 4.7). The boot `WARN` that reports the corrupt
 region names the recorded generation and the first corrupt file. If the verdict
 cannot be written, the `WARN` says so, and the hydrate and the launch still check
 the set themselves (Section 5). The API does not read `torn` yet: what keeps the
