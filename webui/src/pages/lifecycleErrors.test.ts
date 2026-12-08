@@ -82,6 +82,23 @@ describe("lifecycleErrorMessage", () => {
     );
   });
 
+  // A start of a server pinned to a Worker that cannot take it (issue #4096):
+  // not a race, and the message names why by the Worker's state.
+  it.each([
+    ["not_connected", "dashboard.lifecycle.pinnedWorkerNotConnected"],
+    ["draining", "dashboard.lifecycle.pinnedWorkerDraining"],
+    ["full", "dashboard.lifecycle.pinnedWorkerFull"],
+  ] as const)(
+    "maps a 409 pinned_worker_unavailable with worker_state %s to its message",
+    (workerState, expected) => {
+      const error = new ApiError(409, {
+        reason: "pinned_worker_unavailable",
+        worker_state: workerState,
+      });
+      expect(lifecycleErrorMessage(error, "start")).toBe(expected);
+    },
+  );
+
   // A start or a restart's relaunch could not write a player-group file
   // because a folder is at its name (issue #3299). No retry clears it, so the
   // message names the remedy, and not restartPending's automatic comeback.

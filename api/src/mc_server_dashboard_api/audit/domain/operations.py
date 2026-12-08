@@ -83,6 +83,16 @@ SERVER_COMMAND: Final = "server:command"
 # server:stop, so it names the operation, not a permission (free-text column, see
 # module docstring).
 SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
+# A start whose placed Worker refused the hydrate because it already runs an
+# instance of the server, which the start kept instead of launching one from the
+# store (issue #4004). That instance runs its own working set, and its snapshots
+# publish it over the store, so a restore or file edit made before the start may
+# be overwritten; the row says only that the start kept an instance, not whether
+# such a write was made. Recorded by ``StartServer``, not by a route: the actor
+# is the user whose start it was, or ``None`` for a scheduled start and the
+# reconciler's placement. Names the operation, not a permission (free-text
+# column, see module docstring).
+SERVER_ADOPT_INSTANCE: Final = "server:adopt_instance"
 # A platform admin stopping or deleting a community's server through the admin
 # cleanup routes, member or not (issue #3275). Distinct codes so an intervention
 # from the platform axis is queryable apart from a member's stop or delete; the

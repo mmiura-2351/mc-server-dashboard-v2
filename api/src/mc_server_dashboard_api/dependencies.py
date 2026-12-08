@@ -2277,11 +2277,14 @@ def get_start_server(
     control_plane: Annotated[ServersControlPlane, Depends(get_servers_control_plane)],
     ensure_jar: Annotated[EnsureJar, Depends(get_ensure_jar)],
     file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
 ) -> StartServer:
     """Assemble the :class:`StartServer` use case (server:start).
 
     Binds the JAR-provisioning seam to the versions ``EnsureJar`` use case so start
-    ensures the resolved JAR is pooled before placement (FR-VER-3).
+    ensures the resolved JAR is pooled before placement (FR-VER-3), and the
+    route's audit recorder so a start that adopts a live instance records it
+    (issue #4004).
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2300,6 +2303,7 @@ def get_start_server(
         stop_intents=request.app.state.stop_intents,
         start_intent_lock=request.app.state.start_intent_lock,
         nothing_held=request.app.state.nothing_held,
+        audit=recorder,
     )
 
 

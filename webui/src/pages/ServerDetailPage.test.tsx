@@ -3740,6 +3740,171 @@ describe("ServerDetailPage settings CPU allocation", () => {
   });
 });
 
+// The Worker a platform admin pins the server to (#4096).
+describe("ServerDetailPage settings Worker (#4096)", () => {
+  const PIN = "7f3c2a10-0000-4000-8000-000000000001";
+  const LISTED = "a1b2c3d4-0000-4000-8000-000000000002";
+  const WORKER_PATH = `/api/communities/${CID}/servers/${SID}/worker`;
+
+  function listedWorker(id: string) {
+    return {
+      id,
+      status: "online",
+      version: "1.0.0",
+      assigned_count: 1,
+      registered_at: "2026-12-01T00:00:00Z",
+      last_heartbeat_at: "2026-12-01T00:00:00Z",
+      capabilities: {
+        drivers: ["container"],
+        max_servers: 4,
+        resources: { cpu_cores: 4, memory_bytes: 8 * 1024 ** 3 },
+      },
+    };
+  }
+
+  // A stopped, released server, so Apply is not held.
+  function routeWorker({
+    admin,
+    pin,
+    workers = [listedWorker(LISTED)],
+  }: {
+    admin: boolean;
+    pin: string | null;
+    workers?: ReturnType<typeof listedWorker>[];
+  }) {
+    const srv = server({
+      desired_state: "stopped",
+      observed_state: "stopped",
+      assigned_worker_id: null,
+    });
+    mockApi.get.mockImplementation((path: string) => {
+      if (path === "/api/users/me") {
+        return Promise.resolve({
+          id: "u1",
+          username: "alice",
+          email: "alice@example.com",
+          is_platform_admin: admin,
+        });
+      }
+      if (path === "/api/workers") {
+        return Promise.resolve({ workers });
+      }
+      if (path === WORKER_PATH) {
+        return Promise.resolve({ worker_id: pin });
+      }
+      if (path.endsWith("/resource-pack")) {
+        return Promise.resolve(null);
+      }
+      if (path === "/api/meta") {
+        return Promise.resolve(meta());
+      }
+      return Promise.resolve(srv);
+    });
+  }
+
+  function heading() {
+    return t("serverDetail.worker.heading");
+  }
+
+  it("shows the section to a platform admin and hides it from a member with server:update", async () => {
+    routeWorker({ admin: true, pin: null });
+    const admin = renderPage(`/communities/${CID}/servers/${SID}#settings`);
+    expect(
+      await screen.findByRole("heading", { name: heading() }),
+    ).toBeInTheDocument();
+    admin.unmount();
+    mockApi.get.mockClear();
+
+    // mockCan grants server:update; only the admin flag is missing.
+    routeWorker({ admin: false, pin: null });
+    renderPage(`/communities/${CID}/servers/${SID}#settings`);
+    await screen.findByText(t("serverDetail.resourcePack.none"));
+    await waitFor(() =>
+      expect(mockApi.get).toHaveBeenCalledWith(
+        "/api/users/me",
+        expect.anything(),
+      ),
+    );
+    await act(async () => {});
+    expect(screen.queryByRole("heading", { name: heading() })).toBeNull();
+    expect(mockApi.get).not.toHaveBeenCalledWith(
+      WORKER_PATH,
+      expect.anything(),
+    );
+    expect(mockApi.get).not.toHaveBeenCalledWith(
+      "/api/workers",
+      expect.anything(),
+    );
+  });
+
+  it("applies the chosen Worker, Automatic as null, and keeps a pin the fleet does not list", async () => {
+    routeWorker({ admin: true, pin: PIN });
+    mockApi.put.mockImplementation((_path: string, init: RequestInit) =>
+      Promise.resolve(JSON.parse(init.body as string)),
+    );
+    renderPage(`/communities/${CID}/servers/${SID}#settings`);
+
+    const select = (await screen.findByLabelText(
+      t("serverDetail.worker.label"),
+    )) as HTMLSelectElement;
+    // The pin is missing from /api/workers, and still the selected option.
+    expect(select.value).toBe(PIN);
+    expect(select.selectedOptions[0].textContent).toBe(
+      t("serverDetail.worker.notConnected", { id: "7f3c2a10" }),
+    );
+
+    const apply = screen.getByRole("button", {
+      name: t("serverDetail.worker.apply"),
+    });
+    fireEvent.change(select, { target: { value: LISTED } });
+    fireEvent.click(apply);
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
+    expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
+      body: JSON.stringify({ worker_id: LISTED }),
+    });
+
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(2));
+    expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
+      body: JSON.stringify({ worker_id: null }),
+    });
+  });
+
+  // A choice not applied yet whose Worker leaves the list shows as the pin
+  // does then, so Apply sends what the select shows.
+  it("keeps a pending choice the refetched fleet no longer lists as not connected", async () => {
+    routeWorker({ admin: true, pin: null });
+    mockApi.put.mockImplementation((_path: string, init: RequestInit) =>
+      Promise.resolve(JSON.parse(init.body as string)),
+    );
+    const { queryClient } = renderPage(
+      `/communities/${CID}/servers/${SID}#settings`,
+    );
+    const select = (await screen.findByLabelText(
+      t("serverDetail.worker.label"),
+    )) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: LISTED } });
+
+    routeWorker({ admin: true, pin: null, workers: [] });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["workers"] }));
+
+    const shown = t("serverDetail.worker.notConnected", { id: "a1b2c3d4" });
+    await waitFor(() =>
+      expect(select.selectedOptions[0].textContent).toBe(shown),
+    );
+    expect(select.value).toBe(LISTED);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.worker.apply") }),
+    );
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalledTimes(1));
+    expect(mockApi.put).toHaveBeenLastCalledWith(WORKER_PATH, {
+      body: JSON.stringify({ worker_id: LISTED }),
+    });
+  });
+});
+
 describe("ServerDetailPage header addresses (issues #961, #982, #1543)", () => {
   // Display, copy and reset behavior live in ServerAddressBadges.test.tsx; this
   // pins what the header owns: it hands the server's addresses to the badges.

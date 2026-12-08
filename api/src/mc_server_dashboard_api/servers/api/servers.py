@@ -1672,6 +1672,9 @@ async def start_server(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
             accept_eula=accept_eula,
+            # The actor of the audit row the use case writes when the start adopts
+            # a live instance (issue #4004).
+            actor_id=authorized.user_id.value,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
