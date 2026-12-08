@@ -170,7 +170,9 @@ export function MotdEditor({
   //   there;
   // - the editor's step can leave the text as it is, as a recolour does. The
   //   browser's step would then only move the selection, and the toolbar
-  //   would no longer act on the text that was selected.
+  //   would no longer act on the text that was selected;
+  // - the editor can have no step at all, when a later edit has cleared it.
+  //   The browser's step is then stale, and the box is left as it is.
   useEffect(() => {
     if (raw) {
       return;
@@ -191,7 +193,8 @@ export function MotdEditor({
       const next = from.at(-1);
       if (
         e.target === box &&
-        (next === undefined || motdPlainText(next) !== plain)
+        next !== undefined &&
+        motdPlainText(next) !== plain
       ) {
         return;
       }
