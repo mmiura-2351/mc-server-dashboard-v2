@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    PinnedWorkerState,
     WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -3675,6 +3676,32 @@ async def test_a_start_whose_worker_dropped_at_the_start_command_is_unknown(
     assert env.uow.servers.by_id[server.id].desired_state is DesiredState.RUNNING
     assert _runs(env, schedule) == [ScheduleRunOutcome.UNKNOWN]
     assert _run_details(env, schedule) == [detail]
+
+
+async def test_a_start_its_pinned_worker_refuses_failed_and_names_why() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The start wrote
+    # nothing, so the occurrence definitely did not run.
+    pinned = WorkerId(uuid.uuid4())
+    env = _env(
+        control_plane=FakeControlPlane(
+            place_to=_WORKER, pin_refusals={pinned: PinnedWorkerState.FULL}
+        )
+    )
+    server = _stopped_server()
+    server.pinned_worker_id = pinned
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
+    assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
+    assert _run_details(env, schedule) == ["pinned worker unavailable"]
 
 
 async def test_a_start_the_worker_refused_failed() -> None:

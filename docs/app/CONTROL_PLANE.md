@@ -704,7 +704,8 @@ again and takes the snapshot on the Worker's `SERVER_NOT_FOUND` answer; a
 `crashed` server gets the snapshot again. The reconciler does not restart a
 `desired=running` server until the Worker reconnects. If it does not come back, an
 operator stop and then a start moves each server to another eligible Worker
-after a hydrate from authoritative storage (CONFIGURATION.md Section 5.6; an
+after a hydrate from authoritative storage, a server pinned to the lost Worker
+once a platform admin changes its pin (CONFIGURATION.md Section 5.6; an
 automatic recovery is the open issue #3809). The Worker is responsible for
 reconnecting:
 it opens a fresh `Session` and re-`Register`s from scratch, re-advertising its

@@ -2649,6 +2649,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/servers/{server_id}/worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Server Worker
+         * @description The Worker the server is pinned to, or `null` for automatic (issue #4096).
+         *
+         *     Needs `server:read` and `worker:manage`, which only the platform-admin flag
+         *     gives: a member without it gets 403 naming the permission it lacks. A
+         *     non-member, a platform admin included, gets 404, as does another
+         *     community's server. The server read does not carry the pin.
+         */
+        get: operations["read_server_worker_api_communities__community_id__servers__server_id__worker_get"];
+        /**
+         * Set Server Worker
+         * @description Pin the server to a Worker, or back to automatic with `null` (issue #4096).
+         *
+         *     A pinned server is placed only on that Worker: a start it cannot take is
+         *     409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,
+         *     `draining` or `full`. Any well-formed id is accepted, a Worker that has not
+         *     registered included. Needs `server:update` and `worker:manage`, which only
+         *     the platform-admin flag gives (403 naming the one missing); a non-member
+         *     gets 404. The server must be stopped and released: 409
+         *     `server_not_stopped`, or 409 `server_assigned` while a stop still holds its
+         *     Worker. Audited as `server:set_worker`.
+         */
+        put: operations["set_server_worker_api_communities__community_id__servers__server_id__worker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-plane/communities/{community_id}/servers/{server_id}/snapshot": {
         parameters: {
             query?: never;
@@ -4790,6 +4828,17 @@ export interface components {
         ServerTypesResponse: {
             /** Server Types */
             server_types: string[];
+        };
+        /**
+         * ServerWorkerBody
+         * @description The Worker the server is pinned to, or ``null`` for automatic (#4096).
+         *
+         *     The key is required: ``null`` is a choice, automatic placement, so a body
+         *     that leaves it out is a 422 rather than a clear.
+         */
+        ServerWorkerBody: {
+            /** Worker Id */
+            worker_id: string | null;
         };
         /**
          * SessionResponse
@@ -10866,6 +10915,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_server_worker_api_communities__community_id__servers__server_id__worker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerWorkerBody"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_server_worker_api_communities__community_id__servers__server_id__worker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerWorkerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerWorkerBody"];
                 };
             };
             /** @description No valid credential */
