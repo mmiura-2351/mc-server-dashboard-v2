@@ -141,7 +141,7 @@ dev = [
     # Benchmark harness for `make bench-api` (issue #1122). 5.1.0 (2025-09-12)
     # is well outside the 7-day cooldown (Section 3); cap the next major (dev
     # tooling, Section 1).
-    "pytest-benchmark>=5.1.0,<6",
+    "pytest-benchmark>=5.3.1,<6",
     # Parallel test execution in CI (issue #1144). 3.6.1 (2024-12-28) is well
     # outside the 7-day cooldown (Section 3); cap the next major (dev tooling,
     # Section 1).
