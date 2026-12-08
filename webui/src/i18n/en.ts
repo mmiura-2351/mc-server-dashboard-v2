@@ -16,6 +16,8 @@ export const en = {
   "shell.language.ja": "日本語",
   // Storage banner (#4151), for platform admins.
   "shell.storageWarn": "Storage is running low: below {percent}% free.",
+  "shell.storageLow":
+    "Storage is critically low: below {percent}% free. Scheduled backups are skipped.",
   "shell.storageBannerLink": "Open the platform overview",
 
   // Sidebar navigation (WEBUI_SPEC.md Section 5)
