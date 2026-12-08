@@ -931,6 +931,17 @@ export const en = {
   "backups.error.tooLarge": "That file exceeds the 8 GiB upload limit.",
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
+  // 409 member_name_refused (#3342): only a running server's backup takes a
+  // snapshot, and the server made such a folder while it ran: the Files tab's
+  // writes hold the same bounds, and a hydrate refuses stored files past them.
+  // Every snapshot of the host's files fails on it, whole, while it is there:
+  // the periodic one and the stop's final one too. A backup of the stopped
+  // server archives the stored files instead, so the copy claims nothing about
+  // it. The copy names no remedy, since the dashboard has none: the Files tab
+  // deletes only while the server is stopped, and the stop's failed final
+  // snapshot leaves the folder out of the stored files the tab then shows.
+  "backups.error.memberNameRefused":
+    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. The whole backup failed, so nothing was saved. The server made that folder while it ran, and while it is there, the host's other saves of these files fail too: its automatic saves, and the save when the server stops. The Files tab cannot remove that folder: it deletes only while the server is stopped, and a stopped server's files in the tab do not include it.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // A row action the API answers 404 not_found: the list is read again (#4530).
   "backups.error.gone": "This backup no longer exists.",
@@ -1951,6 +1962,19 @@ export const en = {
   "admin.overview.backups": "Backups (global)",
   "admin.overview.jarPool": "Server downloads",
   "admin.overview.jars": "jars",
+  // Storage tile (#4151): the store's free space from GET /storage/capacity.
+  "admin.overview.storage": "Storage",
+  "admin.overview.storageFreeOf": "free of {total} ({percent}%)",
+  "admin.overview.storageOk": "ok",
+  "admin.overview.storageWarn": "low",
+  "admin.overview.storageUnknown": "unknown",
+  "admin.overview.storageWarnsBelow": "Warns below {percent}% free",
+  "admin.overview.storageWarnBelow": "Below {percent}% free",
+  "admin.overview.storageNotMeasured": "Not measured on this storage backend",
+  "admin.overview.storageNoReadingYet": "No reading yet",
+  "admin.overview.storageNoReadingSince": "No reading since {time}",
+  "admin.overview.storageLoading": "Loading…",
+  "admin.overview.storageLoadError": "Could not load the free space",
   "admin.overview.fleet": "All workers",
   "admin.overview.fleetWorker": "Worker",
   "admin.overview.fleetStatus": "Status",

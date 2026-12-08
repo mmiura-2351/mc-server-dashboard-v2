@@ -426,7 +426,8 @@ services:
       # because what compose puts in the container wins (issue #2585). Those are
       # DATABASE__URL (composed from the POSTGRES_* values), WEBUI__DIST_DIR and
       # STORAGE__FS__ROOT (paths inside the image / the mounted volume),
-      # STORAGE__OBJECT__ENDPOINT (the in-compose gateway) and
+      # STORAGE__OBJECT__ENDPOINT (the in-compose gateway),
+      # STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL (the in-compose volume server) and
       # CONTROL__TLS__INSECURE (the private-network posture) — each pinned for
       # the reason given where it appears. Every other entry is a knob an
       # operator sets in .env: a `${VAR:-default}`, or a bare name at the end of
@@ -493,6 +494,11 @@ services:
       # blank-key identities file when the `object` profile is active (#702).
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
+      # The volume server's HTTP port, whose GET /status reports the free space
+      # of the store's /data filesystem (issue #4151). The API reads it once a
+      # minute to warn before the disk fills (docs/app/STORAGE.md Section 7.5).
+      # Read only when backend=object.
+      MCD_API_STORAGE__OBJECT__SEAWEEDFS_VOLUME_URL: http://seaweedfs:8080
       # Relay API-side settings (lands with #956). `:-` defaults so default
       # bring-up is unchanged: ENABLED defaults to `false` and the credential /
       # base domain to empty, leaving the relay off unless explicitly configured.

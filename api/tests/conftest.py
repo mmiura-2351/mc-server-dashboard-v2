@@ -255,6 +255,17 @@ def _set_test_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "mc_server_dashboard_api.app.take_api_process_lock", _standin_take_lock
     )
+    # No store capacity probe (issue #4151): the lifespan's watch would read the
+    # default fs root ``./data``, which the suite never creates, and log a
+    # WARNING in every app's lifespan. tests/servers/test_store_capacity.py and
+    # tests/storage/test_capacity_probes.py drive the watch and the probes.
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app._build_capacity_probe", _no_capacity_probe
+    )
+
+
+def _no_capacity_probe(_settings: object) -> None:
+    return None
 
 
 class _StandinReclaim:
