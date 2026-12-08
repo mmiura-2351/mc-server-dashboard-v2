@@ -496,6 +496,40 @@ name now answers not found. Data that the rewrite already changed is not
 repaired: a server imported from such an archive before the flag keeps the
 archive's port and RCON settings in its `server.properties`.
 
+### A long name in an object key
+
+`compose.yaml` sets `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` on the
+`seaweedfs` service, and the `live-s3` job sets it on its container too
+(issue #3979). SeaweedFS's filer refuses a key whose last segment, the
+object's own name, is longer than `max_file_name_length`, which is 255 bytes
+when unset. The object store escapes each name byte that is not UTF-8 into 3
+key bytes ([STORAGE.md Section 7.3](../app/STORAGE.md#73-object-object-storage)),
+so a file name the member-name rule (STORAGE.md Section 6.2) admits can take
+up to 765. At 255, a restore of a backup holding a name of more than 85 such
+bytes failed with `503 storage_unavailable`. At 1,024 the store holds every
+name the rule admits. An S3 store other than SeaweedFS must hold a 765-byte
+key segment the same way.
+
+**Moving an existing store to it needs no new store.** `make update` and
+`make deploy` run `docker compose up -d`, which recreates the `seaweedfs`
+container because its configuration changed, and the filer reads the value
+when it starts. Measured on 4.55 (2026-12-08) with the `seaweedfs` service
+of `compose.yaml` before and after the change, on one volume: the keys stored
+before the recreate read back after it, and a last segment of 256 to 1,000
+bytes then stores and reads back. The filer logs the value at start, so this
+confirms it once the deploy is done:
+
+```sh
+docker compose logs seaweedfs | grep max_file_name_length
+```
+
+It prints `max_file_name_length 1024`.
+
+**Going back to 255 keeps the longer names readable.** Measured the same
+way: a key stored at 1,024 with a last segment of up to 847 bytes still
+lists, reads and deletes after the store returns to 255. Only a new write of
+such a name fails again.
+
 ### Operational trade-off: cost/perf scales with operation count
 
 The object backend's cost and latency are driven by **operation count**, not
@@ -618,7 +652,8 @@ to keep in sync:
 SWFS_IMAGE=$(sed -n 's/^ *image: \(chrislusf\/seaweedfs:.*\)$/\1/p' compose.yaml)
 
 docker run -d --name swfs-test -p 8333:8333 \
-  -e AK=testak -e SK=testsk --entrypoint sh "$SWFS_IMAGE" -c \
+  -e AK=testak -e SK=testsk -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
+  --entrypoint sh "$SWFS_IMAGE" -c \
   'mkdir -p /etc/seaweedfs && printf "{\"identities\":[{\"name\":\"t\",\"credentials\":[{\"accessKey\":\"%s\",\"secretKey\":\"%s\"}],\"actions\":[\"Admin\",\"Read\",\"Write\",\"List\",\"Tagging\"]}]}" "$AK" "$SK" > /etc/seaweedfs/s3.json && exec weed server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json -s3.allowBackslashInKey -volume.max=24'
 
 cd api && MCD_TEST_S3_ENDPOINT=http://localhost:8333 \
@@ -632,7 +667,10 @@ docker rm -f swfs-test
 
 `-s3.allowBackslashInKey` is the deployment's own flag
 ([A backslash in an object key](#a-backslash-in-an-object-key)); without it the
-backslash cases fail.
+backslash cases fail. `WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024` is the
+deployment's own setting too
+([A long name in an object key](#a-long-name-in-an-object-key)); without it
+the case with a 765-byte name fails.
 
 One `swfs-test` serves as many pytest runs as you like — the suite drops the
 bucket it creates, and `-volume.max=24` gives the store room for the buckets it
