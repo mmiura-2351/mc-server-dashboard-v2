@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/scratchformat"
 )
 
 // These tests pin the snapshot's member-path budget (issue #3341). The pack and
@@ -173,8 +175,8 @@ func TestPackRefusesAMemberPathOverTheLimit(t *testing.T) {
 		switch {
 		case tc.packs && err != nil:
 			t.Fatalf("a member path of %d bytes must pack: %v", tc.length, err)
-		case !tc.packs && !errors.Is(err, unix.ENAMETOOLONG):
-			t.Fatalf("a member path of %d bytes must fail with ENAMETOOLONG, got: %v", tc.length, err)
+		case !tc.packs && !errors.Is(err, scratchformat.ErrMemberNameRefused):
+			t.Fatalf("a member path of %d bytes must fail with ErrMemberNameRefused, got: %v", tc.length, err)
 		case !tc.packs && !strings.Contains(err.Error(), fmt.Sprintf("longer than %d bytes", maxMemberPath)):
 			t.Fatalf("the refusal must name the limit, got: %.200v", err)
 		}
