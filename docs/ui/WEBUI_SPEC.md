@@ -1342,9 +1342,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   to try again (#4547). A create answering 409 `member_name_refused` (the
   running server's files hold a folder nested deeper than 128 levels or a path
   longer than 847 bytes, which the Worker's snapshot refused, #3342) wrote
-  nothing; its message names both bounds and says that the running server
-  made that folder, and that until it is deleted or moved the host cannot
-  save the server at all, so it asks for no retry. An
+  nothing; its message names both bounds and says that the server made that
+  folder while it ran, and that until it is deleted or moved the host's
+  automatic saves of those files and the save when the server stops fail
+  too, so it asks for no retry. An
   upload answering 503 `upload_busy` (too many archive uploads being checked
   at once, #3843) was not stored; its message asks the user to try again
   shortly rather than naming a server host. An upload answering 422
@@ -1992,9 +1993,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   nested deeper than 128 levels or a path longer than 847 bytes, which the
   host cannot save, and to delete or move that folder in the Files tab while
   the server is stopped (#3976); on a backup of the running server it names
-  the same bounds, says nothing was saved, that the running server made that
-  folder, and that until it is deleted or moved the host cannot save the
-  server at all (#3342);
+  the same bounds, says nothing was saved, that the server made that folder
+  while it ran, and that until it is deleted or moved the host's automatic
+  saves of those files and the save when the server stops fail too (#3342);
   `launch_file_is_a_directory` on a start or a restart says the server's
   `ops.json` or `whitelist.json` is a folder, so its player-group change
   could not be written, and to stop the server if Stop is offered, then
