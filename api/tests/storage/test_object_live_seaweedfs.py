@@ -313,9 +313,10 @@ async def _drop_bucket(bucket: str) -> None:
 # both sides of the test — because SeaweedFS cannot be made to give a per-run
 # bucket's storage back (issue #2614). It backs each bucket with a collection and
 # grows a batch of up to 7 volumes into it out of the server's ``-volume.max``
-# budget (8 by default), asynchronously: the first write returns as soon as ONE
-# volume exists while the rest of the batch keeps landing. ``DeleteBucket``
-# deletes the collection, but only reclaims the volumes the master has by then —
+# budget (10 by default on 4.56, 8 through 4.55), asynchronously: the first
+# write returns as soon as ONE volume exists while the rest of the batch keeps
+# landing. ``DeleteBucket`` deletes the collection, but only reclaims the
+# volumes the master has by then —
 # measured on 4.41, a DeleteBucket at t+1.8s removed one volume and six more
 # landed in the 100ms after it, orphaned under a bucket that no longer exists and
 # unreachable over S3. A unique name per run leaks that batch every run and

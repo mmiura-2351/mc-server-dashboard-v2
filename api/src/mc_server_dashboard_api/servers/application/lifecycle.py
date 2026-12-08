@@ -87,7 +87,9 @@ files again: the start regenerated them into the store, but the instance runs it
 own working set, and its snapshots publish that set's files over the store.
 ``place_and_start`` then returns, as nothing failed; ``__call__`` answers
 ``InvalidLifecycleTransitionError``, since its start launched nothing and the
-instance may run an older working set than the store's.
+instance may run an older working set than the store's. Both write a
+``server:adopt_instance`` audit row (issue #4004), since that working set may be
+published over a restore or file edit made before the start.
 
 A hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` is not a failure before
 dispatch in that sense either (issue #3890). It proves no instance, but it does not
@@ -108,7 +110,10 @@ placement. While it is set, nothing publishes a snapshot from that Worker: the
 periodic tick skips the row, ``_final_snapshot`` takes none and lets the stop
 release, and the data plane refuses every publish from the Worker. A
 ``running`` report from the Worker clears it too, since that instance's working set
-is what its snapshots capture from then on.
+is what its snapshots capture from then on. A write of ``running`` that clears the
+mark, that report's or the convergence of an ``INVALID_STATE`` answer, records the
+instance's adoption as a ``server:adopt_instance`` audit row (issue #4728,
+``adoption_event``).
 
 "Definitely live" is now the WHOLE meaning of an ``INVALID_STATE`` start outcome,
 and that is what makes every convergence site sound. Until issue #2476 the Worker
@@ -127,10 +132,20 @@ import asyncio
 import datetime as dt
 import logging
 import math
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
+from mc_server_dashboard_api.audit.domain.operations import (
+    SERVER_ADOPT_INSTANCE,
+    TARGET_SERVER,
+)
+from mc_server_dashboard_api.audit.domain.recorder import (
+    AuditRecorder,
+    NullAuditRecorder,
+)
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     FAILED_STOP_ORPHAN_REASON,
 )
@@ -178,6 +193,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     ControlPlane,
     FileEdit,
     HeldServerWorkerNotConnectedError,
+    PinnedWorkerState,
     TransferFailureReason,
     UnavailableWorkerState,
     WorkerUnavailableError,
@@ -194,6 +210,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
     ServerFileNotFoundError,
     ServerNotFoundError,
@@ -618,6 +635,30 @@ def _skips_hydrate(
     return skip
 
 
+def adoption_event(server: Server, actor_id: uuid.UUID | None) -> AuditEvent:
+    """The audit row of a ``running`` write that adopts a live instance (#4728).
+
+    The write clears the row's ``awaiting_hydrate``, set while its Worker is
+    not known to hold the store's working set. From then on the instance's
+    snapshots publish the working set it runs over the store, which may
+    overwrite a restore or file edit made before the start (issue #4004). Both
+    writers of ``running`` record it: ``StartServer._record_running`` and the
+    state sink, for a Worker's report. ``_launch`` clears the mark before it
+    sends a start, so a start's own instance records no row, except where a
+    re-sent start that hydrates has marked the server again (CONTROL_PLANE.md
+    Section 5).
+    """
+
+    return AuditEvent(
+        operation=SERVER_ADOPT_INSTANCE,
+        outcome=Outcome.SUCCESS,
+        actor_id=actor_id,
+        community_id=server.community_id.value,
+        target_type=TARGET_SERVER,
+        target_id=server.id.value,
+    )
+
+
 async def _clear_applied_group_files(
     uow: UnitOfWork, server_id: ServerId, marks: list[PendingGroupSync]
 ) -> None:
@@ -727,6 +768,10 @@ class StartServer:
     # The RCON password of the server.properties seed each start carries (issue
     # #2826, ``_launch``).
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Where a start that adopts a live instance records it (issues #4004 and
+    # #4728, ``_record_running``). Production wires the real recorder; the
+    # default only serves the call sites (unit tests) that assert no audit row.
+    audit: AuditRecorder = NullAuditRecorder()
 
     async def __call__(
         self,
@@ -734,7 +779,10 @@ class StartServer:
         community_id: CommunityId,
         server_id: ServerId,
         accept_eula: bool = False,
+        actor_id: uuid.UUID | None = None,
     ) -> Server:
+        # ``actor_id`` is the user whose start this is, for the audit row of an
+        # adoption (issue #4004); ``None`` for a scheduled start.
         # A server of another community is not found before the lock (issue
         # #4220): the lock's 409 server_busy would say that it exists and that
         # another operation holds it.
@@ -815,8 +863,6 @@ class StartServer:
             delivered_key = server.config.get(JAR_DELIVERED_CONFIG_FIELD)
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
-            if worker_id is None:
-                raise NoEligibleWorkerError(str(server_id.value))
             server.desired_state = DesiredState.RUNNING
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
@@ -1033,7 +1079,10 @@ class StartServer:
             if dispatch.attempted:
                 # The user's start IS satisfied.
                 await self._record_running(
-                    server, worker_id, answered_at=outcome.answered_at
+                    server,
+                    worker_id,
+                    answered_at=outcome.answered_at,
+                    actor_id=actor_id,
                 )
                 return server
             # A refused hydrate means this start launched nothing: the instance was
@@ -1045,6 +1094,7 @@ class StartServer:
                 server,
                 worker_id,
                 answered_at=outcome.answered_at,
+                actor_id=actor_id,
                 owe_again=owed_group_files,
             )
             _LOG.warning(
@@ -1186,8 +1236,6 @@ class StartServer:
             )
             provisioned = await self._ensure_jar(server)
             worker_id = await self._place(server)
-            if worker_id is None:
-                raise NoEligibleWorkerError(str(server_id.value))
             server.assigned_worker_id = worker_id
             config = {**server.config, JAR_KEY_CONFIG_FIELD: provisioned.key}
             if provisioned.source is not None:
@@ -1292,6 +1340,8 @@ class StartServer:
                     server,
                     worker_id,
                     answered_at=outcome.answered_at,
+                    # No user is behind the reconciler's placement.
+                    actor_id=None,
                     owe_again=owed_group_files,
                 )
                 _LOG.warning(
@@ -1380,7 +1430,8 @@ class StartServer:
         reconciler re-selects and redispatches it every tick forever. We do not
         unassign: the instance is live and keeps its Worker (mirror of the genuine
         success path, which the Worker's StatusChange(running) already covers, so it
-        writes nothing here).
+        writes nothing here). A write that clears the row's ``awaiting_hydrate``
+        records the adoption, with no actor (issue #4728, :meth:`_record_running`).
 
         That convergence is unconditionally sound because "already running" is the
         code's only meaning on either leg. This arm is deliberately NOT gated on
@@ -1517,8 +1568,9 @@ class StartServer:
             # that did not say, an older Worker's, may have swapped.
             await self._unmark(marked, worker_id, stop_intent_count)
         if outcome.status is CommandStatus.INVALID_STATE:
+            # No user is behind the reconciler's re-sent start.
             await self._record_running(
-                server, worker_id, answered_at=outcome.answered_at
+                server, worker_id, answered_at=outcome.answered_at, actor_id=None
             )
             return server
         if outcome.status is CommandStatus.BUSY:
@@ -1911,6 +1963,7 @@ class StartServer:
         worker_id: WorkerId,
         *,
         answered_at: dt.datetime | None,
+        actor_id: uuid.UUID | None,
         owe_again: list[PendingGroupSync] | None = None,
     ) -> None:
         """Record observed=running for an instance found live on ``worker_id``.
@@ -1931,10 +1984,17 @@ class StartServer:
         not happen. The instance keeps its own working set, and its snapshots
         publish that set's player files over the store, so the files are owed
         again in this same transaction, as :meth:`_owe_group_files_again` says.
+
+        A write that lands and clears the row's ``awaiting_hydrate`` adopts the
+        instance, and records it with ``actor_id`` (:func:`adoption_event`):
+        the user whose start this is, or ``None`` for a scheduled start, the
+        reconciler's placement and its re-sent start.
         """
 
         observed_at = self.clock.now() if answered_at is None else answered_at
         async with self.uow:
+            # Read under the row's lock, so it is the mark the write clears.
+            awaiting_hydrate = await self.uow.servers.lock_awaiting_hydrate(server.id)
             applied = await self.uow.servers.record_observed_state(
                 server.id,
                 observed_state=ObservedState.RUNNING,
@@ -1944,6 +2004,8 @@ class StartServer:
             if owe_again is not None:
                 await self._owe_group_files_again(server.id, owe_again)
             await self.uow.commit()
+        if applied and awaiting_hydrate:
+            await self.audit.record(adoption_event(server, actor_id))
         # Keep the return honest (issue #292): reflect the observed state on the
         # entity only when the guarded write landed; if a same-instant/fresher
         # write won the #216 guard, leave the as-read fields rather than claim a
@@ -2058,7 +2120,7 @@ class StartServer:
             return None
         return stamp.generation
 
-    async def _place(self, server: Server) -> WorkerId | None:
+    async def _place(self, server: Server) -> WorkerId:
         """Place ``server`` with commit-based resource awareness (#710).
 
         Sums the declared resources of the servers already running on each Worker
@@ -2066,16 +2128,29 @@ class StartServer:
         request, through the control-plane seam so placement can avoid grossly
         oversubscribing a host's advertised memory. The DB read lives here at the
         application boundary; the pure placement filter stays free of I/O.
+
+        A pinned server is placed only on its Worker (issue #4096). Raises
+        :class:`NoEligibleWorkerError` when no Worker can take an unpinned
+        server, and :class:`PinnedWorkerUnavailableError` when the pinned one
+        cannot; neither reserves anything.
         """
 
         committed = committed_resources_by_worker(
             await self.uow.servers.list_desired_running_assigned()
         )
-        return await self.control_plane.place(
+        placed = await self.control_plane.place(
             server_id=server.id,
             memory_limit_mb=memory_limit_from_config(server.config),
             committed_by_worker=committed,
+            pinned_worker_id=server.pinned_worker_id,
         )
+        if placed is None:
+            raise NoEligibleWorkerError(str(server.id.value))
+        if isinstance(placed, PinnedWorkerState):
+            raise PinnedWorkerUnavailableError(
+                str(server.id.value), worker_state=placed
+            )
+        return placed
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
         """Verify eula.txt contains ``eula=true``; raise if missing or unsigned."""

@@ -336,3 +336,79 @@ describe("AppShell community switcher", () => {
     );
   });
 });
+
+describe("AppShell storage banner (#4151)", () => {
+  const ADMIN = {
+    id: "u1",
+    username: "admin",
+    email: "admin@example.com",
+    is_platform_admin: true,
+  };
+  const MEMBER = { ...ADMIN, is_platform_admin: false };
+  const CAPACITY_URL = "/api/storage/capacity";
+
+  // The community fixtures plus the current user and a capacity reading at the
+  // given level. The API sets the level; the banner only reads it.
+  function signedInAs(user: typeof ADMIN, level: string) {
+    signedInWith([ALPHA, BETA]);
+    const answer = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/users/me") return Promise.resolve(jsonResponse(user));
+      if (url === CAPACITY_URL)
+        return Promise.resolve(
+          jsonResponse({
+            level,
+            probe: "seaweedfs",
+            total_bytes: 1_000_000,
+            free_bytes: { ok: 500_000, low: 90_000 }[level] ?? 140_000,
+            measured_at: "2026-01-01T00:00:00Z",
+            warn_below_percent: 15,
+            refuse_below_percent: 10,
+          }),
+        );
+      return answer?.(input);
+    });
+  }
+
+  it.each([
+    { who: "an admin", user: ADMIN, level: "warn", shown: true },
+    { who: "an admin", user: ADMIN, level: "low", shown: true },
+    { who: "an admin", user: ADMIN, level: "ok", shown: false },
+    { who: "an admin", user: ADMIN, level: "unknown", shown: false },
+    { who: "a non-admin", user: MEMBER, level: "warn", shown: false },
+  ])("$who at $level: banner shown $shown", async ({ user, level, shown }) => {
+    signedInAs(user, level);
+
+    const { queryClient } = renderApp({ path: "/communities/alpha" });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["users", "me"])).toBeDefined(),
+    );
+    // An admin's request goes out once the flag is known. Wait for its answer,
+    // so a missing banner is the answer and not a race.
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["storage", "capacity"]) !== undefined,
+      ).toBe(user.is_platform_admin),
+    );
+    const requested = fetchMock.mock.calls.some(
+      ([input]) => String(input) === CAPACITY_URL,
+    );
+    expect(requested).toBe(user.is_platform_admin);
+    // Each level names its own threshold: the warning's, or the one below
+    // which scheduled backups are skipped.
+    const message =
+      level === "low"
+        ? t("shell.storageLow", { percent: 10 })
+        : t("shell.storageWarn", { percent: 15 });
+    expect(document.querySelector(".storage-banner")?.textContent).toBe(
+      shown ? `${message} ${t("shell.storageBannerLink")}` : undefined,
+    );
+    expect(
+      screen
+        .queryByRole("link", { name: t("shell.storageBannerLink") })
+        ?.getAttribute("href"),
+    ).toBe(shown ? "/admin" : undefined);
+  });
+});

@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError, api } from "../api/client.ts";
+import { trimAsApi } from "../api/limits.ts";
 import { fieldErrorsFromValidation } from "../api/validationErrors.ts";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { accessTokenFromBody } from "../auth/session.ts";
@@ -52,13 +53,14 @@ function fieldForReason(reason: string): keyof FieldErrors {
   return "password";
 }
 
-// The reachable structural-422 path here: an empty username/email with a
-// long-enough password clears localValidate, so Pydantic `min_length=1` rejects
-// it server-side (#410). The fields map 1:1 to the form, so the shared
-// `fieldErrorsFromValidation` util keys directly off them.
+// The reachable structural-422 path here: a value past its Pydantic
+// `max_length` clears localValidate and is rejected server-side (#410). The
+// fields map 1:1 to the form, so the shared `fieldErrorsFromValidation` util
+// keys directly off them.
 const VALIDATION_FIELDS = ["username", "email", "password"] as const;
 
-// Client-side mirror of the FR-AUTH-4 hints; the server remains authoritative.
+// Client-side mirror of the required fields and the FR-AUTH-4 hints; the server
+// remains authoritative. A username or email the API trims to nothing is empty.
 function localValidate(
   username: string,
   email: string,
@@ -66,6 +68,12 @@ function localValidate(
   confirm: string,
 ): FieldErrors {
   const errors: FieldErrors = {};
+  if (trimAsApi(username) === "") {
+    errors.username = t("common.fieldError.required");
+  }
+  if (trimAsApi(email) === "") {
+    errors.email = t("common.fieldError.required");
+  }
   if (password.length < MIN_PASSWORD_LENGTH) {
     errors.password = t("register.reason.too_short");
   } else if (
@@ -94,7 +102,7 @@ export function RegisterPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const local = localValidate(username, email, password, confirm);
-    if (local.password !== undefined) {
+    if (Object.keys(local).length > 0) {
       setErrors(local);
       return;
     }

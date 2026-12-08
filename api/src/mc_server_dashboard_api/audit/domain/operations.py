@@ -83,6 +83,17 @@ SERVER_COMMAND: Final = "server:command"
 # server:stop, so it names the operation, not a permission (free-text column, see
 # module docstring).
 SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
+# A live instance of the server that its Worker runs, which a start kept instead
+# of launching one from the store (issue #4004): the write of ``running`` that
+# clears the server's ``awaiting_hydrate`` (issue #4728). That instance runs its
+# own working set, and its snapshots publish it over the store, so a restore or
+# file edit made before the start may be overwritten; the row says only that the
+# server kept an instance, not whether such a write was made. Recorded by
+# ``StartServer`` and the Worker-report sink, not by a route: the actor is the
+# user whose start it was, or ``None`` for a scheduled start, the reconciler and
+# a Worker's report. Names the operation, not a permission (free-text column,
+# see module docstring).
+SERVER_ADOPT_INSTANCE: Final = "server:adopt_instance"
 # A platform admin stopping or deleting a community's server through the admin
 # cleanup routes, member or not (issue #3275). Distinct codes so an intervention
 # from the platform axis is queryable apart from a member's stop or delete; the
@@ -90,6 +101,10 @@ SERVER_RELEASE_WITHOUT_SNAPSHOT: Final = "server:release_without_snapshot"
 # not a permission: the routes are gated by the platform-admin flag.
 SERVER_ADMIN_STOP: Final = "server:admin_stop"
 SERVER_ADMIN_DELETE: Final = "server:admin_delete"
+# A platform admin pinning a server to a Worker, or back to automatic placement
+# (issue #4096). Gated by server:update and worker:manage, so it names the
+# operation, not a permission (free-text column, see module docstring).
+SERVER_SET_WORKER: Final = "server:set_worker"
 # Whole-server ZIP export / import (M2 Epic C2, issue #274). These name the
 # operation, not a permission code: export is gated by file:read (bulk file read)
 # and import by server:create; there is no server:export / server:import

@@ -224,7 +224,7 @@ jobs:
           printf '{"identities":[{"name":"ci","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' \
             mcsdaccess mcsdsecret > "$RUNNER_TEMP/seaweedfs/s3.json"
 
-          # chrislusf/seaweedfs:4.55 (pushed 2026-11-23, outside the cooldown) —
+          # chrislusf/seaweedfs:4.56 (pushed 2026-11-30, outside the cooldown) —
           # the version compose.yaml pins, so CI exercises the backend the
           # deployment actually runs. Digest-pinned per docs/dev/DEPENDENCIES.md
           # (pinning + 7-day cooldown). Dependabot cannot see a digest pinned
@@ -239,7 +239,7 @@ jobs:
             -v "$RUNNER_TEMP/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
             -e WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH=1024 \
             --entrypoint weed \
-            chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9 \
+            chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d \
             -logtostderr=true server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json \
             -master.garbageThreshold=0.1 -master.telemetry=false -s3.port.iceberg=0 -s3.port.lance=0 -s3.allowBackslashInKey \
             -volume.max=70

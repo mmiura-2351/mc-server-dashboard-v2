@@ -24,6 +24,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
     UploadBackup,
@@ -179,6 +182,7 @@ async def test_a_backup_is_returned_although_its_session_ended_after_the_archive
         backup_store=archive,
         snapshot_server=SnapshotServer(uow=uow, control_plane=FakeControlPlane()),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
         lifecycle_lock=lock,
     )(community_id=_COMMUNITY, server_id=server.id, source=BackupSource.MANUAL)
 

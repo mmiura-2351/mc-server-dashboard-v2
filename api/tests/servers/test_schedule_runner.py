@@ -25,6 +25,7 @@ from mc_server_dashboard_api.audit.domain.operations import (
     SCHEDULE_RUN,
     TARGET_SCHEDULE,
 )
+from mc_server_dashboard_api.core.adapters.database import DatabaseConnectError
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
@@ -36,6 +37,10 @@ from mc_server_dashboard_api.servers.adapters.notifier import RealTimeEventsNoti
 from mc_server_dashboard_api.servers.adapters.schedule_loop import (
     drain_schedule_loop,
     run_schedule_loop,
+)
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+    WatchedStoreCapacity,
 )
 from mc_server_dashboard_api.servers.application.backups import (
     CreateBackup,
@@ -68,6 +73,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     MAX_CONSOLE_LINE_BYTES,
     CommandOutcome,
     CommandStatus,
+    PinnedWorkerState,
     WorkerUnavailableError,
 )
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -81,6 +87,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     ScheduleRunOutcome,
     WarningStep,
 )
+from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -89,6 +96,10 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerName,
     ServerType,
     WorkerId,
+)
+from mc_server_dashboard_api.storage.domain.capacity import (
+    CapacityProbe,
+    CapacityReading,
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.servers.fakes import (
@@ -194,6 +205,7 @@ def _env(
     backup_store: FakeBackupArchiveStore | None = None,
     clock: FakeClock | None = None,
     store_generation: FakeStoreGenerationReader | None = None,
+    store_capacity: StoreCapacity | None = None,
     history_cap: int = 50,
     backup_retry_delay: dt.timedelta = dt.timedelta(minutes=30),
     warning_grace: dt.timedelta = WARNING_GRACE_FLOOR,
@@ -230,6 +242,7 @@ def _env(
                 backup_store=store,
                 snapshot_server=SnapshotServer(uow=uow, control_plane=cp),
                 clock=the_clock,
+                store_capacity=store_capacity or UnmeasuredStoreCapacity(),
             ),
         )
 
@@ -522,6 +535,118 @@ async def test_a_publish_between_two_runs_archives_again() -> None:
     assert _archive_attempts(store) == 2
 
 
+# --- a scheduled backup while the store is low (issue #4151) ----------------
+#
+# Below 10% free a scheduled backup writes nothing, so the store keeps headroom
+# for snapshots and compaction. Manual backups still run. The reading goes
+# through the real watch, so the threshold is the one the API applies.
+
+
+class _Probe(CapacityProbe):
+    """Reads ``free_bytes`` of a 1000-byte filesystem."""
+
+    def __init__(self, free_bytes: int) -> None:
+        self.free_bytes = free_bytes
+
+    @property
+    def name(self) -> str:
+        return "fake"
+
+    async def read(self) -> CapacityReading:
+        return CapacityReading(total_bytes=1000, free_bytes=self.free_bytes)
+
+
+async def _read(capacity: WatchedStoreCapacity, probe: _Probe, free_bytes: int) -> None:
+    probe.free_bytes = free_bytes
+    await capacity.probe_once()
+
+
+async def _store_at(free_bytes: int) -> tuple[WatchedStoreCapacity, _Probe]:
+    probe = _Probe(free_bytes)
+    capacity = WatchedStoreCapacity(probe, clock=FakeClock(_NOW))
+    await capacity.probe_once()
+    return capacity, probe
+
+
+async def test_below_ten_percent_a_scheduled_backup_skips_and_a_manual_one_runs() -> (
+    None
+):
+    store = FakeBackupArchiveStore()
+    capacity, _ = await _store_at(99)
+    env = _env(backup_store=store, store_capacity=capacity)
+    schedule = _interval_backup_of_a_stopped_server(env)
+
+    await env.runner.tick()
+
+    assert _rows(env, schedule) == [(ScheduleRunOutcome.SKIPPED, "storage low")]
+    assert _archive_attempts(store) == 0
+    assert await env.uow.backups.list_for_server(schedule.server_id) == []
+
+    server = env.uow.servers.by_id[schedule.server_id]
+    manual = await CreateBackup(
+        uow=env.uow,
+        backup_store=store,
+        snapshot_server=SnapshotServer(uow=env.uow, control_plane=env.control_plane),
+        clock=env.clock,
+        store_capacity=capacity,
+    )(
+        community_id=server.community_id,
+        server_id=server.id,
+        source=BackupSource.MANUAL,
+    )
+    assert manual.source is BackupSource.MANUAL
+    assert _archive_attempts(store) == 1
+
+
+async def test_an_unchanged_server_below_ten_percent_is_skipped_unchanged() -> None:
+    capacity, probe = await _store_at(500)
+    env = _env(store_capacity=capacity)
+    schedule = _interval_backup_of_a_stopped_server(env)
+    await _run_occurrences(env, schedule, 1)
+
+    await _read(capacity, probe, 99)
+    await _run_occurrences(env, schedule, 1)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "unchanged"),
+    ]
+
+
+async def test_storage_low_notifies_once_per_schedule_until_another_outcome() -> None:
+    capacity, probe = await _store_at(99)
+    env = _env(store_capacity=capacity)
+    server = _running_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.BACKUP,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await _run_occurrences(env, schedule, 2)
+    await _read(capacity, probe, 500)
+    await _run_occurrences(env, schedule, 1)
+    await _read(capacity, probe, 99)
+    await _run_occurrences(env, schedule, 1)
+
+    assert _rows(env, schedule) == [
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+        (ScheduleRunOutcome.SUCCESS, None),
+        (ScheduleRunOutcome.SKIPPED, "storage low"),
+    ]
+    skipped = (
+        server.id,
+        "schedule_skipped",
+        ScheduleAction.BACKUP,
+        None,
+        "storage low",
+    )
+    assert env.notifier.notifications == [skipped, skipped]
+
+
 # --- a backup of a server a Worker still holds (issue #3998) ---------------
 #
 # A stop holds its Worker until the final snapshot settles. An archive taken then
@@ -652,6 +777,7 @@ class _RefusesAssigned(StartServer):
         community_id: CommunityId,
         server_id: ServerId,
         accept_eula: bool = False,
+        actor_id: uuid.UUID | None = None,
     ) -> Server:
         raise ServerAssignedError(str(server_id.value))
 
@@ -3677,6 +3803,32 @@ async def test_a_start_whose_worker_dropped_at_the_start_command_is_unknown(
     assert _run_details(env, schedule) == [detail]
 
 
+async def test_a_start_its_pinned_worker_refuses_failed_and_names_why() -> None:
+    # Issue #4096: a pinned server is placed only on its Worker. The start wrote
+    # nothing, so the occurrence definitely did not run.
+    pinned = WorkerId(uuid.uuid4())
+    env = _env(
+        control_plane=FakeControlPlane(
+            place_to=_WORKER, pin_refusals={pinned: PinnedWorkerState.FULL}
+        )
+    )
+    server = _stopped_server()
+    server.pinned_worker_id = pinned
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
+    assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
+    assert _run_details(env, schedule) == ["pinned worker unavailable"]
+
+
 async def test_a_start_the_worker_refused_failed() -> None:
     # A refusal StartServer compensates reverts the intent: the start definitely
     # did not happen and will not.
@@ -3753,6 +3905,56 @@ async def test_a_start_whose_outcome_check_raised_fails_and_advances() -> None:
     assert _run_details(env, schedule) == ["outcome check failed"]
     stored = env.uow.schedules.by_id[schedule.id]
     assert stored.next_run_at is not None and stored.next_run_at > _NOW
+
+
+class _NextReadFails(FakeServerRepository):
+    """A server store whose next read raises once ``fail_next`` is set."""
+
+    fail_next = False
+
+    async def get_by_id(self, server_id: ServerId) -> Server | None:
+        if self.fail_next:
+            self.fail_next = False
+            raise DatabaseConnectError("database unavailable")
+        return await super().get_by_id(server_id)
+
+
+class _StartsThenNextReadFails(FakeControlPlane):
+    """Runs the start, then fails the next server read once."""
+
+    def __init__(self, servers: _NextReadFails) -> None:
+        super().__init__(place_to=_WORKER)
+        self._servers = servers
+
+    async def _record(
+        self, kind: str, worker_id: WorkerId, server_id: ServerId
+    ) -> CommandOutcome:
+        outcome = await super()._record(kind, worker_id, server_id)
+        if kind == "start":
+            self._servers.fail_next = True
+        return outcome
+
+
+async def test_a_start_the_worker_ran_succeeds_though_a_read_after_it_fails() -> None:
+    # Issue #3740 (PR #4731 review). The Worker ran the start, so the occurrence
+    # succeeded: a read after the launch, which only a response body needs, must
+    # not turn it into a failure.
+    servers = _NextReadFails()
+    env = _env(control_plane=_StartsThenNextReadFails(servers))
+    env.uow.servers = servers
+    server = _stopped_server()
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert [kind for kind, *_ in env.control_plane.dispatched] == ["hydrate", "start"]
+    assert _runs(env, schedule) == [ScheduleRunOutcome.SUCCESS]
 
 
 async def test_a_stop_the_worker_answered_busy_is_unknown() -> None:

@@ -2649,6 +2649,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/communities/{community_id}/servers/{server_id}/worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Server Worker
+         * @description The Worker the server is pinned to, or `null` for automatic (issue #4096).
+         *
+         *     Needs `server:read` and `worker:manage`, which only the platform-admin flag
+         *     gives: a member without it gets 403 naming the permission it lacks. A
+         *     non-member, a platform admin included, gets 404, as does another
+         *     community's server. The server read does not carry the pin.
+         */
+        get: operations["read_server_worker_api_communities__community_id__servers__server_id__worker_get"];
+        /**
+         * Set Server Worker
+         * @description Pin the server to a Worker, or back to automatic with `null` (issue #4096).
+         *
+         *     A pinned server is placed only on that Worker: a start it cannot take is
+         *     409 `pinned_worker_unavailable`, with `worker_state` `not_connected`,
+         *     `draining` or `full`. Any well-formed id is accepted, a Worker that has not
+         *     registered included. Needs `server:update` and `worker:manage`, which only
+         *     the platform-admin flag gives (403 naming the one missing); a non-member
+         *     gets 404. The server must be stopped and released: 409
+         *     `server_not_stopped`, or 409 `server_assigned` while a stop still holds its
+         *     Worker. Audited as `server:set_worker`.
+         */
+        put: operations["set_server_worker_api_communities__community_id__servers__server_id__worker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-plane/communities/{community_id}/servers/{server_id}/snapshot": {
         parameters: {
             query?: never;
@@ -2726,7 +2764,8 @@ export interface paths {
          *     adoption: the doors refuse a server still assigned to a worker
          *     (``Server.is_quiescent``, issue #3998), so none lands under a stop's final
          *     snapshot, but one made after the release is still published over when a start
-         *     then adopts a live instance from before it (issue #4004, item 4). A
+         *     then adopts a live instance from before it, which a start whose own hydrate
+         *     is refused records as a ``server:adopt_instance`` audit row (issue #4004). A
          *     commit-time fence re-reads the assignment AFTER the
          *     upload stream and refuses when the publisher is NOT the currently-assigned worker
          *     (409 ``publisher_not_assigned``): this prevents a late commit from a re-placed
@@ -3063,6 +3102,29 @@ export interface paths {
          *     the probe reports the size but not resumption.
          */
         head: operations["download_resource_pack_api_resource_packs__resource_pack_id__download_head"];
+        patch?: never;
+        trace?: never;
+    };
+    "/api/storage/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Store Capacity
+         * @description The store's capacity for the admin Overview (platform-admin axis, #4151).
+         *
+         *     Answers from the reading the lifespan's watch took last, so it never waits
+         *     on the store and never fails for want of a reading: that is ``unknown``.
+         */
+        get: operations["store_capacity_api_storage_capacity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -3629,6 +3691,11 @@ export interface components {
             max_servers: number;
             resources: components["schemas"]["HostResourcesResponse"];
         };
+        /**
+         * CapacityLevel
+         * @enum {string}
+         */
+        CapacityLevel: "ok" | "warn" | "low" | "unknown";
         /** CatalogDependencyItem */
         CatalogDependencyItem: {
             /** Dependency Type */
@@ -4792,6 +4859,17 @@ export interface components {
             server_types: string[];
         };
         /**
+         * ServerWorkerBody
+         * @description The Worker the server is pinned to, or ``null`` for automatic (#4096).
+         *
+         *     The key is required: ``null`` is a choice, automatic placement, so a body
+         *     that leaves it out is a 422 rather than a clear.
+         */
+        ServerWorkerBody: {
+            /** Worker Id */
+            worker_id: string | null;
+        };
+        /**
          * SessionResponse
          * @description Safe metadata for one active refresh-token session (issue #387).
          *
@@ -4858,6 +4936,33 @@ export interface components {
             only_if_unset: boolean;
             /** Weekly */
             weekly?: number | null;
+        };
+        /**
+         * StoreCapacityResponse
+         * @description The store's free space as last measured (issue #4151, STORAGE.md 7.5).
+         *
+         *     ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
+         *     backend with nothing to measure it. ``level`` is ``low`` below
+         *     ``refuse_below_percent`` free, where scheduled backups are skipped, ``warn``
+         *     below ``warn_below_percent`` and ``ok`` at or above it; it is ``unknown``
+         *     with no probe, before the first reading, and once the last reading is more
+         *     than five minutes old. The figures are the last reading's, ``None`` before
+         *     there is one.
+         */
+        StoreCapacityResponse: {
+            /** Free Bytes */
+            free_bytes: number | null;
+            level: components["schemas"]["CapacityLevel"];
+            /** Measured At */
+            measured_at: string | null;
+            /** Probe */
+            probe: string | null;
+            /** Refuse Below Percent */
+            refuse_below_percent: number;
+            /** Total Bytes */
+            total_bytes: number | null;
+            /** Warn Below Percent */
+            warn_below_percent: number;
         };
         /**
          * TokenResponse
@@ -10897,6 +11002,110 @@ export interface operations {
             };
         };
     };
+    read_server_worker_api_communities__community_id__servers__server_id__worker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerWorkerBody"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_server_worker_api_communities__community_id__servers__server_id__worker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerWorkerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerWorkerBody"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     publish_snapshot_api_data_plane_communities__community_id__servers__server_id__snapshot_post: {
         parameters: {
             query?: never;
@@ -11511,6 +11720,44 @@ export interface operations {
             };
             /** @description Validation Error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    store_capacity_api_storage_capacity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCapacityResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

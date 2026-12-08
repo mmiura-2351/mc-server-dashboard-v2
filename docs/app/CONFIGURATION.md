@@ -120,17 +120,18 @@ The forwarded keys are `server.host`, `server.http_port`,
 `storage.backend`, `storage.version_retention`, `storage.fs.root`,
 `storage.object.endpoint`, `storage.object.bucket`,
 `storage.object.access_key`, `storage.object.secret_key`,
-`auth.token.signing_key`, `auth.token.refresh_cookie_secure`,
+`storage.object.seaweedfs_volume_url`, `auth.token.signing_key`,
+`auth.token.refresh_cookie_secure`,
 `auth.token.download_cookie_secure`, `auth.password.policy`,
 `auth.registration.open`, `auth.proxy.trust_forwarded_headers`,
 `auth.proxy.trusted_proxies`, `relay.enabled`, `relay.credential`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Five of them are pinned to a literal value, so their `MCD_API_*` name
+`docs.*`. Six of them are pinned to a literal value, so their `MCD_API_*` name
 in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
-`webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint` and
-`control.tls.insecure`.
+`webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint`,
+`storage.object.seaweedfs_volume_url` and `control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
 `compose.yaml` disagrees with them, or when a new setting is on neither.
 
@@ -176,7 +177,9 @@ checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
 The path through a proxy is untested, and httpcore2 2.13.1 changed how
 `sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
 the internet only through an egress proxy cannot install versions or catalog
-plugins. The object store client (`storage.*`) is not covered by this rule.
+plugins. The store capacity probe's GET to
+`storage.object.seaweedfs_volume_url` ignores them too. The object store client
+(`storage.object.endpoint`) is not covered by this rule.
 
 The tables below give the **logical key name**. The environment-variable form
 is the key prefixed per service (`MCD_API_` for `api/`, `MCD_WORKER_` for
@@ -378,6 +381,7 @@ it.
 | `storage.object.connect_timeout_seconds` | `10` | | Per-operation TCP connect timeout for the object-store client (STORAGE.md Section 7.3). Explicit so a stalled connect fails fast rather than inheriting botocore's hidden 60s default. Must be positive. |
 | `storage.object.read_timeout_seconds` | `60` | | Per-operation single-socket-read timeout for the object-store client. Bounds one streamed chunk, not a whole transfer, so a multi-GB hydrate/snapshot/backup is unaffected while a genuinely stalled read still fails within a known ceiling. Must be positive. |
 | `storage.object.retry_max_attempts` | `5` | | Total attempts (initial + retries) the object-store client makes per operation under botocore's `standard` retry mode (capped exponential backoff), set explicitly rather than inheriting botocore's default retry mode. Must be at least 1 (`1` disables retries). |
+| `storage.object.seaweedfs_volume_url` | — | | Base URL of the SeaweedFS volume server's HTTP port. The API reads its `GET /status` at startup and then once a minute for the free space of the store's filesystem, which the admin Overview shows (STORAGE.md Section 7.5). Read only when `storage.backend = object`. Unset or blank, the object store's capacity is not measured, as a generic S3 store cannot be. The bundled `compose.yaml` pins it to `http://seaweedfs:8080`. |
 
 Only the keys for the selected `storage.backend` are read; the rest are ignored
 (Section 4). The authoritative per-backend key list and the atomic-snapshot
@@ -720,14 +724,25 @@ step 2 has started it again.
    and starts it from the last published snapshot, hydrating it unless that
    Worker already holds that generation. Progress since that snapshot was only
    on the lost Worker, so it is gone. With no other Worker online the start
-   answers `503 no_eligible_worker`.
+   answers `503 no_eligible_worker`. A server pinned to the lost Worker
+   (issue #4096, [`AUTH_API.md`](AUTH_API.md) Section 2) is placed nowhere
+   else: its start answers `409 pinned_worker_unavailable` with
+   `worker_state: "not_connected"` until a platform admin changes the pin
+   with `PUT …/servers/{sid}/worker`, which step 1's release allows. A pinned
+   server the reconciler places on its own, a start intent with no Worker
+   assigned, fails the same way: each attempt is logged at WARNING and backs
+   off, and the server is never placed on another Worker.
 
 A drain of the lost Worker does the first step for all of its servers at once,
 without the `503`, but only until the API restarts: the drain endpoints answer
 `404` for a Worker that has not registered with the running API
 (`SetWorkerDrain.__call__` looks it up in the in-memory registry). The drain is
 recorded, so if that Worker does come back it registers `draining` and takes no
-placement until the drain is cleared.
+placement until the drain is cleared. A drain stops the servers pinned to the
+drained Worker as well, and their start answers `409
+pinned_worker_unavailable` with `worker_state: "draining"` while that Worker
+is connected and drained, or `"not_connected"` once it is gone, until the
+drain is cleared or a platform admin changes the pin.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
@@ -980,6 +995,21 @@ snapshot moves the generation. Rows from before this rule carry no generation,
 so the first scheduled run after the upgrade writes one archive. Deleting the
 newest scheduled backup makes the next run write one again.
 
+**A backup while the store is low** (issue #4151). A due `backup` occurrence
+that would write an archive writes none while the store's capacity level is
+`low`, below 10% free ([`STORAGE.md`](STORAGE.md) Section 7.5). The check comes
+after the one above, so a server at rest that has not changed is still recorded
+`unchanged`; a running server's snapshot is taken first, as for every scheduled
+backup. The skip is recorded as a `skipped` run with the detail `storage low`,
+and the schedule advances; no retention prune follows. The one-shot retry of a
+failed backup is skipped the same way. At the level `unknown`, with no probe
+or no recent reading, the backup runs. Manual and uploaded backups always run.
+The 10% is a constant. Unlike every other skip, this one is notified: the first
+`storage low` skip of a schedule sends a `schedule_skipped` notice
+([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 2.6), and later ones stay
+silent until the schedule records any other outcome. That state is kept in
+memory, so an API restart may send the notice once more.
+
 **A backup on a server a stop still holds.** A stop keeps its Worker assigned
 until the final snapshot settles, and an archive taken before then would lack
 that snapshot (REQUIREMENTS.md Section 6.9). A due `backup` occurrence on such a
@@ -1143,7 +1173,7 @@ can run**, and **where its scratch space is**.
 | `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS). Local/dev only; the Worker logs a `WARN` at startup. Required to opt out of TLS when `api.tls.ca_file` is unset. |
 | `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
 | `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
-| `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker. |
+| `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
 
 ¹ `api.tls.ca_file` is required **unless** `api.tls.insecure=true`; a blank value
 counts as unset (the secret-blank rule of Section 3, which the Worker applies to
