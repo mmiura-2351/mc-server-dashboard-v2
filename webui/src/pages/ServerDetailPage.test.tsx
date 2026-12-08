@@ -1948,7 +1948,9 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     });
   }
 
-  // A corrupt set's refusal names no files, and is recovered from a backup.
+  // A corrupt set's refusal names no files. Once the server is stopped, its
+  // host neither starts it nor replaces its world, so a platform administrator
+  // recovers it (issue #3204): a backup restore and a start do not.
   const corrupt = server({
     working_set_condition: {
       reason: "working_set_corrupt",
@@ -1977,13 +1979,13 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
       "en",
       "corrupt",
       "Snapshots are refused: region files are damaged",
-      /stop the server and restore a backup\. The next start then loads the restored world, so changes since that backup are lost\. This notice clears once a snapshot succeeds\./,
+      /stop the server\. It then cannot start until a platform administrator has recovered the world\. This notice clears once a snapshot succeeds\./,
     ],
     [
       "ja",
       "corrupt",
       "スナップショットが拒否されています: リージョンファイルが破損しています",
-      /サーバーを停止してからバックアップを復元してください。次の起動では復元したワールドが読み込まれるため、そのバックアップ以降の変更は失われます。この表示は、スナップショットが成功すると消えます。/,
+      /サーバーを停止してください。停止したサーバーは、プラットフォーム管理者がワールドを復旧するまで起動できません。この表示は、スナップショットが成功すると消えます。/,
     ],
   ] as const)(
     "shows the notice with its recovery (%s, %s)",

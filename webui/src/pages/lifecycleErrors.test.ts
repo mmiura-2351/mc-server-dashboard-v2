@@ -73,6 +73,24 @@ describe("lifecycleErrorMessage", () => {
     },
   );
 
+  // A start or a restart whose world on the host is damaged (issue #3204): the
+  // host neither boots it nor replaces it, and only a platform administrator
+  // can recover it, so the message says that, in both locales.
+  it.each([undefined, "start", "restart"] as const)(
+    "maps a 409 working_set_torn to the recovery-by-an-administrator message (action %s)",
+    (action) => {
+      const error = new ApiError(409, { reason: "working_set_torn" });
+      const key = lifecycleErrorMessage(error, action);
+      expect(key).toBe("dashboard.lifecycle.workingSetTorn");
+      expect(en[key]).toMatch(
+        /^Could not start: the server's world on its host is damaged\..*until a platform administrator has recovered the world\.$/,
+      );
+      expect(ja[key]).toMatch(
+        /^起動できませんでした: サーバーホスト上のワールドが破損しています。.*プラットフォーム管理者がワールドを復旧するまでサーバーを起動しません。$/,
+      );
+    },
+  );
+
   // A start whose hydrate refused the stored files (issue #3976): not a race,
   // so not the state-changed toast, and no retry clears it.
   it("maps a 409 member_name_refused on start to its remedy message", () => {

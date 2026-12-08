@@ -366,6 +366,12 @@ export const en = {
   // stored, so the Files tab may not show it, and starting again then works.
   "dashboard.lifecycle.launchFileIsADirectory":
     "Could not start: the server's ops.json or whitelist.json is a folder, so a change to its player groups could not be written into it. If Stop is available, stop the server first. Then delete that folder in the Files tab and start the server again. If the Files tab does not show the folder, just start the server again.",
+  // 409 working_set_torn on start or restart (#3204): a region check found the
+  // world on the host damaged. The host neither boots it nor replaces it, and
+  // no retry clears it until a platform administrator has recovered the world
+  // (STORAGE.md Section 4.7).
+  "dashboard.lifecycle.workingSetTorn":
+    "Could not start: the server's world on its host is damaged. The host keeps that world as it is, since it may hold changes the saved copy lacks, and does not start the server until a platform administrator has recovered the world.",
   // 409 pinned_worker_unavailable on start (#4096), one per worker_state: a
   // platform admin pinned the server to one Worker, which cannot take it, and
   // no other Worker is tried. The server stays stopped. Members cannot see the
@@ -631,12 +637,13 @@ export const en = {
     "The list is shortened: more files are missing than it shows.",
   // The last snapshot was refused because a region check found damaged region
   // files in the host's world (#900): the Worker's before it packs, or the
-  // data plane's. A restore bumps the saved copy, so the next start loads it
-  // (STORAGE.md Section 8).
+  // data plane's. Once the server is stopped, its host refuses to start it or
+  // to replace its world until a platform administrator has recovered the
+  // world (#3204, STORAGE.md Sections 4.7 and 8).
   "serverDetail.workingSet.corrupt.title":
     "Snapshots are refused: region files are damaged",
   "serverDetail.workingSet.corrupt.body":
-    "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server and restore a backup. The next start then loads the restored world, so changes since that backup are lost. This notice clears once a snapshot succeeds.",
+    "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. It then cannot start until a platform administrator has recovered the world. This notice clears once a snapshot succeeds.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and
