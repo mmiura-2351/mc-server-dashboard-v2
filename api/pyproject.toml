@@ -10,9 +10,9 @@ dependencies = [
     # grpcio and protobuf 7.x runtime for the generated gRPC + message code. The
     # stubs refuse a grpcio older than the GRPC_GENERATED_VERSION they embed, so
     # the floor is that version and rises with it (#4221, pinned by
-    # tests/tooling/test_grpcio_floor.py); 1.85.4 (2026-11-24) is outside the
+    # tests/tooling/test_grpcio_floor.py); 1.86.0 (2026-11-30) is outside the
     # 7-day cooldown. The cap is the next minor, as for grpcio-tools below. The
-    # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.85.3
+    # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.86.0
     # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
     # outside the 7-day cooldown when it moved (#4196).
     "grpcio>=1.86.0,<1.87",
@@ -116,16 +116,16 @@ dependencies = [
 # Automated resolutions apply the 7-day cooldown, except for security updates.
 dev = [
     # Keep the reviewed ruff 0.17 line; later 0.x lines need explicit review.
-    "ruff>=0.17.5,<0.18",
+    "ruff>=0.17.6,<0.18",
     "mypy>=2.4.1,<3",
     "pytest>=9.2.0,<10",
     "import-linter>=2.17,<3",
     # Control-plane codegen. grpcio-tools bundles protoc + the python/grpc
     # generators; mypy-protobuf adds .pyi type stubs. Both pinned outside the
-    # cooldown (grpcio-tools 1.85.3 2026-11-18; mypy-protobuf 5.1.0 2026-04-28).
-    # grpcio-tools 1.85.x requires protobuf>=7.35.1,<8, so it moves together
+    # cooldown (grpcio-tools 1.86.0 2026-11-30; mypy-protobuf 5.1.0 2026-04-28).
+    # grpcio-tools 1.86.0 requires protobuf>=7.35.1,<8, so it moves together
     # with the protobuf runtime above.
-    "grpcio-tools>=1.85.3,<1.86",
+    "grpcio-tools>=1.86.0,<1.87",
     "mypy-protobuf>=5.1.0,<6",
     # Async test support for pytest (async DB-probe + endpoint tests).
     "pytest-asyncio>=1.3.0,<2",
@@ -156,8 +156,10 @@ build-backend = "hatchling.build"
 # Match Docker and CI to preserve the lock format when re-locking (#3320).
 required-version = "==0.13.7"
 # Security override: force setuptools past PYSEC-2026-3447 (fixed in 83.0.0).
-# setuptools is transitive (via grpcio-tools), so it is pinned here as a
-# resolution constraint rather than a direct dependency. Security fixes bypass
+# setuptools was transitive via grpcio-tools up to 1.85.x; 1.86.0 no longer
+# requires it, and nothing in uv.lock resolves it now. The constraint stays as
+# a resolution constraint rather than a direct dependency, so it applies only
+# if a dependency brings setuptools back. Security fixes bypass
 # the 7-day cooldown (docs/dev/DEPENDENCIES.md Section 3 / Section 4). Advisory:
 # https://osv.dev/vulnerability/PYSEC-2026-3447.
 constraint-dependencies = ["setuptools>=83.0.0"]
