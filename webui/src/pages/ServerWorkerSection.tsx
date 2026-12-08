@@ -132,6 +132,11 @@ function WorkerPin({
   const workers = workersQuery.data.workers;
   const current = pin ?? "";
   const selected = choice ?? current;
+  // The pin, and a choice not applied yet, that /workers does not list: each
+  // still shows as an option, so the select shows what Apply sends.
+  const unlisted = [...new Set([current, selected])].filter(
+    (id) => id !== "" && !workers.some((w) => w.id === id),
+  );
 
   return (
     <div className="card form-card">
@@ -144,11 +149,11 @@ function WorkerPin({
           onChange={(e) => setChoice(e.target.value)}
         >
           <option value="">{t("serverDetail.worker.automatic")}</option>
-          {pin !== null && !workers.some((w) => w.id === pin) && (
-            <option value={pin}>
-              {t("serverDetail.worker.notConnected", { id: shortId(pin) })}
+          {unlisted.map((id) => (
+            <option key={id} value={id}>
+              {t("serverDetail.worker.notConnected", { id: shortId(id) })}
             </option>
-          )}
+          ))}
           {workers.map((w) => (
             <option key={w.id} value={w.id}>
               {t("serverDetail.worker.option", {

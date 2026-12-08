@@ -1449,7 +1449,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   `GET …/{sid}/worker` and the fleet from `GET /workers`, and renders once
   both have answered. Its select offers Automatic and each listed Worker, by
   short id, status and `assigned / max` load. A pin that `/workers` does not
-  list still shows as the selected option, as `<short id> (not connected)`.
+  list still shows as the selected option, as `<short id> (not connected)`,
+  and so does a choice not applied yet whose Worker leaves the list.
   Apply sends `PUT …/{sid}/worker` with `{worker_id}`, `null` for Automatic.
   It is held, with the reason, unless the server is at rest and released
   (6.4): "stop the server" while it is not at rest, the release reason while a
