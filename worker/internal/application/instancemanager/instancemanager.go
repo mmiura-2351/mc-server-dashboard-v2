@@ -1320,6 +1320,13 @@ func (m *Manager) handleHydrate(ctx context.Context, cmd session.Command) sessio
 	defer m.release(cmd.ServerID)
 
 	workingDir := filepath.Join(m.scratchDir, cmd.ServerID)
+	// A working set known to be torn is not replaced (issue #3204): it may hold the
+	// only copy of the world, and the hydrate would park it at .displaced-<id>, or,
+	// with that slot taken, discard it. The refusal comes before anything touches
+	// the set, so it holds whatever the store would serve.
+	if res, refused := m.refuseKnownTorn(cmd, workingDir, "hydrate"); refused {
+		return res
+	}
 	// Bound the download with the per-transfer deadline (issue #874) so a stalled
 	// hydrate cannot hang the lane indefinitely.
 	transferCtx, cancel := m.transferContext(ctx)
@@ -1339,6 +1346,14 @@ func (m *Manager) handleHydrate(ctx context.Context, cmd session.Command) sessio
 	// goes to a session that is gone, so no caller reads it as anything else.
 	if err := m.endLeftovers(transferCtx, cmd.ServerID, workingDir); err != nil {
 		return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "hydrate", err))
+	}
+	// With the set at rest, a set the Worker holds is checked before it is replaced
+	// (issue #3204): a tear found now refuses the hydrate as a verdict does, and is
+	// recorded in one.
+	if hasWorkingSet(workingDir) {
+		if res, refused := m.refuseFoundTorn(transferCtx, cmd, workingDir, "hydrate"); refused {
+			return res
+		}
 	}
 	marker := func(gen uint64) []byte { return m.genKey.seal(cmd.ServerID, gen) }
 	gen, err := m.transfer.Hydrate(transferCtx, cmd.TransferURL, cmd.TransferToken, workingDir, m.workerID, marker)
@@ -2078,6 +2093,13 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		m.logger.Warn("snapshot pre-pack region fsck failed; proceeding without it",
 			"server_id", cmd.ServerID, "error", err)
 	} else if !report.Healthy() {
+		// A stopped server's set is at rest, so the tear is a fact about the world:
+		// it is recorded in a verdict, which refuses the next launch and hydrate
+		// (issue #3204). A running server's world is being written, and its tear
+		// may be one the game repairs, so it records none.
+		if !running {
+			m.recordTorn(cmdCtx, cmd.ServerID, workingDir, report)
+		}
 		first := report.Corrupt[0]
 		res := fail(cmd.CommandID, session.CommandErrorTransferFailed,
 			fmt.Sprintf("instancemanager: snapshot refused: %d/%d region files corrupt (e.g. %s: %s)",
@@ -3289,6 +3311,29 @@ func (m *Manager) launchReserved(ctx context.Context, cmd session.Command, drive
 		return fail(cmd.CommandID, session.CommandErrorServerNotFound,
 			fmt.Sprintf("instancemanager: start refused: working dir absent (%s): the hydrate was "+
 				"skipped for a working set this Worker does not hold", workingDir))
+	}
+
+	// Refuse a launch of a torn working set (issue #3204), before anything below
+	// writes into it: the game would rewrite the regions it cannot read, and the set
+	// may hold the only copy of the world. A set already known to be torn is refused
+	// at once. Otherwise what the driver left running for the server is ended first,
+	// as the driver's own create gate would end it, so the check reads a set at rest
+	// and a tear it finds is a fact about the world, recorded in a verdict. A
+	// leftover that cannot be ended refuses the launch UNAVAILABLE, as it refuses a
+	// hydrate (issue #3678), and nothing is judged. A check that fails proceeds, as
+	// the hydrate's does. This runs on every launch, a restart's relaunch included,
+	// and costs one read of the region headers (CONTROL_PLANE.md Section 4.1).
+	if res, refused := m.refuseKnownTorn(cmd, workingDir, "start"); refused {
+		m.releaseFailedLaunch(ctx, cmd.ServerID)
+		return res
+	}
+	if err := m.endLeftovers(ctx, cmd.ServerID, workingDir); err != nil {
+		m.releaseFailedLaunch(ctx, cmd.ServerID)
+		return fail(cmd.CommandID, session.CommandErrorUnavailable, fmt.Sprintf(untrackedRefusalMsg, "start", err))
+	}
+	if res, refused := m.refuseFoundTorn(ctx, cmd, workingDir, "start"); refused {
+		m.releaseFailedLaunch(ctx, cmd.ServerID)
+		return res
 	}
 
 	// Seed server.properties when the working set has none (issue #2826): the
@@ -5315,6 +5360,70 @@ func (m *Manager) endLeftovers(ctx context.Context, serverID, workingDir string)
 // closed on daemon or leftover trouble, and never on another command holding the
 // id, which reserve() refuses BUSY before the guard is asked.
 const untrackedRefusalMsg = "instancemanager: %s refused: a container of the server the Worker does not track may be running against the working set: %v"
+
+// workingSetTornMsg is the WORKING_SET_TORN refusal of a hydrate or a launch
+// (issue #3204). It names the working dir and the runbook an operator follows.
+const workingSetTornMsg = "instancemanager: %s refused: the working set in %s is torn (a region check of it " +
+	"at rest found a corrupt region file); it may hold the only copy of the world, so the Worker neither " +
+	"launches it nor replaces it until an operator has recovered it (STORAGE.md Section 4.7)"
+
+// refuseKnownTorn refuses a hydrate or a launch WORKING_SET_TORN when workingDir
+// carries a torn verdict (issue #3204): an earlier check of the set at rest found it
+// torn, and only an operator removes the verdict.
+func (m *Manager) refuseKnownTorn(cmd session.Command, workingDir, verb string) (session.CommandResult, bool) {
+	if !tornVerdictPresent(workingDir) {
+		return session.CommandResult{}, false
+	}
+	m.logger.Warn(verb+" refused: the working set carries a torn verdict (STORAGE.md Section 4.7)",
+		"server_id", cmd.ServerID, "working_dir", workingDir,
+		"recorded_generation", recordedGeneration(m.genKey, workingDir, cmd.ServerID, m.logger))
+	return fail(cmd.CommandID, session.CommandErrorWorkingSetTorn, fmt.Sprintf(workingSetTornMsg, verb, workingDir)), true
+}
+
+// refuseFoundTorn checks a working set at rest, and refuses a hydrate or a launch
+// WORKING_SET_TORN when the check finds a corrupt region file (issue #3204). The
+// caller has ended what the driver left running for the server (endLeftovers), so the
+// tear is a fact about the world, and it is recorded (recordTorn). A check that fails
+// refuses nothing: it is best effort, as the snapshot's is, and it is logged.
+func (m *Manager) refuseFoundTorn(ctx context.Context, cmd session.Command, workingDir, verb string) (session.CommandResult, bool) {
+	report, err := m.regions.CheckWorkingSet(ctx, workingDir)
+	if err != nil {
+		m.logger.Warn(verb+" region check failed; proceeding without it",
+			"server_id", cmd.ServerID, "working_dir", workingDir, "error", err)
+		return session.CommandResult{}, false
+	}
+	if report.Healthy() {
+		return session.CommandResult{}, false
+	}
+	m.recordTorn(ctx, cmd.ServerID, workingDir, report)
+	return fail(cmd.CommandID, session.CommandErrorWorkingSetTorn, fmt.Sprintf(workingSetTornMsg, verb, workingDir)), true
+}
+
+// recordTorn writes the torn verdict of serverID's working set at rest, which a check
+// found torn (issue #3204), and logs it with the recorded generation and the first
+// corrupt file, which a recovery needs (STORAGE.md Section 4.7). It holds the
+// working-set lock across the write, since the write publishes a name by a rename
+// (workingSetLocks). A verdict it cannot write is logged; the caller refuses all the
+// same, and the next check of the set finds the tear again.
+func (m *Manager) recordTorn(ctx context.Context, serverID, workingDir string, report regioncheck.Report) {
+	first := report.Corrupt[0]
+	attrs := []any{"server_id", serverID, "working_dir", workingDir,
+		"recorded_generation", recordedGeneration(m.genKey, workingDir, serverID, m.logger),
+		"corrupt", len(report.Corrupt), "scanned", report.Scanned,
+		"example", filepath.Base(first.Path), "reason", first.Reason.String()}
+	unlock, err := m.lockWorkingSet(ctx, serverID)
+	if err == nil {
+		err = writeTornVerdict(workingDir, m.markerTempSuffix)
+		unlock()
+	}
+	if err != nil {
+		m.logger.Warn("working set has a corrupt region, but its torn verdict could not be written",
+			append(attrs, "error", err)...)
+		return
+	}
+	m.logger.Warn("working set has a corrupt region; recorded it torn: the Worker neither launches it "+
+		"nor hydrates over it until an operator recovers it (STORAGE.md Section 4.7)", attrs...)
+}
 
 // releaseFailedLaunch releases the reservation of a launch that ended without
 // registering an instance: refused, failed, cancelled or past its deadline. When a

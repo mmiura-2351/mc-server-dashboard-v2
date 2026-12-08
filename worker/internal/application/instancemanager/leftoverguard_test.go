@@ -385,11 +385,13 @@ func TestStoppedSnapshotGuardRunsUnderTheCommandDeadline(t *testing.T) {
 // refuses the hydrate, and a running snapshot quiesces with its save-off
 // bracket, so neither pays a daemon round-trip (issue #3672). A final snapshot of
 // a running server ends nothing either: its instance is tracked (issue #4053).
+// Only the start that launched it asked, before its region check (issue #3204).
 func TestRunningServerPathsAskTheGuardNothing(t *testing.T) {
-	g := &fakeGuard{busyErr: errLeftover, endErr: errLeftover}
+	g := &fakeGuard{}
 	tr := &fakeTransfer{}
 	m := newManagerWithControls(t, guardedDriver{&fakeDriver{}, g}, &fakeControl{reply: "ok"}).WithTransfer(tr)
 	startRunning(t, m)
+	g.set(errLeftover, errLeftover)
 
 	if res := m.Handle(context.Background(), hydrateCmd()); res.Success || res.ErrorCode != session.CommandErrorInvalidState {
 		t.Fatalf("hydrate of a running server = %+v, want INVALID_STATE", res)
@@ -400,8 +402,8 @@ func TestRunningServerPathsAskTheGuardNothing(t *testing.T) {
 	if res := m.Handle(context.Background(), finalSnapshotCmd()); !res.Success {
 		t.Fatalf("final snapshot of a running server = %+v, want success", res)
 	}
-	if calls := g.callLog(); len(calls) != 0 {
-		t.Fatalf("guard calls = %v, want none on the running-server paths", calls)
+	if calls, want := g.callLog(), guardCalls(m, "end", "busy"); !slices.Equal(calls, want) {
+		t.Fatalf("guard calls = %v, want only the start's %v, and none on the running-server paths", calls, want)
 	}
 }
 
@@ -410,7 +412,9 @@ func TestRunningServerPathsAskTheGuardNothing(t *testing.T) {
 // container may still be running, and `stopped` would say none is. The
 // reconciler redispatches the start either way, and that start ends the
 // leftover. With the server clear it still reports `stopped`, a cancelled launch
-// included: the question is not asked on the launch's own context.
+// included: the question is not asked on the launch's own context. The leftover
+// appears once the launch is under way: before it, the launch's own guard call
+// (issue #3204) would refuse it.
 func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -423,7 +427,7 @@ func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *test
 		{name: "cancelled and clear", cancelled: true, wantState: "stopped"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := &fakeGuard{busyErr: tc.busyErr}
+			g := &fakeGuard{}
 			held := newHeldLaunchDriver(errors.New("test: launch failed"))
 			if tc.cancelled {
 				held = newHeldLaunchDriver(nil)
@@ -435,6 +439,7 @@ func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *test
 			done := make(chan session.CommandResult, 1)
 			go func() { done <- m.Handle(ctx, startCmd()) }()
 			awaitEnter(t, held.entered)
+			g.set(nil, tc.busyErr)
 			m.ResyncStatus()
 			if states := statesOf(t, m, 1); states[s1] != "starting" {
 				t.Fatalf("resync states = %v, want %s starting", states, s1)
@@ -456,17 +461,18 @@ func TestResyncReportedLaunchThatFailsReportsCrashedWhileALeftoverMayRun(t *test
 			if tc.busyErr != nil && !strings.Contains(got.Detail, tc.busyErr.Error()) {
 				t.Fatalf("detail = %q, want it to carry %q", got.Detail, tc.busyErr)
 			}
-			if want := []string{"busy " + s1}; !slices.Equal(g.callLog(), want) {
+			if want := guardCalls(m, "end", "busy", "busy"); !slices.Equal(g.callLog(), want) {
 				t.Fatalf("guard calls = %v, want %v", g.callLog(), want)
 			}
 		})
 	}
 }
 
-// A failed launch no resync reported says nothing and asks the guard nothing:
-// only the corrective report needs the answer (issue #3672).
+// A failed launch no resync reported says nothing and asks the guard nothing
+// more than the launch's own call before its region check (issue #3204): only
+// the corrective report needs the answer (issue #3672).
 func TestUnreportedLaunchThatFailsAsksTheGuardNothing(t *testing.T) {
-	g := &fakeGuard{busyErr: errLeftover}
+	g := &fakeGuard{}
 	held := newHeldLaunchDriver(errors.New("test: launch failed"))
 	m := newManager(t, guardedDriver{held, g}, nil)
 	seedScratch(t, m, s1)
@@ -476,8 +482,8 @@ func TestUnreportedLaunchThatFailsAsksTheGuardNothing(t *testing.T) {
 		t.Fatalf("start = %+v, want the launch's failure", res)
 	}
 	expectNoStatus(t, m)
-	if calls := g.callLog(); len(calls) != 0 {
-		t.Fatalf("guard calls = %v, want none", calls)
+	if calls, want := g.callLog(), guardCalls(m, "end", "busy"); !slices.Equal(calls, want) {
+		t.Fatalf("guard calls = %v, want only the launch's own %v", calls, want)
 	}
 }
 

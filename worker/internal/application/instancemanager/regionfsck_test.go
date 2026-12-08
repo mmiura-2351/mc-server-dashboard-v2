@@ -3,14 +3,17 @@ package instancemanager
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/adapters/regionfsck"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/execution"
+	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/regioncheck"
 	"github.com/mmiura-2351/mc-server-dashboard-v2/worker/internal/domain/session"
 )
 
@@ -55,6 +58,87 @@ func unalignedLiveRegion() []byte {
 	return image
 }
 
+// tornRegion is healthyRegion cut short: its chunk's byte extent overruns the
+// file, which the region check reports as truncated_chunk. It is the shape a
+// crash during a save leaves (issue #703).
+func tornRegion() []byte {
+	return healthyRegion()[:3*fsckSector-10]
+}
+
+// tornVerdictName is the torn verdict's name in a working dir (issue #3204),
+// spelled out: it is persisted on disk, so a rename is a format change.
+const tornVerdictName = ".mcsd_generation.torn"
+
+// plantTornVerdict leaves a torn verdict in dir, as an earlier check would have.
+func plantTornVerdict(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, tornVerdictName), nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tornVerdictOnDisk reports whether dir holds a torn verdict, as a regular file.
+func tornVerdictOnDisk(t *testing.T, dir string) bool {
+	t.Helper()
+	info, err := os.Lstat(filepath.Join(dir, tornVerdictName))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().IsRegular()
+}
+
+// treeOf maps every entry under root to what it holds: a file's content, or
+// "<dir>" for a directory, so two reads of a tree compare byte for byte.
+func treeOf(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			tree[rel] = "<dir>"
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		tree[rel] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// countingChecker is a region check that answers report and err, and counts
+// the times it was asked.
+type countingChecker struct {
+	mu     sync.Mutex
+	calls  int
+	report regioncheck.Report
+	err    error
+}
+
+func (c *countingChecker) CheckWorkingSet(context.Context, string) (regioncheck.Report, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	return c.report, c.err
+}
+
+func (c *countingChecker) callCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
 // seedWorkingSet writes data into <scratch>/<serverID>/region/r.0.0.mca, plus the
 // generation marker every real hydrate leaves alongside it — the launch guard's
 // predicate since issue #2802, so a fixture without it cannot start a server.
@@ -78,20 +162,162 @@ func seedWorkingSet(t *testing.T, m *Manager, serverID string, data []byte) {
 // coded transfer-failed error, so no transfer happens (#741, fail fast at the
 // source rather than after a full tar+upload the API gate would reject anyway).
 // The refusal is named, so the API shows it on the server (issue #900).
+//
+// A stopped id's set is at rest, so its refusal is a fact about the world: it
+// leaves the torn verdict, and the next start or hydrate is refused (issue
+// #3204). A running id's refusal leaves none: its world is being written, and
+// the tear may be one the game repairs.
 func TestSnapshotTriggerCorruptWorkingSetRefusedPrePack(t *testing.T) {
-	tr := &fakeTransfer{}
-	m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
+	for _, tc := range []struct {
+		name        string
+		running     bool
+		wantVerdict bool
+	}{
+		{name: "stopped", wantVerdict: true},
+		{name: "running", running: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &fakeTransfer{}
+			m := newManager(t, &fakeDriver{}, &fakeControl{reply: "ok"}).WithTransfer(tr)
+			m.fsckRetryDelay = 0
+			if tc.running {
+				startRunning(t, m)
+			}
 
-	// A torn region (size not a 4096 multiple) — the #703 reproduction shape.
-	seedWorkingSet(t, m, s1, healthyRegion()[:3*fsckSector-10])
+			// A torn region (size not a 4096 multiple) — the #703 reproduction shape.
+			seedWorkingSet(t, m, s1, tornRegion())
 
-	res := m.Handle(context.Background(), snapshotCmd())
-	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
-		res.TransferFailureReason != session.TransferFailureReasonWorkingSetCorrupt {
-		t.Fatalf("SnapshotTrigger over corrupt set = %+v, want transfer-failed, named working set corrupt", res)
+			res := m.Handle(context.Background(), snapshotCmd())
+			if res.Success || res.ErrorCode != session.CommandErrorTransferFailed ||
+				res.TransferFailureReason != session.TransferFailureReasonWorkingSetCorrupt {
+				t.Fatalf("SnapshotTrigger over corrupt set = %+v, want transfer-failed, named working set corrupt", res)
+			}
+			if len(tr.snapshots) != 0 || len(tr.packs) != 0 {
+				t.Fatalf("corrupt working set must not be packed/uploaded; snapshots = %v, packs = %v", tr.snapshots, tr.packs)
+			}
+			if got := tornVerdictOnDisk(t, filepath.Join(m.scratchDir, s1)); got != tc.wantVerdict {
+				t.Fatalf("torn verdict on disk = %v, want %v", got, tc.wantVerdict)
+			}
+		})
 	}
-	if len(tr.snapshots) != 0 {
-		t.Fatalf("corrupt working set must not be packed/uploaded; snapshots = %v", tr.snapshots)
+}
+
+// A start, and a restart's relaunch, over a torn working set are refused before
+// the launch writes anything into it (issue #3204): not the server.properties
+// seed, not the launch's edits, and the driver is not started. The set may hold
+// the only copy of the world, and the game would rewrite the regions it cannot
+// read. The refusal leaves the torn verdict.
+func TestLaunchRefusesATornWorkingSet(t *testing.T) {
+	edits := []session.FileEdit{{Path: "ops.json", Content: []byte("[]")}}
+	t.Run("start", func(t *testing.T) {
+		d := &fakeDriver{}
+		m := newManager(t, d, nil)
+		seedWorkingSet(t, m, s1, tornRegion())
+		dir := filepath.Join(m.scratchDir, s1)
+		cmd := startCmd()
+		cmd.PropertiesSeed = []byte("server-port=25565\n")
+		cmd.LaunchEdits = edits
+
+		res := m.Handle(context.Background(), cmd)
+
+		if res.Success || res.ErrorCode != session.CommandErrorWorkingSetTorn {
+			t.Fatalf("start over a torn set = %+v, want working_set_torn", res)
+		}
+		if n := d.startCount(); n != 0 {
+			t.Fatalf("driver started %d times, want none", n)
+		}
+		for _, name := range []string{serverPropertiesFile, "ops.json"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s in the torn set after the refusal (err %v), want nothing written", name, err)
+			}
+		}
+		if !tornVerdictOnDisk(t, dir) {
+			t.Fatal("no torn verdict in the working dir after the refusal")
+		}
+	})
+	t.Run("restart", func(t *testing.T) {
+		d := &fakeDriver{}
+		m := newManager(t, d, nil)
+		startRunning(t, m)
+		seedWorkingSet(t, m, s1, tornRegion())
+		dir := filepath.Join(m.scratchDir, s1)
+		cmd := session.Command{CommandID: "r1", ServerID: s1, Kind: "RestartServer", LaunchEdits: edits}
+
+		res := m.Handle(context.Background(), cmd)
+
+		if res.Success || res.ErrorCode != session.CommandErrorWorkingSetTorn {
+			t.Fatalf("restart over a torn set = %+v, want working_set_torn", res)
+		}
+		if n := d.startCount(); n != 1 {
+			t.Fatalf("driver started %d times, want only the start before the restart", n)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "ops.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ops.json in the torn set after the refusal (err %v), want nothing written", err)
+		}
+		if !tornVerdictOnDisk(t, dir) {
+			t.Fatal("no torn verdict in the working dir after the refusal")
+		}
+	})
+}
+
+// A region check that fails to read the set does not lift a torn verdict (issue
+// #3204): the hydrate and the launch are still refused. The check is best
+// effort, so its error lets a set with no verdict through; a verdict is what an
+// earlier check of the set at rest found.
+func TestACheckErrorDoesNotLiftATornVerdict(t *testing.T) {
+	for _, kind := range []string{"HydrateTrigger", "StartServer"} {
+		t.Run(kind, func(t *testing.T) {
+			d := &fakeDriver{}
+			tr := &fakeTransfer{}
+			m := newManager(t, d, nil).WithTransfer(tr)
+			m.regions = &countingChecker{err: errors.New("test: region read failed")}
+			seedWorkingSet(t, m, s1, healthyRegion())
+			plantTornVerdict(t, filepath.Join(m.scratchDir, s1))
+			cmd := hydrateCmd()
+			if kind == "StartServer" {
+				cmd = startCmd()
+			}
+
+			res := m.Handle(context.Background(), cmd)
+
+			if res.Success || res.ErrorCode != session.CommandErrorWorkingSetTorn {
+				t.Fatalf("%s over a set with a verdict = %+v, want working_set_torn", kind, res)
+			}
+			if len(tr.hydrated) != 0 || d.startCount() != 0 {
+				t.Fatalf("hydrated %v, started %d times; want neither", tr.hydrated, d.startCount())
+			}
+		})
+	}
+}
+
+// A launch first ends what the driver left running for the server, so that the
+// set it checks is at rest (issue #3204). A leftover it cannot end refuses the
+// launch UNAVAILABLE, as it refuses a hydrate (issue #3678), and nothing is
+// judged: a tear read while a container may still write is no fact about the
+// world, and a verdict from it would block the server for good.
+func TestALaunchWhoseLeftoverCannotBeEndedRunsNoCheck(t *testing.T) {
+	g := &fakeGuard{endErr: errLeftover}
+	d := &fakeDriver{}
+	m := newManager(t, guardedDriver{d, g}, nil)
+	checker := &countingChecker{report: regioncheck.Report{
+		Scanned: 1, Corrupt: []regioncheck.Finding{{Path: "region/r.0.0.mca", Reason: regioncheck.ReasonTruncatedChunk}},
+	}}
+	m.regions = checker
+	seedWorkingSet(t, m, s1, tornRegion())
+
+	res := m.Handle(context.Background(), startCmd())
+
+	if res.Success || res.ErrorCode != session.CommandErrorUnavailable {
+		t.Fatalf("start with a leftover it cannot end = %+v, want unavailable", res)
+	}
+	if n := checker.callCount(); n != 0 {
+		t.Fatalf("region check ran %d times, want none", n)
+	}
+	if tornVerdictOnDisk(t, filepath.Join(m.scratchDir, s1)) {
+		t.Fatal("a torn verdict was written without the set at rest")
+	}
+	if n := d.startCount(); n != 0 {
+		t.Fatalf("driver started %d times, want none", n)
 	}
 }
 
