@@ -134,7 +134,10 @@ class _TransferFailureReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[
     the Worker's snapshot walk would refuse to pack: a directory deeper than the
     member-name rule's depth or a path longer than its path bound
     (proto/contract/member_name_limits.json). The Worker refuses it before its
-    swap, so swap_began is false and the working dir is as it was.
+    swap, so swap_began is false and the working dir is as it was. A
+    SnapshotTrigger carries it too when the snapshot walk, or a running
+    server's settle scan, refused the working set for such a member (issue
+    #3342). Nothing was uploaded.
     """
     TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: _TransferFailureReason.ValueType  # 2
     """A SnapshotTrigger refused the working set because its pre-pack region check
@@ -158,7 +161,10 @@ TRANSFER_FAILURE_REASON_MEMBER_NAME_REFUSED: TransferFailureReason.ValueType  # 
 the Worker's snapshot walk would refuse to pack: a directory deeper than the
 member-name rule's depth or a path longer than its path bound
 (proto/contract/member_name_limits.json). The Worker refuses it before its
-swap, so swap_began is false and the working dir is as it was.
+swap, so swap_began is false and the working dir is as it was. A
+SnapshotTrigger carries it too when the snapshot walk, or a running
+server's settle scan, refused the working set for such a member (issue
+#3342). Nothing was uploaded.
 """
 TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT: TransferFailureReason.ValueType  # 2
 """A SnapshotTrigger refused the working set because its pre-pack region check

@@ -1972,7 +1972,9 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 				return fail(cmd.CommandID, session.CommandErrorServerPropertiesUnreadable,
 					fmt.Sprintf("instancemanager: snapshot refused: could not quiesce running world: %v", cause))
 			}
-			return fail(cmd.CommandID, session.CommandErrorTransferFailed,
+			// A settle scan the member-name rule refused is named (issue #3342): the
+			// pack would refuse the same tree, so no tick's retry clears it.
+			return failSnapshot(cmd.CommandID, cause,
 				fmt.Sprintf("instancemanager: snapshot refused: quiesce_unavailable (could not quiesce running world: %v)", cause))
 		}
 	}
@@ -2102,8 +2104,7 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		// that entire window risked permanent save-off on a worker crash mid-upload.
 		spoolPath, cleanup, err := m.transfer.PackSnapshot(cmdCtx, workingDir)
 		if err != nil {
-			return fail(cmd.CommandID, session.CommandErrorTransferFailed,
-				fmt.Sprintf("instancemanager: snapshot pack: %v", err))
+			return failSnapshot(cmd.CommandID, err, fmt.Sprintf("instancemanager: snapshot pack: %v", err))
 		}
 		// The spool is removed on every path out of here, and once only: the tail below
 		// removes it early, before the tree sync (issue #3999).
@@ -2202,8 +2203,7 @@ func (m *Manager) snapshotBody(ctx, cmdCtx context.Context, cmd session.Command,
 		// combined Snapshot (pack+upload) — there is no save-off to release between them.
 		_, err := m.transfer.Snapshot(cmdCtx, cmd.TransferURL, cmd.TransferToken, workingDir, baseGeneration, m.workerID)
 		if err != nil {
-			return fail(cmd.CommandID, session.CommandErrorTransferFailed,
-				fmt.Sprintf("instancemanager: snapshot: %v", err))
+			return failSnapshot(cmd.CommandID, err, fmt.Sprintf("instancemanager: snapshot: %v", err))
 		}
 		if !att.commit() {
 			return m.skipAbandonedTail(cmd)
@@ -3066,7 +3066,8 @@ func scanRegionDir(dirFd int, path string, depth int, state regionState) error {
 		entryPath := filepath.Join(path, name)
 		if entry.IsDir() {
 			if depth+1 > settleScanMaxDepth {
-				return fmt.Errorf("instancemanager: working set is nested deeper than %d directories at %q", settleScanMaxDepth, entryPath)
+				return fmt.Errorf("instancemanager: working set is nested deeper than %d directories at %q: %w",
+					settleScanMaxDepth, entryPath, scratchformat.ErrMemberNameRefused)
 			}
 			fd, err := settleOpenDirAt(dirFd, name)
 			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
@@ -5963,6 +5964,18 @@ func fail(commandID string, code session.CommandErrorCode, msg string) session.C
 func failHydrate(commandID string, swapBegan bool, msg string) session.CommandResult {
 	res := fail(commandID, session.CommandErrorTransferFailed, msg)
 	res.SwapBegan = &swapBegan
+	return res
+}
+
+// failSnapshot builds the CommandErrorTransferFailed result of a snapshot that
+// failed with err. A working set one of its walks refuses by the member-name rule
+// is named, as the hydrate names it, so the API answers a backup with it (issue
+// #3342).
+func failSnapshot(commandID string, err error, msg string) session.CommandResult {
+	res := fail(commandID, session.CommandErrorTransferFailed, msg)
+	if errors.Is(err, scratchformat.ErrMemberNameRefused) {
+		res.TransferFailureReason = session.TransferFailureReasonMemberNameRefused
+	}
 	return res
 }
 
