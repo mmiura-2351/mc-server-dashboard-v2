@@ -103,8 +103,10 @@ from mc_server_dashboard_api.servers.application.files import (
     DirListing,
     DownloadFile,
     ListDir,
+    ListFileVersions,
     MakeDir,
     ReadFile,
+    ReadFileVersion,
     RenameFile,
     RollbackFile,
     SearchFiles,
@@ -1166,6 +1168,71 @@ async def test_a_rollback_below_a_file_is_409_destination_exists(
         community_id=community_id, server_id=server_id, rel_path="."
     )
     assert [(e.name, e.kind) for e in root] == [("a", FileEntryKind.FILE)]
+
+
+# 12 fsyncs, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(12 * 10 + 30)
+@pytest.mark.parametrize(
+    ("door", "path", "version_id", "status", "body"),
+    [
+        ("history", "n" * 300, None, 200, {"path": "n" * 300, "versions": []}),
+        ("version", "n" * 300, "00000000000000000000-deadbeef", 404, None),
+        ("version", "f.txt", "v" * 300, 404, None),
+        ("rollback", "f.txt", "v" * 300, 404, None),
+    ],
+)
+async def test_an_over_long_name_at_a_version_door_is_a_miss_on_fs(
+    door: str,
+    path: str,
+    version_id: str | None,
+    status: int,
+    body: dict[str, object] | None,
+    tmp_path: Path,
+) -> None:
+    # Once a file is edited, fs holds a version ring, and a 300-byte path
+    # component or version_id asked of it raised a raw ENAMETOOLONG, a 500
+    # (issue #4521). Such a name holds nothing, so each door answers what it
+    # answers for a path or version that is not there, as a read of an
+    # over-long name does (#2394). Through the real routes, the use cases and
+    # Storage.
+    community, server = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_stopped_server(community, server))
+    file_store = StorageFileStoreAdapter(storage=FsStorage(tmp_path))
+    for content in (b"v1", b"v2"):
+        await file_store.write_file(
+            community_id=ServerCommunityId(community),
+            server_id=ServerScopeId(server),
+            rel_path="f.txt",
+            content=content,
+        )
+    app = cast(FastAPI, _app(member=True, allow=True))
+    app.dependency_overrides[get_list_file_versions] = lambda: ListFileVersions(
+        uow=uow, file_store=file_store
+    )
+    app.dependency_overrides[get_read_file_version] = lambda: ReadFileVersion(
+        uow=uow, file_store=file_store
+    )
+    app.dependency_overrides[get_rollback_file] = lambda: RollbackFile(
+        uow=uow, file_store=file_store
+    )
+    client = _client(app)
+
+    if door == "rollback":
+        resp = client.post(
+            _url(community, server, "/rollback"),
+            params={"path": path},
+            json={"version_id": version_id},
+        )
+    else:
+        params = {"path": path}
+        if version_id is not None:
+            params["version_id"] = version_id
+        resp = client.get(_url(community, server, f"/{door}"), params=params)
+
+    assert resp.status_code == status
+    if body is not None:
+        assert resp.json() == body
 
 
 def test_a_rollback_of_a_managed_jar_is_409_content_dir_protected() -> None:

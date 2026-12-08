@@ -14,8 +14,8 @@ import { ApiError, api } from "../api/client.ts";
 import { saveUrlAs } from "../api/download.ts";
 import {
   MAX_CONSOLE_LINE_BYTES,
-  MAX_SERVER_NAME_LENGTH,
-  serverNameFits,
+  MAX_NAME_LENGTH,
+  nameFits,
   utf8ByteLength,
 } from "../api/limits.ts";
 import { apiPath } from "../api/path.ts";
@@ -1862,7 +1862,7 @@ function Settings({
   const slugOk = slugValid(slug);
   // An unchanged name is not sent (#3988), so a server stored with a longer
   // name before the limit (#3915) can still save its other settings.
-  const nameOk = name === server.name || serverNameFits(name);
+  const nameOk = name === server.name || nameFits(name);
   const canDelete = can("server:delete", { serverId: server.id });
   const deleteHeldId = useId();
   // A hold the Worker's refusal of the final snapshot keeps, with no bound,
@@ -2044,7 +2044,7 @@ function Settings({
           {!nameOk && (
             <span className="field-error">
               {t("serverDetail.settings.nameTooLong", {
-                max: MAX_SERVER_NAME_LENGTH,
+                max: MAX_NAME_LENGTH,
               })}
             </span>
           )}

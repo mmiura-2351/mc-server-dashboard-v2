@@ -139,6 +139,7 @@ export const ja: Record<TranslationKey, string> = {
   "common.fieldError.tooLarge": "値が大きすぎます。",
   "common.fieldError.badFormat": "形式が正しくありません。",
   "common.fieldError.invalid": "値が正しくありません。",
+  "common.nameTooLong": "名前は{max}文字までです。",
   "common.databaseUnavailable":
     "現在、ダッシュボードのデータベースを利用できません。しばらくしてから再度お試しください。",
   "common.lifecycleLockLost":
@@ -894,6 +895,7 @@ export const ja: Record<TranslationKey, string> = {
     "周期は間隔かCron式のどちらか一方のみを指定してください。",
   "schedules.error.intervalTooShort": "間隔は60秒以上にしてください。",
   "schedules.error.invalidTimezone": "タイムゾーンが正しくありません。",
+  "schedules.error.intervalTooLong": "間隔は{max}時間までです。",
   "schedules.error.invalidName": "名前が正しくありません。",
   "schedules.error.nameExists": "その名前のスケジュールは既に存在します。",
   "schedules.error.invalidCommand": "実行するコマンドを入力してください。",
@@ -1038,7 +1040,7 @@ export const ja: Record<TranslationKey, string> = {
   "files.error.platformManagedPath":
     "server.properties はプラットフォームが管理しているため、そのパスにディレクトリを置くことはできません。",
   "files.error.reservedName":
-    "サーバーファイルの最上位では、.mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
+    "サーバーファイルでは、どの階層でも .dir という名前と、最上位で .mcsd_generation で始まる名前はプラットフォームが使用するため予約されています。別の名前を指定してください。",
   "files.error.invalidArchive":
     "アーカイブを読み取れませんでした。破損している、途中で切れている、またはパスワードで保護されている可能性があります。何も展開されていません。",
   "files.error.unencodableText":
@@ -2039,8 +2041,6 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.error.busy": "別の操作が進行中です。しばらくお待ちください。",
   "plugins.error.invalidPath":
     "無効なファイルです。{nouns}としてアップロードできるのは .jar ファイルのみです。",
-  "plugins.error.contentDirIsFile":
-    "サーバーの{nouns}用フォルダがあるべき場所に同名のファイルがあるため、{noun}を保存できません。",
   "plugins.error.inTheWay":
     "サーバーのファイルの中に、{noun}のファイルの妨げになっているものがあります。{noun}のファイルが置かれる名前にあるファイル・フォルダ・リンクか、{nouns}用フォルダがあるべき場所にあるファイルです。{nouns}用フォルダがあるべき場所にあるファイルの場合は、ファイルタブで移動または削除してから、もう一度お試しください。",
   "plugins.error.invalidFilename":
