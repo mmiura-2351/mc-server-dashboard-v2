@@ -213,6 +213,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidLifecycleTransitionError,
     LifecycleTransitionConflictError,
     NoEligibleWorkerError,
+    PinnedWorkerUnavailableError,
     ServerAssignedError,
     ServerError,
     ServerNotRunningError,
@@ -376,6 +377,9 @@ def _failure_detail(exc: ServerError) -> str:
         return "worker unavailable"
     if isinstance(exc, NoEligibleWorkerError):
         return "no eligible worker"
+    if isinstance(exc, PinnedWorkerUnavailableError):
+        # The server is pinned to a Worker that cannot take it (issue #4096).
+        return "pinned worker unavailable"
     if isinstance(exc, BackupCorruptError):
         return "backup corrupt"
     if isinstance(exc, BackupTooLargeError):
