@@ -491,8 +491,14 @@ whether the Worker still holds a working set at least as fresh as the store:
   (660 s at stock values). A crash takes this path when the periodic snapshot
   comes first. The snapshot captures the crash-time world, the store generation
   moves past the held one, and the Worker drops its scratch. A Worker that comes
-  back advertising nothing for the server, an older generation, or generation 0
-  (its boot check judged the scratch torn) takes this path too.
+  back advertising nothing for the server or an older generation takes this
+  path too.
+
+A scratch the Worker judged torn is advertised at the generation it records, so
+its restart takes either path, and the Worker refuses it `WORKING_SET_TORN`. The
+reconciler retries it under its backoff, and each retry is refused until an
+operator has recovered the world ([`STORAGE.md`](STORAGE.md) Section 4.7, issue
+#3204).
 
 Until the restart, a `start` answers `409 invalid_transition`, because the intent
 already is running. To bring the server back sooner, stop it and start it again.

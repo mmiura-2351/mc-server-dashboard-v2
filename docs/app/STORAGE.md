@@ -1730,11 +1730,10 @@ reclaim this tree. A retained tree can therefore be arbitrarily old even while t
 snapshotted successfully elsewhere — what remains true is that a success on B publishes
 B's working set, never this tree.
 
-The case this gets right is the torn-world path: a torn `<scratch>/<id>` fails the
-boot region fsck, the Worker rewrites its generation marker to 0 so every registration
-advertises generation 0 (CONTROL_PLANE.md Section 4.1), and the API's skip gate dispatches
-a hydrate — and retaining the older *intact* tree is better than retaining the torn one.
-The cost is real and goes the other way when the newer tree is fine: the discarded set is the store
+A torn `<scratch>/<id>` does not reach this choice: a hydrate refuses a set that
+carries a torn verdict, or that its own region check finds torn, before it displaces
+anything, so the set stays where it is for an operator (Section 4.7). The cost of
+oldest-wins is real when the newer tree is fine: the discarded set is the store
 copy **plus everything Minecraft wrote since**, none of which was published either, so it
 can be strictly newer than the tree retained. (Concretely: a server whose snapshots keep
 being refused by the integrity gate runs for days, an operator's `restore_backup` bumps
@@ -1757,8 +1756,9 @@ and the ordinary displace path runs, so world-less junk in the slot can never sh
 real world. That is the same "holds a working set" test the held-server scan applies.
 
 The policy is deliberately **not** health-aware — the Worker does not fsck both trees to
-pick the better one, because that puts a region scan on the hydrate
-path and makes the rule unpredictable under partial failures.
+pick the better one, because that makes the rule unpredictable under partial failures.
+The hydrate's region check of the live set (Section 4.7) only refuses a torn set; it
+never weighs the two trees.
 
 **Lifecycle.** The displaced tree is **never GC'd automatically on server delete**
 — it is the last surviving copy of the world exactly when it is most needed. It is
@@ -1817,9 +1817,9 @@ reclaims; the trees wait for a boot whose sweep succeeds. The sweep itself stays
 serving every other server — which is exactly why the reclaims check it rather than assume
 it. The same signal gates one more boot step, for the same reason applied to reading rather
 than deleting: the held-server scan advertises the recorded generations **unjudged** (and
-rewrites no marker) when the sweep did not succeed, because its region fsck would otherwise
-read a live orphan's world mid-write and the generation 0 that follows dispatches a hydrate over it
-(CONTROL_PLANE.md Section 4.1).
+writes no torn verdict) when the sweep did not succeed, because its region fsck would
+otherwise read a live orphan's world mid-write, and the verdict that follows would block a
+live server (CONTROL_PLANE.md Section 4.1).
 
 **Scratch capacity.** One hydrate that displaces a live working set peaks at **three
 world-sized copies of that server**: the unpacked temp tree, the retained
@@ -1875,12 +1875,12 @@ WARN  displaced recovery tree for unknown/unassigned server found at boot; manua
 2. **Assess the world.** The displaced tree is a plain working-set directory (the
    same layout the Worker normally holds in `<scratch>/<id>`). Its `.mcsd_generation`
    marker reads `v2 <generation> <mac>` (Section 8), so the generation the tree was
-   published as is the second field. A tree displaced because
-   the boot region fsck judged it **torn** carries a marker recording generation `0`:
-   the Worker rewrote it so the verdict reached the API, and the generation the tree was
-   actually at survives only as `recorded_generation` in that boot's `held set has a
-   corrupt region` `WARN` for the server id. Grep the Worker log for it before judging
-   how old the tree is. `level.dat` and
+   published as is the second field. A torn set is no longer displaced (Section 4.7),
+   but a tree an earlier Worker version displaced because its boot region fsck judged
+   it **torn** carries a marker recording generation `0`: that version rewrote it so the
+   verdict reached the API, and the generation the tree was actually at survives only
+   as `recorded_generation` in that boot's `held set has a corrupt region` `WARN` for
+   the server id. Grep the Worker log for it before judging how old the tree is. `level.dat` and
    region dirs live under `world/` inside the displaced tree (e.g.
    `.displaced-<id>/world/level.dat`, `.displaced-<id>/world/region/`). Inspect
    those paths to confirm the world data looks intact. **Check its age.** Under
@@ -2106,6 +2106,67 @@ order the two run in, one tree survives beside the newly hydrated one: the kept 
 the hydrate got there first, the displaced set (put into the slot by whichever of the two
 finds it empty) if the sweep did. When both try to fill the same empty slot, one rename
 wins and the loser leaves its tree under its own aside name for the reclaim that owns it.
+
+### 4.7 Recovering a torn working set
+
+A server's working set on a Worker is **torn** when a region check of the set at rest
+finds a corrupt region file (issue #3204). Four checks can find it: the boot's held-set
+scan when its container orphan sweep succeeded, a hydrate, a launch (a start or a
+restart's relaunch), and a stopped server's snapshot, a stop's final snapshot included
+(CONTROL_PLANE.md Sections 4.1 and 5). A running server's snapshot refuses a tear but
+does not record it. The Worker records it in a verdict file beside the generation
+marker, `<scratch>/<id>/.mcsd_generation.torn`, and from then on refuses to launch the
+set or to hydrate over it, `WORKING_SET_TORN` (CONTROL_PLANE.md Section 7). The set may
+hold the only copy of the world: what the game wrote since the last snapshot that
+published, which the tear kept from publishing. So the Worker neither boots it, which
+would let the game rewrite the regions it cannot read, nor replaces it with the store's
+copy. It writes nothing to the set but the verdict, and the verdict leaves only with the
+directory: when an operator moves the directory away (below), or when the server's
+delete reclaims it.
+
+**What the operator sees.** A start or a restart answered `409 working_set_torn`, and,
+once a snapshot was refused, the server page's corrupt notice
+([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.4). On the Worker, the check that found
+the tear logs a `WARN` naming the server, the working dir, the generation the marker
+records (`recorded_generation`) and the first corrupt file (`example`, `reason`):
+
+```
+WARN  working set has a corrupt region; recorded it torn: the Worker neither launches it nor hydrates over it until an operator recovers it (STORAGE.md Section 4.7)  server_id=<id>  working_dir=<scratch>/<id>  recorded_generation=<g>  corrupt=<n>  scanned=<total>  example=r.0.0.mca  reason=truncated_chunk
+```
+
+The boot scan's line reads `held set has a corrupt region; recorded it torn`, and each
+later refusal logs `start refused: the working set carries a torn verdict` or
+`hydrate refused: …`.
+
+**Steps,** on the Worker host the `WARN` names:
+
+1. **Stop the server**, if it is not stopped. Its final snapshot is refused, so the
+   stop releases it and the Worker keeps the set (Section 4.6).
+2. **Archive `<scratch>/<id>` whole,** marker and verdict included, then move the
+   directory out of the scratch root. With the directory gone, the Worker holds
+   nothing for the server: its next registration does not advertise it, and nothing
+   is left for a hydrate to refuse.
+3. **Recover the world,** in one of three ways:
+   - repair the archived world offline, then upload it as a backup and restore it
+     (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
+     `restore_backup`);
+   - restore a backup you have verified;
+   - accept the store's copy, the last snapshot that published, and lose what the game
+     wrote since.
+4. **Start the server.** Its start hydrates the store's copy, the restored world in the
+   first two cases.
+
+Repair in place is not supported: a store write, such as a backup restore, makes the
+server's next start hydrate over the repaired set. The server's own code can write in the
+working-set root, so it can create the verdict file on a sound set too. That blocks only
+that server, and the same steps recover it.
+
+**What this does not cover yet.** The verdict lives on the Worker that holds the set.
+The API does not read it yet (`HeldServer.torn` is advertised and ignored), so it does
+not keep the server on that Worker: a start the API places on another Worker hydrates
+the store's copy there and boots it, and the torn set stays where it was. A server
+deleted while it holds a torn set is reclaimed as any other, the set and its verdict
+included (Section 4.6), so archive the set before deleting the server.
 
 ---
 
@@ -3122,9 +3183,13 @@ final snapshot answered in time carries it, and when its own gate answers
 `422 working_set_corrupt`. It is the same server condition as Section 4.5's,
 with no file names, and the next publish that commits clears it. The server's
 page shows it with its recovery ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section
-6.4): **stop the server → restore a backup → the next start re-hydrates the
-restored set** (the restore bumps the working-set generation, so the Worker
-sees `held < store` and replaces its corrupt scratch, as in Section 4.5). A late
+6.4): **stop the server; it then cannot start until a platform administrator has
+recovered the world** (Section 4.7). A check of the set at rest, the stop's final
+snapshot's or else the next hydrate's or launch's, records it torn, so the Worker that
+holds it refuses the server's next hydrate and launch: a backup restore and a start no longer replace the corrupt scratch, which may
+hold progression the store lacks (issue #3204). That holds on the Worker that holds the
+set; a start the API places on another Worker hydrates the store's copy there (Section
+4.7). A late
 final-snapshot result does not record it. Nor does an on-demand snapshot, whose
 backup already fails in front of the operator; the next periodic snapshot does.
 
@@ -3178,7 +3243,7 @@ writable by the server's own code, so the marker's value is authenticated
 is HMAC-SHA256, in hex, over the server id followed by the generation as eight
 big-endian bytes. Both writers sign: the hydrate, which writes the marker into
 the unpacked tree before swapping it in, and the running-id snapshot's stamp.
-So does the boot scan's torn-verdict rewrite. Every reader verifies: the boot
+Every reader verifies: the boot
 held-set scan, the scan before each registration, and the snapshot's base
 generation. A marker that does not verify reads as generation 0, which makes
 the next start hydrate. That covers a bare number (every marker written before

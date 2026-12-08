@@ -1202,9 +1202,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   region files are damaged" (#900). It says the latest snapshot was not saved
   and why, that the stored copy is unchanged and each snapshot is refused until
   this is resolved, and the recovery of [`STORAGE.md`](../app/STORAGE.md)
-  Section 8: stop the server and restore a backup; the next start loads the
-  restored world, so changes since that backup are lost. The refusal names no
-  files, so the notice lists none. It is cleared, and shown beside the "could
+  Section 8: stop the server; it then cannot start until a platform
+  administrator has recovered the world (runbook `STORAGE.md` Section 4.7,
+  #3204). The refusal names no files, so the notice lists none. It is cleared, and shown beside the "could
   not be confirmed" notice, as the one above.
 - Metrics strip: CPU / memory / players from the `metrics` stream (sparkline,
   last N samples, client-side only).
@@ -2050,6 +2050,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   the server made that folder while it ran, that while it is there the host's
   automatic saves of those files and the save when the server stops fail too,
   and that the Files tab cannot remove it (6.7, #3342);
+  `working_set_torn` on a start or a restart says the server's world on its
+  host is damaged, that the host keeps that world as it is, since it may hold
+  changes the saved copy lacks, and that the host does not start the server
+  until a platform administrator has recovered the world
+  ([`STORAGE.md`](../app/STORAGE.md) Section 4.7, #3204);
   `launch_file_is_a_directory` on a start or a restart says the server's
   `ops.json` or `whitelist.json` is a folder, so its player-group change
   could not be written, and to stop the server if Stop is offered, then
