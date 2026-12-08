@@ -1155,11 +1155,11 @@ scratch directory are watched only when they share that filesystem. It reads
 nothing on a generic S3 store. So set up a check on the host too.
 
 This script checks the directory of each volume in `VOLUMES` and each path in
-`EXTRA_DIRS`, measured as SeaweedFS measures it. It prints a line for each one with less than
-`THRESHOLD` percent free and for each one it could not measure, and exits 1 if
-it printed any. On a single host the volumes share one filesystem, so a full
-disk prints one line per volume. It runs as root, because the volume
-directories under `/var/lib/docker` are closed to other users.
+`EXTRA_DIRS`, measured as SeaweedFS measures it. It prints a line for each one
+with less than `THRESHOLD` percent free and for each one it could not measure,
+and exits 1 if it printed any. On a single host the volumes share one
+filesystem, so a full disk prints one line per volume. It runs as root, because
+the volume directories under `/var/lib/docker` are closed to other users.
 
 - `VOLUMES` holds Docker volume names, `<project>_<volume>`. They are
   `mcsd_seaweedfs-data` and `mcsd_db-data` for the `mcsd` project that
