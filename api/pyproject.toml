@@ -15,7 +15,7 @@ dependencies = [
     # protobuf major is bounded to 7 to match the generator (grpcio-tools 1.85.3
     # emits protobuf-7 code); 7.36.2 (2026-09-17) was the newest 7.x release
     # outside the 7-day cooldown when it moved (#4196).
-    "grpcio>=1.85.4,<1.86",
+    "grpcio>=1.86.0,<1.87",
     "protobuf>=7.36.2,<8",
     # API framework stack (ARCHITECTURE.md Section 7.4). 0.x libraries cap the
     # next minor; 1.x+/2.x cap the next major (docs/dev/DEPENDENCIES.md Section 1). All
@@ -25,7 +25,7 @@ dependencies = [
     # (Section 3) as of this change; cap the next minor. 0.142.0+ ships the
     # native OpenTelemetry HTTP metrics the app records with (#3563).
     "fastapi>=0.165.0,<0.166",          # 2026-11-07
-    "uvicorn>=0.54.0,<0.55",            # 2026-05-24
+    "uvicorn>=0.55.0,<0.56",            # 2026-05-24
     # Structured-concurrency primitives. Already in the tree through Starlette,
     # which cancels a streaming response through an anyio cancel scope when the
     # client disconnects; the download streams shield their resource cleanup
@@ -108,7 +108,7 @@ dependencies = [
     # servers/adapters/ (the domain stays stdlib-only; the import-linter
     # contract below pins that). 2.7 (2025-10-21) is well outside the 7-day
     # cooldown (Section 3); cap the next major.
-    "cronsim>=2.8,<3",                  # 2025-10-21
+    "cronsim>=2.9,<3",                  # 2025-10-21
 ]
 
 [dependency-groups]
