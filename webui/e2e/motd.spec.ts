@@ -180,3 +180,23 @@ test("undoing a recolour in the MOTD text box keeps the selection", async ({
   await page.getByRole("button", { name: "Red", exact: true }).click();
   await expectRawMotd(page, "§cABCD hi");
 });
+
+// A redo with nothing to redo changes nothing and keeps the selection, also
+// when the browser still holds a redo step that a recolour made stale.
+test("a redo with nothing to redo in the MOTD text box keeps the selection", async ({
+  page,
+  request,
+}) => {
+  const box = await openMotdEditor(page, request);
+  await box.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("y");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.getByRole("button", { name: "Gold", exact: true }).click();
+  await page.keyboard.press("Control+Shift+z");
+  await page.getByRole("button", { name: "Red", exact: true }).click();
+  await expectRawMotd(page, "§cABCD");
+});
