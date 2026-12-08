@@ -975,7 +975,10 @@ reachable. Only those doors refuse it. A backup of the object store holds the
 markers as `.dir` members, so a backup upload and a restore cannot refuse the
 name, and a server import and a snapshot of the running server's files do not
 either. A `.dir` file that arrives by one of those still collides with the
-marker on the object backend.
+marker on the object backend. So that such a backup still extracts through the
+files-API upload, an extract reads an empty member whose last component is
+`.dir` as the marker it is: it makes the folder, judged as a make-dir of it is,
+on both backends, and writes no file. A `.dir` member with content is refused.
 
 ### 3.5 File version retention / rollback
 

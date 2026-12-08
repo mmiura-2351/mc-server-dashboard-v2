@@ -840,7 +840,10 @@ async def upload_file(
     Worker's generation marker — or under one is 422 ``reserved_name``, refused in
     the same pre-write scan on the resulting path. So is one whose resulting path
     has a component named exactly ``.dir``, the object store's directory marker
-    (issue #4538).
+    (issue #4538), with one exception on extract: an empty member whose last
+    component is ``.dir`` is that marker, as a backup of the object store holds
+    an empty folder. It makes its folder as a make-dir would, judged as one, and
+    is not written as a file; a ``.dir`` member with content is refused.
 
     **The member-name rule (issues #3969, #3973).** A path more than 128
     directory levels deep is 422 ``path_too_deep`` (the root is level 0 and only
