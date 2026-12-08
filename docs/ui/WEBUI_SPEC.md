@@ -1487,6 +1487,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   stats, jar-pool stats.
 - **Users**: paginated table (username, email, active, admin flag,
   created_at); actions: deactivate/reactivate, grant/revoke admin, delete.
+  In the create dialog, an empty username, email or password, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4719).
 - **Communities**: paginated table of all communities (name, id, member/server
   counts) from `GET /admin/communities`; provision dialog (name + initial owner
   user; a name over 100 characters is an inline error before anything is sent,
