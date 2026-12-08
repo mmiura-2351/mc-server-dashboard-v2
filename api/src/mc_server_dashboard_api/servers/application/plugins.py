@@ -402,6 +402,7 @@ async def refuse_what_is_in_the_way(
     rel_path: str,
     sha256: str | None,
     moved_from: str | None = None,
+    own_name: bool = False,
 ) -> None:
     """Refuse to put a jar at ``rel_path`` while something else stands there.
 
@@ -413,6 +414,9 @@ async def refuse_what_is_in_the_way(
     bytes as the file at ``moved_from`` that a move takes there. A write that
     landed but was taken back, as its read-back failed too (issue #4231), leaves
     such a copy, and so does a move stopped between its copy and its delete.
+    At the plugin's ``own_name``, which an update that keeps its file name
+    writes the new jar to, any file is the plugin's own jar, whatever its
+    bytes, and only a folder or a symlink is in the way (issue #4679).
     """
 
     if not await file_store.path_exists(
@@ -430,7 +434,8 @@ async def refuse_what_is_in_the_way(
         # A symlink: the read refuses it, and it is not the jar.
         found = None
     own_copy = found is not None and (
-        found == sha256
+        own_name
+        or found == sha256
         or (
             moved_from is not None
             and found
