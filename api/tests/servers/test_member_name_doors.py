@@ -568,6 +568,22 @@ async def test_the_directory_marker_name_is_reserved_at_every_door(
     assert await doors.read("seed.txt") == b"s"
 
 
+@pytest.mark.parametrize(("filename", "archive"), _ARCHIVES)
+async def test_an_extract_makes_the_folder_an_empty_marker_member_stands_for(
+    doors: _Doors, filename: str, archive: _Archive
+) -> None:
+    # A backup of the object store holds a folder make-dir created as an empty
+    # ``<folder>/.dir`` member. Extracted, it is that folder, not a file: on fs
+    # a ``.dir`` file would be listed in it.
+    content = archive({"empty/.dir": b"", "a/b.txt": b"b"})
+
+    await doors.upload(".", filename, content, extract=True)
+
+    assert await doors.names() == ["a", "empty", "seed.txt"]
+    assert await doors.names("empty") == []
+    assert await doors.read("a/b.txt") == b"b"
+
+
 # --- the running write ----------------------------------------------------------
 
 
