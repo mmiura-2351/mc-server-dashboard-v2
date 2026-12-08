@@ -1453,6 +1453,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.op.server:command": "コンソールコマンド送信",
   "communitySettings.audit.op.server:release_without_snapshot":
     "最終スナップショットなしでサーバーを切り離し",
+  "communitySettings.audit.op.server:adopt_instance":
+    "稼働中のサーバーインスタンスを引き継ぎ",
   "communitySettings.audit.op.server:admin_stop":
     "サーバー停止（プラットフォーム管理者）",
   "communitySettings.audit.op.server:admin_delete":

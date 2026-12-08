@@ -22,3 +22,14 @@ class AuditRecorder(Protocol):
     async def record(self, event: AuditEvent) -> None:
         """Append ``event`` to the trail; never raise on a write failure."""
         ...
+
+
+class NullAuditRecorder(AuditRecorder):
+    """Records nothing: the default of a use case for call sites that audit nothing.
+
+    Production wiring always passes a real recorder; the default serves the unit
+    tests that construct the use case without one.
+    """
+
+    async def record(self, event: AuditEvent) -> None:
+        return None

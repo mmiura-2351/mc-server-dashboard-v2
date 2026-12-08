@@ -87,7 +87,9 @@ files again: the start regenerated them into the store, but the instance runs it
 own working set, and its snapshots publish that set's files over the store.
 ``place_and_start`` then returns, as nothing failed; ``__call__`` answers
 ``InvalidLifecycleTransitionError``, since its start launched nothing and the
-instance may run an older working set than the store's.
+instance may run an older working set than the store's. Both write a
+``server:adopt_instance`` audit row (issue #4004): that working set is published
+over any restore or file edit made before the start.
 
 A hydrate refused ``BUSY``, ``UNAVAILABLE`` or ``EXPIRED`` is not a failure before
 dispatch in that sense either (issue #3890). It proves no instance, but it does not
@@ -127,10 +129,20 @@ import asyncio
 import datetime as dt
 import logging
 import math
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 
+from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
+from mc_server_dashboard_api.audit.domain.operations import (
+    SERVER_ADOPT_INSTANCE,
+    TARGET_SERVER,
+)
+from mc_server_dashboard_api.audit.domain.recorder import (
+    AuditRecorder,
+    NullAuditRecorder,
+)
 from mc_server_dashboard_api.servers.application.command_dispatch import (
     FAILED_STOP_ORPHAN_REASON,
 )
@@ -729,6 +741,10 @@ class StartServer:
     # The RCON password of the server.properties seed each start carries (issue
     # #2826, ``_launch``).
     token_generator: Callable[[], str] = field(default=new_rcon_password)
+    # Where a start that adopts a live instance records it (issue #4004,
+    # ``_audit_adoption``). Production wires the real recorder; the default only
+    # serves the call sites (unit tests) that assert no audit row.
+    audit: AuditRecorder = NullAuditRecorder()
 
     async def __call__(
         self,
@@ -736,7 +752,10 @@ class StartServer:
         community_id: CommunityId,
         server_id: ServerId,
         accept_eula: bool = False,
+        actor_id: uuid.UUID | None = None,
     ) -> Server:
+        # ``actor_id`` is the user whose start this is, for the audit row of an
+        # adoption (issue #4004); ``None`` for a scheduled start.
         # A server of another community is not found before the lock (issue
         # #4220): the lock's 409 server_busy would say that it exists and that
         # another operation holds it.
@@ -1053,6 +1072,7 @@ class StartServer:
                 worker_id.value,
                 server_id.value,
             )
+            await self._audit_adoption(server, actor_id)
             raise InvalidLifecycleTransitionError(str(server_id.value))
         failure = _dispatch_failure(
             server_id=server_id, kind="StartServer", outcome=outcome
@@ -1299,6 +1319,8 @@ class StartServer:
                     worker_id.value,
                     server_id.value,
                 )
+                # No user is behind the reconciler's placement.
+                await self._audit_adoption(server, None)
                 return server
             failure = _dispatch_failure(
                 server_id=server_id, kind="StartServer", outcome=outcome
@@ -1902,6 +1924,28 @@ class StartServer:
                 edits=edits,
             )
         return outcome
+
+    async def _audit_adoption(self, server: Server, actor_id: uuid.UUID | None) -> None:
+        """Record that this start kept a live instance its Worker runs (issue #4004).
+
+        Called once the placed Worker refused the hydrate ``INVALID_STATE`` and
+        :meth:`_record_running` returned. The instance's snapshots publish its own
+        working set over the store, overwriting a restore or file edit made before
+        the start (CONTROL_PLANE.md Section 5). The row is written whether or not
+        that write applied: this start found and kept the instance even when a
+        fresher report or a stop's release won the write.
+        """
+
+        await self.audit.record(
+            AuditEvent(
+                operation=SERVER_ADOPT_INSTANCE,
+                outcome=Outcome.SUCCESS,
+                actor_id=actor_id,
+                community_id=server.community_id.value,
+                target_type=TARGET_SERVER,
+                target_id=server.id.value,
+            )
+        )
 
     async def _record_running(
         self,

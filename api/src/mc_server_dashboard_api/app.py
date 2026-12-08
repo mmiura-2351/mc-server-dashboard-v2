@@ -1280,6 +1280,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         stop_intents=app.state.stop_intents,
                         start_intent_lock=app.state.start_intent_lock,
                         nothing_held=app.state.nothing_held,
+                        # A scheduled start that adopts a live instance records
+                        # it, with no actor (issue #4004).
+                        audit=LoggingAuditRecorder(
+                            SqlAlchemyAuditWriter(
+                                create_session_factory(engine),
+                                clock=AuditSystemClock(),
+                            )
+                        ),
                     ),
                     stop_server=StopServer(
                         uow=ServersUnitOfWork(
@@ -1428,6 +1436,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     stop_intents=app.state.stop_intents,
                     start_intent_lock=app.state.start_intent_lock,
                     nothing_held=app.state.nothing_held,
+                    # A placement that adopts a live instance records it, with
+                    # no actor (issue #4004).
+                    audit=LoggingAuditRecorder(
+                        SqlAlchemyAuditWriter(
+                            create_session_factory(engine), clock=AuditSystemClock()
+                        )
+                    ),
                 ),
                 make_stop_server=lambda: StopServer(
                     uow=ServersUnitOfWork(
