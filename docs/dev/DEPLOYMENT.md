@@ -1044,10 +1044,10 @@ collections take part:
   collection.
 - **The empty collection, `""`,** is where 4.55 kept the metadata log, in a
   batch of 7. 4.56 still asks for it when its `_meta` request fails, or is
-  slow to answer, and `""` then takes its 7. A store that ran 4.55 keeps the
-  `""` volumes it has: 4.56 left them as they were and wrote its log to
-  `_meta`, so after the update such a store holds 16 volumes, `mcsd` 7, `""` 7
-  and `_meta` 2.
+  slow to answer, and `""` then takes its 7. A store where 4.55 left 7 volumes
+  in `""` (as at `-volume.max=70`) keeps them: 4.56 left them as they were and
+  wrote its log to `_meta`, so after the update that store holds 16 volumes,
+  `mcsd` 7, `""` 7 and `_meta` 2.
 
 So a store holds 9 volumes after its first writes, or 16 when `""` has its 7.
 The number is chosen this way (issue #2786):
@@ -1104,7 +1104,8 @@ docker compose exec seaweedfs curl -s http://localhost:9333/dir/status
 `Topology.Max` is the budget and `Topology.Free` the slots left; under
 `Layouts`, each collection lists its writable volume ids. `volume.list` shows
 the same counts; on the probe they read `volume:9/70 active:9 free:61`, and
-`volume:16/70 active:16 free:54` on the store upgraded from 4.55.
+`volume:16/70 active:16 free:54` on the probe store upgraded after 4.55 had
+left 7 volumes in `""`.
 
 The signal that the slots have run out is `Free` at 0 while writes fail with
 `No writable volumes and no free volumes left for …` and no

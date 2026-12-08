@@ -302,7 +302,8 @@ services:
         # `_meta`. When the `_meta` request fails, or is slow to answer, the
         # filer asks for collection "" instead, where 4.55 kept the log, and
         # "" takes 7. So a fresh store holds 9 volumes, or 16 when "" has its
-        # 7, and a store that ran 4.55 keeps its 7 "" volumes and holds 16.
+        # 7. A store where 4.55 left 7 volumes in "" (as at -volume.max=70)
+        # keeps them, and holds 16 too.
         # Through 4.55 the log's batch was 7 as well: at the budget of 8 the
         # first to ask took 7 and the other got 1 ("create 7 volume, created
         # 1: Not enough data nodes found!"), and the live store sat at 8/8,
