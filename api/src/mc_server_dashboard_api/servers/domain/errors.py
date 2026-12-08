@@ -461,7 +461,9 @@ class InvalidFilePathError(ServerError):
     has none, so the path itself is refused. A mutation whose destination is, or
     lies under, a root name starting ``.mcsd_generation`` — the Worker's
     generation marker — carries ``"reserved_name"`` on the same doors (issue
-    #3433). The oversized case is not carried
+    #3433), and so does a files-API mutation whose destination has a component
+    named exactly ``.dir``, the object store's directory marker (issue #4538).
+    The oversized case is not carried
     here — it is raised as :class:`FileTooLargeError` (413) instead.
     """
 

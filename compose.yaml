@@ -318,6 +318,17 @@ services:
       # profile (issue #940, #702).
       MCD_API_STORAGE__OBJECT__ACCESS_KEY: "${MCD_API_STORAGE__OBJECT__ACCESS_KEY:-}"
       MCD_API_STORAGE__OBJECT__SECRET_KEY: "${MCD_API_STORAGE__OBJECT__SECRET_KEY:-}"
+      # The filer refuses a key whose last segment, the object's own name, is
+      # over max_file_name_length bytes, 255 when unset (issue #3979). The
+      # object store escapes each name byte that is not UTF-8 into 3 key bytes,
+      # so a name the member-name rule admits can take up to 765, and a restore
+      # holding one answered 503. 1024 holds every such name. weed reads this
+      # variable as filer.toml's [filer.options] max_file_name_length. It is not
+      # set by mounting a filer.toml: that file replaces the image's own
+      # /etc/seaweedfs/filer.toml, which names the filer's store, and the filer
+      # then does not start. Checked 2026-12-08 on 4.55, outside compose
+      # (docs/dev/DEPLOYMENT.md Section 5, "A long name in an object key").
+      WEED_FILER_OPTIONS_MAX_FILE_NAME_LENGTH: "1024"
     volumes:
       - seaweedfs-data:/data
     healthcheck:

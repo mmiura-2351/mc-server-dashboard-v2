@@ -73,8 +73,11 @@ export type PluginJarOperation = "upload" | "toggle" | "catalog";
  * the working set lacks it, a write from the cache (#4419), and a side change,
  * an install, a catalog install or an update writes it at its name. A file,
  * folder or symlink at that name that is not a copy of the jar refuses each
- * with `destination_exists` (#4680, #4684), and so does a file where the
- * content folder should be. One message names them all. A symlink at the name an enable
+ * with `destination_exists` (#4680, #4684), except that an update which keeps
+ * the plugin's file name replaces any file there, as it is the plugin's own
+ * jar, and only a folder, or a symlink that stays inside the server's files,
+ * refuses it so (#4679). A file where the content folder should be refuses
+ * each the same way. One message names them all. A symlink at the name an enable
  * or a disable takes that points out of the server's files refuses it with
  * `invalid_path` (#4680), which that message names too.
  */
