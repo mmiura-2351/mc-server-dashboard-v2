@@ -431,9 +431,10 @@ def _refuse_dir_marker_name(rel_path: str) -> None:
     hidden from every listing and emptied by the next make-dir of its directory,
     and a ``.dir`` directory stands beside the marker key of the same name, so
     any component named exactly ``.dir`` is refused, on both backends. Only the
-    files-API doors ask: a restore, a backup upload and a server import carry
-    the store's own markers as ``.dir`` members. Reads, deletes and a rename
-    AWAY stay open, so an entry made before this guard stays reachable.
+    files-API doors ask: a backup holds the store's own markers as ``.dir``
+    members, so a backup upload and a restore cannot refuse the name. Reads,
+    deletes and a rename AWAY stay open, so an entry made before this guard
+    stays reachable.
     """
 
     if _DIR_MARKER_NAME in PurePosixPath(rel_path).parts:
