@@ -960,6 +960,23 @@ A server export leaves such root entries out of its archive the same way, with
 a `WARNING` for each member it leaves out, since a server import refuses an
 archive that holds one (issue #4539).
 
+**The object store's directory-marker name is reserved at every level.** On
+the object backend a directory `make_dir` creates is a zero-byte `<dir>/.dir`
+marker (the `make_dir` note above), which `list_dir` hides and every later `make_dir`
+of that directory writes again. So a user file named `.dir` is hidden from the
+listing and emptied by the next `make_dir` of its directory, and a directory
+named `.dir` shares its name with the marker key its parent's `make_dir`
+writes. The files-API doors therefore refuse a destination with any component
+named exactly `.dir`, at any depth and on both backends, with `422`
+`reserved_name` (issue #4538): the write (running too), make-dir, upload and
+its archive members, a rename's destination and a rollback. Reads, deletes and
+a rename *away* stay open, so a `.dir` entry made before the guard stays
+reachable. Only those doors refuse it. A backup of the object store holds the
+markers as `.dir` members, so a backup upload and a restore cannot refuse the
+name, and a server import and a snapshot of the running server's files do not
+either. A `.dir` file that arrives by one of those still collides with the
+marker on the object backend.
+
 ### 3.5 File version retention / rollback
 
 Serve versioned edits (FR-FILE-3). See Section 5 for the retention scheme.
