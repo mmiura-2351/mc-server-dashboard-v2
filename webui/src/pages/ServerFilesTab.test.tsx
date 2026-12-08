@@ -1387,13 +1387,29 @@ describe("ServerFilesTab operations", () => {
     await waitFor(() => expect(urlParam("dir")).toBe("plugins"));
     await screen.findByText(/Bar\.jar/);
 
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    const requested = mockApi.get.mock.calls.length;
     fireEvent.click(
       screen.getByRole("button", { name: t("files.unsaved.discard") }),
     );
     await waitFor(() => expect(fileViewer()).toBeNull());
     await waitFor(() => expect(window.location.search).toBe("?dir=plugins"));
-    // The step-up replaces the URL before the tab renders plugins' listing.
     expect(await screen.findByText(/Bar\.jar/)).toBeInTheDocument();
+    // Discard closes the file in the folder the tab shows: neither the URL
+    // nor a request goes back into the gone folders (#4714).
+    const intoGone = (url: unknown) => String(url).includes("plugins%2FFoo");
+    expect(
+      [...pushState.mock.calls, ...replaceState.mock.calls]
+        .map((call) => call[2])
+        .filter(intoGone),
+    ).toEqual([]);
+    expect(
+      mockApi.get.mock.calls
+        .slice(requested)
+        .map(([url]) => url)
+        .filter(intoGone),
+    ).toEqual([]);
     expect(
       screen.queryByText(t("files.unsaved.title")),
     ).not.toBeInTheDocument();
