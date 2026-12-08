@@ -729,6 +729,15 @@
         "title": "CapabilitiesResponse",
         "type": "object"
       },
+      "CapacityLevel": {
+        "enum": [
+          "ok",
+          "warn",
+          "unknown"
+        ],
+        "title": "CapacityLevel",
+        "type": "string"
+      },
       "CatalogDependencyItem": {
         "properties": {
           "dependency_type": {
@@ -3957,8 +3966,7 @@
             "title": "Free Bytes"
           },
           "level": {
-            "title": "Level",
-            "type": "string"
+            "$ref": "#/components/schemas/CapacityLevel"
           },
           "measured_at": {
             "anyOf": [

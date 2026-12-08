@@ -3652,6 +3652,11 @@ export interface components {
             max_servers: number;
             resources: components["schemas"]["HostResourcesResponse"];
         };
+        /**
+         * CapacityLevel
+         * @enum {string}
+         */
+        CapacityLevel: "ok" | "warn" | "unknown";
         /** CatalogDependencyItem */
         CatalogDependencyItem: {
             /** Dependency Type */
@@ -4896,8 +4901,7 @@ export interface components {
         StoreCapacityResponse: {
             /** Free Bytes */
             free_bytes: number | null;
-            /** Level */
-            level: string;
+            level: components["schemas"]["CapacityLevel"];
             /** Measured At */
             measured_at: string | null;
             /** Probe */

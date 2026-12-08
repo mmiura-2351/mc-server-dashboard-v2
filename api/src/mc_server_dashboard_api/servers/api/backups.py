@@ -134,6 +134,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
 )
 from mc_server_dashboard_api.servers.domain.store_capacity import (
     WARN_BELOW_PERCENT,
+    CapacityLevel,
     StoreCapacity,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
@@ -269,7 +270,7 @@ class StoreCapacityResponse(BaseModel):
     there is one.
     """
 
-    level: str
+    level: CapacityLevel
     probe: str | None
     total_bytes: int | None
     free_bytes: int | None
@@ -1331,7 +1332,7 @@ async def store_capacity(
 
     current = capacity.status()
     return StoreCapacityResponse(
-        level=current.level.value,
+        level=current.level,
         probe=current.probe,
         total_bytes=current.total_bytes,
         free_bytes=current.free_bytes,

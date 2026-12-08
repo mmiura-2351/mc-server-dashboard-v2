@@ -31,7 +31,9 @@
 
 The `Storage` Port is the API-side authoritative store for **world data, server
 JARs, and backups** (REQUIREMENTS.md FR-DATA-1). It is the **only** component
-that touches the pluggable backend; the Worker is storage-backend-agnostic and
+that touches the pluggable backend, apart from the capacity probe, which only
+measures how full the backend's filesystem is (Section 7.5); the Worker is
+storage-backend-agnostic and
 reaches authoritative data exclusively through the API-mediated data plane
 (FR-DATA-3). The backend is config-selected — filesystem, remote filesystem, or
 object storage — and switching it is a configuration change, not a code change
