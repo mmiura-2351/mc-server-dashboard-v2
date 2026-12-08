@@ -1,18 +1,17 @@
 """The store's capacity probes read the right figures (issue #4151).
 
-The SeaweedFS probe is driven over an httpx2 ``MockTransport``. Its body is not
-a recording: it is built from ``DiskStatus`` in SeaweedFS's
-``volume_server.pb.go`` and ``statusHandler`` at tag 4.55, the version
-compose.yaml pins (4.56 has the same code), with figures from a live 4.41 answer
-on the canonical host. ``disk_type`` is absent because a plain ``-dir`` is the
-HDD type, whose name is empty, and ``Volumes`` is trimmed. The fs probe's
-``os.statvfs`` is replaced by fixed figures, so the test does not race the
-other tests writing to the same filesystem.
+The SeaweedFS probe is driven over an httpx2 ``MockTransport``, with a body
+recorded on 2026-12-08 from ``chrislusf/seaweedfs:4.55``, the version
+compose.yaml pins, run on its own (``weed server -dir=/data``, no network, no
+volume grown yet, hence ``Volumes`` null). Its full-disk variant follows
+``DiskStatus`` in ``volume_server.pb.go`` at that tag (4.56 has the same code):
+every field is ``omitempty``, so Bavail 0 drops ``free`` and ``percent_free``.
+The fs probe's ``os.statvfs`` is replaced by fixed figures, so the test does
+not race the other tests writing to the same filesystem.
 """
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import functools
 import json
@@ -33,28 +32,19 @@ from mc_server_dashboard_api.storage.adapters.capacity import (
 )
 from tests.servers.fakes import FakeClock
 
-_STATUS: dict[str, Any] = {
-    "DiskStatuses": [
-        {
-            "dir": "/data",
-            "all": 1053617840128,
-            "used": 534433890304,
-            "free": 519183949824,
-            "percent_free": 49.276,
-            "percent_used": 50.724,
-        }
-    ],
-    "Version": "30GB 4.55",
-    "Volumes": [],
-}
+_STATUS = (
+    b'{"DiskStatuses":[{"dir":"/data","all":1053617840128,"used":681246248960,'
+    b'"free":372371591168,"percent_free":35.342186,"percent_used":64.657814}],'
+    b'"Version":"30GB 4.55 a98c9e271","Volumes":null}'
+)
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]) -> list[str]:
+def _serve(monkeypatch: pytest.MonkeyPatch, body: bytes) -> list[str]:
     requested: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         requested.append(str(request.url))
-        return httpx2.Response(200, content=json.dumps(body).encode())
+        return httpx2.Response(200, content=body)
 
     transport = httpx2.MockTransport(handler)
     patched = functools.partial(httpx2.AsyncClient, transport=transport)
@@ -73,12 +63,14 @@ async def test_seaweedfs_probe_reads_status_and_a_missing_free_is_a_full_disk(
 
     assert requested == ["http://seaweedfs:8080/status"]
     assert reading.total_bytes == 1053617840128
-    assert reading.free_bytes == 519183949824
+    assert reading.free_bytes == 372371591168
 
     # A full disk: statfs reports Bavail 0, and ``omitempty`` drops ``free``.
-    full = copy.deepcopy(_STATUS)
-    del full["DiskStatuses"][0]["free"]
-    _serve(monkeypatch, full)
+    full: dict[str, Any] = json.loads(_STATUS)
+    disk = full["DiskStatuses"][0]
+    del disk["free"], disk["percent_free"]
+    disk["used"], disk["percent_used"] = disk["all"], 100
+    _serve(monkeypatch, json.dumps(full).encode())
     capacity = WatchedStoreCapacity(
         probe, clock=FakeClock(dt.datetime(2026, 12, 8, tzinfo=dt.UTC))
     )
