@@ -51,6 +51,9 @@ from mc_server_dashboard_api.servers.adapters.backup_store import (
     StorageBackupStoreAdapter,
 )
 from mc_server_dashboard_api.servers.adapters.lifecycle_lock import PgLifecycleLock
+from mc_server_dashboard_api.servers.adapters.store_capacity import (
+    UnmeasuredStoreCapacity,
+)
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
@@ -357,6 +360,7 @@ async def test_a_sweep_during_a_backup_publication_finds_no_row_to_condemn(
             uow=ServersUnitOfWork(factory), control_plane=FakeControlPlane()
         ),
         clock=FakeClock(_NOW),
+        store_capacity=UnmeasuredStoreCapacity(),
         lifecycle_lock=lock,
     )
     audit = RecordingAuditRecorder()

@@ -361,9 +361,10 @@ describe("AppShell storage banner (#4151)", () => {
             level,
             probe: "seaweedfs",
             total_bytes: 1_000_000,
-            free_bytes: level === "ok" ? 500_000 : 140_000,
+            free_bytes: { ok: 500_000, low: 90_000 }[level] ?? 140_000,
             measured_at: "2026-01-01T00:00:00Z",
             warn_below_percent: 15,
+            refuse_below_percent: 10,
           }),
         );
       return answer?.(input);
@@ -372,6 +373,7 @@ describe("AppShell storage banner (#4151)", () => {
 
   it.each([
     { who: "an admin", user: ADMIN, level: "warn", shown: true },
+    { who: "an admin", user: ADMIN, level: "low", shown: true },
     { who: "an admin", user: ADMIN, level: "ok", shown: false },
     { who: "an admin", user: ADMIN, level: "unknown", shown: false },
     { who: "a non-admin", user: MEMBER, level: "warn", shown: false },
@@ -394,9 +396,15 @@ describe("AppShell storage banner (#4151)", () => {
       ([input]) => String(input) === CAPACITY_URL,
     );
     expect(requested).toBe(user.is_platform_admin);
-    expect(
-      screen.queryByText(t("shell.storageWarn", { percent: 15 })) !== null,
-    ).toBe(shown);
+    // Each level names its own threshold: the warning's, or the one below
+    // which scheduled backups are skipped.
+    const message =
+      level === "low"
+        ? t("shell.storageLow", { percent: 10 })
+        : t("shell.storageWarn", { percent: 15 });
+    expect(document.querySelector(".storage-banner")?.textContent).toBe(
+      shown ? `${message} ${t("shell.storageBannerLink")}` : undefined,
+    );
     expect(
       screen
         .queryByRole("link", { name: t("shell.storageBannerLink") })

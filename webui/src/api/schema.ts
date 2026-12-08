@@ -3695,7 +3695,7 @@ export interface components {
          * CapacityLevel
          * @enum {string}
          */
-        CapacityLevel: "ok" | "warn" | "unknown";
+        CapacityLevel: "ok" | "warn" | "low" | "unknown";
         /** CatalogDependencyItem */
         CatalogDependencyItem: {
             /** Dependency Type */
@@ -4942,8 +4942,9 @@ export interface components {
          * @description The store's free space as last measured (issue #4151, STORAGE.md 7.5).
          *
          *     ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
-         *     backend with nothing to measure it. ``level`` is ``warn`` below
-         *     ``warn_below_percent`` free and ``ok`` at or above it; it is ``unknown``
+         *     backend with nothing to measure it. ``level`` is ``low`` below
+         *     ``refuse_below_percent`` free, where scheduled backups are skipped, ``warn``
+         *     below ``warn_below_percent`` and ``ok`` at or above it; it is ``unknown``
          *     with no probe, before the first reading, and once the last reading is more
          *     than five minutes old. The figures are the last reading's, ``None`` before
          *     there is one.
@@ -4956,6 +4957,8 @@ export interface components {
             measured_at: string | null;
             /** Probe */
             probe: string | null;
+            /** Refuse Below Percent */
+            refuse_below_percent: number;
             /** Total Bytes */
             total_bytes: number | null;
             /** Warn Below Percent */

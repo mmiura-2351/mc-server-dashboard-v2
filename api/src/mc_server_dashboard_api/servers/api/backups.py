@@ -133,6 +133,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.store_capacity import (
+    REFUSE_BELOW_PERCENT,
     WARN_BELOW_PERCENT,
     CapacityLevel,
     StoreCapacity,
@@ -263,8 +264,9 @@ class StoreCapacityResponse(BaseModel):
     """The store's free space as last measured (issue #4151, STORAGE.md 7.5).
 
     ``probe`` names what measures it (``fs`` or ``seaweedfs``), ``None`` on a
-    backend with nothing to measure it. ``level`` is ``warn`` below
-    ``warn_below_percent`` free and ``ok`` at or above it; it is ``unknown``
+    backend with nothing to measure it. ``level`` is ``low`` below
+    ``refuse_below_percent`` free, where scheduled backups are skipped, ``warn``
+    below ``warn_below_percent`` and ``ok`` at or above it; it is ``unknown``
     with no probe, before the first reading, and once the last reading is more
     than five minutes old. The figures are the last reading's, ``None`` before
     there is one.
@@ -276,6 +278,7 @@ class StoreCapacityResponse(BaseModel):
     free_bytes: int | None
     measured_at: UtcDatetime | None
     warn_below_percent: int
+    refuse_below_percent: int
 
 
 @router.post(
@@ -1338,6 +1341,7 @@ async def store_capacity(
         free_bytes=current.free_bytes,
         measured_at=current.measured_at,
         warn_below_percent=WARN_BELOW_PERCENT,
+        refuse_below_percent=REFUSE_BELOW_PERCENT,
     )
 
 

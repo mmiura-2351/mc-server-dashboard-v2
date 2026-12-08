@@ -1008,11 +1008,15 @@ logging `metadata log write failed` each time, so its log grows several times
 faster. The minimum keeps the store from taking the last of the disk; it does
 not keep the disk from filling.
 
-**Threshold order: your alert > 5% > 0.** Your own alert threshold must sit
-above the 5% minimum: an alert at 5% or below fires only after the store has
-stopped writing. Between 5% and 0 the rest of the host still has room; at 0
-PostgreSQL cannot write its WAL and stops with a PANIC. The API's warning is at
-15%, a constant, and the host check in the next subsection uses 15% too.
+**Threshold order: your alert >= 15% > 10% > 5% > 0.** Your own alert
+threshold must sit above the 5% minimum: an alert at 5% or below fires only
+after the store has stopped writing. Between 5% and 0 the rest of the host
+still has room; at 0 PostgreSQL cannot write its WAL and stops with a PANIC.
+The API's thresholds are constants, both above the 5% minimum: it warns below
+15% and skips scheduled backups below 10%
+([Disk-usage warnings and alerting](#disk-usage-warnings-and-alerting)). The
+host check in the next subsection uses 15% too, the API's warning threshold,
+above the 10% where scheduled backups stop.
 
 **Raising the minimum on a host already below it.** A new minimum applies when
 `seaweedfs` next starts. If less than the new minimum is free by then, every
@@ -1169,10 +1173,31 @@ reads the filesystem of `storage.fs.root`. Below 15% free:
 
 - The Storage tile on the admin Overview shows `low`, with the free space and
   the total.
-- Every page of the WebUI shows platform admins a banner with a link to the
-  Overview ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.12).
+- Every page of the WebUI's shell shows platform admins a banner with a link
+  to the Overview. That is every page but sign-in, registration and the
+  not-found page, which render without the shell
+  ([`../ui/WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.12).
 - The API log gets one WARNING, `store capacity low`, when the level enters
   it, and one INFO, `store capacity ok`, when it returns.
+
+Below 10% free, the API also skips scheduled backups
+([`../app/CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14):
+
+- A due scheduled backup that would write an archive writes none. Its run is
+  recorded as `skipped`, with the detail `storage low`. A server at rest that
+  has not changed is still recorded `unchanged`.
+- Members with the community's dashboard open get a toast, "Scheduled backup
+  skipped", on a schedule's first such skip. Later ones stay silent until the
+  schedule records any other outcome.
+- Manual and uploaded backups still run.
+- The Storage tile shows `critical`, and the banner says that scheduled
+  backups are skipped.
+- The API log gets one WARNING, `store capacity low`, naming 10%, when free
+  space drops below it.
+
+A skipped run prunes nothing, so the skips free no space: free it as
+[Recovery](#recovery) describes. Scheduled backups run again at the first
+occurrence after a reading of 10% or more free.
 
 A failed reading keeps the last good one for five minutes. When the last good
 reading is older than that, or the first reading after a start fails, the tile
@@ -2331,6 +2356,27 @@ container was replaced, so the existing stamp still describes what is running.
 > ```sh
 > MCSD_ALLOW_LOW_STORE_SPACE=1 make update
 > ```
+
+> **Caveat — scheduled backups skip below 10% free.** From the update that
+> brings issue #4151, a scheduled backup that would write an archive writes
+> none while the store's filesystem is below 10% free (Section 5, "Disk-usage
+> warnings and alerting"). On a host already below 10%, they skip from the
+> first scheduler tick after the API's first successful reading. The API takes
+> that reading when it starts, and the scheduler's first tick comes one
+> `schedule.tick_seconds` after the start, 20 s at the default. While no
+> reading has succeeded, scheduled backups run. A skip prunes nothing, so the
+> skips free no space. On the `object` backend, check before updating (the
+> volume is `<name>_seaweedfs-data` for a stack under another project name);
+> on `fs` and `remote-fs`, run the same `df -P` on `storage.fs.root`:
+>
+> ```sh
+> sudo df -P "$(docker volume inspect --format '{{ .Mountpoint }}' mcsd_seaweedfs-data)" \
+>   | awk 'NR == 2 { free = $4 * 100 / $2
+>                    printf "%.2f%% free: %s\n", int(free * 100) / 100, (free < 10 ? "BELOW 10%, scheduled backups will skip" : "ok") }
+>          END { if (NR < 2) print "no figures: check the volume name" }'
+> ```
+>
+> For a verdict of BELOW, free space first (Section 5, "Recovery").
 
 > **Caveat — `weed` now runs as the `seaweed` user, not as root.** The update
 > that brings issue #4206 recreates `seaweedfs`. Its entrypoint now starts

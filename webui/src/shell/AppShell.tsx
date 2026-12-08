@@ -166,15 +166,19 @@ function LanguageSwitcher() {
   );
 }
 
-// The message the storage banner shows at each capacity level, or null where
-// it shows none (#4151). Keyed by the API's level enum, so a new level fails
-// typecheck until it is given an entry here.
+// The message the storage banner shows at each capacity level, with the
+// threshold it names, or null where it shows none (#4151). Keyed by the API's
+// level enum, so a new level fails typecheck until it is given an entry here.
 const STORAGE_BANNER: Record<
   components["schemas"]["CapacityLevel"],
-  TranslationKey | null
+  {
+    message: TranslationKey;
+    percent: "warn_below_percent" | "refuse_below_percent";
+  } | null
 > = {
   ok: null,
-  warn: "shell.storageWarn",
+  warn: { message: "shell.storageWarn", percent: "warn_below_percent" },
+  low: { message: "shell.storageLow", percent: "refuse_below_percent" },
   unknown: null,
 };
 
@@ -190,13 +194,13 @@ function StorageBanner() {
   if (capacity.isError || capacity.data === undefined) {
     return null;
   }
-  const message = STORAGE_BANNER[capacity.data.level];
-  if (!message) {
+  const banner = STORAGE_BANNER[capacity.data.level];
+  if (!banner) {
     return null;
   }
   return (
     <div className="storage-banner" role="alert">
-      {t(message, { percent: capacity.data.warn_below_percent })}{" "}
+      {t(banner.message, { percent: capacity.data[banner.percent] })}{" "}
       <Link to="/admin">{t("shell.storageBannerLink")}</Link>
     </div>
   );

@@ -130,10 +130,14 @@ def test_capacity_endpoint_answers_admins_with_the_level() -> None:
         "free_bytes": 149,
         "measured_at": "2026-12-08T12:00:00Z",
         "warn_below_percent": 15,
+        "refuse_below_percent": 10,
     }
 
     at = _answer(client, admin=True, free_bytes=150)
     assert at.status_code == 200
     assert at.json()["level"] == "ok"
+
+    assert _answer(client, admin=True, free_bytes=99).json()["level"] == "low"
+    assert _answer(client, admin=True, free_bytes=100).json()["level"] == "warn"
 
     assert _answer(client, admin=False, free_bytes=150).status_code == 403

@@ -17,11 +17,16 @@ from dataclasses import dataclass
 # The host check in DEPLOYMENT.md Section 5 uses the same 15%, and both sit above
 # SeaweedFS's 5% ``-volume.minFreeSpace``.
 WARN_BELOW_PERCENT = 15
+# Free space below which the level is ``low`` and a scheduled backup is skipped
+# (issue #4151): between the warning and SeaweedFS's 5%.
+REFUSE_BELOW_PERCENT = 10
 
 
 class CapacityLevel(enum.Enum):
     OK = "ok"
     WARN = "warn"
+    # Below the refuse threshold: scheduled backups are skipped.
+    LOW = "low"
     # No probe, or no reading recent enough to judge by.
     UNKNOWN = "unknown"
 
@@ -43,8 +48,14 @@ class CapacityStatus:
 
 
 def classify(*, total_bytes: int, free_bytes: int) -> CapacityLevel:
-    """``WARN`` below :data:`WARN_BELOW_PERCENT` free, ``OK`` at or above it."""
+    """The level of a reading.
 
+    ``LOW`` below :data:`REFUSE_BELOW_PERCENT` free, ``WARN`` below
+    :data:`WARN_BELOW_PERCENT`, ``OK`` at or above it.
+    """
+
+    if free_bytes * 100 < total_bytes * REFUSE_BELOW_PERCENT:
+        return CapacityLevel.LOW
     if free_bytes * 100 < total_bytes * WARN_BELOW_PERCENT:
         return CapacityLevel.WARN
     return CapacityLevel.OK

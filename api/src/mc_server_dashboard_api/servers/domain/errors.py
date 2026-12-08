@@ -710,6 +710,16 @@ class BackupUnchangedError(ServerError):
     """
 
 
+class BackupStorageLowError(ServerError):
+    """A scheduled backup found the store's filesystem low on space (#4151).
+
+    The last capacity reading is below the refuse threshold, so the backup writes
+    no archive, which keeps headroom for snapshots and compaction. Only a
+    scheduled create raises it, before it writes anything; the schedule runner
+    records the occurrence as skipped ``storage low``. No HTTP route raises it.
+    """
+
+
 class BackupCorruptError(ServerError):
     """A create-backup hit a structurally corrupt working set (issue #739).
 

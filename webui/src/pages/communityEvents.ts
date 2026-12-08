@@ -90,8 +90,9 @@ export interface SnapshotEntry {
  * fields a UI words it from (#3909); `server_id` rides the community frame
  * (null for a server-agnostic notice). A `schedule_failed` notice carries how
  * the action ended, `failure`, or `unknown` when it may have run (#3660); a
- * `schedule_recovered` one ends a run of them (#2269). `detail` is the API's
- * own English text, `""` when it has none.
+ * `schedule_recovered` one ends a run of them (#2269). A `schedule_skipped`
+ * one is a backup skipped because the store is low (#4151). `detail` is the
+ * API's own English text, `""` when it has none.
  */
 export type NotificationEvent = {
   serverId: string | null;
@@ -100,6 +101,7 @@ export type NotificationEvent = {
 } & (
   | { notificationKind: "schedule_failed"; outcome: "failure" | "unknown" }
   | { notificationKind: "schedule_recovered" }
+  | { notificationKind: "schedule_skipped" }
 );
 
 const SCHEDULE_ACTIONS: ReadonlySet<string> = new Set<ScheduleAction>([
@@ -275,7 +277,7 @@ function parseNotification(
   ) {
     return { ...fields, notificationKind: kind, outcome };
   }
-  if (kind === "schedule_recovered") {
+  if (kind === "schedule_recovered" || kind === "schedule_skipped") {
     return { ...fields, notificationKind: kind };
   }
   return null;
