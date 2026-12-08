@@ -48,10 +48,13 @@ type HostResources struct {
 // HeldServer is one working set this Worker holds in local scratch, with the
 // generation it is at (issue #763). The adapter maps it onto the wire HeldServer
 // message; the generation is the authoritative store generation the working set
-// was last hydrated from or snapshotted to.
+// was last hydrated from or snapshotted to. Torn says the Worker holds a verdict
+// that the set is torn (issue #3204): it neither launches the set nor hydrates
+// over it.
 type HeldServer struct {
 	ServerID   string
 	Generation uint64
+	Torn       bool
 }
 
 // RegisterAck is the API's answer to a Register (CONTROL_PLANE.md Section 4.1).
@@ -308,6 +311,11 @@ const (
 	// holds the id, so the refusal does not clear once one settles. The API retries
 	// it under its backoff.
 	CommandErrorUnavailable
+	// CommandErrorWorkingSetTorn marks a StartServer, a RestartServer's relaunch or
+	// a HydrateTrigger refused because the server's working set is torn (issue
+	// #3204): a region check of the set at rest found a corrupt region file, now or
+	// earlier. No retry succeeds until an operator has removed the set.
+	CommandErrorWorkingSetTorn
 )
 
 // String renders the error code as a stable name for logs (issue #194).
@@ -339,6 +347,8 @@ func (c CommandErrorCode) String() string {
 		return "expired"
 	case CommandErrorUnavailable:
 		return "unavailable"
+	case CommandErrorWorkingSetTorn:
+		return "working_set_torn"
 	default:
 		return fmt.Sprintf("CommandErrorCode(%d)", int(c))
 	}

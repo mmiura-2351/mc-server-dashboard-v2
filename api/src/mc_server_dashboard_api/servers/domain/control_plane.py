@@ -186,6 +186,11 @@ class CommandStatus(enum.Enum):
     # records as a leftover), and unlike BUSY no other command holds the id, so a
     # retry is backed off rather than sent at once.
     UNAVAILABLE = "unavailable"
+    # The Worker refused to launch the server's working set, or to hydrate over
+    # it, because a region check of the set at rest found it torn (issue #3204).
+    # The Worker wrote nothing to the set but its verdict, and no retry succeeds
+    # until an operator has removed the set.
+    WORKING_SET_TORN = "working_set_torn"
 
 
 class FileAccessReason(enum.Enum):

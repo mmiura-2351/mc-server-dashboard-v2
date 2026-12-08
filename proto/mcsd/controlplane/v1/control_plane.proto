@@ -132,6 +132,12 @@ message HeldServer {
   string server_id = 1;
   // generation is the working-set generation in the Worker's scratch.
   uint64 generation = 2;
+  // torn says the Worker holds a verdict that this working set is torn (issue
+  // #3204): a region check of the set at rest found a corrupt region file. The
+  // Worker refuses to launch the set or to hydrate over it until an operator
+  // removes the set (STORAGE.md Section 4.7), and generation stays the one the
+  // set was at. An older Worker never sets it.
+  bool torn = 3;
 }
 
 // WorkerCapabilities is what a Worker advertises at registration (FR-WRK-1).
@@ -759,6 +765,14 @@ enum CommandErrorCode {
   // id, so a retry is not known to succeed once something settles. It is
   // retryable, but the API backs off its retries like any other failure.
   COMMAND_ERROR_CODE_UNAVAILABLE = 13;
+  // A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
+  // because the server's working set on this Worker is torn (issue #3204): a
+  // region check of the set at rest found a corrupt region file, now or
+  // earlier. The set may hold the only copy of the world, so the Worker
+  // neither boots it nor replaces it, and writes nothing to it but its verdict.
+  // No retry succeeds until an operator has removed the set (STORAGE.md
+  // Section 4.7).
+  COMMAND_ERROR_CODE_WORKING_SET_TORN = 14;
 }
 
 // ---------------------------------------------------------------------------

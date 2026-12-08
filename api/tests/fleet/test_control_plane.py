@@ -324,6 +324,8 @@ async def test_dispatch_list_files_carries_listing_back(harness: _Harness) -> No
         # The Worker's backend did not answer, or a leftover container of the
         # server could not be ended (issues #3673, #3678).
         (pb.COMMAND_ERROR_CODE_UNAVAILABLE, CommandResultCode.UNAVAILABLE),
+        # The server's working set is torn (issue #3204).
+        (pb.COMMAND_ERROR_CODE_WORKING_SET_TORN, CommandResultCode.WORKING_SET_TORN),
     ],
 )
 async def test_dispatch_failure_maps_typed_code(

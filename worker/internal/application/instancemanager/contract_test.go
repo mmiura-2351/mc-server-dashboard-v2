@@ -165,6 +165,7 @@ func wantCode(t *testing.T, code string) (success bool, errCode session.CommandE
 		"server_properties_unreadable": session.CommandErrorServerPropertiesUnreadable,
 		"expired":                      session.CommandErrorExpired,
 		"unavailable":                  session.CommandErrorUnavailable,
+		"working_set_torn":             session.CommandErrorWorkingSetTorn,
 	}
 	c, ok := codes[code]
 	if !ok {

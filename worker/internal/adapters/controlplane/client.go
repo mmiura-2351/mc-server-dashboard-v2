@@ -479,6 +479,7 @@ func mapHeldServers(held []session.HeldServer) []*controlplanev1.HeldServer {
 		out = append(out, &controlplanev1.HeldServer{
 			ServerId:   h.ServerID,
 			Generation: h.Generation,
+			Torn:       h.Torn,
 		})
 	}
 	return out
@@ -512,6 +513,8 @@ func mapErrorCode(code session.CommandErrorCode) controlplanev1.CommandErrorCode
 		return controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_EXPIRED
 	case session.CommandErrorUnavailable:
 		return controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_UNAVAILABLE
+	case session.CommandErrorWorkingSetTorn:
+		return controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_WORKING_SET_TORN
 	default:
 		return controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_INTERNAL
 	}

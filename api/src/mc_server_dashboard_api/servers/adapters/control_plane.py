@@ -111,6 +111,7 @@ _STATUS_BY_CODE: dict[CommandResultCode, CommandStatus] = {
     ),
     CommandResultCode.EXPIRED: CommandStatus.EXPIRED,
     CommandResultCode.UNAVAILABLE: CommandStatus.UNAVAILABLE,
+    CommandResultCode.WORKING_SET_TORN: CommandStatus.WORKING_SET_TORN,
 }
 
 # Map the fleet file-access reason to the servers outcome reason (issue #548;
