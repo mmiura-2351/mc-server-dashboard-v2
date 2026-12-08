@@ -467,7 +467,8 @@ export function ServerFilesTab({
 
   // Close the open file. Behind a draft, Discard closes it in the folder the
   // tab shows then, not the one it showed when asked: a step-up out of a
-  // folder the change emptied moves the tab while the prompt is open (#4714).
+  // folder a change emptied moves the tab while the prompt is open (#4714,
+  // #4717).
   const guardedClose = useCallback(() => {
     if (hasDraft) {
       pendingActionRef.current = { type: "close" };
@@ -1522,7 +1523,7 @@ export function ServerFilesTab({
                   (e) => joinPath(dir, e.name) === openFile,
                 )?.size
               }
-              onClose={() => guardedNavigate({ dir, openFile: null })}
+              onClose={guardedClose}
               onError={onError}
               onChangeError={onChangeError}
               onDraftChange={setHasDraft}

@@ -2426,13 +2426,14 @@ answers `409 member_name_refused` ([CONTROL_PLANE.md](CONTROL_PLANE.md)
 Section 7). A running write (`EditFile`) refuses a path past either bound
 before it creates a directory. A name the running server's game or a plugin
 creates past a bound fails every snapshot of it, whole, with nothing
-published: a periodic snapshot logs a WARNING in the API log only, a backup of
-the running server fails, and the stop's final snapshot answers
-`TRANSFER_FAILED`, so the stop releases the server with `final_snapshot_failure`
-set (DATABASE.md Section 7). The Worker keeps the newer files, but with more
-than one Worker the next start can hydrate the older stored world on another
-one. A depth past 128 did this on both backends before issue #3979, and a path
-past about 884 bytes on object.
+published. A running server's settle scan or the pack refuses it, and the
+Worker answers that refusal `TRANSFER_FAILED` with `MEMBER_NAME_REFUSED` (issue
+#3342): a periodic snapshot logs a WARNING in the API log only, a backup of
+the running server answers `409 member_name_refused`, and the stop releases
+the server with `final_snapshot_failure` set (DATABASE.md Section 7). The
+Worker keeps the newer files, but with more than one Worker the next start can
+hydrate the older stored world on another one. A depth past 128 did this on
+both backends before issue #3979, and a path past about 884 bytes on object.
 
 On fs the write's temp sibling is not named after its target, so a 255-byte
 name is written there as on object (issue #3973); named after it, the temp was

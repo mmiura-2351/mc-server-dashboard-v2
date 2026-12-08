@@ -89,7 +89,8 @@ _SANITIZED_REASONS: dict[CommandStatus, str] = {
 # path bound (``member_name.py``). Such a tree would start and then never
 # snapshot. The Worker refused it before its swap, so its working dir is as it
 # was, and no retry clears it: the user moves or deletes the member while the
-# server is stopped.
+# server is stopped. A snapshot the Worker refused for such a member carries it
+# too (issue #3342): a backup of the running server answers it.
 _TRANSFER_FAILURE_REASONS: dict[TransferFailureReason, str] = {
     TransferFailureReason.MEMBER_NAME_REFUSED: "member_name_refused",
 }

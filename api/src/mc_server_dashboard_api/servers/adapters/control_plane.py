@@ -63,6 +63,7 @@ from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandStatus,
     ControlPlane,
     FileEdit,
+    PinnedWorkerState,
     UnavailableWorkerState,
     WorkerUnavailableError,
 )
@@ -276,7 +277,8 @@ class FleetControlPlaneAdapter(ControlPlane):
         server_id: ServerId,
         memory_limit_mb: int | None,
         committed_by_worker: dict[WorkerId, CommittedResources],
-    ) -> WorkerId | None:
+        pinned_worker_id: WorkerId | None = None,
+    ) -> WorkerId | PinnedWorkerState | None:
         # Re-key the commit-based accounting (servers UUID worker ids) by the
         # registry's fleet worker-id string so it lines up with the advertised
         # candidates, then fold the committed sums onto each candidate before the
@@ -298,6 +300,18 @@ class FleetControlPlaneAdapter(ControlPlane):
             self._with_committed_cpu(candidate, committed_by_fleet_id)
             for candidate in self._registry.candidates_for_placement()
         ]
+        if pinned_worker_id is not None:
+            # A pinned server is placed only on its Worker (issue #4096), decided
+            # in this same section so the pin cannot reopen the #778 race. The
+            # candidate list is read first: the registry lookup below reads the
+            # clock again, so it only names why the pin is not a candidate.
+            pin = _fleet_worker(pinned_worker_id)
+            candidates = [c for c in candidates if c.worker_id == pin]
+            if not candidates:
+                snapshot = self._registry.get(pin)
+                if snapshot is not None and snapshot.status is WorkerStatus.DRAINING:
+                    return PinnedWorkerState.DRAINING
+                return PinnedWorkerState.NOT_CONNECTED
         chosen = place(
             candidates,
             required_driver=DriverKind.CONTAINER,
@@ -306,6 +320,10 @@ class FleetControlPlaneAdapter(ControlPlane):
         if isinstance(chosen, FleetWorkerId):
             self._registry.reserve(chosen, str(server_id.value), memory_limit_mb or 0)
             return _servers_worker(chosen)
+        if pinned_worker_id is not None:
+            # The pin is connected and not drained, so the server cap or the
+            # memory gate refused it.
+            return PinnedWorkerState.FULL
         return None
 
     def _with_committed_cpu(

@@ -62,6 +62,7 @@ const OPERATION_LABEL_KEY: Record<string, TranslationKey> = {
     "communitySettings.audit.op.server:release_without_snapshot",
   "server:admin_stop": "communitySettings.audit.op.server:admin_stop",
   "server:admin_delete": "communitySettings.audit.op.server:admin_delete",
+  "server:set_worker": "communitySettings.audit.op.server:set_worker",
   "server:export": "communitySettings.audit.op.server:export",
   "server:import": "communitySettings.audit.op.server:import",
   "backup:create": "communitySettings.audit.op.backup:create",

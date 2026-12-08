@@ -364,6 +364,10 @@ from mc_server_dashboard_api.servers.application.schedules import (
     ReadSchedule,
     UpdateSchedule,
 )
+from mc_server_dashboard_api.servers.application.server_worker import (
+    ReadServerWorker,
+    SetServerWorker,
+)
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
@@ -1893,6 +1897,27 @@ def get_read_server(connection: HTTPConnection) -> ReadServer:
 
     session_factory = create_session_factory(get_engine(connection))
     return ReadServer(uow=ServersUnitOfWork(session_factory))
+
+
+def get_read_server_worker(request: Request) -> ReadServerWorker:
+    """Assemble the :class:`ReadServerWorker` use case (issue #4096)."""
+
+    session_factory = create_session_factory(get_engine(request))
+    return ReadServerWorker(uow=ServersUnitOfWork(session_factory))
+
+
+def get_set_server_worker(request: Request) -> SetServerWorker:
+    """Assemble the :class:`SetServerWorker` use case (issue #4096).
+
+    It holds the per-server lifecycle lock a start takes, so no start places the
+    server between its quiescence check and its write.
+    """
+
+    session_factory = create_session_factory(get_engine(request))
+    return SetServerWorker(
+        uow=ServersUnitOfWork(session_factory),
+        lifecycle_lock=get_lifecycle_lock(request),
+    )
 
 
 def get_list_servers(connection: HTTPConnection) -> ListServers:

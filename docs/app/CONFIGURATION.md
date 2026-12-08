@@ -720,14 +720,25 @@ step 2 has started it again.
    and starts it from the last published snapshot, hydrating it unless that
    Worker already holds that generation. Progress since that snapshot was only
    on the lost Worker, so it is gone. With no other Worker online the start
-   answers `503 no_eligible_worker`.
+   answers `503 no_eligible_worker`. A server pinned to the lost Worker
+   (issue #4096, [`AUTH_API.md`](AUTH_API.md) Section 2) is placed nowhere
+   else: its start answers `409 pinned_worker_unavailable` with
+   `worker_state: "not_connected"` until a platform admin changes the pin
+   with `PUT …/servers/{sid}/worker`, which step 1's release allows. A pinned
+   server the reconciler places on its own, a start intent with no Worker
+   assigned, fails the same way: each attempt is logged at WARNING and backs
+   off, and the server is never placed on another Worker.
 
 A drain of the lost Worker does the first step for all of its servers at once,
 without the `503`, but only until the API restarts: the drain endpoints answer
 `404` for a Worker that has not registered with the running API
 (`SetWorkerDrain.__call__` looks it up in the in-memory registry). The drain is
 recorded, so if that Worker does come back it registers `draining` and takes no
-placement until the drain is cleared.
+placement until the drain is cleared. A drain stops the servers pinned to the
+drained Worker as well, and their start answers `409
+pinned_worker_unavailable` with `worker_state: "draining"` while that Worker
+is connected and drained, or `"not_connected"` once it is gone, until the
+drain is cleared or a platform admin changes the pin.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
@@ -1143,7 +1154,7 @@ can run**, and **where its scratch space is**.
 | `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS). Local/dev only; the Worker logs a `WARN` at startup. Required to opt out of TLS when `api.tls.ca_file` is unset. |
 | `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
 | `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
-| `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker. |
+| `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
 
 ¹ `api.tls.ca_file` is required **unless** `api.tls.insecure=true`; a blank value
 counts as unset (the secret-blank rule of Section 3, which the Worker applies to

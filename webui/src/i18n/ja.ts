@@ -780,6 +780,9 @@ export const ja: Record<TranslationKey, string> = {
     "ファイルサイズが8 GiBのアップロード上限を超えています。",
   "backups.error.workingSetTooLarge":
     "バックアップを取得できませんでした: サーバーのファイルからバックアップアーカイブを作ると、8 GiB の上限か、ファイルとフォルダ合わせて 1,000,000 個の上限を超えます。何も保存されていません。サーバーからファイルを削除または移動してから、バックアップを取得してください。",
+  // 409 member_name_refused (#3342); see en.ts.
+  "backups.error.memberNameRefused":
+    "バックアップを取得できませんでした: サーバーのファイルに、128 階層より深いフォルダーか、847 バイトを超えるパスが含まれています。サーバーホストはこのようなファイルを保存できません。バックアップ全体が失敗し、何も保存されていません。このフォルダーはサーバーが稼働中に作成したもので、このフォルダーがある間は、サーバーホストによるこれらのファイルのほかの保存（自動保存と、サーバー停止時の保存）も失敗します。「ファイル」タブではこのフォルダーを削除できません。削除はサーバーの停止中にしかできませんが、停止したサーバーのファイルとしてタブに表示される中には、このフォルダーは含まれません。",
   "backups.error.generic": "問題が発生しました。もう一度お試しください。",
   "backups.error.gone": "このバックアップはもう存在しません。",
 
@@ -1457,6 +1460,7 @@ export const ja: Record<TranslationKey, string> = {
     "サーバー停止（プラットフォーム管理者）",
   "communitySettings.audit.op.server:admin_delete":
     "サーバー削除（プラットフォーム管理者）",
+  "communitySettings.audit.op.server:set_worker": "サーバーのWorker選択",
   "communitySettings.audit.op.server:export": "サーバーエクスポート",
   "communitySettings.audit.op.server:import": "サーバーインポート",
   "communitySettings.audit.op.backup:create": "バックアップ作成",
