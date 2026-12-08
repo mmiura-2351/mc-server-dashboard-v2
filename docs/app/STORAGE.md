@@ -2887,8 +2887,9 @@ Section 2.4). The level is:
 
 The 15% and the 10% are constants. Each change of level is logged once: a
 WARNING on entering `warn` or `low` (`store capacity low`, naming the threshold
-crossed) or `unknown` (`store capacity unknown`, with the last error), and an
-INFO on the return to `ok`. A store whose free space hovers at a threshold logs
+the reading is below: 15% at `warn`, 10% at `low`, whichever way it moved) or
+`unknown` (`store capacity unknown`, with the last error), and an INFO on the
+return to `ok`. A store whose free space hovers at a threshold logs
 once per crossing, at most once a minute.
 
 **The boundary it relaxes.** Issue #2251 kept SeaweedFS-specific calls out of
