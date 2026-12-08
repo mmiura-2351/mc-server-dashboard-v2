@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import {
   editMotdText,
@@ -161,6 +161,31 @@ export function MotdEditor({
   };
   const undo = () => step(history.current.undo, history.current.redo);
   const redo = () => step(history.current.redo, history.current.undo);
+
+  // The browser keeps one history for the whole page. With the text box
+  // focused, its undo or redo can be another field's step, which would change
+  // that field and move the focus there. The editor takes it instead.
+  useEffect(() => {
+    if (raw) {
+      return;
+    }
+    const onBeforeInput = (e: InputEvent) => {
+      const box = textarea.current;
+      if (box === null || document.activeElement !== box || e.target === box) {
+        return;
+      }
+      if (e.inputType === "historyUndo") {
+        e.preventDefault();
+        undo();
+      } else if (e.inputType === "historyRedo") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    document.addEventListener("beforeinput", onBeforeInput, true);
+    return () =>
+      document.removeEventListener("beforeinput", onBeforeInput, true);
+  });
 
   const restyle = (change: (style: MotdStyle) => MotdStyle) => {
     const { start, end } = readSelection();
