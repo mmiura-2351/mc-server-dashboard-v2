@@ -931,6 +931,12 @@ export const en = {
   "backups.error.tooLarge": "That file exceeds the 8 GiB upload limit.",
   "backups.error.workingSetTooLarge":
     "Backup not taken: the server's files would make a backup archive larger than the 8 GiB limit, or one of more than 1,000,000 files and folders. Nothing was saved. Remove or move some files out of the server, then take the backup.",
+  // 409 member_name_refused (#3342): only a running server's backup takes a
+  // snapshot, and only the running server can have made such a folder: the
+  // Files tab's writes hold the same bounds, and a start refuses stored files
+  // past them. Every snapshot of the server fails on it until it is gone.
+  "backups.error.memberNameRefused":
+    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. Nothing was saved. The running server made that folder, and until it is deleted or moved, every backup and every save the host takes of the server fails the same way.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // A row action the API answers 404 not_found: the list is read again (#4530).
   "backups.error.gone": "This backup no longer exists.",
