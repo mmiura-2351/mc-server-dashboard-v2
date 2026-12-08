@@ -37,6 +37,10 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from mc_server_dashboard_api.audit.domain.recorder import (
+    AuditRecorder,
+    NullAuditRecorder,
+)
 from mc_server_dashboard_api.fleet.adapters.control_plane import GrpcControlPlane
 from mc_server_dashboard_api.fleet.adapters.relay_state import (
     BedrockTunnelTable,
@@ -51,6 +55,7 @@ from mc_server_dashboard_api.servers.adapters.repositories import (
     SqlAlchemyServerRepository,
     commit_and_publish,
 )
+from mc_server_dashboard_api.servers.application.lifecycle import adoption_event
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import ControlPlane
 from mc_server_dashboard_api.servers.domain.value_objects import (
@@ -101,9 +106,14 @@ class ServersServerStateSink(ServerStateSink):
         bedrock_tunnel_table: BedrockTunnelTable | None = None,
         bedrock_tunnel_port: int = 0,
         stop_control_plane: ControlPlane | None = None,
+        audit: AuditRecorder | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._clock = clock
+        # Where a ``running`` report that adopts a live instance is recorded
+        # (issue #4728). Production wires the real recorder; left unset, nothing
+        # is recorded.
+        self._audit = audit if audit is not None else NullAuditRecorder()
         # Stops a live instance on a Worker that does not own its stopped
         # server (issue #3740). Left unset, no such stop is sent.
         self._stop_control_plane = stop_control_plane
@@ -189,6 +199,15 @@ class ServersServerStateSink(ServerStateSink):
             # recovers a row left wedged at (stopped, stopped, assigned) by a
             # crash/timeout mid-window (the deliberate replacement for #217's
             # recovery). So this sink only caches the observed state.
+            #
+            # A ``running`` write that lands clears the row's
+            # ``awaiting_hydrate``, and when it was set, the report adopts the
+            # instance (issue #4728, ``adoption_event``). Read under the row's
+            # lock, so it is the mark the write clears.
+            awaiting_hydrate = (
+                observed is ObservedState.RUNNING
+                and await repo.lock_awaiting_hydrate(ServerId(parsed))
+            )
             applied = await repo.record_observed_state(
                 ServerId(parsed),
                 observed,
@@ -214,6 +233,9 @@ class ServersServerStateSink(ServerStateSink):
             # Relay the observed transition to subscribed clients (FR-MON-1),
             # before the Bedrock dispatch below: that one crosses the network.
             await commit_and_publish(session.commit, repo, self._real_time_events)
+            if applied and awaiting_hydrate:
+                # No user is behind a Worker's report.
+                await self._audit.record(adoption_event(server, None))
             if applied and server.bedrock_port is not None and self._syncer is not None:
                 await self._syncer.sync_with_session(
                     session=session,

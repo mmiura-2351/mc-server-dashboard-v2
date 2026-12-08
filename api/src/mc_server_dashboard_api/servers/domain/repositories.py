@@ -437,6 +437,16 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def lock_awaiting_hydrate(self, server_id: ServerId) -> bool:
+        """Hold the server's row until the transaction ends; return its mark.
+
+        The mark is ``awaiting_hydrate`` (issue #4728). A ``running`` write of
+        :meth:`record_observed_state` that lands later in the same transaction
+        clears exactly the mark this returns, since no other write can change
+        the row in between. ``False`` for a missing id.
+        """
+
+    @abc.abstractmethod
     async def set_final_snapshot_refusal(
         self,
         server_id: ServerId,

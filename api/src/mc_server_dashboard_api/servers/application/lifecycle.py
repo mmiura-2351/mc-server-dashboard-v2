@@ -632,6 +632,29 @@ def _skips_hydrate(
     return skip
 
 
+def adoption_event(server: Server, actor_id: uuid.UUID | None) -> AuditEvent:
+    """The audit row of a ``running`` write that adopts a live instance (#4728).
+
+    The write clears the row's ``awaiting_hydrate``: no hydrate under the
+    server's current assignment gave its Worker the working set that instance
+    runs, and from then on its snapshots publish that set over the store,
+    which may overwrite a restore or file edit made before the start (issue
+    #4004, CONTROL_PLANE.md Section 5). A start's own instance finds the mark
+    cleared, since ``_launch`` clears it before the start is sent. Both
+    writers of ``running`` record it: ``StartServer._record_running`` and the
+    state sink, for a Worker's report.
+    """
+
+    return AuditEvent(
+        operation=SERVER_ADOPT_INSTANCE,
+        outcome=Outcome.SUCCESS,
+        actor_id=actor_id,
+        community_id=server.community_id.value,
+        target_type=TARGET_SERVER,
+        target_id=server.id.value,
+    )
+
+
 async def _clear_applied_group_files(
     uow: UnitOfWork, server_id: ServerId, marks: list[PendingGroupSync]
 ) -> None:
@@ -741,9 +764,9 @@ class StartServer:
     # The RCON password of the server.properties seed each start carries (issue
     # #2826, ``_launch``).
     token_generator: Callable[[], str] = field(default=new_rcon_password)
-    # Where a start that adopts a live instance records it (issue #4004,
-    # ``_audit_adoption``). Production wires the real recorder; the default only
-    # serves the call sites (unit tests) that assert no audit row.
+    # Where a start that adopts a live instance records it (issues #4004 and
+    # #4728, ``_record_running``). Production wires the real recorder; the
+    # default only serves the call sites (unit tests) that assert no audit row.
     audit: AuditRecorder = NullAuditRecorder()
 
     async def __call__(
@@ -1052,7 +1075,10 @@ class StartServer:
             if dispatch.attempted:
                 # The user's start IS satisfied.
                 await self._record_running(
-                    server, worker_id, answered_at=outcome.answered_at
+                    server,
+                    worker_id,
+                    answered_at=outcome.answered_at,
+                    actor_id=actor_id,
                 )
                 return server
             # A refused hydrate means this start launched nothing: the instance was
@@ -1064,6 +1090,7 @@ class StartServer:
                 server,
                 worker_id,
                 answered_at=outcome.answered_at,
+                actor_id=actor_id,
                 owe_again=owed_group_files,
             )
             _LOG.warning(
@@ -1072,7 +1099,6 @@ class StartServer:
                 worker_id.value,
                 server_id.value,
             )
-            await self._audit_adoption(server, actor_id)
             raise InvalidLifecycleTransitionError(str(server_id.value))
         failure = _dispatch_failure(
             server_id=server_id, kind="StartServer", outcome=outcome
@@ -1310,6 +1336,8 @@ class StartServer:
                     server,
                     worker_id,
                     answered_at=outcome.answered_at,
+                    # No user is behind the reconciler's placement.
+                    actor_id=None,
                     owe_again=owed_group_files,
                 )
                 _LOG.warning(
@@ -1319,8 +1347,6 @@ class StartServer:
                     worker_id.value,
                     server_id.value,
                 )
-                # No user is behind the reconciler's placement.
-                await self._audit_adoption(server, None)
                 return server
             failure = _dispatch_failure(
                 server_id=server_id, kind="StartServer", outcome=outcome
@@ -1537,8 +1563,9 @@ class StartServer:
             # that did not say, an older Worker's, may have swapped.
             await self._unmark(marked, worker_id, stop_intent_count)
         if outcome.status is CommandStatus.INVALID_STATE:
+            # No user is behind the reconciler's re-sent start.
             await self._record_running(
-                server, worker_id, answered_at=outcome.answered_at
+                server, worker_id, answered_at=outcome.answered_at, actor_id=None
             )
             return server
         if outcome.status is CommandStatus.BUSY:
@@ -1925,34 +1952,13 @@ class StartServer:
             )
         return outcome
 
-    async def _audit_adoption(self, server: Server, actor_id: uuid.UUID | None) -> None:
-        """Record that this start kept a live instance its Worker runs (issue #4004).
-
-        Called once the placed Worker refused the hydrate ``INVALID_STATE`` and
-        :meth:`_record_running` returned. The instance's snapshots publish its own
-        working set over the store, which may overwrite a restore or file edit
-        made before the start (CONTROL_PLANE.md Section 5). The row is written
-        whether or not that write applied: this start found the instance either
-        way, and kept it unless a stop released the row meanwhile.
-        """
-
-        await self.audit.record(
-            AuditEvent(
-                operation=SERVER_ADOPT_INSTANCE,
-                outcome=Outcome.SUCCESS,
-                actor_id=actor_id,
-                community_id=server.community_id.value,
-                target_type=TARGET_SERVER,
-                target_id=server.id.value,
-            )
-        )
-
     async def _record_running(
         self,
         server: Server,
         worker_id: WorkerId,
         *,
         answered_at: dt.datetime | None,
+        actor_id: uuid.UUID | None,
         owe_again: list[PendingGroupSync] | None = None,
     ) -> None:
         """Record observed=running for an instance found live on ``worker_id``.
@@ -1973,10 +1979,17 @@ class StartServer:
         not happen. The instance keeps its own working set, and its snapshots
         publish that set's player files over the store, so the files are owed
         again in this same transaction, as :meth:`_owe_group_files_again` says.
+
+        A write that lands and clears the row's ``awaiting_hydrate`` adopts the
+        instance, and records it with ``actor_id`` (:func:`adoption_event`):
+        the user whose start this is, or ``None`` for a scheduled start, the
+        reconciler's placement and its re-sent start.
         """
 
         observed_at = self.clock.now() if answered_at is None else answered_at
         async with self.uow:
+            # Read under the row's lock, so it is the mark the write clears.
+            awaiting_hydrate = await self.uow.servers.lock_awaiting_hydrate(server.id)
             applied = await self.uow.servers.record_observed_state(
                 server.id,
                 observed_state=ObservedState.RUNNING,
@@ -1986,6 +1999,8 @@ class StartServer:
             if owe_again is not None:
                 await self._owe_group_files_again(server.id, owe_again)
             await self.uow.commit()
+        if applied and awaiting_hydrate:
+            await self.audit.record(adoption_event(server, actor_id))
         # Keep the return honest (issue #292): reflect the observed state on the
         # entity only when the guarded write landed; if a same-instant/fresher
         # write won the #216 guard, leave the as-read fields rather than claim a

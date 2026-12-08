@@ -1087,6 +1087,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 control_plane=app.state.control_plane,
                 stop_timeout_seconds=settings.control.stop_timeout_seconds,
             ),
+            # A running report that adopts a live instance records it, with no
+            # actor (issue #4728).
+            audit=LoggingAuditRecorder(
+                SqlAlchemyAuditWriter(
+                    create_session_factory(engine), clock=AuditSystemClock()
+                )
+            ),
         )
         # A final-snapshot result that arrives after its dispatch timed out — a
         # failure, canonically a TRANSFER_FAILED once the worker's transfer bound

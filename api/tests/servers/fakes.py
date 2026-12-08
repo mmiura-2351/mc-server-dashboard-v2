@@ -1223,6 +1223,12 @@ class FakeServerRepository(ServerRepository):
         server.awaiting_hydrate = True
         return True
 
+    async def lock_awaiting_hydrate(self, server_id: ServerId) -> bool:
+        # Nothing interleaves inside one fake unit of work, so the read alone is
+        # what the real adapter's locked read returns.
+        server = self.by_id.get(server_id)
+        return server is not None and server.awaiting_hydrate
+
     async def set_final_snapshot_refusal(
         self,
         server_id: ServerId,
