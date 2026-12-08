@@ -31,7 +31,7 @@ type PathsWith<M extends string> = {
   [P in keyof paths]: paths[P] extends Record<M, unknown> ? P : never;
 }[keyof paths];
 
-/** Successful (2xx) status codes openapi-typescript emits as literal keys. */
+/** Successful (2xx) status codes the schema emitter writes as literal keys. */
 type SuccessStatus = 200 | 201 | 202 | 203 | 204 | 205 | 206;
 
 /** The typed JSON response body for a successful (2xx) operation, if any. */
