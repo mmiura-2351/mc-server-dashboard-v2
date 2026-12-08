@@ -936,7 +936,7 @@ export const en = {
   // Files tab's writes hold the same bounds, and a start refuses stored files
   // past them. Every snapshot of the server fails on it until it is gone.
   "backups.error.memberNameRefused":
-    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. Nothing was saved. The running server made that folder, and until it is deleted or moved, every backup and every save the host takes of the server fails the same way.",
+    "Backup not taken: the server's files have a folder nested deeper than 128 folders or a path longer than 847 bytes, which the server host cannot save. Nothing was saved. The running server made that folder, and until it is deleted or moved, the host cannot save the server at all, for a backup or otherwise.",
   "backups.error.generic": "Something went wrong. Please try again.",
   // A row action the API answers 404 not_found: the list is read again (#4530).
   "backups.error.gone": "This backup no longer exists.",
