@@ -991,6 +991,10 @@ the same at the name a side change, an install or a catalog install writes the
 jar to, or an update to a new file name writes the new version to (#4684),
 unless it is a file that holds the jar being written, the one the row records or
 the new one: the copy an install whose write landed but was taken back leaves.
+An update that keeps its file name replaces any file at that name, as it is the
+plugin's own jar, but answers the same for a directory there, or a symlink on
+the fs backend that stays inside the server's files, with the row unchanged
+(#4679).
 Enable, disable and side change check that name after the row's commit, and an
 outage on the check moves nothing. So they read it back by checking the name
 again: what that check refuses with `409 destination_exists` is refused so, with

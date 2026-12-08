@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import {
   editMotdText,
@@ -162,6 +162,54 @@ export function MotdEditor({
   const undo = () => step(history.current.undo, history.current.redo);
   const redo = () => step(history.current.redo, history.current.undo);
 
+  // With the text box focused, the editor takes the browser's undo or redo,
+  // instead of the input event putting back its value after the browser's
+  // own step, when that step would be wrong for it:
+  // - the browser keeps one history for the whole page, so its step can be
+  //   another field's, which would change that field and move the focus
+  //   there;
+  // - the editor's step can leave the text as it is, as a recolour does. The
+  //   browser's step would then only move the selection, and the toolbar
+  //   would no longer act on the text that was selected;
+  // - the editor can have no step at all, when a later edit has cleared it.
+  //   The browser's step is then stale, and the box is left as it is.
+  useEffect(() => {
+    if (raw) {
+      return;
+    }
+    const onBeforeInput = (e: InputEvent) => {
+      const box = textarea.current;
+      if (box === null || document.activeElement !== box) {
+        return;
+      }
+      let from: string[];
+      if (e.inputType === "historyUndo") {
+        from = history.current.undo;
+      } else if (e.inputType === "historyRedo") {
+        from = history.current.redo;
+      } else {
+        return;
+      }
+      const next = from.at(-1);
+      if (
+        e.target === box &&
+        next !== undefined &&
+        motdPlainText(next) !== plain
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.inputType === "historyUndo") {
+        undo();
+      } else {
+        redo();
+      }
+    };
+    document.addEventListener("beforeinput", onBeforeInput, true);
+    return () =>
+      document.removeEventListener("beforeinput", onBeforeInput, true);
+  });
+
   const restyle = (change: (style: MotdStyle) => MotdStyle) => {
     const { start, end } = readSelection();
     // Typing matches a picked style against the selection held here, so hold
@@ -280,21 +328,28 @@ export function MotdEditor({
         onSelect={() => setSelection(readSelection())}
         onKeyDown={(e) => {
           // Ctrl+Z (Cmd+Z on a Mac) undoes, and with Shift, or as Ctrl+Y,
-          // redoes. The browser would not see a recolour, nor redo an undo it
-          // did not make. Cmd+Y stays the browser's: on a Mac it is History.
+          // redoes. Cmd+Y stays the browser's: on a Mac it is History.
           if (raw || composing.current || !(e.ctrlKey || e.metaKey)) {
             return;
           }
           const key = e.key.toLowerCase();
+          let command: "undo" | "redo" | null = null;
           if (key === "z") {
-            e.preventDefault();
-            if (e.shiftKey) {
-              redo();
-            } else {
-              undo();
-            }
+            command = e.shiftKey ? "redo" : "undo";
           } else if (key === "y" && e.ctrlKey) {
-            e.preventDefault();
+            command = "redo";
+          }
+          // When the browser has a step of its own, it undoes or redoes, and
+          // the input event puts back the editor's value. Its menu Redo then
+          // has the step to redo after a keyboard undo (issue #4386). It has
+          // none after a recolour, so the editor acts here.
+          if (command === null || document.queryCommandEnabled(command)) {
+            return;
+          }
+          e.preventDefault();
+          if (command === "undo") {
+            undo();
+          } else {
             redo();
           }
         }}
