@@ -723,8 +723,10 @@ run. It is an **incident-recovery lever, not a second scheduled mechanism** — 
 When the SeaweedFS store fills the host disk, publishes and backups start
 failing and the deployment can spiral. This is the diagnose-then-recover
 procedure for that class of incident; the steady-state mechanisms that keep it
-from happening are cross-linked at the end. Host disk-usage **alerting** is not
-provided — see the note below.
+from happening are cross-linked at the end. The API warns platform admins
+below 15% free on the store's filesystem, but nothing mails or pages an
+operator: set up the host check in
+[Disk-usage warnings and alerting](#disk-usage-warnings-and-alerting) below.
 
 #### Diagnosis
 
@@ -1004,12 +1006,11 @@ logging `metadata log write failed` each time, so its log grows several times
 faster. The minimum keeps the store from taking the last of the disk; it does
 not keep the disk from filling.
 
-**Threshold order: your alert > 5% > 0.** Your own alert threshold, and any
-app-side threshold added later (none exists today, issue #4151), must sit above
-the 5% minimum: an alert at 5% or below fires only after the store has stopped
-writing. Between 5% and 0 the rest of the host still has room; at 0 PostgreSQL
-cannot write its WAL and stops with a PANIC. The check in the next subsection
-uses 15%.
+**Threshold order: your alert > 5% > 0.** Your own alert threshold must sit
+above the 5% minimum: an alert at 5% or below fires only after the store has
+stopped writing. Between 5% and 0 the rest of the host still has room; at 0
+PostgreSQL cannot write its WAL and stops with a PANIC. The API's warning is at
+15%, a constant, and the host check in the next subsection uses 15% too.
 
 **Raising the minimum on a host already below it.** A new minimum applies when
 `seaweedfs` next starts. If less than the new minimum is free by then, every
@@ -1128,12 +1129,33 @@ container keeps up to 250 MB at the worker's defaults
 (`driver.container.log_max_size` 50m, `driver.container.log_max_file` 5). See
 [Container log rotation](#container-log-rotation).
 
-#### Not provided: disk-usage alerting
+#### Disk-usage warnings and alerting
 
-There is **no automated early warning** before the disk fills: the stack does
-not watch the host's disk. Set up a check on the host. This script checks the
-directory of each volume in `VOLUMES` and each path in `EXTRA_DIRS`, measured
-as SeaweedFS measures it. It prints a line for each one with less than
+**What the API watches.** The API reads the free space of the store's
+filesystem when it starts and then once a minute, measured as SeaweedFS
+measures it ([`../app/STORAGE.md`](../app/STORAGE.md) Section 7.5, issue
+#4151). On the `object` backend it reads the SeaweedFS volume server's
+`GET /status` on port 8080, at the URL in `storage.object.seaweedfs_volume_url`,
+which `compose.yaml` sets to `http://seaweedfs:8080`. On `fs` and `remote-fs` it
+reads the filesystem of `storage.fs.root`. Below 15% free:
+
+- The Storage tile on the admin Overview shows `low`, with the free space and
+  the total.
+- The API log gets one WARNING, `store capacity low`, when the level enters
+  it, and one INFO, `store capacity ok`, when it returns.
+
+A failed reading keeps the last good one for five minutes. When the last good
+reading is older than that, or the first reading after a start fails, the tile
+shows `unknown` and the log gets one WARNING, `store capacity unknown`, with
+the last error.
+
+**What it does not cover.** The API mails and pages no one, and it watches only
+while it runs. It reads only the store's filesystem: PostgreSQL's volume and the
+scratch directory are watched only when they share that filesystem. It reads
+nothing on a generic S3 store. So set up a check on the host too.
+
+This script checks the directory of each volume in `VOLUMES` and each path in
+`EXTRA_DIRS`, measured as SeaweedFS measures it. It prints a line for each one with less than
 `THRESHOLD` percent free and for each one it could not measure, and exits 1 if
 it printed any. On a single host the volumes share one filesystem, so a full
 disk prints one line per volume. It runs as root, because the volume

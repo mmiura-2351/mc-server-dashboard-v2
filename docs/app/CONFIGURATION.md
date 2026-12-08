@@ -120,17 +120,17 @@ The forwarded keys are `server.host`, `server.http_port`,
 `storage.backend`, `storage.version_retention`, `storage.fs.root`,
 `storage.object.endpoint`, `storage.object.bucket`,
 `storage.object.access_key`, `storage.object.secret_key`,
-`auth.token.signing_key`, `auth.token.refresh_cookie_secure`,
+`storage.object.seaweedfs_volume_url`, `auth.token.signing_key`, `auth.token.refresh_cookie_secure`,
 `auth.token.download_cookie_secure`, `auth.password.policy`,
 `auth.registration.open`, `auth.proxy.trust_forwarded_headers`,
 `auth.proxy.trusted_proxies`, `relay.enabled`, `relay.credential`,
 `relay.base_domain`, `relay.bedrock_enabled`, `relay.session_retention_days`,
 `ports.range_start`, `ports.range_end`, `webui.dist_dir`, and every key of
 `snapshot.*`, `reconciler.*`, `memory_limit.*`, `log.*`, `metrics.*` and
-`docs.*`. Five of them are pinned to a literal value, so their `MCD_API_*` name
+`docs.*`. Six of them are pinned to a literal value, so their `MCD_API_*` name
 in `.env` changes nothing: `database.url` (built from the `POSTGRES_*` values),
-`webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint` and
-`control.tls.insecure`.
+`webui.dist_dir`, `storage.fs.root`, `storage.object.endpoint`,
+`storage.object.seaweedfs_volume_url` and `control.tls.insecure`.
 `api/tests/test_compose_api_env_allow_list.py` holds both lists and fails when
 `compose.yaml` disagrees with them, or when a new setting is on neither.
 
@@ -176,7 +176,9 @@ checked IP address and its tests verify (`ssrf_guard.py`, issues #1598, #1989).
 The path through a proxy is untested, and httpcore2 2.13.1 changed how
 `sni_hostname` is handled over an HTTP proxy (issue #3329). A host that reaches
 the internet only through an egress proxy cannot install versions or catalog
-plugins. The object store client (`storage.*`) is not covered by this rule.
+plugins. The store capacity probe's GET to
+`storage.object.seaweedfs_volume_url` ignores them too. The object store client
+(`storage.object.endpoint`) is not covered by this rule.
 
 The tables below give the **logical key name**. The environment-variable form
 is the key prefixed per service (`MCD_API_` for `api/`, `MCD_WORKER_` for
@@ -378,6 +380,7 @@ it.
 | `storage.object.connect_timeout_seconds` | `10` | | Per-operation TCP connect timeout for the object-store client (STORAGE.md Section 7.3). Explicit so a stalled connect fails fast rather than inheriting botocore's hidden 60s default. Must be positive. |
 | `storage.object.read_timeout_seconds` | `60` | | Per-operation single-socket-read timeout for the object-store client. Bounds one streamed chunk, not a whole transfer, so a multi-GB hydrate/snapshot/backup is unaffected while a genuinely stalled read still fails within a known ceiling. Must be positive. |
 | `storage.object.retry_max_attempts` | `5` | | Total attempts (initial + retries) the object-store client makes per operation under botocore's `standard` retry mode (capped exponential backoff), set explicitly rather than inheriting botocore's default retry mode. Must be at least 1 (`1` disables retries). |
+| `storage.object.seaweedfs_volume_url` | — | | Base URL of the SeaweedFS volume server's HTTP port. The API reads its `GET /status` at startup and then once a minute for the free space of the store's filesystem, which the admin Overview shows (STORAGE.md Section 7.5). Read only when `storage.backend = object`. Unset or blank, the object store's capacity is not measured, as a generic S3 store cannot be. The bundled `compose.yaml` pins it to `http://seaweedfs:8080`. |
 
 Only the keys for the selected `storage.backend` are read; the rest are ignored
 (Section 4). The authoritative per-backend key list and the atomic-snapshot
