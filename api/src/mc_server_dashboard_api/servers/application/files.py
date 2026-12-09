@@ -729,11 +729,13 @@ class ListDir:
             )
             return DirListing(entries=entries, truncated=False)
         if _is_running(server):
-            self.file_store.validate_rel_path(rel_path)
+            # The Worker lists the root only as "." or "" (issue #4741), so send
+            # the path the store resolves rather than the caller's spelling.
+            resolved = self.file_store.validate_rel_path(rel_path)
             outcome = await self.control_plane.list_files(
                 worker_id=server.assigned_worker_id,  # type: ignore[arg-type]
                 server_id=server_id,
-                rel_path=rel_path,
+                rel_path=resolved,
             )
             if not outcome.success:
                 _map_file_status(server_id, "ListDir", outcome)
@@ -1724,9 +1726,7 @@ def file_download_grant_resource(
     redeem too — which is fine, because the Web UI only ever redeems the URL the
     mint returned. Traversal is rejected on redemption by ``RelPath`` regardless.
 
-    Normalising before binding would have to widen the :class:`FileStore` Port
-    (``validate_rel_path`` returns ``None`` today) to hand back a canonical form —
-    a domain plus adapter change — to buy only tolerance of spellings no client
+    Normalising before binding would buy only tolerance of spellings no client
     produces. The identity Port treats this as an opaque string.
     """
 
