@@ -143,12 +143,26 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 # of the box, just like a created one.
 _PROPERTIES_FILENAME = "server.properties"
 
-# The cap on the (decompressed) metadata descriptor. The descriptor is a handful
-# of short string fields, so 64 KiB is generous; the bound exists only to refuse a
-# decompression-bomb metadata member before it is materialized in memory. The
-# member is read in chunks so the guard trips mid-decompression, not after.
-_MAX_METADATA_BYTES = 64 * 1024
+# The cap on the (decompressed) metadata descriptor (issue #4836). The export
+# writes an entry for each plugin row, and the entries of the 70 most-downloaded
+# server-side Fabric mods took 756 to 1,965 bytes, 1,040 at the median, when the
+# issue measured them. So 2 MiB holds about 1,000 rows of the largest, and
+# about 800 once each grows by the few hundred bytes the dependency-matching
+# fields (#4742-#4745) are planned to add. The cap also bounds the memory a
+# hostile descriptor takes. The crafted ones measured, each in a process of its
+# own, held at most 88 MiB until the import ended and peaked at 91 MiB while
+# their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS`` (4) imports are
+# admitted at a time: about 4 x 90 MiB in all. The member is read in chunks so
+# the guard trips mid-decompression, not after.
+_MAX_METADATA_BYTES = 2 * 1024 * 1024
 _METADATA_CHUNK_BYTES = 16 * 1024
+
+# The most plugin entries the descriptor may carry (issue #4836). The import
+# adds a row for each on the event loop, after the server row commits, at about
+# 0.06 ms a row, so 4,000 hold it for about 250 ms. The export writes at least
+# 537 bytes for a row, so 2 MiB holds at most about 3,900 rows (3,860 measured),
+# and the cap refuses none the export writes within ``_MAX_METADATA_BYTES``.
+_MAX_PLUGIN_ENTRIES = 4000
 
 # The values each enum field of an exported plugin entry may hold, when present
 # (issue #4002): the domain's enums, which the table's CHECKs mirror.
@@ -456,8 +470,11 @@ class ImportServer:
     Each read of the archive (the metadata, the dry run and the read of the
     entries to publish) runs on the archive-validation pool it shares with the
     backup upload and the files upload's extract (:mod:`.archive_validation`,
-    issue #3912), so a crafted import can hold a thread of that pool but none of
-    the default executor's.
+    issue #3912), and so does the check of the plugin entries (issue #4836), so a
+    crafted import can hold a thread of that pool but none of the default
+    executor's. It still holds the event loop at times, as that thread keeps the
+    GIL through the descriptor's parse and through a garbage collection: a
+    crafted one-row 2 MiB descriptor held it for up to about 250 ms.
 
     ``content`` is the request's spooled upload (issue #3365), which the request
     owns. Each read takes it where it lies, and the read of the entries to
@@ -531,7 +548,9 @@ class ImportServer:
         # runs there (issue #3912). Opening the zip parses its whole directory,
         # so even the metadata read costs seconds for a crafted archive.
         metadata = await run_archive_validation(_parse_metadata, content)
-        plugin_dicts = self._checked_plugins(metadata)
+        # The plugin entries are checked there too: a descriptor at its caps
+        # takes about 200 ms to check (issue #4836).
+        plugin_dicts = await run_archive_validation(self._checked_plugins, metadata)
         # Validate the whole archive (zip-slip / size / entry-count, and the root
         # server.properties path of #2869) BEFORE the row is created, so a hostile
         # archive 413/422s with no server row left behind (issue #277). The metadata
@@ -907,7 +926,8 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
 
     Raises :class:`InvalidExportMetadataError` (422) for a missing or oversized
     metadata member, malformed JSON, a wrong/missing ``format`` version (legacy
-    incompatibility is loud, not silent), or a missing required field. A body the
+    incompatibility is loud, not silent), a missing required field, or more plugin
+    entries than :data:`_MAX_PLUGIN_ENTRIES` (issue #4836). A body the
     zip reader cannot read -- not a zip at all, truncated, or a damaged or
     encrypted metadata member -- is :class:`UnreadableArchiveError` (422), the
     error the working-set extraction raises for the same reader failures (issue
@@ -927,7 +947,7 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
                 # Read the descriptor in bounded chunks rather than ``zf.read`` so
                 # a decompression-bomb metadata member cannot be fully materialized
                 # in memory before a size check (the same defence the working-set
-                # extraction applies). The descriptor is tiny by design.
+                # extraction applies).
                 raw = bytearray()
                 with zf.open(info) as reader:
                     while True:
@@ -967,6 +987,8 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
     plugins = parsed.get("plugins", [])
     if not isinstance(plugins, list):
         raise InvalidExportMetadataError("plugins is not a list")
+    if len(plugins) > _MAX_PLUGIN_ENTRIES:
+        raise InvalidExportMetadataError("too many plugin entries")
     return _Metadata(
         mc_edition=mc_edition,
         mc_version=mc_version,
