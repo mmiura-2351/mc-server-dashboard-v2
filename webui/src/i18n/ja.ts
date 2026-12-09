@@ -1773,7 +1773,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.overview.workersDraining": "ドレイン中",
   "admin.overview.workersOffline": "オフライン",
   "admin.overview.servers": "稼働中サーバー",
-  "admin.overview.serversHint": "Worker全体で割り当て済み",
+  "admin.overview.serversHint": "Workerが稼働中と報告",
   "admin.overview.backups": "バックアップ（全体）",
   "admin.overview.jarPool": "サーバーダウンロード",
   "admin.overview.jars": "JAR",

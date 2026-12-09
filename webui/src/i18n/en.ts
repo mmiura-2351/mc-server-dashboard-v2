@@ -1997,7 +1997,7 @@ export const en = {
   "admin.overview.workersDraining": "draining",
   "admin.overview.workersOffline": "offline",
   "admin.overview.servers": "Servers running",
-  "admin.overview.serversHint": "assigned across all workers",
+  "admin.overview.serversHint": "reported running by workers",
   "admin.overview.backups": "Backups (global)",
   "admin.overview.jarPool": "Server downloads",
   "admin.overview.jars": "jars",

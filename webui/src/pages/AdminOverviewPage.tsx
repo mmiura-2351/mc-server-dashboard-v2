@@ -11,11 +11,11 @@ import {
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult, type QueryResultState } from "../queryState.ts";
 
-// Platform admin Overview (WEBUI_SPEC.md 6.12): worker count by status, total
-// servers running, global backup stats, jar-pool stats, and the store's free
-// space (#4151). All read from the platform-admin `[A]` endpoints; the worker
-// tallies are derived client-side from the fleet list (the API gives the list,
-// not the counts) (#474).
+// Platform admin Overview (WEBUI_SPEC.md 6.12): worker count by status, the
+// servers observed running (#4805), global backup stats, jar-pool stats, and
+// the store's free space (#4151). All read from the platform-admin `[A]`
+// endpoints; the worker tallies are derived client-side from the fleet list
+// (the API gives the list, not the counts) (#474).
 
 type WorkerResponse = components["schemas"]["WorkerResponse"];
 type StoreCapacityResponse = components["schemas"]["StoreCapacityResponse"];
@@ -41,6 +41,12 @@ export function AdminOverviewPage() {
       api.get("/api/versions/jar-pool/stats", { signal }),
     refetchInterval: REFRESH_INTERVAL_MS,
   });
+  const serversQuery = useQuery({
+    queryKey: ["admin", "servers", "statistics"],
+    queryFn: ({ signal }) =>
+      api.get("/api/admin/servers/statistics", { signal }),
+    refetchInterval: REFRESH_INTERVAL_MS,
+  });
   const capacityQuery = useQuery({
     queryKey: ["storage", "capacity"],
     queryFn: ({ signal }) => api.get("/api/storage/capacity", { signal }),
@@ -50,6 +56,7 @@ export function AdminOverviewPage() {
   const workersState = classifyQueryResult(workersQuery);
   const backupsState = classifyQueryResult(backupsQuery);
   const jarPoolState = classifyQueryResult(jarPoolQuery);
+  const serversState = classifyQueryResult(serversQuery);
   const capacityState = classifyQueryResult(capacityQuery);
 
   return (
@@ -63,7 +70,8 @@ export function AdminOverviewPage() {
 
       {workersState.kind === "pending" ||
       backupsState.kind === "pending" ||
-      jarPoolState.kind === "pending" ? (
+      jarPoolState.kind === "pending" ||
+      serversState.kind === "pending" ? (
         <p className="sub" role="status">
           {t("admin.overview.loading")}
         </p>
@@ -74,7 +82,8 @@ export function AdminOverviewPage() {
            both: it shows its own loading and error state (#4151). */
       workersState.kind === "error" ||
         backupsState.kind === "error" ||
-        jarPoolState.kind === "error" ? (
+        jarPoolState.kind === "error" ||
+        serversState.kind === "error" ? (
         <p className="field-error" role="alert">
           {t("admin.overview.loadError")}
         </p>
@@ -83,6 +92,7 @@ export function AdminOverviewPage() {
           workers={workersState.data.workers}
           backups={backupsState.data}
           jarPool={jarPoolState.data}
+          serversRunning={serversState.data.running}
           capacity={capacityState}
         />
       )}
@@ -94,14 +104,20 @@ interface LoadedProps {
   workers: WorkerResponse[];
   backups: components["schemas"]["BackupStatisticsResponse"] | undefined;
   jarPool: components["schemas"]["JarPoolStatsResponse"] | undefined;
+  serversRunning: number;
   capacity: QueryResultState<StoreCapacityResponse>;
 }
 
-function Loaded({ workers, backups, jarPool, capacity }: LoadedProps) {
+function Loaded({
+  workers,
+  backups,
+  jarPool,
+  serversRunning,
+  capacity,
+}: LoadedProps) {
   const online = workers.filter((w) => w.status === "online").length;
   const draining = workers.filter((w) => w.status === "draining").length;
   const offline = workers.length - online - draining;
-  const serversRunning = workers.reduce((sum, w) => sum + w.assigned_count, 0);
 
   return (
     <>
