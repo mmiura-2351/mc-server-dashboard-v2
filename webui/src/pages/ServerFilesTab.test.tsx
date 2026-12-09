@@ -4307,7 +4307,9 @@ describe("Keyboard shortcuts", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("F2 opens and cancels rename dialog for a single selected item", async () => {
+  // A click on the row's checkbox focuses it, so a browser fires the keys
+  // that follow at the checkbox (#4785).
+  it("F2 and Delete at the row's focused checkbox open Rename and the delete confirm", async () => {
     routeGet({
       detail: server(),
       list: listing([{ name: "readme.txt", kind: "file" }]),
@@ -4316,9 +4318,11 @@ describe("Keyboard shortcuts", () => {
     await openFiles();
     await screen.findByText(/readme\.txt/);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "readme.txt" }));
+    const box = screen.getByRole("checkbox", { name: "readme.txt" });
+    fireEvent.click(box);
+    box.focus();
 
-    fireEvent.keyDown(document, { key: "F2" });
+    fireEvent.keyDown(box, { key: "F2" });
 
     await screen.findByText(t("files.newName"));
     fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
@@ -4326,6 +4330,10 @@ describe("Keyboard shortcuts", () => {
     await waitFor(() =>
       expect(screen.queryByText(t("files.newName"))).not.toBeInTheDocument(),
     );
+
+    fireEvent.keyDown(box, { key: "Delete" });
+
+    await screen.findByText(t("files.delete.dialogTitle"));
   });
 
   it("F2 does nothing when multiple items are selected", async () => {
