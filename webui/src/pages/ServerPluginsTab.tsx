@@ -629,6 +629,10 @@ export function ServerPluginsTab({
             setBrowseOpen(false);
             refresh();
           }}
+          onUpdate={(plugin, versionId) =>
+            updateMutation.mutate({ plugin, versionId })
+          }
+          updating={updateMutation.isPending}
           onClose={() => setBrowseOpen(false)}
           onError={onError}
         />
@@ -1144,6 +1148,8 @@ function ModrinthBrowser({
   noun,
   plugins,
   onDone,
+  onUpdate,
+  updating,
   onClose,
   onError,
 }: {
@@ -1153,6 +1159,8 @@ function ModrinthBrowser({
   noun: ContentNoun;
   plugins: PluginResponse[];
   onDone: () => void;
+  onUpdate: (plugin: PluginResponse, versionId: string) => void;
+  updating: boolean;
   onClose: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -1185,6 +1193,8 @@ function ModrinthBrowser({
         plugins={plugins}
         onBack={() => setSelectedProject(null)}
         onDone={onDone}
+        onUpdate={onUpdate}
+        updating={updating}
         onClose={onClose}
         onError={onError}
       />
@@ -1296,6 +1306,8 @@ function ProjectDetailModal({
   plugins,
   onBack,
   onDone,
+  onUpdate,
+  updating,
   onClose,
   onError,
 }: {
@@ -1307,6 +1319,8 @@ function ProjectDetailModal({
   plugins: PluginResponse[];
   onBack: () => void;
   onDone: () => void;
+  onUpdate: (plugin: PluginResponse, versionId: string) => void;
+  updating: boolean;
   onClose: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -1405,9 +1419,16 @@ function ProjectDetailModal({
                       <button
                         type="button"
                         className="btn sm primary"
-                        disabled={installMutation.isPending || !serverAtRest}
+                        disabled={
+                          installMutation.isPending || updating || !serverAtRest
+                        }
+                        // The catalog install refuses a second version of an
+                        // installed project, so the row's update moves it to
+                        // this one (#4783).
                         onClick={() =>
-                          installMutation.mutate(version.version_id)
+                          installedPlugin !== undefined
+                            ? onUpdate(installedPlugin, version.version_id)
+                            : installMutation.mutate(version.version_id)
                         }
                       >
                         {installMutation.isPending
