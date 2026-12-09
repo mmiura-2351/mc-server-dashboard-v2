@@ -56,6 +56,15 @@ def test_validate_rejects_six_field_seconds_expression(
         calculator.validate(bad)
 
 
+def test_validate_rejects_expression_with_no_occurrence(
+    calculator: NextRunCalculator,
+) -> None:
+    # Day 1 or 31 of February that is also its fifth Monday: the expression
+    # parses, but cronsim finds no occurrence (issue #4807).
+    with pytest.raises(InvalidCronExpressionError):
+        calculator.validate("0 0 */30 2 1#5")
+
+
 def test_next_after_returns_first_utc_occurrence(
     calculator: NextRunCalculator,
 ) -> None:

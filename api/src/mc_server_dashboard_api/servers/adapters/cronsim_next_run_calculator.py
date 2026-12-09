@@ -24,9 +24,11 @@ from mc_server_dashboard_api.servers.domain.next_run_calculator import (
     NextRunCalculator,
 )
 
-# Any fixed instant works for parse-only construction; CronSim validates the
-# expression in its constructor before any iteration happens.
-_PARSE_PROBE = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
+# The fixed start of validate's search for one occurrence. cronsim gives up
+# 50 years after its start, so the search is bounded (about 10 ms at worst);
+# until 2100 the calendar repeats every 28 years, so a 50-year search from
+# here meets every month, day and weekday combination there is.
+_PROBE_START = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
 
 
 class CronsimNextRunCalculator(NextRunCalculator):
@@ -40,11 +42,17 @@ class CronsimNextRunCalculator(NextRunCalculator):
         if len(expr.split()) != 5:
             raise InvalidCronExpressionError("expected a 5-field cron expression")
         try:
-            CronSim(expr, _PARSE_PROBE)
+            next(CronSim(expr, _PROBE_START))
         # A number of more than 4300 digits is a ValueError from ``int()``
         # inside cronsim, not a CronSimError (issue #4521).
         except (CronSimError, ValueError) as exc:
             raise InvalidCronExpressionError(str(exc)) from exc
+        # An expression that parses but has no occurrence within cronsim's
+        # 50-year search, such as ``0 0 */30 2 1#5`` (issue #4807).
+        except StopIteration as exc:
+            raise InvalidCronExpressionError(
+                "the expression has no occurrence"
+            ) from exc
 
     def next_after(self, expr: str, tz: str, after: dt.datetime) -> dt.datetime:
         if after.tzinfo is None:
