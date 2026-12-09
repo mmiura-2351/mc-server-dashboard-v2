@@ -138,6 +138,12 @@ class Player:
         object.__setattr__(self, "username", trimmed)
 
 
+def _listing_order(player: Player) -> tuple[str, str]:
+    """A group's player order: by username, case-insensitively, then by uuid."""
+
+    return (player.username.casefold(), str(player.uuid))
+
+
 @dataclass
 class PlayerGroup:
     """A reusable, community-scoped player list of one kind (issue #276).
@@ -146,6 +152,10 @@ class PlayerGroup:
     updates an existing one's username, and :meth:`remove_player` deletes by uuid.
     The kind is immutable for the group's lifetime (it determines which file the
     group feeds); name and players are mutable.
+
+    ``players`` is kept in :func:`_listing_order`, so an edit moves no other
+    player and a group reads back in the order its last edit answered with
+    (issue #4755).
     """
 
     id: GroupId
@@ -154,14 +164,19 @@ class PlayerGroup:
     kind: GroupKind
     players: list[Player]
 
+    def __post_init__(self) -> None:
+        self.players = sorted(self.players, key=_listing_order)
+
     def upsert_player(self, player: Player) -> None:
         """Add ``player`` or replace the username of an existing same-uuid entry."""
 
         for index, existing in enumerate(self.players):
             if existing.uuid == player.uuid:
                 self.players[index] = player
-                return
-        self.players.append(player)
+                break
+        else:
+            self.players.append(player)
+        self.players.sort(key=_listing_order)
 
     def remove_player(self, player_uuid: uuid.UUID) -> bool:
         """Remove the player with ``player_uuid``; return whether one was removed."""

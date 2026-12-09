@@ -305,11 +305,8 @@ class SqlAlchemyGroupRepository(GroupRepository):
         return list((await self._session.execute(stmt)).scalars().all())
 
     async def _hydrate(self, row: PlayerGroupModel) -> PlayerGroup:
-        stmt = (
-            select(GroupPlayerModel)
-            .where(GroupPlayerModel.group_id == row.id)
-            .order_by(GroupPlayerModel.id)
-        )
+        # No ORDER BY: the aggregate puts its players in their listing order.
+        stmt = select(GroupPlayerModel).where(GroupPlayerModel.group_id == row.id)
         player_rows = (await self._session.execute(stmt)).scalars().all()
         return PlayerGroup(
             id=GroupId(row.id),
