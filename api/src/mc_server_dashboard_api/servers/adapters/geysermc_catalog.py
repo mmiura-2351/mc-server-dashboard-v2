@@ -18,12 +18,12 @@ bounded redirects, download size cap).
 
 from __future__ import annotations
 
-import json
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx2
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
     next_logical_url,
     pin_download_url,
@@ -306,7 +306,7 @@ class GeyserMcCatalog(CatalogProvider):
                                     f"response too large: {total} bytes"
                                 )
                             chunks.append(chunk)
-                        return json.loads(b"".join(chunks))
+                        return upstream_json.loads(b"".join(chunks))
                 raise CatalogUpstreamFailedError("too many redirects")
         except (CatalogProjectNotFoundError, CatalogUpstreamFailedError):
             raise

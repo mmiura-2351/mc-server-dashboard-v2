@@ -12,11 +12,11 @@ highly compressed response is aborted mid-stream instead of buffered whole.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 
 import httpx2
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.versions.adapters.ssrf_guard import (
     BlockedHostError,
     assert_url_allowed,
@@ -58,7 +58,7 @@ class HttpxJsonFetcher(JsonFetcher):
                 ) as response:
                     _check_not_found(response)
                     response.raise_for_status()
-                    return json.loads(await _read_capped(response))
+                    return upstream_json.loads(await _read_capped(response))
         except BlockedHostError as exc:
             raise FetchError(str(exc)) from exc
         except (httpx2.HTTPError, ValueError) as exc:

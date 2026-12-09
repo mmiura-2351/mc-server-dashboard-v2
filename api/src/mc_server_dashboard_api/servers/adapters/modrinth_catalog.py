@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 import httpx2
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.servers.adapters.catalog_ssrf import (
     next_logical_url,
     pin_download_url,
@@ -254,7 +255,7 @@ class ModrinthCatalog(CatalogProvider):
                                 f"response too large: {total} bytes"
                             )
                         chunks.append(chunk)
-                    return json.loads(b"".join(chunks))
+                    return upstream_json.loads(b"".join(chunks))
         except (CatalogProjectNotFoundError, CatalogUpstreamFailedError):
             raise
         except httpx2.HTTPStatusError as exc:
