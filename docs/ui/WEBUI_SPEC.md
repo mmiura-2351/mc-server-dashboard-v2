@@ -751,7 +751,7 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET / HEAD | `…/{sid}/client-mods/download` | Download those client mods bundled as `mods.zip` (`plugin:read`). The response declares `Cache-Control: no-store` — a per-server body gated by `plugin:read` must never be served from a shared cache. `HEAD` is the metadata probe: the same gate and headers with no body, and it neither builds the zip nor pulls a jar; the zip is streamed with no `Content-Length` (assembled on the fly from a variable jar set), so the probe learns existence rather than size. The `GET` opens the first jar before the response headers: a jar missing from the content-addressed cache answers 409 `plugin_jar_missing` (see **Missing jars** below) and a cache outage 503 `storage_unavailable` (see **Storage outages** below). A later jar missing or unreachable closes the connection before the zip's final chunk, so the client sees an incomplete transfer; the Plugins tab then shows its generic error toast and saves no file (#3321). |
 | GET | `…/{sid}/catalog/search` | Search the Modrinth catalog with auto-applied server facets (`plugin:read`): `q` query + `limit` (1–100, default 20) / `offset` paging. Catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/catalog/projects/{id_or_slug}` | Fetch a catalog project's detail + its server-compatible versions (`plugin:read`); an unknown project is 404 `catalog_project_not_found`, catalog upstream failure 502 `catalog_upstream_failed`. |
-| POST | `…/{sid}/catalog/install` | Install a plugin/mod from the catalog by `project_id` + `version_id` (`plugin:manage`). Returns `201`; a missing project is 404 `catalog_project_not_found`, checksum drift 502 `checksum_mismatch`, and a duplicate 409 `plugin_already_exists`. The catalog's file name is installed as its basename, with each character the upload rule refuses (a control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter) replaced by `_`. A name the plugin upload's rule still refuses after that, one over 246 bytes in UTF-8, is a 422 `invalid_filename`, with nothing downloaded or written (#3957, #3988); the Plugins tab's toast for it names the catalog's file, which the user cannot rename, rather than asking for a renamed upload. The project's title becomes the display name, which the user did not type, so one the display-name rule refuses is made to fit it rather than refused (#3988): it is stripped, each character the rule refuses is replaced by `_`, it is cut to 200 characters, and a blank one, or one that shows as empty (#4002), gives way to the file's name less `.jar`. Each dependency project's title, which labels the dependency, is fitted the same way; one with nothing left to show is stored as no title, and the label falls back to the project's slug, then its id (#4002). |
+| POST | `…/{sid}/catalog/install` | Install a plugin/mod from the catalog by `project_id` + `version_id` (`plugin:manage`). Returns `201`; a missing project is 404 `catalog_project_not_found`, checksum drift 502 `checksum_mismatch`, and a duplicate 409 `plugin_already_exists`: the same file name, or any version of a project the server already has from the catalog, except against a row kept from before #4738 (below). `project_id` may be the project's id or its slug; the row records the canonical id, so the two name one project (#4738). A row from an install by slug made before #4738 holds the slug: an install that names that slug is refused against it, but one that names the project's canonical id still passes and adds a second row, as before the fix. The catalog's file name is installed as its basename, with each character the upload rule refuses (a control character, a line or paragraph separator, a lone surrogate or a Unicode noncharacter) replaced by `_`. A name the plugin upload's rule still refuses after that, one over 246 bytes in UTF-8, is a 422 `invalid_filename`, with nothing downloaded or written (#3957, #3988); the Plugins tab's toast for it names the catalog's file, which the user cannot rename, rather than asking for a renamed upload. The project's title becomes the display name, which the user did not type, so one the display-name rule refuses is made to fit it rather than refused (#3988): it is stripped, each character the rule refuses is replaced by `_`, it is cut to 200 characters, and a blank one, or one that shows as empty (#4002), gives way to the file's name less `.jar`. Each dependency project's title, which labels the dependency, is fitted the same way; one with nothing left to show is stored as no title, and the label falls back to the project's slug, then its id (#4002). |
 
 **Storage outages.** A plugin's jar is first resolved through the
 content-addressed jar cache, then recorded, then written into the working set.
@@ -1533,6 +1533,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Profile (username/email) edit, password change (current + new + confirm),
   logout, delete account (typed confirm + password). Enter in the delete
   dialog's password field confirms, as its button does, once both are filled.
+  An empty username, email, current password or new password, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4776).
 
 ### 6.12 Admin area
 - **Overview**: worker count by status, total servers running, global backup
@@ -1725,7 +1728,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   (`POST …/plugins`, multipart); **Browse** opens the Modrinth catalog modal — a
   debounced search (`GET …/catalog/search`) whose hits open a project detail
   view with a per-version install picker (`POST …/catalog/install`) that marks
-  the already-installed version.
+  the already-installed version. For a project already installed, every other
+  version offers **Update** instead, which is the row's update
+  (`POST …/plugins/{id}/update`) to that version, older ones included: the
+  catalog install refuses a second version of an installed project with 409
+  `plugin_already_exists`.
 - Dependency health: a validation checklist under the table
   (`GET …/plugins/validate`) flags missing dependencies, unsatisfied
   version ranges, conflicts, and MC-version mismatches, or shows an all-clear

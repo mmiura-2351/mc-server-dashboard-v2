@@ -831,7 +831,9 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
     """Installing the same Modrinth project at a different version is rejected.
 
     Two versions of the same mod crash at MC runtime (issue #1332 item 1).
-    The guard checks source_project_id, not just rel_path.
+    The guard checks source_project_id, not just rel_path. The row stores the
+    project's canonical id even when the install named its slug, so a later
+    install by id is the same project (issue #4738).
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -863,19 +865,57 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),
     )
-    # First install succeeds.
-    await uc(
+    # First install, by slug, succeeds and stores the canonical id.
+    first = await uc(
         community_id=_COMMUNITY,
         server_id=server.id,
-        project_id="proj-1",
+        project_id="fabric-api",
         version_id="ver-1",
     )
-    # Second install of the SAME project at a DIFFERENT version is rejected.
+    assert first.source_project_id == "proj-1"
+    # Second install of the SAME project at a DIFFERENT version is rejected,
+    # whether it names the project by id or by slug.
+    for project_id in ("proj-1", "fabric-api"):
+        with pytest.raises(PluginAlreadyExistsError):
+            await uc(
+                community_id=_COMMUNITY,
+                server_id=server.id,
+                project_id=project_id,
+                version_id="ver-2",
+            )
+
+
+async def test_install_from_catalog_by_slug_refused_by_a_slug_row() -> None:
+    """A row installed by slug before issue #4738 holds the slug; an install
+    by that slug at another version is still the same project."""
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    uow.plugins.seed(_plugin(server_id=server.id, source_project_id="fabric-api"))
+
+    project = _project()
+    version, content = _version(
+        version_id="ver-2",
+        version_number="0.93.0",
+        filename="fabric-api-0.93.0.jar",
+        file_content=b"different-jar-bytes-v2",
+    )
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(project, [version])
+    catalog.seed_file(version.files[0].url, content)
+
+    uc = InstallFromCatalog(
+        uow=uow,
+        catalog=catalog,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
     with pytest.raises(PluginAlreadyExistsError):
         await uc(
             community_id=_COMMUNITY,
             server_id=server.id,
-            project_id="proj-1",
+            project_id="fabric-api",
             version_id="ver-2",
         )
 

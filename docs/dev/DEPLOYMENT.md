@@ -2935,7 +2935,11 @@ source server:
 On import the `format` field must equal `1`, and `server_type` / `mc_version` are
 re-validated against the version catalog (the same check `create` runs), so an
 unsupported type is rejected. The `export_metadata.json` member
-itself is never written into the new working set.
+itself is never written into the new working set. The import reads at most
+2 MiB of it, about 1,000 plugin rows of the largest size measured among the
+70 most-downloaded server-side Fabric mods, and at most 4,000 plugin rows,
+more than 2 MiB holds at the smallest row the export writes. It refuses a
+larger one (`422 invalid_export_metadata`).
 
 Only archives produced by this system's export (`format: 1`) are importable.
 

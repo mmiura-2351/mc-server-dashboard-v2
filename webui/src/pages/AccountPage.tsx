@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ApiError, api } from "../api/client.ts";
+import { trimAsApi } from "../api/limits.ts";
 import type { components } from "../api/schema";
 import { useSession } from "../auth/SessionProvider.tsx";
 import { useCurrentUser } from "../auth/useCurrentUser.ts";
@@ -146,6 +147,10 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
   const [username, setUsername] = useState(user.username);
   const [email, setEmail] = useState(user.email);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [required, setRequired] = useState<{
+    username?: string;
+    email?: string;
+  }>({});
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -162,6 +167,19 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    // The API refuses an empty field; it trims the username and email first.
+    const local: typeof required = {};
+    if (trimAsApi(username) === "") {
+      local.username = t("common.fieldError.required");
+    }
+    if (trimAsApi(email) === "") {
+      local.email = t("common.fieldError.required");
+    }
+    setRequired(local);
+    if (Object.keys(local).length > 0) {
+      setFieldError(null);
+      return;
+    }
     mutation.mutate();
   };
 
@@ -176,6 +194,9 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
             value={username}
             onChange={(event) => setUsername(event.target.value)}
           />
+          {required.username !== undefined && (
+            <span className="field-error">{required.username}</span>
+          )}
         </label>
         <label className="field">
           {t("account.profile.email")}
@@ -184,6 +205,9 @@ function ProfileSection({ user, showToast, onSaved }: ProfileSectionProps) {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
+          {required.email !== undefined && (
+            <span className="field-error">{required.email}</span>
+          )}
         </label>
       </div>
       {fieldError !== null && <p className="field-error">{fieldError}</p>}
@@ -209,6 +233,10 @@ function PasswordSection({
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [required, setRequired] = useState<{
+    current?: string;
+    next?: string;
+  }>({});
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -232,6 +260,19 @@ function PasswordSection({
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    // The API refuses an empty password.
+    const local: typeof required = {};
+    if (current === "") {
+      local.current = t("common.fieldError.required");
+    }
+    if (next === "") {
+      local.next = t("common.fieldError.required");
+    }
+    setRequired(local);
+    if (Object.keys(local).length > 0) {
+      setError(null);
+      return;
+    }
     // Client-side match check before spending a request (mirrors the register
     // form, FR-AUTH-4). The API enforces the real strength policy server-side.
     if (next !== confirm) {
@@ -267,6 +308,9 @@ function PasswordSection({
           value={current}
           onChange={(event) => setCurrent(event.target.value)}
         />
+        {required.current !== undefined && (
+          <span className="field-error">{required.current}</span>
+        )}
       </label>
       <div className="form-row">
         <label className="field" htmlFor="account-password-new">
@@ -278,6 +322,9 @@ function PasswordSection({
             value={next}
             onChange={(event) => setNext(event.target.value)}
           />
+          {required.next !== undefined && (
+            <span className="field-error">{required.next}</span>
+          )}
         </label>
         <label className="field" htmlFor="account-password-confirm">
           {t("account.password.confirm")}
