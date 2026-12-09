@@ -97,7 +97,13 @@ Concurrency: due schedules are dispatched concurrently (up to
 :data:`_MAX_CONCURRENT_RUNS`), grouped by server so same-server schedules remain
 serial. Each concurrent run gets its own :class:`ExecuteScheduleAction` via the
 ``make_execute`` factory (#871 pattern) so UoW sessions are never shared across
-tasks.
+tasks. Within a server's group, a ``command`` or ``backup`` runs before a
+``start``, ``stop`` or ``restart`` (issue #4806), whichever came due first; each
+of the two ranks keeps the poll's ``(next_run_at, id)`` order. Those three
+return with the server starting or stopped, and a command or backup run after
+them may then be skipped. The order holds only within one poll: a backup that
+comes due after a restart began, in a later tick, still finds the server
+starting and is skipped ``server transitional``.
 
 Backup-only bounded retry: a failed ``backup`` occurrence arms one in-memory
 retry ~30 minutes later (lost on restart — accepted). The retry records (and, on

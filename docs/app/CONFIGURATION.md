@@ -983,6 +983,17 @@ the poll cadence; the schedules themselves are per-server rows.
 | `schedule.tick_seconds` | `20` | | Loop resolution of the scheduler runner: how often it wakes to poll `next_run_at` over enabled schedules. Fine because a schedule can fire as often as every minute (the domain interval floor), and it must stay well under the runner's fixed 300 s late-run grace so an on-time occurrence is never judged stale. Must be positive and at most 300 (the grace itself): a coarser tick would render every non-backup occurrence perpetually stale, never executed. Player warnings on stop/restart schedules key off this cadence too, in a pass of their own beside the tick, so a long scheduled action on any server (a backup, or a stop's final snapshot) does not delay them. Their send grace is derived as max(60 s, `tick_seconds`), so a warning fires at worst one tick late, always strictly before the action, unless a warning pass itself runs long on a Worker slow to answer, or the server is mid-transition at the warn instant (a restart in flight): that warning goes out once the server runs again within the grace. A warning offset smaller than the tick may be skipped entirely — logged, never silent. |
 | `schedule.shutdown_drain_seconds` | `0` | | How long an API shutdown waits for the scheduler's tick in flight, a scheduled backup for one, before it cancels it (issue #4109; see below). The default, `0`, cancels at once; must not be negative. A non-zero drain needs the api service to have a `stop_grace_period` in `compose.yaml` above the drain, the 5 s a cancelled backup may spend deleting its archive, and the teardown; the bundled `compose.yaml` deliberately sets none, so Docker kills the API 10 s after the stop (see "The shutdown budget" below, and [`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 9). A kill mid-drain runs no cleanup. A test fails if the default and the 5 s ever reach the api's grace. |
 
+**Schedules of one server due in the same tick** (issue #4806). A server's
+due schedules run one after the other. A `command` or `backup` runs before a
+`start`, `stop` or `restart` of the same server that the same tick found due,
+even when that one came due first; otherwise they run in due order, then by
+schedule id. So a backup and a restart both set for 04:00 take the backup
+first, then restart. The order covers one tick only. A start, stop or restart
+returns with the server starting or stopped, so a backup that comes due after
+a restart began, at a later tick, still finds the server starting: it is
+recorded as a `skipped` run with the detail `server transitional`, and is not
+notified.
+
 **A backup of a server that has not changed** (issue #4083). The store
 generation moves when a publish (a snapshot or a restore) or an at-rest
 write (a file edit, an upload, a plugin change) changes the store, and also
