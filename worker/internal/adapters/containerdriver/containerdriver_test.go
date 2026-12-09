@@ -3314,6 +3314,7 @@ func TestSweepSaveOnDialsWithTheContainersMinecraftVersion(t *testing.T) {
 		Name:   "/mcsd-s1",
 		State:  "running",
 		Labels: map[string]string{labelWorkerID: "w1", labelServerID: "s1", labelMCVersion: "1.20.1", labelRCONPort: defaultRCONPort},
+		Ports:  []PortMapping{{ContainerPort: defaultRCONPort, HostIP: rconBindIP, HostPort: fakeAssignedHostPort}},
 	}}
 	var dialed []execution.InstanceSpec
 	var rconLines []string

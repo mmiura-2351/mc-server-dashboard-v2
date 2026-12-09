@@ -554,14 +554,16 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	}
 	// RCON publication depends on the topology. With no network configured (bare-
 	// metal parity) RCON is published on the host loopback and
-	// dialed there. With a user-defined network configured, the host RCON
+	// dialed there, on a host port the daemon assigns at the start: every server
+	// names the same rcon.port, which only one of them could hold on the host
+	// (issue #4746). With a user-defined network configured, the host RCON
 	// publication is DROPPED — RCON never leaves the docker network — and the
 	// driver dials RCON at the container name over that network instead (issue
 	// #218). It is a control channel that must never be exposed beyond loopback /
 	// the docker network.
 	if d.network == "" {
 		portMappings = append(portMappings,
-			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP, HostPort: strconv.Itoa(rconPort)})
+			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP})
 	}
 	create := CreateSpec{
 		Name:             containerName(spec.ServerID),
@@ -580,13 +582,68 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	if err != nil {
 		return "", err
 	}
-	d.launched.record(spec.ServerID, gamePort, rconPort)
 	if err := d.startBounded(ctx, id, "container start", d.initialLaunchStartTimeout); err != nil {
 		// Cleanup of the container the start failed on.
 		d.removeCreated(ctx, spec.ServerID, id, err)
 		return "", err
 	}
+	// The ports are recorded once the started container holds them, so a launch
+	// that failed leaves no dial at a port it never held (issue #4746).
+	rconDial, err := rconDialPort(ctx, d.docker, d.network, id, rconPort)
+	if err != nil {
+		d.removeCreated(ctx, spec.ServerID, id, err)
+		return "", err
+	}
+	d.launched.record(spec.ServerID, gamePort, rconDial)
 	return id, nil
+}
+
+// rconReadBackTimeout bounds rconDialPort's read of the RCON host port the start
+// assigned. A healthy daemon answers it well inside the bound, the scale of the
+// start's own; the bound only caps a stalled daemon, which would otherwise hold
+// the start, or a Forge launch under the instance lock, where a Stop waits out
+// the start and the read together, still inside its budget (installStartTimeout).
+const rconReadBackTimeout = 10 * time.Second
+
+// rconDialPort returns the port RCON in started launch container id is dialed
+// at. With a network configured it is rconPort, the container port, dialed at
+// the container name. With none it is the host port the daemon published
+// container port rconPort on at the start, read back from the daemon (issue
+// #4746).
+//
+// The error never carries the daemon's status: the container started, so the
+// caller's cleanup must take it for one that may be running (removeCreated,
+// removeFailedStart), whatever the read was answered with.
+func rconDialPort(ctx context.Context, docker dockerAPI, network, id string, rconPort int) (int, error) {
+	if network != "" {
+		return rconPort, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, rconReadBackTimeout)
+	defer cancel()
+	published, err := docker.PublishedPorts(readCtx, id)
+	if err != nil {
+		err = fmt.Errorf("containerdriver: read the RCON host port: %v", err)
+		if ctx.Err() == nil && readCtx.Err() != nil {
+			return 0, unavailable(err)
+		}
+		return 0, err
+	}
+	return publishedRCONPort(published, rconPort)
+}
+
+// publishedRCONPort returns the host port published publishes container port
+// rconPort on at the RCON loopback.
+func publishedRCONPort(published []PortMapping, rconPort int) (int, error) {
+	containerPort := strconv.Itoa(rconPort)
+	for _, p := range published {
+		if p.ContainerPort != containerPort || p.HostIP != rconBindIP {
+			continue
+		}
+		if port, err := strconv.Atoi(p.HostPort); err == nil && port > 0 {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("containerdriver: the daemon reports RCON port %d published on no %s port", rconPort, rconBindIP)
 }
 
 // startCleanupRemoveTimeout bounds removeCreated's best-effort Remove of a
@@ -1426,7 +1483,7 @@ func (d *Driver) sweepContainer(ctx context.Context, c Container) error {
 		// before stop ensures the MC server's shutdown hook (triggered by the SIGTERM)
 		// can auto-save the world. Failure is logged and does not block the stop — the
 		// pre-fix behavior was no save-on at all.
-		d.sweepSaveOn(ctx, c.Name, c.Labels[labelMCVersion], c.Labels[labelRCONPort])
+		d.sweepSaveOn(ctx, c.Name, c.Labels[labelMCVersion], c.Labels[labelRCONPort], c.Ports)
 		if _, err := d.sweepStop(ctx, c, "sweep: the worker is shutting down; abandoning the orphan's stop without a kill, "+
 			"so it keeps running until the next boot's sweep"); err != nil {
 			errs = append(errs, fmt.Errorf("stop %s (%s): %w", c.Name, c.ID, err))
@@ -1523,8 +1580,11 @@ func (d *Driver) sweepStop(ctx context.Context, c Container, abandoned string) (
 // the RCON port the container was created with, which is where its server
 // listens, while the rcon.port its server.properties names now is whatever the
 // server's own code last wrote there (issue #4513). A container without the
-// label is stopped without the save-on.
-func (d *Driver) sweepSaveOn(ctx context.Context, containerName, mcVersion, rconPort string) {
+// label is stopped without the save-on. With no network configured the dial goes
+// to the host port the daemon published that container port on, published, which
+// the daemon assigned at the start (issue #4746); a container that publishes none
+// is stopped without the save-on too.
+func (d *Driver) sweepSaveOn(ctx context.Context, containerName, mcVersion, rconPort string, published []PortMapping) {
 	if d.openControl == nil || d.scratchDir == "" {
 		return
 	}
@@ -1541,6 +1601,13 @@ func (d *Driver) sweepSaveOn(ctx context.Context, containerName, mcVersion, rcon
 		d.logger.Warn("sweep save-on: the container records no RCON port; stopping without restore",
 			"server_id", serverID)
 		return
+	}
+	if d.network == "" {
+		if port, err = publishedRCONPort(published, port); err != nil {
+			d.logger.Warn("sweep save-on: the container publishes no RCON port; stopping without restore",
+				"server_id", serverID, "error", err)
+			return
+		}
 	}
 	spec := execution.InstanceSpec{
 		ServerID:         serverID,
@@ -2107,7 +2174,7 @@ func (i *instance) superviseInstall(installID string) {
 	// container is removed only after the launch decision, so until then it remains
 	// the current container and a concurrent Stop has a valid target (issue #306).
 	// The created launch container is not started yet.
-	id, err := i.createLaunchContainer(launchArgs)
+	id, created, err := i.createLaunchContainer(launchArgs)
 	if err != nil {
 		i.removeContainer(installID)
 		if i.stopWasRequested() {
@@ -2130,7 +2197,9 @@ func (i *instance) superviseInstall(installID string) {
 	// lock first — observed below, aborting and removing the unstarted launch
 	// container — or blocks for the one start call and then acts on the
 	// already-started launch. There is therefore no published-but-unstarted
-	// sub-window for Stop to mishandle.
+	// sub-window for Stop to mishandle. The read of the RCON host port the start
+	// assigned is in it too, so a Stop that acts on the launch dials RCON where the
+	// launch holds it (issue #4746).
 	i.mu.Lock()
 	if i.stopping {
 		// A Stop won the latch after the install exited but before the launch
@@ -2151,6 +2220,15 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
 		return
 	}
+	rconDial, err := rconDialPort(context.Background(), i.docker, i.network, id, created.rcon)
+	if err != nil {
+		i.mu.Unlock()
+		i.removeFailedStart(id, err)
+		i.removeContainer(installID)
+		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
+		return
+	}
+	i.launched.record(i.spec.ServerID, created.game, rconDial)
 	i.containerID = id
 	i.mu.Unlock()
 
@@ -2169,19 +2247,21 @@ func (i *instance) stopWasRequested() bool {
 
 // createLaunchContainer creates (but does not start) the launch container after a
 // successful install, reusing the driver's create helper through the captured
-// fields. Starting is deferred to the latch-guarded critical section so a Stop can
-// abort the launch before it starts (issue #306).
-func (i *instance) createLaunchContainer(launchArgs []string) (string, error) {
+// fields, and returns the game and RCON container ports it was created with.
+// Starting is deferred to the latch-guarded critical section so a Stop can
+// abort the launch before it starts (issue #306). It publishes the ports as
+// launchContainer does.
+func (i *instance) createLaunchContainer(launchArgs []string) (string, serverPorts, error) {
 	gamePort, rconPort, err := ports(i.spec.WorkingDir)
 	if err != nil {
-		return "", err
+		return "", serverPorts{}, err
 	}
 	portMappings := []PortMapping{
 		{ContainerPort: strconv.Itoa(gamePort), HostIP: i.gameBindIP, HostPort: strconv.Itoa(gamePort)},
 	}
 	if i.network == "" {
 		portMappings = append(portMappings,
-			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP, HostPort: strconv.Itoa(rconPort)})
+			PortMapping{ContainerPort: strconv.Itoa(rconPort), HostIP: rconBindIP})
 	}
 	create := CreateSpec{
 		Name:             containerName(i.spec.ServerID),
@@ -2197,10 +2277,9 @@ func (i *instance) createLaunchContainer(launchArgs []string) (string, error) {
 	}
 	id, err := i.createFn(i.installCtx, i.spec, create)
 	if err != nil {
-		return "", err
+		return "", serverPorts{}, err
 	}
-	i.launched.record(i.spec.ServerID, gamePort, rconPort)
-	return id, nil
+	return id, serverPorts{game: gamePort, rcon: rconPort}, nil
 }
 
 // installBackoffOrStopping sleeps for d in small increments, checking the
