@@ -144,8 +144,9 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 _PROPERTIES_FILENAME = "server.properties"
 
 # The cap on the (decompressed) metadata descriptor (issue #4836). The export
-# writes an entry for each plugin row, and a real mod's entry takes 756 to 1,965
-# bytes, 1,040 at the median. So 2 MiB holds about 1,000 rows of the largest, and
+# writes an entry for each plugin row, and the entries of the 70 most-downloaded
+# server-side Fabric mods took 756 to 1,965 bytes, 1,040 at the median, when the
+# issue measured them. So 2 MiB holds about 1,000 rows of the largest, and
 # about 800 once each grows by the few hundred bytes the dependency-matching
 # fields (#4742-#4745) are planned to add. The cap also bounds the memory a
 # hostile descriptor takes: at most about 50 MiB of parsed objects (an empty list
