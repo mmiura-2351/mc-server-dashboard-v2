@@ -115,7 +115,9 @@ func (c *Client) WithLogger(l *slog.Logger) *Client {
 // idempotent on the 200 path. A 204 response
 // means "no published working set"; destDir is left empty and Hydrate returns nil
 // (the Worker launches against an empty dir). Any archive member that would
-// escape destDir is rejected and aborts the transfer. An error from before the
+// escape destDir is rejected and aborts the transfer, and so does a body that
+// does not end at the tar end-of-archive marker, even one whose 200 ended
+// cleanly (issue #4812). An error from before the
 // swap's first rename wraps scratchformat.ErrBeforeSwap (issue #4041): destDir is
 // as it was.
 func (c *Client) Hydrate(ctx context.Context, url, token, destDir, workerID string, marker func(gen uint64) []byte) (uint64, error) {
@@ -796,11 +798,28 @@ func sweepHydrateLeftovers(parent, serverID string) {
 // from destFd without following a link at any directory on the way (issue
 // #3940); a member's path is never joined to destFd's own (issue #3341), so the
 // length of the directory's path does not count against a member's.
+//
+// The archive must end at its end-of-archive marker, two zero blocks (issue
+// #4812). archive/tar also reports io.EOF, its clean end, for an archive cut at
+// a member boundary, inside a member's padding, after one zero block, or after
+// an extended header before its member's own header: a hydrate the API cut
+// short after its headers is refused here rather than swapped in.
 func unpackTar(r io.Reader, destFd int) error {
-	tr := tar.NewReader(r)
+	body := &zeroTail{r: r}
+	tr := tar.NewReader(body)
 	for {
+		// Only what Next reads may count as the end marker: the rest of the
+		// current member's data, which can end in zeros of its own, is read
+		// before the count starts.
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return err
+		}
+		body.zeros = 0
 		header, err := tr.Next()
 		if err == io.EOF {
+			if body.zeros < tarEndMarkerSize {
+				return errors.New("datatransfer: the archive ends before its end-of-archive marker")
+			}
 			return nil
 		}
 		if err != nil {
@@ -855,6 +874,30 @@ func unpackTar(r io.Reader, destFd int) error {
 			continue
 		}
 	}
+}
+
+// tarEndMarkerSize is the size of the tar end-of-archive marker: two zero blocks.
+const tarEndMarkerSize = 2 * 512
+
+// zeroTail is a reader that counts the zero bytes ending what was read through
+// it since zeros was last set to 0 (issue #4812).
+type zeroTail struct {
+	r     io.Reader
+	zeros int
+}
+
+func (z *zeroTail) Read(p []byte) (int, error) {
+	n, err := z.r.Read(p)
+	last := n - 1
+	for last >= 0 && p[last] == 0 {
+		last--
+	}
+	if last < 0 {
+		z.zeros += n
+	} else {
+		z.zeros = n - 1 - last
+	}
+	return n, err
 }
 
 // checkMemberBounds refuses a member the snapshot walk would refuse to pack (issue
