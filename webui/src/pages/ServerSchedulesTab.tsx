@@ -1267,9 +1267,12 @@ function ScheduleDialog({
         cadenceBody={JSON.stringify({
           ...buildCadence(),
           timezone,
+          // An edit's interval preview is the schedule's own grid, jitter
+          // included (#4796). A create has no id yet; undefined is omitted.
+          schedule_id: existing?.id,
         })}
         timezone={timezone}
-        isInterval={cadenceMode === "interval"}
+        approximate={cadenceMode === "interval" && !editing}
       />
 
       <label className="field">
@@ -1603,7 +1606,7 @@ function NextRunsPreview({
   serverId,
   cadenceBody,
   timezone,
-  isInterval,
+  approximate,
 }: {
   communityId: string;
   serverId: string;
@@ -1612,8 +1615,9 @@ function NextRunsPreview({
   cadenceBody: string;
   /** The schedule's IANA timezone, for formatting the preview datetimes. */
   timezone: string;
-  /** Whether the cadence is interval (shows approximation note). */
-  isInterval: boolean;
+  /** Whether the list is approximate (shows the caption): an interval
+   *  cadence with no schedule id to seed its jitter, as on create. */
+  approximate: boolean;
 }) {
   const [runs, setRuns] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1694,7 +1698,7 @@ function NextRunsPreview({
               <li key={run}>{formatInTimezone(run, timezone)}</li>
             ))}
           </ul>
-          {isInterval && (
+          {approximate && (
             <p className="schedule-preview-approx">
               {t("schedules.dialog.nextRunsApproximate")}
             </p>

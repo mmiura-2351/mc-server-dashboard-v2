@@ -2692,7 +2692,7 @@
         "type": "object"
       },
       "PreviewScheduleRequest": {
-        "description": "Cadence + timezone for a dry-run next-runs computation (issue #1867).",
+        "description": "Cadence + timezone for a dry-run next-runs computation (issue #1867).\n\n``schedule_id`` names the schedule being edited, so an interval preview is\nthat schedule's exact grid, jitter included (issue #4796).",
         "properties": {
           "cron": {
             "anyOf": [
@@ -2716,6 +2716,18 @@
               }
             ],
             "title": "Interval Seconds"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
           },
           "timezone": {
             "default": "UTC",
@@ -13168,7 +13180,7 @@
     },
     "/api/communities/{community_id}/servers/{server_id}/schedules/preview": {
       "post": {
-        "description": "Preview the next 5 occurrences of a cadence without creating a schedule.\n\nValidates the cron expression and timezone using the same domain rules as\ncreate \u2014 a 422 with the same typed reasons (``invalid_cron``,\n``invalid_cadence``, ``invalid_timezone``).  Requires ``schedule:read``.",
+        "description": "Preview the next 5 occurrences of a cadence without creating a schedule.\n\nValidates the cron expression and timezone using the same domain rules as\ncreate \u2014 a 422 with the same typed reasons (``invalid_cron``,\n``invalid_cadence``, ``invalid_timezone``).  Requires ``schedule:read``.\n\nAn interval cadence lists the epoch-anchored grid the schedule fires on.\nWith ``schedule_id`` it is that schedule's exact next runs; without it the\ngrid is unshifted, and the saved schedule fires a fixed offset below 10% of\nthe interval after each instant. The id is not looked up.",
         "operationId": "preview_schedule_api_communities__community_id__servers__server_id__schedules_preview_post",
         "parameters": [
           {

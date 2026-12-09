@@ -1042,7 +1042,7 @@ export const en = {
   "schedules.dialog.nextRuns": "Next runs",
   "schedules.dialog.nextRunsLoading": "Computing…",
   "schedules.dialog.nextRunsApproximate":
-    "Approximate — actual times may vary slightly due to per-schedule jitter.",
+    "Approximate — once saved, the schedule runs a fixed delay of less than 10% of the interval after each time in this series, so its first run can come before the first time shown.",
   "schedules.dialog.intervalLabel": "Run every",
   "schedules.dialog.intervalUnitLabel": "Interval unit",
   "schedules.dialog.unit.minutes": "minutes",

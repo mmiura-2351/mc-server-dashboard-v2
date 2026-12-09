@@ -2560,6 +2560,11 @@ export interface paths {
          *     Validates the cron expression and timezone using the same domain rules as
          *     create — a 422 with the same typed reasons (``invalid_cron``,
          *     ``invalid_cadence``, ``invalid_timezone``).  Requires ``schedule:read``.
+         *
+         *     An interval cadence lists the epoch-anchored grid the schedule fires on.
+         *     With ``schedule_id`` it is that schedule's exact next runs; without it the
+         *     grid is unshifted, and the saved schedule fires a fixed offset below 10% of
+         *     the interval after each instant. The id is not looked up.
          */
         post: operations["preview_schedule_api_communities__community_id__servers__server_id__schedules_preview_post"];
         delete?: never;
@@ -4472,12 +4477,17 @@ export interface components {
         /**
          * PreviewScheduleRequest
          * @description Cadence + timezone for a dry-run next-runs computation (issue #1867).
+         *
+         *     ``schedule_id`` names the schedule being edited, so an interval preview is
+         *     that schedule's exact grid, jitter included (issue #4796).
          */
         PreviewScheduleRequest: {
             /** Cron */
             cron?: string | null;
             /** Interval Seconds */
             interval_seconds?: number | null;
+            /** Schedule Id */
+            schedule_id?: string | null;
             /**
              * Timezone
              * @default UTC
