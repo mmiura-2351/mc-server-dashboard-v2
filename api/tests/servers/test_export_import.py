@@ -794,6 +794,37 @@ async def test_import_reads_a_descriptor_up_to_2_mib(size: int, refused: bool) -
         assert len(dst_uow.servers.by_id) == 1
 
 
+@pytest.mark.parametrize(("rows", "refused"), [(4000, False), (4001, True)])
+async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) -> None:
+    # The cap DEPLOYMENT.md Section 11 states (issue #4836).
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    entries = [
+        _plugin_entry(rel_path=f"mods/{i}.jar", filename=f"{i}.jar")
+        for i in range(rows)
+    ]
+    archive = _zip(
+        {EXPORT_METADATA_FILENAME: _metadata(server_type="fabric", plugins=entries)}
+    )
+    if refused:
+        with pytest.raises(InvalidExportMetadataError, match="too many plugin entries"):
+            await imp(
+                community_id=CommunityId(uuid.uuid4()),
+                name="x",
+                content=io.BytesIO(archive),
+            )
+        assert len(dst_uow.servers.by_id) == 0
+    else:
+        server = await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="x",
+            content=io.BytesIO(archive),
+        )
+        assert len(await dst_uow.plugins.list_for_server(server.id)) == rows
+
+
 async def test_import_assigns_game_port() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
