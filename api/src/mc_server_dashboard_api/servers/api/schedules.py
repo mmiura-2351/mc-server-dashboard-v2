@@ -342,11 +342,16 @@ async def list_schedules(
 
 
 class PreviewScheduleRequest(BaseModel):
-    """Cadence + timezone for a dry-run next-runs computation (issue #1867)."""
+    """Cadence + timezone for a dry-run next-runs computation (issue #1867).
+
+    ``schedule_id`` names the schedule being edited, so an interval preview is
+    that schedule's exact grid, jitter included (issue #4796).
+    """
 
     cron: str | None = None
     interval_seconds: int | None = Field(default=None, le=MAX_INTERVAL_SECONDS)
     timezone: str = DEFAULT_TIMEZONE
+    schedule_id: uuid.UUID | None = None
 
 
 class PreviewScheduleResponse(BaseModel):
@@ -378,6 +383,11 @@ async def preview_schedule(
     Validates the cron expression and timezone using the same domain rules as
     create — a 422 with the same typed reasons (``invalid_cron``,
     ``invalid_cadence``, ``invalid_timezone``).  Requires ``schedule:read``.
+
+    An interval cadence lists the epoch-anchored grid the schedule fires on.
+    With ``schedule_id`` it is that schedule's exact next runs; without it the
+    grid is unshifted, and the saved schedule fires a fixed offset below 10% of
+    the interval after each instant. The id is not looked up.
     """
 
     try:
@@ -385,6 +395,9 @@ async def preview_schedule(
             cron=body.cron,
             interval_seconds=body.interval_seconds,
             timezone=body.timezone,
+            schedule_id=(
+                None if body.schedule_id is None else ScheduleId(body.schedule_id)
+            ),
         )
     except InvalidScheduleError as exc:
         raise _schedule_unprocessable(exc) from exc

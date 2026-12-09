@@ -478,6 +478,14 @@ class PreviewSchedule:
 
     Validates the cadence and timezone using the same domain rules as create,
     so its 422 reasons match exactly. Returns UTC datetimes.
+
+    An interval cadence lists the epoch-anchored grid the runner fires on
+    (issue #4796). With ``schedule_id`` the grid carries that schedule's jitter,
+    so the list is its exact next runs; the id only seeds the jitter's hash, so
+    no row is read. Without it, as before a create, the grid is unshifted: the
+    saved schedule fires a fixed offset below 10% of the interval after each
+    grid instant, so its first run can come before the first listed time when
+    ``now`` is within that offset after an instant.
     """
 
     clock: Clock
@@ -489,6 +497,7 @@ class PreviewSchedule:
         cron: str | None = None,
         interval_seconds: int | None = None,
         timezone: str = DEFAULT_TIMEZONE,
+        schedule_id: ScheduleId | None = None,
     ) -> list[dt.datetime]:
         cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
         if cadence.cron is not None:
@@ -505,8 +514,11 @@ class PreviewSchedule:
                 nxt = self.calculator.next_after(cadence.cron, timezone, after)
             else:
                 assert cadence.interval_seconds is not None
-                # For preview, use simple arithmetic (no jitter — no schedule id).
-                nxt = after + dt.timedelta(seconds=cadence.interval_seconds)
+                nxt = next_interval_run(
+                    schedule_id,
+                    interval_seconds=cadence.interval_seconds,
+                    after=after,
+                )
             runs.append(nxt)
             after = nxt
         return runs
