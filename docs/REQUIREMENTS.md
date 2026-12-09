@@ -511,13 +511,16 @@ the snapshot and gives up what that snapshot would have saved.
   **fabric** (meta.fabricmc.net — the generated server launcher JAR), and
   **forge** (the Forge Maven + promotions feed).
 
+  **vanilla** lists the releases from 1.2.5 on, the first with a server download.
+
   **forge** resolves to the *installer* JAR
   (`maven.minecraftforge.net/.../forge-<v>-installer.jar`), shipped to the worker
   at the conventional `server.jar` relpath; the worker runs the supervised
   `--installServer` step on first start (the `forge-argsfile` launch mode, FR-EXE),
   then launches via the generated args file. The catalog lists the MC versions
-  Forge has published, picking the recommended (fallback latest) Forge build per
-  MC version from the promotions feed.
+  Forge has published from 1.5.2 on, the first with an installer, except
+  `1.7.10_pre4`, which has no promoted build. It picks the recommended (fallback
+  latest) Forge build per MC version from the promotions feed.
 - FR-VER-2: JAR retrieval uses external APIs (official manifests, etc.) behind an
   adapter with retry and cache fallback. Vanilla (SHA-1), Paper (SHA-256), and
   Forge (SHA-1, from the installer's sibling `.sha1`) publish a checksum that is
