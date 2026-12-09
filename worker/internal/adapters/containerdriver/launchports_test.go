@@ -14,10 +14,13 @@ import (
 // The relay tunnel and RCON dial the ports a server's launch container was
 // published with, also after the server's own code rewrites server.properties
 // while it runs: with no network configured, a dial that followed the file would
-// reach any port on the Worker host's loopback (issue #4513). The launch
-// container also carries its RCON port as a label, which the startup sweep dials
-// an orphan at once the Worker that recorded it is gone. Both launches record
-// them: a JAR server's at Start, a Forge server's after its install.
+// reach any port on the Worker host's loopback (issue #4513). With no network,
+// RCON is published on no fixed host port, so that every server on the Worker
+// can hold its own, and RCON is dialed at the host port the daemon reports after
+// the start (issue #4746). The launch container also carries its RCON container
+// port as a label, which the startup sweep dials an orphan at once the Worker
+// that recorded it is gone. Both launches record them: a JAR server's at Start,
+// a Forge server's after its install.
 func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -72,15 +75,16 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 
 			for _, published := range []PortMapping{
 				{ContainerPort: "26590", HostIP: "0.0.0.0", HostPort: "26590"},
-				{ContainerPort: "26591", HostIP: rconBindIP, HostPort: "26591"},
+				{ContainerPort: "26591", HostIP: rconBindIP, HostPort: ""},
 			} {
 				if !slices.Contains(launch.Ports, published) {
 					t.Fatalf("launch Ports = %v, want %v published", launch.Ports, published)
 				}
 			}
 			if got := launch.Labels[labelRCONPort]; got != "26591" {
-				t.Errorf("launch label %s = %q, want the published 26591", labelRCONPort, got)
+				t.Errorf("launch label %s = %q, want the container port 26591", labelRCONPort, got)
 			}
+			rconAddr := "127.0.0.1:" + fakeAssignedHostPort
 
 			// The server's own code points both ports at other services on the
 			// Worker host's loopback.
@@ -89,8 +93,8 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 			if got, err := d.GamePort("s1"); got != 26590 || err != nil {
 				t.Errorf("tunnel game port = %d, %v, want the published 26590", got, err)
 			}
-			if got, err := d.RconAddr("s1"); got != "127.0.0.1:26591" || err != nil {
-				t.Errorf("RCON address = %q, %v, want the published 127.0.0.1:26591", got, err)
+			if got, err := d.RconAddr("s1"); got != rconAddr || err != nil {
+				t.Errorf("RCON address = %q, %v, want the published %s", got, err, rconAddr)
 			}
 			// The graceful stop's own RCON dial goes to the published port too.
 			go drainClosed(inst.Events())
@@ -103,8 +107,8 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 				t.Fatal("the graceful stop dialed no RCON")
 			}
 			for _, addr := range rconDials {
-				if addr != "127.0.0.1:26591" {
-					t.Errorf("RCON dials = %v, want each at the published 127.0.0.1:26591", rconDials)
+				if addr != rconAddr {
+					t.Errorf("RCON dials = %v, want each at the published %s", rconDials, rconAddr)
 					break
 				}
 			}

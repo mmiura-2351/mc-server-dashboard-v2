@@ -239,6 +239,79 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 	}
 }
 
+// TestContainerDriverWithoutNetworkStartsTwoServersOnOneRCONPort starts two
+// servers whose server.properties both name rcon.port=25575, the value the API
+// writes into every server's file, on one driver with no network configured.
+// Both must start: RCON is published on the host loopback on a port the daemon
+// assigns per container, not on the fixed 25575, which only the first server
+// could bind (issue #4746).
+func TestContainerDriverWithoutNetworkStartsTwoServersOnOneRCONPort(t *testing.T) {
+	if os.Getenv("MCD_E2E_DOCKER") == "" {
+		t.Skip("MCD_E2E_DOCKER not set; skipping container-driver e2e (needs a Docker daemon)")
+	}
+	image := env(t, "MCD_E2E_STUB_IMAGE")
+
+	reapCtx, reapCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := reapStaleE2EContainers(reapCtx); err != nil {
+		t.Logf("e2e reaper: %v", err)
+	}
+	reapCancel()
+
+	docker, err := containerdriver.NewEngineClient("")
+	if err != nil {
+		t.Fatalf("docker engine client: %v", err)
+	}
+	driver := containerdriver.New(
+		docker,
+		containerdriver.NewImageSelector(map[int]string{stubJavaMajor: image}),
+		func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
+			return nil, errNoRCON
+		},
+		// No Network: RCON is published on the host loopback.
+		containerdriver.Options{
+			WorkerID:    "e2e-rcon-" + newServerID(t),
+			StopTimeout: 5 * time.Second,
+		},
+	)
+	scratchDir := t.TempDir()
+	mgr := instancemanager.New(
+		map[string]execution.ExecutionDriver{"container": driver},
+		scratchDir,
+		regionfsck.Checker{},
+		func(context.Context, string, string, string) (execution.ServerControl, error) {
+			return nil, errNoRCON
+		},
+	)
+	defer mgr.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	for n := range 2 {
+		serverID := newServerID(t)
+		seedWorkingSet(t, scratchDir, serverID, map[string]string{
+			"server.properties": "server-port=" + freePort(t) + "\nrcon.port=25575\n",
+		})
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if info, err := docker.Inspect(cleanupCtx, "mcsd-"+serverID); err == nil {
+				_ = docker.Remove(cleanupCtx, info.ID)
+			}
+		})
+		start := session.Command{
+			CommandID:        "start-" + serverID,
+			ServerID:         serverID,
+			Kind:             "StartServer",
+			Driver:           "container",
+			JarRelpath:       "server.jar",
+			MinecraftVersion: stubMCVersion,
+		}
+		if res := mgr.Handle(ctx, start); !res.Success {
+			t.Fatalf("StartServer of server %d failed: code=%v msg=%s", n+1, res.ErrorCode, res.ErrorMessage)
+		}
+	}
+}
+
 // assertHardenedContainer checks, on the real daemon, that the container the
 // driver created carries the hardening the unit tests pin on the create body:
 // every capability dropped, none added back, no-new-privileges, not privileged
