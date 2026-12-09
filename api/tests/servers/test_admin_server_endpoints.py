@@ -31,6 +31,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_clear_torn_working_set,
+    get_count_running_servers,
     get_current_user,
     get_delete_server,
     get_list_servers,
@@ -39,6 +40,9 @@ from mc_server_dashboard_api.dependencies import (
     get_stop_server,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.application.manage_server import (
+    CountRunningServers,
+)
 from mc_server_dashboard_api.servers.application.torn_working_set import (
     ClearTornWorkingSet,
 )
@@ -130,6 +134,7 @@ def _client(
     stop: _FakeUseCase | None = None,
     delete: _FakeUseCase | None = None,
     clear: _FakeUseCase | ClearTornWorkingSet | None = None,
+    count: _FakeUseCase | CountRunningServers | None = None,
     recorder: RecordingAuditRecorder | None = None,
 ) -> TestClient:
     app = _shared_app
@@ -145,6 +150,8 @@ def _client(
         app.dependency_overrides[get_delete_server] = lambda: delete
     if clear is not None:
         app.dependency_overrides[get_clear_torn_working_set] = lambda: clear
+    if count is not None:
+        app.dependency_overrides[get_count_running_servers] = lambda: count
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
     return enter_client(TestClient(app))
@@ -313,6 +320,47 @@ def test_non_member_admin_clears_a_torn_working_set_mark_and_is_audited() -> Non
             target_id=server.id.value,
         )
     ]
+
+
+def test_admin_server_statistics_count_the_servers_observed_running() -> None:
+    # Issue #4805: the Overview's figure is the observed state, in every
+    # community, not the placement load. A drained server still running counts;
+    # a server in any other observed state does not, whatever its intent.
+    worker = WorkerId(uuid.uuid4())
+    first, second = uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    for server in [
+        _server(first, desired=DesiredState.STOPPED, worker=worker),
+        _server(second, worker=worker),
+        *(
+            _server(second, observed=observed, worker=worker)
+            for observed in (
+                ObservedState.STARTING,
+                ObservedState.STOPPING,
+                ObservedState.RESTARTING,
+                ObservedState.CRASHED,
+                ObservedState.UNKNOWN,
+            )
+        ),
+        _server(first, desired=DesiredState.STOPPED, observed=ObservedState.STOPPED),
+    ]:
+        uow.servers.seed(server)
+
+    resp = _client(_admin(), count=CountRunningServers(uow=uow)).get(
+        "/api/admin/servers/statistics"
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"running": 2}
+
+
+def test_admin_server_statistics_refuse_a_user_who_is_not_a_platform_admin() -> None:
+    count = _FakeUseCase(result=0)
+
+    resp = _client(make_user(), count=count).get("/api/admin/servers/statistics")
+
+    assert resp.status_code == 403
+    assert count.calls == []
 
 
 @pytest.mark.parametrize(

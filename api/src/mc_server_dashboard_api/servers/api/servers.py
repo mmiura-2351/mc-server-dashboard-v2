@@ -15,8 +15,10 @@ platform-admin flag rather than by membership. They run the same ``ListServers``
 ``StopServer`` and ``DeleteServer`` as the member routes, through the same error
 translation, but answer only :class:`AdminServerResponse` (what a stop and a
 delete need) and record their own audit codes. Beside them, the clear of a torn
-working set's mark (issue #3204) has no member route. Every other server route stays
-membership-scoped for a platform admin (docs/app/SECURITY.md Section 7).
+working set's mark (issue #3204) has no member route, and neither has the count of the
+servers observed running in every community (``/admin/servers/statistics``, issue
+#4805). Every other server route stays membership-scoped for a platform admin
+(docs/app/SECURITY.md Section 7).
 
 The router is thin: it resolves use cases via dependency injection, runs them, and
 serialises the result. Domain errors are translated to HTTP codes here.
@@ -62,6 +64,7 @@ from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
     get_bedrock_joinability,
     get_clear_torn_working_set,
+    get_count_running_servers,
     get_create_server,
     get_delete_server,
     get_enabled_backup_schedules,
@@ -131,6 +134,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
 )
 from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
+    CountRunningServers,
     CreateServer,
     DeleteServer,
     EnabledBackupSchedules,
@@ -1992,6 +1996,29 @@ async def admin_list_servers(
 
     servers = await use_case(community_id=CommunityId(community_id))
     return [AdminServerResponse.from_entity(server) for server in servers]
+
+
+class AdminServerStatisticsResponse(BaseModel):
+    """The servers across every community, for the admin Overview (#4805).
+
+    ``running`` counts the servers whose observed state is ``running``: what the
+    Workers reported, not the placement load.
+    """
+
+    running: int
+
+
+@router.get("/admin/servers/statistics")
+async def admin_server_statistics(
+    _admin: Annotated[User, Depends(require_platform_admin)],
+    use_case: Annotated[CountRunningServers, Depends(get_count_running_servers)],
+) -> AdminServerStatisticsResponse:
+    """Count the servers observed running, in every community (#4805).
+
+    A read, so it records no audit event, like the other admin reads.
+    """
+
+    return AdminServerStatisticsResponse(running=await use_case())
 
 
 @router.post("/admin/communities/{community_id}/servers/{server_id}/stop")

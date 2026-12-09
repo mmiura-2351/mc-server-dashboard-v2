@@ -225,6 +225,20 @@
         "title": "AdminServerResponse",
         "type": "object"
       },
+      "AdminServerStatisticsResponse": {
+        "description": "The servers across every community, for the admin Overview (#4805).\n\n``running`` counts the servers whose observed state is ``running``: what the\nWorkers reported, not the placement load.",
+        "properties": {
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running"
+        ],
+        "title": "AdminServerStatisticsResponse",
+        "type": "object"
+      },
       "AdminUserResponse": {
         "description": "Admin view of a user (adds ``active`` and ``created_at`` to the public view).",
         "properties": {
@@ -5013,6 +5027,50 @@
           }
         ],
         "summary": "Admin Stop Server"
+      }
+    },
+    "/api/admin/servers/statistics": {
+      "get": {
+        "description": "Count the servers observed running, in every community (#4805).\n\nA read, so it records no audit event, like the other admin reads.",
+        "operationId": "admin_server_statistics_api_admin_servers_statistics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminServerStatisticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Server Statistics"
       }
     },
     "/api/admin/users": {
