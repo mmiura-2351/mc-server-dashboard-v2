@@ -10,9 +10,12 @@ shapes were verified empirically with curl (issue #307):
    versions, newest-first (consistent with the sibling catalogs).
 2. ``files.minecraftforge.net/.../forge/promotions_slim.json`` marks the
    ``<mc>-recommended`` / ``<mc>-latest`` build per MC version; the value is the
-   *forge-version* segment only (e.g. ``"58.1.0"``), so the full version is
-   ``<mc>-<value>``. ``resolve`` picks the recommended build, falling back to the
-   latest when an MC line has no recommended promotion.
+   *forge-version* segment only (e.g. ``"58.1.0"``). ``resolve`` picks the
+   recommended build, falling back to the latest when an MC line has no
+   recommended promotion, and takes the build's full version as the metadata
+   spells it: ``<mc>-<value>``, or with a suffix for a few old builds
+   (``1.7.10-10.13.4.1614-1.7.10``, ``1.7.2-10.12.2.1161-mc172``,
+   ``1.10-12.18.0.2000-1.10.0``; issue #4870).
 
 The resolved :class:`JarSource` points at the **installer** JAR
 (``.../forge/<v>/forge-<v>-installer.jar``); the worker runs the supervised
@@ -95,23 +98,15 @@ class ForgeCatalog(VersionCatalog):
         forge_version = _promoted_build(promotions, version)
         if forge_version is None:
             raise UnknownVersionError(f"forge {version} has no promoted build")
-        full_version = f"{version}-{forge_version}"
+        full_version = _published_name(metadata, version, forge_version)
         try:
-            url = _installer_sha1_url(full_version)
-            sha1 = (await self.fetcher.get_text(url)).strip()
-        except FetchNotFoundError:
-            # Legacy Maven naming: some old Forge versions
-            # (1.7.10, 1.8.9, 1.9.4) append the MC version. Only a 404 is a
-            # definitive "no artifact under this name" — a transient failure
-            # must propagate (as a 503) rather than fall through to the legacy
-            # URL, whose own 404 would misreport an existing modern version as
-            # unknown (issue #2147).
-            full_version = f"{version}-{forge_version}-{version}"
-            url = _installer_sha1_url(full_version)
-            try:
-                sha1 = (await self.fetcher.get_text(url)).strip()
-            except FetchNotFoundError as exc:
-                raise UnknownVersionError(f"forge {version}") from exc
+            sha1 = (
+                await self.fetcher.get_text(_installer_sha1_url(full_version))
+            ).strip()
+        except FetchNotFoundError as exc:
+            # Only a 404 says the build has no installer (issue #1941); any other
+            # failure propagates as unavailable (issue #2147).
+            raise UnknownVersionError(f"forge {version}") from exc
         return JarSource(
             server_type=ServerType.FORGE,
             version=version,
@@ -184,6 +179,21 @@ def _promoted_build(promotions: object, mc: str) -> str | None:
     if isinstance(latest, str):
         return latest
     return None
+
+
+def _published_name(metadata: str, mc: str, build: str) -> str:
+    """The full version of ``mc``'s promoted ``build`` as the metadata spells it.
+
+    Most builds are listed as ``<mc>-<build>``; a few old ones carry a suffix that
+    only the metadata knows (issue #4870). A build the metadata does not list, such
+    as a cached copy older than the promotion, keeps the plain name.
+    """
+
+    plain = f"{mc}-{build}"
+    names = _versions(metadata)
+    if plain in names:
+        return plain
+    return next((n for n in names if n.startswith(f"{plain}-")), plain)
 
 
 def _promos(promotions: object) -> dict[str, object]:
