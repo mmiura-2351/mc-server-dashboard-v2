@@ -529,6 +529,35 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def mark_working_set_torn(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> bool:
+        """Record that ``worker_id`` holds the server's working set torn (#3204).
+
+        A narrow write of ``working_set_torn_worker_id`` alone. It lands only
+        while the row holds no mark, so the Worker named first stays named, and
+        only while the row is unassigned or assigned to ``worker_id``: a set
+        left on another Worker must not block a server that runs elsewhere
+        (owner decision Q1). Nothing else touches the column but
+        :meth:`clear_working_set_torn`. Returns ``True`` when the row took it,
+        which is announced to live subscribers as a status event once the
+        transaction commits.
+        """
+
+    @abc.abstractmethod
+    async def clear_working_set_torn(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> bool:
+        """Clear the mark :meth:`mark_working_set_torn` wrote (#3204).
+
+        A platform admin's, once the torn set is recovered. A narrow write of
+        the column alone, on the server of ``community_id``, that leaves the
+        working-set condition (#900) as it is. Returns ``True`` when the row
+        held a mark, which is announced to live subscribers as a status event
+        once the transaction commits.
+        """
+
+    @abc.abstractmethod
     async def announce_final_snapshot_failure(self, server_id: ServerId) -> None:
         """Announce the final-snapshot failure the row holds, or none (#4314).
 

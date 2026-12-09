@@ -109,6 +109,11 @@ def _to_server(row: ServerModel) -> Server:
         pinned_worker_id=(
             None if row.pinned_worker_id is None else WorkerId(row.pinned_worker_id)
         ),
+        working_set_torn_worker_id=(
+            None
+            if row.working_set_torn_worker_id is None
+            else WorkerId(row.working_set_torn_worker_id)
+        ),
     )
 
 
@@ -1119,6 +1124,63 @@ class SqlAlchemyServerRepository(ServerRepository):
                 )
             )
         return changed
+
+    async def mark_working_set_torn(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> bool:
+        stmt = (
+            update(ServerModel)
+            .where(
+                ServerModel.id == server_id.value,
+                ServerModel.working_set_torn_worker_id.is_(None),
+                or_(
+                    ServerModel.assigned_worker_id.is_(None),
+                    ServerModel.assigned_worker_id == worker_id.value,
+                ),
+            )
+            .values(working_set_torn_worker_id=worker_id.value)
+        )
+        result = await self._session.execute(stmt)
+        changed = cast("CursorResult[Any]", result).rowcount == 1
+        if changed:
+            self._stage_torn(server_id, worker_id)
+        return changed
+
+    async def clear_working_set_torn(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> bool:
+        stmt = (
+            update(ServerModel)
+            .where(
+                ServerModel.id == server_id.value,
+                ServerModel.community_id == community_id.value,
+                ServerModel.working_set_torn_worker_id.is_not(None),
+            )
+            .values(working_set_torn_worker_id=None)
+        )
+        result = await self._session.execute(stmt)
+        changed = cast("CursorResult[Any]", result).rowcount == 1
+        if changed:
+            self._stage_torn(server_id, None)
+        return changed
+
+    def _stage_torn(self, server_id: ServerId, worker_id: WorkerId | None) -> None:
+        """Stage the frame that tells live subscribers the mark (issue #3204),
+        published by whoever commits the session."""
+
+        self._staged_status_events.append(
+            (
+                str(server_id.value),
+                RealTimeEvent(
+                    stream=EventStream.STATUS,
+                    payload={
+                        "working_set_torn_worker_id": (
+                            None if worker_id is None else str(worker_id.value)
+                        )
+                    },
+                ),
+            )
+        )
 
     def _stage_release(self, server_id: ServerId) -> None:
         """Stage the frame of a release that ends a stop (issue #3818).
