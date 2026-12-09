@@ -491,7 +491,8 @@ async def _sync_server_file(
     regeneration its change recorded as owed is made by the server's next start
     (:func:`regenerate_pending_group_files`, issue #3223) or restart of any kind
     (:func:`render_pending_group_files`, issue #3271). The file is the
-    union-merge of every attached group of ``kind``, ordered by uuid.
+    union-merge of every attached group of ``kind``, ordered by uuid. A file whose
+    bytes already equal it is not rewritten, as at start (issue #4756).
 
     A successful write leaves the mark standing: a launch is the one place that
     clears it, and a start writes nothing when it finds the file already current.
@@ -510,7 +511,17 @@ async def _sync_server_file(
             groups = await uow.groups.list_groups_for_server_kind(server_id, kind)
         if not quiescent:
             return
-        players = merge_players(groups)
+        content = _render(kind, merge_players(groups))
+        try:
+            current: bytes | None = await file_store.read_file(
+                community_id=community_id,
+                server_id=server_id,
+                rel_path=kind.target_file,
+            )
+        except ServerFileNotFoundError:
+            current = None
+        if current == content:
+            return
         # The at-rest write relies on the lifecycle lock (issue #3927).
         await lock.ensure_held()
         # ops.json or whitelist.json: a fixed root name the member-name rule admits, so
@@ -519,7 +530,7 @@ async def _sync_server_file(
             community_id=community_id,
             server_id=server_id,
             rel_path=kind.target_file,
-            content=_render(kind, players),
+            content=content,
         )
 
 
