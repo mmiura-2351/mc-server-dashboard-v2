@@ -2376,6 +2376,51 @@ async def test_list_plugin_dependencies_installed_flag() -> None:
     assert deps[0].installed is True
 
 
+async def test_list_plugin_dependencies_counts_a_local_jar_whose_id_is_the_slug() -> (
+    None
+):
+    """A jar uploaded by hand whose mod id is the dependency's slug is installed.
+
+    It has no project id, so only the slug can match it (issue #4742).
+    """
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+
+    plugin = _plugin(server_id=server.id, source_version_id="ver-1")
+    uow.plugins.seed(plugin)
+    local = replace(
+        _plugin(
+            server_id=server.id,
+            source=PluginSource.LOCAL,
+            source_project_id=None,
+            source_version_id=None,
+            display_name="Dep Mod",
+            rel_path="mods/dep-mod.jar",
+            filename="dep-mod.jar",
+        ),
+        mod_identifier="dep-mod",
+    )
+    uow.plugins.seed(local)
+
+    ver, _ = _version(version_id="ver-1")
+    ver_with_deps = replace(
+        ver,
+        dependencies=[
+            CatalogDependency(
+                version_id=None, project_id="dep-1", dependency_type="required"
+            ),
+        ],
+    )
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(_project(), [ver_with_deps])
+    catalog.seed_project(_project(project_id="dep-1", slug="dep-mod", title="Dep"))
+
+    uc = ListPluginDependencies(uow=uow, catalog=catalog)
+    deps = await uc(community_id=_COMMUNITY, server_id=server.id, plugin_id=plugin.id)
+    assert [(d.project_id, d.installed) for d in deps] == [("dep-1", True)]
+
+
 # -- Content-addressed cache + download cache (issue #1306) --
 
 

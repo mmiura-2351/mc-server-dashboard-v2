@@ -1087,6 +1087,85 @@ class TestResolveCatalogDeps:
         assert failed == []
         assert {p.source_project_id for p in installed} == {"ARCH", "CLOTH"}
 
+    async def test_apply_keeps_a_local_jar_whose_id_is_the_dep_slug(self) -> None:
+        # Chunky requires Fabric API by project id; a Fabric API jar uploaded by
+        # hand under another file name declares the slug as its mod id. It
+        # satisfies the dependency, so Apply adds no second copy (issue #4742).
+        server = _server()
+        chunky = _plugin(
+            server_id=server.id,
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[
+                _catalog_dep("P7dR8mSH", slug="fabric-api", title="Fabric API")
+            ],
+        )
+        local = _plugin(server_id=server.id, mod_identifier="fabric-api")
+        uow = FakeUnitOfWork()
+        _seed(uow, server, chunky, local)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="fabric-api")
+        version = _version(file_content=jar)
+        catalog.seed_project(_project(project_id="P7dR8mSH"), versions=[version])
+        _seed_downloadable(catalog, version, jar)
+        install = _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore())
+
+        new_plan, installed, failed = await ApplyPluginResolution(
+            uow, catalog, install
+        )(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            applied_by=uuid.uuid4(),
+        )
+        assert installed == []
+        assert failed == []
+        rows = await uow.plugins.list_for_server(server.id)
+        assert [p.mod_identifier for p in rows].count("fabric-api") == 1
+        assert [e for e in new_plan.entries if e.status == "needs_import"] == []
+
+    async def test_apply_fails_a_dep_whose_mod_id_a_local_jar_has(self) -> None:
+        # The slug (ferrite-core) differs from the mod id (ferritecore), so the
+        # plan still imports the project; its jar declares the mod id the local
+        # jar has, so Apply refuses it rather than add a second copy (#4742).
+        server = _server()
+        dependant = _plugin(
+            server_id=server.id,
+            mod_identifier="dependant",
+            source=PluginSource.MODRINTH,
+            source_project_id="DEPENDANT",
+            catalog_dependencies=[_catalog_dep("FERRITE", slug="ferrite-core")],
+        )
+        local = _plugin(server_id=server.id, mod_identifier="ferritecore")
+        uow = FakeUnitOfWork()
+        _seed(uow, server, dependant, local)
+        catalog = FakeCatalogProvider()
+        jar = _fabric_jar(mod_id="ferritecore", version="6.0.1")
+        version = _version(
+            version_id="FERRITEVER",
+            version_number="6.0.1",
+            filename="ferritecore-6.0.1-fabric.jar",
+            file_content=jar,
+        )
+        catalog.seed_project(
+            _project(project_id="FERRITE", slug="ferrite-core", title="FerriteCore"),
+            versions=[version],
+        )
+        _seed_downloadable(catalog, version, jar)
+        install = _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore())
+
+        _new_plan, installed, failed = await ApplyPluginResolution(
+            uow, catalog, install
+        )(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            applied_by=uuid.uuid4(),
+        )
+        assert installed == []
+        assert failed == ["FERRITE"]
+        rows = await uow.plugins.list_for_server(server.id)
+        assert [p.mod_identifier for p in rows].count("ferritecore") == 1
+
 
 class TestResolveIncompatibleCatalogEdges:
     # A Modrinth catalog ``incompatible`` edge (issue #1318), keyed by project_id,
