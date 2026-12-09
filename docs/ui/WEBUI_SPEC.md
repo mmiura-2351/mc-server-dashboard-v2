@@ -1515,13 +1515,16 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   grouped by family (server/file/backup/schedule/member/role/grant/group/
   community/audit/plugin) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
-  name is not sent.
+  name is not sent. The list is in creation order, so an edit moves no role
+  (#4755).
 - **Grants**: per-user list (user filter); create = pick member → pick server
   → pick permissions (restricted to the per-server resource families:
   server/file/backup/plugin/schedule).
 - **Groups**: op/whitelist groups; player list (uuid + name) with add/remove;
   attached-servers list with attach/detach. A create or rename with a name over
-  100 characters is an inline error before anything is sent (#4521).
+  100 characters is an inline error before anything is sent (#4521). The
+  player list is by name, case-insensitively, then by uuid, so an add or a
+  remove moves no other player (#4755).
 - **Audit**: filterable table (operation, actor, since/until, paging).
 - **General**: rename (a name over 100 characters shows an inline error and
   holds Save, #4521); delete (typed confirm; admin/owner only). A delete
@@ -1623,7 +1626,9 @@ numbers): the UI for the general scheduler.
   `invalid_payload`) and the 409 duplicate name (`schedule_name_exists`). A
   name over 100 characters, or an interval past the API's maximum (shown in
   hours), is an inline error before anything is sent (#4521), and so is an
-  empty name, or one the API trims to nothing (#4517). An edit sends
+  empty name, or one the API trims to nothing (#4517), and a warning step
+  with an empty message or an offset that is not a whole number (#4781).
+  An edit sends
   the name only when it changed, so a schedule stored with a longer name can
   still have its other fields edited.
 - Retention step (create only, #4084): a `backup` action on a server with no

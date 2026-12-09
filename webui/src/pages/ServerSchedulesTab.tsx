@@ -1029,6 +1029,17 @@ function ScheduleDialog({
       );
       return;
     }
+    // The API refuses an empty message and a fractional offset with a
+    // structural 422 that names no field the dialog shows (#4781).
+    if (
+      showWarnings &&
+      warnings.some(
+        (step) => step.message === "" || !Number.isInteger(Number(step.offset)),
+      )
+    ) {
+      setWarningError(t("schedules.error.invalidWarnings"));
+      return;
+    }
     if (showRetention && retentionMode === "keepLast" && keepLastN === null) {
       setRetentionError(
         t("backups.retention.error.keepLast", { max: MAX_RETENTION_COUNT }),
