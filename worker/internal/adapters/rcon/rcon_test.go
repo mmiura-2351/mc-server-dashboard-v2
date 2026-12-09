@@ -791,6 +791,30 @@ func TestExecuteFragmentedReply(t *testing.T) {
 	}
 }
 
+// Vanilla splits a reply every 4,096 UTF-16 code units and encodes each piece as
+// UTF-8, so one reply packet can carry 4,096 three-byte characters: the largest
+// packet it sends (issue #4753).
+func TestExecuteReadsAFullPacketOfThreeByteCharacters(t *testing.T) {
+	fs := newFakeServer(t, "secret")
+	want := strings.Repeat("あ", 4096)
+	fs.reply["data get storage probe:ja"] = want
+
+	ctx := context.Background()
+	c, err := Dial(ctx, fs.addr(), "secret")
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+
+	out, err := c.Execute(ctx, "data get storage probe:ja")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if out != want {
+		t.Fatalf("Execute reply is %d bytes, want the %d-byte reply intact", len(out), len(want))
+	}
+}
+
 // After a fragmented reply, the next Execute on the same connection must return
 // the correct reply with no desync from leftover fragments.
 func TestExecuteFragmentedThenNormal(t *testing.T) {

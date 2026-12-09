@@ -31,10 +31,13 @@ const (
 	typeAuth          int32 = 3
 )
 
-// maxBodyLen bounds a packet so a misbehaving or hostile peer cannot exhaust
-// memory. The Source RCON spec caps a packet payload at 4096 bytes; the headroom
-// covers the id/type/terminator overhead.
-const maxBodyLen = 4096 + 16
+// maxBodyLen bounds a packet's length field so a misbehaving or hostile peer
+// cannot exhaust memory. It is the largest packet vanilla sends: it splits a
+// reply every 4,096 UTF-16 code units, not bytes, and encodes each piece as
+// UTF-8, which takes at most 3 bytes per code unit (a surrogate pair is 4 bytes
+// for 2 units). The 10 bytes are the id, the type and the two NUL terminators
+// (issue #4753).
+const maxBodyLen = 4096*3 + 10
 
 // ErrAuthFailed is returned when the RCON password is rejected (auth response
 // id = -1).
@@ -126,11 +129,11 @@ func (c *Client) Redial(ctx context.Context) (execution.ServerControl, error) {
 }
 
 // Execute sends one command line and returns the server's reply body. Vanilla
-// Minecraft's RCON server fragments replies longer than 4096 bytes into multiple
-// RESPONSE_VALUE packets with the same request id, with no end marker. Execute
-// sends a second marker command (empty body) with its own id after the real
-// command: the arrival of the marker's reply deterministically signals that all
-// fragments for the real command have been received.
+// Minecraft's RCON server fragments replies longer than 4096 UTF-16 code units
+// into multiple RESPONSE_VALUE packets with the same request id, with no end
+// marker. Execute sends a second marker command (empty body) with its own id
+// after the real command: the arrival of the marker's reply deterministically
+// signals that all fragments for the real command have been received.
 //
 // The marker goes on the wire only once the command's first reply packet has
 // been read, and never back-to-back with the command itself (issue #2618).
