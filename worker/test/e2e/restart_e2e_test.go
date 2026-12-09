@@ -240,13 +240,15 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 	}
 }
 
-// TestContainerDriverWithoutNetworkStartsTwoServersOnOneRCONPort starts two
-// servers whose server.properties both name rcon.port=25575, the value the API
-// writes into every server's file, on one driver with no network configured.
-// Both must start: RCON is published on the host loopback on a port the daemon
-// assigns per container, not on the fixed 25575, which only the first server
-// could bind (issue #4746).
-func TestContainerDriverWithoutNetworkStartsTwoServersOnOneRCONPort(t *testing.T) {
+// TestContainerRestartJobStartsTwoServersOnOneRCONPort starts two servers whose
+// server.properties both name rcon.port=25575, the value the API writes into
+// every server's file, on one driver with no network configured. Both must
+// start: RCON is published on the host loopback on a port the daemon assigns per
+// container, not on the fixed 25575, which only the first server could bind
+// (issue #4746). It restarts nothing: its name carries the TestContainerRestart
+// prefix because the e2e workflow's container-restart step selects its tests by
+// that prefix.
+func TestContainerRestartJobStartsTwoServersOnOneRCONPort(t *testing.T) {
 	if os.Getenv("MCD_E2E_DOCKER") == "" {
 		t.Skip("MCD_E2E_DOCKER not set; skipping container-driver e2e (needs a Docker daemon)")
 	}
@@ -270,7 +272,7 @@ func TestContainerDriverWithoutNetworkStartsTwoServersOnOneRCONPort(t *testing.T
 		},
 		// No Network: RCON is published on the host loopback.
 		containerdriver.Options{
-			WorkerID:    "e2e-rcon-" + newServerID(t),
+			WorkerID:    "e2e-restart-" + newServerID(t),
 			StopTimeout: 5 * time.Second,
 		},
 	)
