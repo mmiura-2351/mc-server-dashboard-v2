@@ -762,7 +762,7 @@ async def test_a_server_deleted_during_the_parse_is_not_found(
 class _RefusingPathStore(FakeFileStore):
     """A store that refuses every path, as it would a name it cannot hold."""
 
-    def validate_rel_path(self, rel_path: str) -> None:
+    def validate_rel_path(self, rel_path: str) -> str:
         raise InvalidFilePathError(rel_path)
 
 
