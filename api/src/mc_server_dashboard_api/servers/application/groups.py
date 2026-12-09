@@ -61,6 +61,14 @@ The mark is what tells a file a group change made stale from one no group ever
 managed. A server with no mark keeps its ``ops.json`` / ``whitelist.json``
 exactly as the game and the operator left them.
 
+A backup restore records the mark too (issue #4822), for each kind that has a
+group attached when it runs: it republishes the backup's files, and a launch
+since the last change may have cleared that change's mark. It writes no file, so
+the store holds the backup's copy until the next start regenerates it from the
+current union; an entry of the backup's file that no attached group holds is not
+in that launch. A kind with no group attached gets no mark from the restore, so
+unless an earlier change's mark still stands it keeps the backup's file.
+
 **Partial-failure posture (PM ruling).** When a single group change touches
 *several* attached servers (delete a group, add/remove a player), the file
 fan-out runs after the DB commit and is **best-effort**: a per-server write
