@@ -1370,12 +1370,16 @@ curl -X PUT http://localhost:8000/api/admin/users/<user-id>/platform-admin \
 Mojang's server refuses to start until you accept its EULA: a fresh server writes
 `eula.txt` with `eula=false` and exits. The primary path is to accept the EULA at
 creation — pass `accept_eula: true` on `POST /api/communities/{cid}/servers`, which
-seeds `eula.txt` with `eula=true` into the server's initial working set so the
-first start does not crash. Acceptance is recorded as part of the audited create.
+seeds `eula.txt` with `eula=true` into the server's initial working set.
+Acceptance is recorded as part of the audited create.
 
-If you create a server without `accept_eula`, the first start still crashes on the
-default `eula=false`; recover by editing `eula.txt` to `eula=true` (the file API)
-and starting again.
+A server created without `accept_eula` has no `eula.txt`, and the API refuses its
+start with 409 `eula_not_accepted` before placing it on a Worker; the server stays
+stopped. Accept the EULA with the start instead:
+`POST /api/communities/{cid}/servers/{sid}/start?accept_eula=true` writes
+`eula.txt` with `eula=true`, then starts the server. The Web UI's start button
+does the same: when the start is refused this way, it opens an accept-and-start
+dialog that sends this request.
 
 ### Forge servers install on first start
 
