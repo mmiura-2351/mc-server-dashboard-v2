@@ -1448,41 +1448,46 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
   });
 
   it("marks the new version installed after an update from the project view", async () => {
-    const installed = plugin({
-      source: "modrinth",
-      source_project_id: "PROJ1",
-      source_version_id: "V1",
-    });
-    // The helper serves this array, so the list fetched after the update
-    // holds the new version.
-    const pluginsList = [installed];
+    const versions = [
+      {
+        version_id: "V1",
+        version_number: "0.5.0",
+        name: "Sodium 0.5.0",
+        game_versions: ["1.21"],
+      },
+      {
+        version_id: "V2",
+        version_number: "0.6.0",
+        name: "Sodium 0.6.0",
+        game_versions: ["1.21"],
+      },
+    ];
     mockBrowseAndDetail({
-      plugins: pluginsList,
-      projectId: "PROJ1",
-      versions: [
-        {
-          version_id: "V1",
-          version_number: "0.5.0",
-          name: "Sodium 0.5.0",
-          game_versions: ["1.21"],
-        },
-        {
-          version_id: "V2",
-          version_number: "0.6.0",
-          name: "Sodium 0.6.0",
-          game_versions: ["1.21"],
-        },
+      plugins: [
+        plugin({
+          source: "modrinth",
+          source_project_id: "PROJ1",
+          source_version_id: "V1",
+        }),
       ],
+      projectId: "PROJ1",
+      versions,
     });
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/p1/update")) {
-        pluginsList[0] = plugin({
+        // Only a list fetched after the update holds the new version.
+        const updated = plugin({
           source: "modrinth",
           source_project_id: "PROJ1",
           source_version_id: "V2",
           version_number: "0.6.0",
         });
-        return Promise.resolve(pluginsList[0]);
+        mockBrowseAndDetail({
+          plugins: [updated],
+          projectId: "PROJ1",
+          versions,
+        });
+        return Promise.resolve(updated);
       }
       return Promise.reject(
         new ApiError(409, { reason: "plugin_already_exists" }),
