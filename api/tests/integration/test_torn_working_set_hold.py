@@ -49,6 +49,7 @@ from tests.fleet.test_grpc_session import (
 )
 from tests.integration.test_lifecycle_scenarios import _load
 from tests.integration.test_observed_state_status_events import (  # noqa: F401
+    _received,
     _World,
     world,
 )
@@ -145,17 +146,22 @@ async def test_a_registration_reporting_torn_sets_marks_their_servers(
     harness: _Harness,
 ) -> None:
     # B1. Owner decision Q1: only a server that is unassigned or assigned to
-    # the reporting Worker is marked. The sets are not recorded as held, and a
-    # deleted server's torn set is reported back for the Worker to reclaim.
+    # the reporting Worker is marked, and the mark's status frame tells its
+    # page. The sets are not recorded as held, and a deleted server's torn set
+    # is reported back for the Worker to reclaim.
     unassigned, own, elsewhere = await _servers(world)
     deleted = str(uuid.uuid4())
     ids = [str(s.id.value) for s in (unassigned, own, elsewhere)] + [deleted]
+    watching = world.watch(unassigned)
 
     ack = await _register(harness, held=dict.fromkeys(ids, 7), torn=tuple(ids))
 
     assert await _torn_worker(world, unassigned) == WorkerId(_WORKER)
     assert await _torn_worker(world, own) == WorkerId(_WORKER)
     assert await _torn_worker(world, elsewhere) is None
+    assert [event.payload for event in await _received(watching)] == [
+        {"working_set_torn_worker_id": _WORKER_ID}
+    ]
     worker = FleetWorkerId(_WORKER_ID)
     assert all(harness.registry.held_generation(worker, sid) is None for sid in ids)
     assert list(ack.register_ack.unknown_held_server_ids) == [deleted]
