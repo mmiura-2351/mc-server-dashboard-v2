@@ -68,6 +68,7 @@ from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
 from mc_server_dashboard_api.servers.application.groups import (
+    AddPlayer,
     AttachGroup,
     CreateGroup,
     RemovePlayer,
@@ -181,6 +182,46 @@ async def test_add_get_and_player_save(engine: AsyncEngine) -> None:
         again = await uow.groups.get_by_id(group.id)
     assert again is not None
     assert again.players[0].username == "alice2"
+
+
+async def test_adding_a_player_keeps_the_order_of_the_players_listed(
+    engine: AsyncEngine,
+) -> None:
+    # ``save`` replaces the player rows with fresh ids and the read listed them
+    # by id, so every add reshuffled the list, and the use case's answer (the
+    # POST response) disagreed with the read after it (the GET, issue #4755).
+    community_id = await _seed_community(engine)
+    factory = create_session_factory(engine)
+    group = _group(community_id, [])
+    async with ServersUnitOfWork(factory) as uow:
+        await uow.groups.add(group)
+        await uow.commit()
+
+    async def add(username: str) -> list[str]:
+        use_case = AddPlayer(uow=ServersUnitOfWork(factory), file_store=FakeFileStore())
+        result = await use_case(
+            community_id=CommunityId(community_id),
+            group_id=group.id,
+            player_uuid=uuid.uuid4(),
+            username=username,
+        )
+        return [p.username for p in result.players]
+
+    async def read() -> list[str]:
+        async with ServersUnitOfWork(factory) as uow:
+            loaded = await uow.groups.get_by_id(group.id)
+        assert loaded is not None
+        return [p.username for p in loaded.players]
+
+    for username in ("Delta", "alpha", "echo", "Charlie", "bravo"):
+        await add(username)
+    before = await read()
+    answered = await add("Foxtrot")
+    after = await read()
+
+    assert answered == after
+    assert [username for username in after if username != "Foxtrot"] == before
+    assert after == sorted(after, key=str.casefold)
 
 
 async def test_add_group_with_players_round_trips(engine: AsyncEngine) -> None:
