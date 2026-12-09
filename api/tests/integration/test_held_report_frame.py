@@ -41,7 +41,10 @@ from mc_server_dashboard_api.core.adapters.database import (
 from mc_server_dashboard_api.fleet.adapters import grpc_server
 from mc_server_dashboard_api.fleet.adapters.control_plane import ControlPlaneState
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
-from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    CommandResultCode,
+    TransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
 from mc_server_dashboard_api.servers.adapters.late_snapshot_result_sink import (
     ServersLateSnapshotResultSink,
@@ -520,6 +523,7 @@ async def test_a_retry_that_makes_the_release_publishes_one_frame(
         worker_id=_WORKER_ID,
         code=CommandResultCode.OK,
         message=None,
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=world.clock.now(),
         retry=True,
         hold=held.updated_at,
@@ -559,6 +563,7 @@ async def test_a_retry_leaves_a_row_another_worker_holds(
         worker_id=_WORKER_ID,
         code=CommandResultCode.TRANSFER_FAILED,
         message="upload aborted by transfer bound",
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=world.clock.now(),
         retry=True,
     )
@@ -600,6 +605,7 @@ async def _late_refusal(
         worker_id=_WORKER_ID,
         code=CommandResultCode.BUSY,
         message="a leftover container may still run",
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=_T0,
         retry=retry,
         hold=hold,

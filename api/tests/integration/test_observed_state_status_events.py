@@ -52,7 +52,10 @@ from mc_server_dashboard_api.dependencies import get_working_set_condition_write
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
-from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    CommandResultCode,
+    TransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.real_time_events import (
     EventStream,
     EventSubscription,
@@ -1190,6 +1193,7 @@ async def test_late_final_snapshot_release_publishes_the_release(
         worker_id=str(worker),
         code=CommandResultCode.OK,
         message=None,
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=world.clock.now(),
     )
 

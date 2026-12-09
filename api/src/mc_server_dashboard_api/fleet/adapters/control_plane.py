@@ -553,7 +553,9 @@ class ControlPlaneState:
         is the only text that names why the snapshot failed, and this is the seam
         where it would otherwise be dropped, leaving the consumer to guess a cause.
         So does the result's code: a late ``BUSY`` or ``UNAVAILABLE`` keeps the
-        held assignment rather than releasing it (issue #3697).
+        held assignment rather than releasing it (issue #3697). And its transfer
+        failure reason: a late ``WORKING_SET_CORRUPT`` marks the released server
+        held on the Worker (issue #3204).
 
         The record is kept, no longer outstanding, until the release is written
         (issue #4023). A write that fails because the database is down leaves it
@@ -587,12 +589,14 @@ class ControlPlaneState:
         self._clearing_snapshots[command_id] = snapshot
         # The session can end during the write and drop the record, so it is only
         # ever popped from here on.
+        answer = _to_result(result)
         try:
             await self._late_snapshot_sink.clear_held_assignment_on_late_snapshot(
                 server_id=server_id,
                 worker_id=worker_id.value,
-                code=_to_result(result).code,
+                code=answer.code,
                 message=_failure_detail(result),
+                transfer_failure_reason=answer.transfer_failure_reason,
                 received_at=received_at,
                 retry=retry,
                 hold=hold,

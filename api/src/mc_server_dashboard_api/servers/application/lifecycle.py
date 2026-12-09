@@ -608,6 +608,18 @@ async def _record_final_snapshot(
         )
 
 
+def _torn_by(worker_id: WorkerId, outcome: CommandOutcome) -> WorkerId | None:
+    """The Worker that holds the set torn, if the final snapshot says so (#3204).
+
+    The process is gone, so the set is at rest: a refusal over corrupt region
+    files is the Worker's verdict that it is torn, recorded beside the set.
+    """
+
+    if outcome.transfer_failure_reason is TransferFailureReason.WORKING_SET_CORRUPT:
+        return worker_id
+    return None
+
+
 def _of_the_hold(failure: FinalSnapshotFailure | None) -> bool:
     """Whether ``failure`` is the record of a held row, which its release ends."""
 
@@ -3401,15 +3413,7 @@ class StopServer:
                     answered_at=snapshot.answered_at,
                     published=snapshot.success,
                     failure=_final_snapshot_failure(worker_id, snapshot),
-                    # The process is gone, so the set is at rest: a refusal over
-                    # corrupt region files is the Worker's verdict that it is
-                    # torn (issue #3204).
-                    torn_worker_id=(
-                        worker_id
-                        if snapshot.transfer_failure_reason
-                        is TransferFailureReason.WORKING_SET_CORRUPT
-                        else None
-                    ),
+                    torn_worker_id=_torn_by(worker_id, snapshot),
                 ),
                 server=server,
                 worker_id=worker_id,
@@ -4506,6 +4510,7 @@ class StopServer:
                             _FinalSnapshot(
                                 published=outcome.success,
                                 failure=_final_snapshot_failure(worker_id, outcome),
+                                torn_worker_id=_torn_by(worker_id, outcome),
                             ),
                         )
                     await self.uow.commit()

@@ -53,6 +53,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     CommandResultCode,
     ReclaimDeletedServerCommand,
     StopServerCommand,
+    TransferFailureReason,
 )
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
@@ -3738,6 +3739,7 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,

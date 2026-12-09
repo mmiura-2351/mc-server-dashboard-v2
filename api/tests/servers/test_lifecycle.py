@@ -17,13 +17,15 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
+from mc_server_dashboard_api.fleet.adapters.control_plane import ControlPlaneState
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
 )
@@ -37,8 +39,14 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     ControlPlane as FleetControlPlane,
 )
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
+from mc_server_dashboard_api.servers.adapters import (
+    late_snapshot_result_sink as late_sink_module,
+)
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.late_snapshot_result_sink import (
+    ServersLateSnapshotResultSink,
 )
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
@@ -9489,10 +9497,63 @@ async def test_a_final_snapshot_refused_over_corrupt_region_files_is_recorded() 
 # clears it, and no start is sent while it does.
 
 
-async def test_a_stop_whose_final_snapshot_finds_the_set_torn_marks_it() -> None:
+@pytest.mark.parametrize("answered", ["in-time", "late"])
+async def test_a_stop_whose_final_snapshot_finds_the_set_torn_marks_it(
+    answered: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # O3: the stop releases as before, and marks the row with the Worker that
-    # refused the snapshot over the torn set and recorded its verdict.
+    # refused the snapshot over the torn set and recorded its verdict. So does
+    # the result that arrives after the stop stopped waiting for it: its
+    # reason crosses from the Worker's message to the release.
     community, server_id, worker = _ids()
+    if answered == "late":
+        uow = FakeUnitOfWork()
+        # Held as a stop whose final snapshot timed out leaves it.
+        uow.servers.seed(
+            _server(
+                community_id=community,
+                server_id=server_id,
+                desired=DesiredState.STOPPED,
+                observed=ObservedState.STOPPED,
+                worker_id=worker,
+            )
+        )
+        monkeypatch.setattr(
+            late_sink_module, "SqlAlchemyUnitOfWork", lambda _factory, _events: uow
+        )
+        state = ControlPlaneState(
+            late_snapshot_sink=ServersLateSnapshotResultSink(
+                cast("async_sessionmaker[AsyncSession]", None),
+                control_plane=FakeControlPlane(),
+                clock=FakeClock(_NOW),
+                store_generation=FakeStoreGenerationReader(),
+                stop_convergence=StopConvergenceGuard(),
+                unrecorded_stops=UnrecordedStops(),
+                unannounced_refusals=UnannouncedRefusals(),
+            )
+        )
+        owner = FleetWorkerId(str(worker))
+        state.register_pending("cmd-1", owner, snapshot_server_id=str(server_id))
+        state.discard_pending("cmd-1")  # the stop stopped waiting
+        await state.resolve(
+            "cmd-1",
+            owner,
+            pb.CommandResult(
+                success=False,
+                error=pb.CommandError(
+                    code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED,
+                    message="snapshot refused: 1/1 region files corrupt",
+                    transfer_failure_reason=(
+                        pb.TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT
+                    ),
+                ),
+            ),
+            received_at=_NOW,
+        )
+        late = uow.servers.by_id[ServerId(server_id)]
+        assert late.assigned_worker_id is None
+        assert late.working_set_torn_worker_id == WorkerId(worker)
+        return
     cp = FakeControlPlane(
         outcomes={
             "stop": _STOP_ANSWERS["confirmed"],
