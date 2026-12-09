@@ -1665,6 +1665,11 @@ def _nested(levels: int) -> object:
         pytest.param(
             _plugin_entry(catalog_dependencies=5), id="catalog-dependencies-a-number"
         ),
+        # ...and provided_versions an object of the versions it compares (#4743).
+        pytest.param(_plugin_entry(provided_versions=["a"]), id="versions-a-list"),
+        pytest.param(
+            _plugin_entry(provided_versions={"a": 1}), id="versions-of-numbers"
+        ),
         # A display name is fitted from the file's name when the entry's shows
         # nothing, so a file's name that shows nothing either refuses the entry.
         pytest.param(
