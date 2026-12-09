@@ -461,7 +461,12 @@ class SqlAlchemyRoleRepository(RoleRepository):
         return [_to_role(row) for row in rows]
 
     async def list_for_community(self, community_id: CommunityId) -> list[Role]:
-        stmt = select(RoleModel).where(RoleModel.community_id == community_id.value)
+        # Creation order, so an edit does not move a role (issue #4755).
+        stmt = (
+            select(RoleModel)
+            .where(RoleModel.community_id == community_id.value)
+            .order_by(RoleModel.created_at, RoleModel.id)
+        )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_role(row) for row in rows]
 

@@ -608,6 +608,33 @@ class RoleRepositoryContract:
         assert loaded.created_at == _NOW
         assert loaded.is_preset is False
 
+    async def test_renaming_a_role_does_not_move_it_in_the_list(
+        self, role_repository_harness: RoleRepositoryHarness
+    ) -> None:
+        # The list had no ORDER BY, so PostgreSQL returned the rows in storage
+        # order and a renamed role's new row version came last (issue #4755).
+        roles = [
+            _role(role_repository_harness, name)
+            for name in ("Alpha", "Bravo", "Charlie")
+        ]
+        community_id = role_repository_harness.community_id
+        async with role_repository_harness.open() as transaction:
+            for role in roles:
+                await transaction.repository.add(role)
+            await transaction.commit()
+
+        async with role_repository_harness.open() as transaction:
+            before = await transaction.repository.list_for_community(community_id)
+        async with role_repository_harness.open() as transaction:
+            await transaction.repository.update(
+                roles[0].id, name=RoleName("Zulu"), updated_at=_NOW
+            )
+            await transaction.commit()
+        async with role_repository_harness.open() as transaction:
+            after = await transaction.repository.list_for_community(community_id)
+
+        assert [role.id for role in after] == [role.id for role in before]
+
     async def test_update_of_missing_row_reports_not_found_without_inserting(
         self, role_repository_harness: RoleRepositoryHarness
     ) -> None:
