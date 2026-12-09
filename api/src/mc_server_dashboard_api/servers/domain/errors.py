@@ -344,7 +344,7 @@ class WorkingSetTornError(ServerError):
 
 
 class EulaNotAcceptedError(ServerError):
-    """The server's eula.txt does not contain ``eula=true``.
+    """The server's eula.txt is missing, or the server would not read it as accepted.
 
     Starting without EULA acceptance would crash the Minecraft process
     immediately. The edge maps this to 409 ``eula_not_accepted`` so the UI

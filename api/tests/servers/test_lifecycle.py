@@ -296,11 +296,13 @@ async def test_start_raises_eula_not_accepted_when_eula_txt_missing() -> None:
 
 
 async def test_start_raises_eula_not_accepted_when_eula_txt_says_false() -> None:
+    # Issue #4748: a ``#`` line is a comment the server does not read, so
+    # ``#eula=true`` beside ``eula=false`` leaves the EULA unaccepted.
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(_server(community_id=community, server_id=server_id))
     file_store = FakeFileStore()
-    file_store.files["eula.txt"] = b"eula=false\n"
+    file_store.files["eula.txt"] = b"eula=false\n#eula=true\n"
     use_case = StartServer(
         uow=uow,
         control_plane=FakeControlPlane(place_to=WorkerId(worker)),
@@ -314,6 +316,30 @@ async def test_start_raises_eula_not_accepted_when_eula_txt_says_false() -> None
         await use_case(
             community_id=CommunityId(community), server_id=ServerId(server_id)
         )
+
+
+async def test_start_accepts_an_eula_txt_with_blanks_around_the_separator() -> None:
+    # Issue #4748: the server reads eula.txt as a Java properties file, where
+    # ``eula = true`` is the key ``eula`` with the value ``true``.
+    community, server_id, worker = _ids()
+    uow = FakeUnitOfWork()
+    uow.servers.seed(_server(community_id=community, server_id=server_id))
+    file_store = FakeFileStore()
+    file_store.files["eula.txt"] = b"eula = true\n"
+    use_case = StartServer(
+        uow=uow,
+        control_plane=FakeControlPlane(place_to=WorkerId(worker)),
+        clock=FakeClock(_NOW),
+        jar_provisioner=FakeJarProvisioner(),
+        store_generation=FakeStoreGenerationReader(),
+        file_store=file_store,
+    )
+
+    result = await use_case(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    assert result.desired_state is DesiredState.RUNNING
 
 
 async def test_start_with_accept_eula_writes_eula_and_starts() -> None:

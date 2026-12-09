@@ -1019,3 +1019,19 @@ def clear_resource_pack_properties(content: bytes) -> bytes:
     """
 
     return _normalize(_rewrite(content, _parse(content), {}, _RESOURCE_PACK_KEYS))
+
+
+def eula_accepted(content: bytes) -> bool:
+    """Return whether the server reads *content*, its ``eula.txt``, as accepted.
+
+    ``eula.txt`` is a Java ``.properties`` file too. The server's ``Eula`` class
+    reads it with ``Properties.load(InputStream)`` and accepts when
+    ``Boolean.parseBoolean(getProperty("eula", "false"))`` holds, so this reads
+    the ``eula`` key as :func:`_parse` does and accepts its last value only when
+    it is ``true`` in any letter case. A ``#eula=true`` comment does not count,
+    ``eula = true`` and ``eula:true`` do, and a value with a trailing blank does
+    not (issue #4748).
+    """
+
+    value = _get_property(content, "eula")
+    return value is not None and value.lower() == "true"
