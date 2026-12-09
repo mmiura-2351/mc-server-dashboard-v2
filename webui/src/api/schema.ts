@@ -113,6 +113,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/servers/statistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Server Statistics
+         * @description Count the servers observed running, in every community (#4805).
+         *
+         *     A read, so it records no audit event, like the other admin reads.
+         */
+        get: operations["admin_server_statistics_api_admin_servers_statistics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -3508,6 +3530,17 @@ export interface components {
             working_set_torn_worker_id: string | null;
         };
         /**
+         * AdminServerStatisticsResponse
+         * @description The servers across every community, for the admin Overview (#4805).
+         *
+         *     ``running`` counts the servers whose observed state is ``running``: what the
+         *     Workers reported, not the placement load.
+         */
+        AdminServerStatisticsResponse: {
+            /** Running */
+            running: number;
+        };
+        /**
          * AdminUserResponse
          * @description Admin view of a user (adds ``active`` and ``created_at`` to the public view).
          */
@@ -5431,6 +5464,44 @@ export interface operations {
             };
             /** @description Validation Error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    admin_server_statistics_api_admin_servers_statistics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServerStatisticsResponse"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
