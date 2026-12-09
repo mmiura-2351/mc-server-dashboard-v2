@@ -48,6 +48,7 @@ from mc_server_dashboard_api.dependencies import (
     require_permission,
     require_server_update_in_any_community,
 )
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
     RequestBodyLimitRoute,
@@ -308,8 +309,16 @@ async def delete_resource_pack(
 _DOWNLOAD_PATH = "/resource-packs/{resource_pack_id}/download"
 
 
-@router.get(_DOWNLOAD_PATH)
-@router.head(_DOWNLOAD_PATH)
+@router.get(
+    _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_PACK_MEDIA_TYPE)},
+)
+@router.head(
+    _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_PACK_MEDIA_TYPE)},
+)
 async def download_resource_pack(
     request: Request,
     resource_pack_id: uuid.UUID,
@@ -467,8 +476,16 @@ class _RestOfPathConvertor(Convertor[str]):
 register_url_convertor("rest_of_path", _RestOfPathConvertor())
 
 
-@public_router.get(_PUBLIC_DOWNLOAD_PATH)
-@public_router.head(_PUBLIC_DOWNLOAD_PATH)
+@public_router.get(
+    _PUBLIC_DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_PACK_MEDIA_TYPE)},
+)
+@public_router.head(
+    _PUBLIC_DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_PACK_MEDIA_TYPE)},
+)
 async def public_download_resource_pack(
     request: Request,
     resource_pack_id: uuid.UUID,

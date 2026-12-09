@@ -105,6 +105,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from mc_server_dashboard_api.audit.domain import operations as ops
@@ -131,6 +132,7 @@ from mc_server_dashboard_api.dependencies import (
     require_download_access,
     require_permission,
 )
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
     RequestBodyLimitRoute,
@@ -964,8 +966,20 @@ async def upload_file(
     await _record_file(recorder, ops.FILE_UPLOAD, authorized, community_id, server_id)
 
 
-@router.get(_DOWNLOAD_PATH)
-@router.head(_DOWNLOAD_PATH)
+@router.get(
+    _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={
+        status.HTTP_200_OK: binary_openapi_response(_ZIP_MEDIA_TYPE, _FILE_MEDIA_TYPE)
+    },
+)
+@router.head(
+    _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={
+        status.HTTP_200_OK: binary_openapi_response(_ZIP_MEDIA_TYPE, _FILE_MEDIA_TYPE)
+    },
+)
 async def download_file(
     request: Request,
     community_id: uuid.UUID,
