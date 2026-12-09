@@ -11,10 +11,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
+from pathlib import Path
 from typing import BinaryIO
 
 import pytest
 
+from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.application.groups import (
     AddPlayer,
     AttachGroup,
@@ -53,6 +55,13 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerId,
     ServerName,
     ServerType,
+)
+from mc_server_dashboard_api.storage.adapters.fs import FsStorage
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    CommunityId as StorageCommunityId,
+)
+from mc_server_dashboard_api.storage.domain.value_objects import (
+    ServerId as StorageServerId,
 )
 from tests.servers.fakes import FakeFileStore, FakeUnitOfWork
 
@@ -497,6 +506,55 @@ async def test_delete_group_resyncs_previously_attached_server() -> None:
     )
     assert json.loads(fs.files["ops.json"]) == []
     assert await uow.groups.get_by_id(group.id) is None
+
+
+async def test_at_rest_change_that_leaves_the_file_unchanged_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    # Adding a player another attached group already holds leaves the union as
+    # it was. Rewriting the same bytes would retain a duplicate version and
+    # advance the generation, which makes the next start hydrate (issue #4756).
+    uow = FakeUnitOfWork()
+    pid = uuid.uuid4()
+    admins = _seed_group(uow, players=[Player(pid, "alice")])
+    mods = PlayerGroup(
+        id=GroupId.new(),
+        community_id=_COMMUNITY,
+        name=GroupName("mods"),
+        kind=GroupKind.OP,
+        players=[],
+    )
+    uow.groups.seed(mods)
+    server = _server()
+    uow.servers.seed(server)
+    storage = FsStorage(tmp_path)
+    fs = StorageFileStoreAdapter(storage=storage)
+    for group in (admins, mods):
+        await AttachGroup(uow=uow, file_store=fs)(
+            community_id=_COMMUNITY, group_id=group.id, server_id=server.id
+        )
+
+    async def state() -> tuple[bytes, list[str], int]:
+        return (
+            await fs.read_file(
+                community_id=_COMMUNITY, server_id=server.id, rel_path="ops.json"
+            ),
+            await fs.list_versions(
+                community_id=_COMMUNITY, server_id=server.id, rel_path="ops.json"
+            ),
+            await storage.current_generation(
+                StorageCommunityId(_COMMUNITY.value),
+                StorageServerId(server.id.value),
+            ),
+        )
+
+    before = await state()
+
+    await AddPlayer(uow=uow, file_store=fs)(
+        community_id=_COMMUNITY, group_id=mods.id, player_uuid=pid, username="alice"
+    )
+
+    assert await state() == before
 
 
 class _MiddleFailFileStore(FakeFileStore):
