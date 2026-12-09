@@ -584,6 +584,7 @@ async def test_server_stream_carries_the_desired_state_snapshot_and_change(
                 "working_set_condition": None,
                 "backup_retention": None,
                 "creation_incomplete": False,
+                "working_set_torn_worker_id": None,
                 "has_enabled_backup_schedule": False,
             },
         ),
@@ -634,6 +635,7 @@ async def test_community_stream_carries_the_desired_state_snapshot_and_change(
                         "working_set_condition": None,
                         "backup_retention": None,
                         "creation_incomplete": False,
+                        "working_set_torn_worker_id": None,
                         "has_enabled_backup_schedule": False,
                     }
                 ]

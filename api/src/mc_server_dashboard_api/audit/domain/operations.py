@@ -105,6 +105,10 @@ SERVER_ADMIN_DELETE: Final = "server:admin_delete"
 # (issue #4096). Gated by server:update and worker:manage, so it names the
 # operation, not a permission (free-text column, see module docstring).
 SERVER_SET_WORKER: Final = "server:set_worker"
+# A platform admin clearing the mark that holds a server whose working set a
+# Worker found torn, once the set is recovered (issue #3204). Gated by the
+# platform-admin flag, so it names the operation, not a permission.
+SERVER_ADMIN_CLEAR_TORN_WORKING_SET: Final = "server:admin_clear_torn_working_set"
 # Whole-server ZIP export / import (M2 Epic C2, issue #274). These name the
 # operation, not a permission code: export is gated by file:read (bulk file read)
 # and import by server:create; there is no server:export / server:import

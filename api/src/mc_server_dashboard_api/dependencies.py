@@ -371,6 +371,9 @@ from mc_server_dashboard_api.servers.application.server_worker import (
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
+from mc_server_dashboard_api.servers.application.torn_working_set import (
+    ClearTornWorkingSet,
+)
 from mc_server_dashboard_api.servers.domain.backup_store import (
     BackupArchiveStore,
 )
@@ -1921,6 +1924,18 @@ def get_set_server_worker(request: Request) -> SetServerWorker:
     )
 
 
+def get_clear_torn_working_set(request: Request) -> ClearTornWorkingSet:
+    """Assemble the :class:`ClearTornWorkingSet` use case (issue #3204).
+
+    Its unit of work carries the bus: the clear publishes a status frame.
+    """
+
+    session_factory = create_session_factory(get_engine(request))
+    return ClearTornWorkingSet(
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events)
+    )
+
+
 def get_list_servers(connection: HTTPConnection) -> ListServers:
     """Assemble the :class:`ListServers` use case (server:read).
 
@@ -2371,7 +2386,7 @@ def get_restart_server(
 
     session_factory = create_session_factory(get_engine(request))
     return RestartServer(
-        uow=ServersUnitOfWork(session_factory),
+        uow=ServersUnitOfWork(session_factory, request.app.state.real_time_events),
         control_plane=control_plane,
         clock=ServersSystemClock(),
     )

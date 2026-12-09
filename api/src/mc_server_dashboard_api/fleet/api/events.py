@@ -825,14 +825,16 @@ async def _server_snapshot(
     assigned_worker_id, crash_reason, crash_detail, crash_not_restarted,
     final_snapshot_refusal, final_snapshot_failure,
     final_snapshot_failed_worker_id, working_set_condition, backup_retention,
-    creation_incomplete, has_enabled_backup_schedule}}`` — the persisted
+    creation_incomplete, working_set_torn_worker_id,
+    has_enabled_backup_schedule}}`` — the persisted
     observed and desired states, the assigned Worker (or ``null``), the last
     crash (``null`` unless crashed, and whether the reconciler leaves it
     alone), the final-snapshot refusal (or ``null``), the failed final snapshot
     and its Worker (or ``null``), the working-set condition (or ``null``), the
-    backup retention policy (or ``null``) and whether the creation has yet to
-    finish, as the REST server read reports them, read from the one row
-    (#3428, #3818, #3281, #4054, #3977, #900, #4169, #4068), and whether
+    backup retention policy (or ``null``), whether the creation has yet to
+    finish and the Worker that holds the working set torn (or ``null``), as the
+    REST server read reports them, read from the one row (#3428, #3818, #3281,
+    #4054, #3977, #900, #4169, #4068, #3204), and whether
     the server has an enabled backup schedule, read from its schedules after
     the row (#4167). The live ``detail`` of a state other than ``crashed`` is
     not persisted, so it has no counterpart here.
@@ -867,12 +869,14 @@ async def _community_snapshot(
     desired_state, assigned_worker_id, crash_reason, crash_detail,
     crash_not_restarted, final_snapshot_refusal, final_snapshot_failure,
     final_snapshot_failed_worker_id, working_set_condition, backup_retention,
-    creation_incomplete, has_enabled_backup_schedule}]}, server_id: null}`` —
+    creation_incomplete, working_set_torn_worker_id,
+    has_enabled_backup_schedule}]}, server_id: null}`` —
     each server's observed and desired states, assigned Worker, last crash,
     final-snapshot refusal, failed final snapshot and its Worker, working-set
-    condition, backup retention policy and whether its creation has yet to
-    finish, read by the one list query (#3428, #3818, #3281, #4054, #3977, #900,
-    #4169, #4068), and whether it has an enabled backup
+    condition, backup retention policy, whether its creation has yet to finish
+    and the Worker that holds its working set torn, read by the one list query
+    (#3428, #3818, #3281, #4054, #3977, #900, #4169, #4068, #3204), and whether
+    it has an enabled backup
     schedule, read by one more (#4167) — the community frame shape,
     server-agnostic like the GAP marker. The
     list is the community's whole server set, exactly what the stream's
@@ -902,7 +906,8 @@ def _snapshot_states(
 ) -> dict[str, object]:
     """One server's snapshot fields: states, Worker, crash, refusal, failed final
     snapshot, working-set condition, retention, whether its creation has yet to
-    finish, and whether it has an enabled backup schedule."""
+    finish, the Worker that holds its working set torn, and whether it has an
+    enabled backup schedule."""
 
     return {
         "state": server.observed_state.value,
@@ -939,6 +944,11 @@ def _snapshot_states(
         ),
         "backup_retention": server.backup_retention,
         "creation_incomplete": server.creation_incomplete,
+        "working_set_torn_worker_id": (
+            None
+            if server.working_set_torn_worker_id is None
+            else str(server.working_set_torn_worker_id.value)
+        ),
         "has_enabled_backup_schedule": has_enabled_backup_schedule,
     }
 

@@ -1366,7 +1366,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         nothing_held=app.state.nothing_held,
                     ),
                     restart_server=RestartServer(
-                        uow=ServersUnitOfWork(create_session_factory(engine)),
+                        uow=ServersUnitOfWork(
+                            create_session_factory(engine), real_time_events
+                        ),
                         control_plane=schedule_control_plane,
                         clock=ServersSystemClock(),
                     ),

@@ -67,6 +67,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Clear Torn Working Set
+         * @description Clear the mark that holds a server whose working set is torn (#3204).
+         *
+         *     For a platform admin, member or not, once the set is recovered (STORAGE.md
+         *     Section 4.7). Idempotent; recorded as ``server:admin_clear_torn_working_set``.
+         */
+        post: operations["admin_clear_torn_working_set_api_admin_communities__community_id__servers__server_id__clear_torn_working_set_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/communities/{community_id}/servers/{server_id}/stop": {
         parameters: {
             query?: never;
@@ -3463,7 +3486,9 @@ export interface components {
          *     still holding it, and under a stopped intent a stop applies only while one
          *     does. ``final_snapshot_refusal`` is the member read's: it says a refused
          *     final snapshot holds the server, so a stop that finds its Worker gone is
-         *     worded as one that releases nothing (#4344). Nothing of the server's content
+         *     worded as one that releases nothing (#4344). ``working_set_torn_worker_id``
+         *     names the Worker that holds the server's working set torn, which holds the
+         *     server until the admin clears it (#3204). Nothing of the server's content
          *     (configuration, join address, crash detail, backups) is here.
          */
         AdminServerResponse: {
@@ -3479,6 +3504,8 @@ export interface components {
             observed_state: string;
             /** Worker Assigned */
             worker_assigned: boolean;
+            /** Working Set Torn Worker Id */
+            working_set_torn_worker_id: string | null;
         };
         /**
          * AdminUserResponse
@@ -4849,6 +4876,8 @@ export interface components {
             /** Slug */
             slug: string;
             working_set_condition: components["schemas"]["WorkingSetConditionResponse"] | null;
+            /** Working Set Torn Worker Id */
+            working_set_torn_worker_id: string | null;
         };
         /**
          * ServerTypesResponse
@@ -5275,6 +5304,54 @@ export interface operations {
         };
     };
     admin_delete_server_api_admin_communities__community_id__servers__server_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                community_id: string;
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    admin_clear_torn_working_set_api_admin_communities__community_id__servers__server_id__clear_torn_working_set_post: {
         parameters: {
             query?: never;
             header?: never;

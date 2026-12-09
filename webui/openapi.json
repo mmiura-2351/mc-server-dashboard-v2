@@ -168,7 +168,7 @@
         "type": "object"
       },
       "AdminServerResponse": {
-        "description": "What a platform admin sees of a server: enough to stop and delete it.\n\n``name`` identifies the server to the admin and is the delete's typed\nconfirmation. The two states and ``worker_assigned`` decide whether a stop or\na delete applies: a delete needs the server at rest (``desired_state``\n``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker\nstill holding it, and under a stopped intent a stop applies only while one\ndoes. ``final_snapshot_refusal`` is the member read's: it says a refused\nfinal snapshot holds the server, so a stop that finds its Worker gone is\nworded as one that releases nothing (#4344). Nothing of the server's content\n(configuration, join address, crash detail, backups) is here.",
+        "description": "What a platform admin sees of a server: enough to stop and delete it.\n\n``name`` identifies the server to the admin and is the delete's typed\nconfirmation. The two states and ``worker_assigned`` decide whether a stop or\na delete applies: a delete needs the server at rest (``desired_state``\n``stopped``, ``observed_state`` stopped, crashed or unknown) with no Worker\nstill holding it, and under a stopped intent a stop applies only while one\ndoes. ``final_snapshot_refusal`` is the member read's: it says a refused\nfinal snapshot holds the server, so a stop that finds its Worker gone is\nworded as one that releases nothing (#4344). ``working_set_torn_worker_id``\nnames the Worker that holds the server's working set torn, which holds the\nserver until the admin clears it (#3204). Nothing of the server's content\n(configuration, join address, crash detail, backups) is here.",
         "properties": {
           "desired_state": {
             "title": "Desired State",
@@ -200,6 +200,17 @@
           "worker_assigned": {
             "title": "Worker Assigned",
             "type": "boolean"
+          },
+          "working_set_torn_worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Set Torn Worker Id"
           }
         },
         "required": [
@@ -208,7 +219,8 @@
           "desired_state",
           "observed_state",
           "worker_assigned",
-          "final_snapshot_refusal"
+          "final_snapshot_refusal",
+          "working_set_torn_worker_id"
         ],
         "title": "AdminServerResponse",
         "type": "object"
@@ -3776,6 +3788,17 @@
                 "type": "null"
               }
             ]
+          },
+          "working_set_torn_worker_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Set Torn Worker Id"
           }
         },
         "required": [
@@ -3805,6 +3828,7 @@
           "final_snapshot_failed_worker_id",
           "working_set_condition",
           "creation_incomplete",
+          "working_set_torn_worker_id",
           "has_enabled_backup_schedule"
         ],
         "title": "ServerResponse",
@@ -4832,6 +4856,75 @@
           }
         ],
         "summary": "Admin Delete Server"
+      }
+    },
+    "/api/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set": {
+      "post": {
+        "description": "Clear the mark that holds a server whose working set is torn (#3204).\n\nFor a platform admin, member or not, once the set is recovered (STORAGE.md\nSection 4.7). Idempotent; recorded as ``server:admin_clear_torn_working_set``.",
+        "operationId": "admin_clear_torn_working_set_api_admin_communities__community_id__servers__server_id__clear_torn_working_set_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "community_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Community Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid credential"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Clear Torn Working Set"
       }
     },
     "/api/admin/communities/{community_id}/servers/{server_id}/stop": {

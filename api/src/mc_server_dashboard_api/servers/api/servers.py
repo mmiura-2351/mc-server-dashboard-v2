@@ -60,6 +60,7 @@ from mc_server_dashboard_api.dependencies import (
     get_archive_upload_admission,
     get_audit_recorder,
     get_bedrock_joinability,
+    get_clear_torn_working_set,
     get_create_server,
     get_delete_server,
     get_enabled_backup_schedules,
@@ -142,6 +143,9 @@ from mc_server_dashboard_api.servers.application.release_held_server import (
 from mc_server_dashboard_api.servers.application.server_worker import (
     ReadServerWorker,
     SetServerWorker,
+)
+from mc_server_dashboard_api.servers.application.torn_working_set import (
+    ClearTornWorkingSet,
 )
 from mc_server_dashboard_api.servers.domain.config_bounds import (
     ConfigInvalidShapeError,
@@ -463,6 +467,10 @@ class ServerResponse(BaseModel):
     # #4065): ``True`` while the creation runs, and for good once it failed or
     # was interrupted, when a start is refused ``creation_incomplete``.
     creation_incomplete: bool
+    # The Worker that holds the server's working set torn (issue #3204), or
+    # ``None``: while it is set, a start is refused ``working_set_torn`` until a
+    # platform admin has recovered the set and cleared it.
+    working_set_torn_worker_id: str | None
     # The scheduled-backup retention policy (issue #1841): the raw stored shape
     # (``{"keep_last": N}`` or ``{"daily": D, "weekly": W, "monthly": M}``), or
     # ``None`` while unconfigured. Written via the backups retention endpoints
@@ -539,6 +547,11 @@ class ServerResponse(BaseModel):
                 )
             ),
             creation_incomplete=server.creation_incomplete,
+            working_set_torn_worker_id=(
+                None
+                if server.working_set_torn_worker_id is None
+                else str(server.working_set_torn_worker_id.value)
+            ),
             backup_retention=server.backup_retention,
             has_enabled_backup_schedule=has_enabled_backup_schedule,
         )
@@ -1930,7 +1943,9 @@ class AdminServerResponse(BaseModel):
     still holding it, and under a stopped intent a stop applies only while one
     does. ``final_snapshot_refusal`` is the member read's: it says a refused
     final snapshot holds the server, so a stop that finds its Worker gone is
-    worded as one that releases nothing (#4344). Nothing of the server's content
+    worded as one that releases nothing (#4344). ``working_set_torn_worker_id``
+    names the Worker that holds the server's working set torn, which holds the
+    server until the admin clears it (#3204). Nothing of the server's content
     (configuration, join address, crash detail, backups) is here.
     """
 
@@ -1940,6 +1955,7 @@ class AdminServerResponse(BaseModel):
     observed_state: str
     worker_assigned: bool
     final_snapshot_refusal: str | None
+    working_set_torn_worker_id: str | None
 
     @classmethod
     def from_entity(cls, server: Server) -> "AdminServerResponse":
@@ -1953,6 +1969,11 @@ class AdminServerResponse(BaseModel):
                 None
                 if server.final_snapshot_refusal is None
                 else server.final_snapshot_refusal.value
+            ),
+            working_set_torn_worker_id=(
+                None
+                if server.working_set_torn_worker_id is None
+                else str(server.working_set_torn_worker_id.value)
             ),
         )
 
@@ -2027,6 +2048,38 @@ async def admin_delete_server(
     await _record(
         recorder,
         ops.SERVER_ADMIN_DELETE,
+        _admin_actor(admin),
+        community_id,
+        server_id,
+    )
+
+
+@router.post(
+    "/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_clear_torn_working_set(
+    community_id: uuid.UUID,
+    server_id: uuid.UUID,
+    admin: Annotated[User, Depends(require_platform_admin)],
+    use_case: Annotated[ClearTornWorkingSet, Depends(get_clear_torn_working_set)],
+    recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],
+) -> None:
+    """Clear the mark that holds a server whose working set is torn (#3204).
+
+    For a platform admin, member or not, once the set is recovered (STORAGE.md
+    Section 4.7). Idempotent; recorded as ``server:admin_clear_torn_working_set``.
+    """
+
+    try:
+        await use_case(
+            community_id=CommunityId(community_id), server_id=ServerId(server_id)
+        )
+    except ServerNotFoundError as exc:
+        raise _not_found() from exc
+    await _record(
+        recorder,
+        ops.SERVER_ADMIN_CLEAR_TORN_WORKING_SET,
         _admin_actor(admin),
         community_id,
         server_id,

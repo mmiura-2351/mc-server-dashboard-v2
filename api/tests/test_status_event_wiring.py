@@ -30,10 +30,13 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "mc_server_dashboard_api
 # The use cases that write ``observed_state`` or ``desired_state`` through their
 # unit of work (the latter since issue #3428; the reconciler's own since #4130),
 # add or delete a server (issue #3308), write its backup retention policy
-# (issue #4169), or write a backup schedule (issue #4167).
+# (issue #4169), write a backup schedule (issue #4167), or mark a working set
+# torn or clear that mark (issue #3204).
 _WRITERS = {
     "StartServer",
     "StopServer",
+    "RestartServer",
+    "ClearTornWorkingSet",
     "StopServersAssignedToWorker",
     "ResetUnverifiableObservedStates",
     "RunReconcilerTick",
