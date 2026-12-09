@@ -237,6 +237,11 @@ async def test_override_below_default_snapshots_sooner() -> None:
     clock.set(_NOW + dt.timedelta(seconds=400))  # past 300 + jitter(<=30), < 3600
     await scheduler.tick()
     assert len(cp.dispatched) == 1
+    # The next pass, one 300s wake later, snapshots it again: the jitter offsets
+    # only the first due instant, not every interval (issue #4797).
+    clock.set(_NOW + dt.timedelta(seconds=700))
+    await scheduler.tick()
+    assert len(cp.dispatched) == 2
 
 
 # The Worker's working_set_absent refusal message (issue #1713,
