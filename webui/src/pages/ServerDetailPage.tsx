@@ -440,9 +440,14 @@ function Header({
     server.working_set_condition?.reason === "working_set_incomplete"
       ? server.working_set_condition
       : null;
+  // A host holds the server's world damaged (#3204): no start is sent until
+  // a platform administrator has recovered the world and cleared the hold.
+  // Its notice stands in for the corrupt one below, whose recovery it is.
+  const tornWorker = server.working_set_torn_worker_id ?? null;
   // The last snapshot was refused because the host's world has damaged region
   // files (#900).
   const corrupt =
+    tornWorker === null &&
     server.working_set_condition?.reason === "working_set_corrupt";
 
   return (
@@ -587,6 +592,20 @@ function Header({
               {t("serverDetail.workingSet.corrupt.title")}
             </div>
             <div>{t("serverDetail.workingSet.corrupt.body")}</div>
+          </div>
+        )}
+        {/* Only a platform administrator's clear takes it down, which the
+            status frame carries (Section 2.6). */}
+        {tornWorker !== null && (
+          <div className="working-set-notice">
+            <div className="working-set-notice-title">
+              {t("serverDetail.workingSetTorn.title")}
+            </div>
+            <div>
+              {t("serverDetail.workingSetTorn.body", {
+                worker: shortId(tornWorker),
+              })}
+            </div>
           </div>
         )}
         {/* Another client can read the flag while the creation still runs,

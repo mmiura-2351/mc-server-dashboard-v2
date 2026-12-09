@@ -26,6 +26,7 @@ import { MAX_CONSOLE_LINE_BYTES } from "../api/limits.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { Modal } from "../components/Modal.tsx";
 import { ToastProvider } from "../components/Toast.tsx";
+import { shortId } from "../format.ts";
 import {
   getLanguage,
   setLanguage,
@@ -2057,6 +2058,76 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
       ).toBe(saysShortened);
     },
   );
+});
+
+describe("ServerDetailPage a server whose world a host holds damaged (#3204)", () => {
+  let restoreWs: () => void;
+
+  beforeEach(() => {
+    restoreWs = installMockWebSocket();
+  });
+  afterEach(() => {
+    restoreWs();
+  });
+
+  // No start is sent while a host holds the world damaged, until a platform
+  // administrator has recovered it and cleared the hold. Its notice stands in
+  // for the corrupt one, and follows the status frames of the hold.
+  it("shows the hold's notice instead of the corrupt one while it is set", async () => {
+    mockApi.get.mockResolvedValue(
+      server({
+        observed_state: "stopped",
+        desired_state: "stopped",
+        assigned_worker_id: null,
+        working_set_condition: {
+          reason: "working_set_corrupt",
+          affected_count: null,
+          directories: null,
+          truncated: null,
+        },
+      }),
+    );
+    renderPage();
+
+    await screen.findByText("survival");
+    expect(
+      screen.getByText(t("serverDetail.workingSet.corrupt.title")),
+    ).toBeInTheDocument();
+
+    act(() => {
+      MockWebSocket.last().open();
+      MockWebSocket.last().message(
+        serverFrame("status", { working_set_torn_worker_id: "worker-b" }),
+      );
+    });
+
+    expect(
+      await screen.findByText(t("serverDetail.workingSetTorn.title")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        t("serverDetail.workingSetTorn.body", { worker: shortId("worker-b") }),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("serverDetail.workingSet.corrupt.title")),
+    ).not.toBeInTheDocument();
+
+    act(() => {
+      MockWebSocket.last().message(
+        serverFrame("status", { working_set_torn_worker_id: null }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(t("serverDetail.workingSetTorn.title")),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText(t("serverDetail.workingSet.corrupt.title")),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("ServerDetailPage a server whose creation did not finish (#4068)", () => {

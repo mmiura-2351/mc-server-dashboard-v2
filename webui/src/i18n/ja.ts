@@ -524,6 +524,10 @@ export const ja: Record<TranslationKey, string> = {
     "スナップショットが拒否されています: リージョンファイルが破損しています",
   "serverDetail.workingSet.corrupt.body":
     "このサーバーの最新のスナップショットは保存されていません。サーバーホスト上のワールドのリージョンファイルの一部が破損しており、このまま保存すると保存済みのコピーに破損したファイルが入るためです。保存済みのコピーは変わっておらず、解消されるまでスナップショットは毎回拒否されます。復旧するには、サーバーを停止してください。停止したサーバーは、プラットフォーム管理者がワールドを復旧するまで起動できません。この表示は、スナップショットが成功すると消えます。",
+  "serverDetail.workingSetTorn.title":
+    "起動できません: サーバーホスト上のワールドが破損しています",
+  "serverDetail.workingSetTorn.body":
+    "リージョンチェックで、ホスト {worker} 上にあるこのサーバーのワールドに破損したリージョンファイルが見つかりました。保存済みのコピーにない変更が含まれている可能性があるため、ホストはこのワールドをそのまま保持します。プラットフォーム管理者がワールドを復旧するまで、このサーバーはどのホストでも起動できません。この表示は、復旧が済むと消えます。",
   "serverDetail.creationIncomplete.title": "作成が完了していません",
   "serverDetail.creationIncomplete.body":
     "このサーバーの作成またはインポートが失敗したか、中断されたか、まだ処理中のため、ファイルが揃っていない可能性があります。完了するまでサーバーは起動もエクスポートもできず、スケジュールによる起動は毎回失敗として記録されます。しばらくしても表示が消えない場合は、サーバーを削除してから、作成またはインポートをやり直してください。",
@@ -1480,6 +1484,8 @@ export const ja: Record<TranslationKey, string> = {
   "communitySettings.audit.op.server:admin_delete":
     "サーバー削除（プラットフォーム管理者）",
   "communitySettings.audit.op.server:set_worker": "サーバーのWorker選択",
+  "communitySettings.audit.op.server:admin_clear_torn_working_set":
+    "ワールド破損による保留の解除（プラットフォーム管理者）",
   "communitySettings.audit.op.server:export": "サーバーエクスポート",
   "communitySettings.audit.op.server:import": "サーバーインポート",
   "communitySettings.audit.op.backup:create": "バックアップ作成",
@@ -1866,6 +1872,12 @@ export const ja: Record<TranslationKey, string> = {
   "admin.communities.stopFinalSnapshotRefused":
     "サーバーホストが再び最終スナップショットを拒否したため、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。時間をおいてもう一度停止すると、すぐに再試行されます。スナップショットなしで切り離すには、停止の権限を持つコミュニティのメンバーに、保存せずに切り離すよう依頼してください。",
   "admin.communities.colState": "状態",
+  "admin.communities.tornHeld":
+    "保留中: Worker {worker} がワールドの破損を検出しました。ワールドを復旧してから（STORAGE.md 4.7 節）、保留を解除してください。",
+  "admin.communities.tornClear": "保留を解除",
+  "admin.communities.tornCleared":
+    "保留を解除しました。サーバーを再び起動できます。",
+  "admin.communities.tornClearError": "保留を解除できませんでした。",
   "admin.communities.prev": "前へ",
   "admin.communities.next": "次へ",
   "admin.communities.range": "{total} 件中 {from}–{to}",

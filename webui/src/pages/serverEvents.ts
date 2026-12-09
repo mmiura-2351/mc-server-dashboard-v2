@@ -45,8 +45,10 @@ export type WorkingSetCondition =
  * publish refused for the working set carries `workingSetCondition`, `null`
  * once a publish commits (#900), a write of the backup retention policy
  * carries `backupRetention`, `null` once cleared (#4169), the end of the server's creation carries
- * `creationIncomplete: false` (#4068), and a write of one of its backup
- * schedules carries `hasEnabledBackupSchedule` (#4167). `reason` names a crash
+ * `creationIncomplete: false` (#4068), a write of one of its backup
+ * schedules carries `hasEnabledBackupSchedule` (#4167), and the mark of a
+ * working set a Worker holds torn carries `tornWorkerId`, `null` once a
+ * platform admin clears it (#3204). `reason` names a crash
  * the Worker classified (e.g. `forge_install_failed`, issue #1093); it is empty
  * for an unclassified crash and for every other state.
  */
@@ -61,6 +63,7 @@ export interface StatusFrame {
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
   hasEnabledBackupSchedule?: boolean;
+  tornWorkerId?: string | null;
   detail: string;
   reason: string;
 }
@@ -106,8 +109,9 @@ export interface SnapshotFailure {
  * desired state (#3428), assigned Worker (#3818), last crash and whether the
  * reconciler leaves that crash alone (#3281), the final-snapshot refusal
  * (#4054), the failed final snapshot (#3977), the working-set condition
- * (#900), the backup retention policy (#4169), whether its creation has yet to finish (#4068) and whether it has an
- * enabled backup schedule (#4167). The live `detail` of any other state is not
+ * (#900), the backup retention policy (#4169), whether its creation has yet to finish (#4068), whether it has an
+ * enabled backup schedule (#4167) and the Worker that holds its working set
+ * torn (#3204). The live `detail` of any other state is not
  * stored, so it has no counterpart.
  */
 export interface SnapshotFrame {
@@ -123,6 +127,7 @@ export interface SnapshotFrame {
   backupRetention?: RetentionPolicy | null;
   creationIncomplete?: boolean;
   hasEnabledBackupSchedule?: boolean;
+  tornWorkerId?: string | null;
 }
 
 /** A gap marker: the client fell behind and missed events (best-effort). */
@@ -281,6 +286,19 @@ export function creationIncompleteOf(payload: object): boolean | undefined {
 }
 
 /**
+ * The `working_set_torn_worker_id` a status or snapshot payload carries
+ * (#3204): the Worker that holds the server's working set torn, `null` for
+ * none, or `undefined` when the payload does not carry it as either.
+ */
+export function tornWorkerOf(payload: object): string | null | undefined {
+  if (!("working_set_torn_worker_id" in payload)) {
+    return undefined;
+  }
+  const { working_set_torn_worker_id: value } = payload;
+  return value === null || typeof value === "string" ? value : undefined;
+}
+
+/**
  * The `has_enabled_backup_schedule` a status or snapshot payload carries
  * (#4167), or `undefined` when it does not carry it as a boolean.
  */
@@ -345,6 +363,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     const hasEnabledBackupSchedule = backupScheduleOf(payload);
+    const tornWorkerId = tornWorkerOf(payload);
     if (
       typeof state !== "string" &&
       typeof desired_state !== "string" &&
@@ -354,7 +373,8 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       workingSetCondition === undefined &&
       backupRetention === undefined &&
       creationIncomplete === undefined &&
-      hasEnabledBackupSchedule === undefined
+      hasEnabledBackupSchedule === undefined &&
+      tornWorkerId === undefined
     ) {
       return null;
     }
@@ -371,6 +391,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(hasEnabledBackupSchedule !== undefined && {
         hasEnabledBackupSchedule,
       }),
+      ...(tornWorkerId !== undefined && { tornWorkerId }),
       detail: typeof detail === "string" ? detail : "",
       reason: typeof reason === "string" ? reason : "",
     };
@@ -390,6 +411,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
     const backupRetention = retentionOf(payload);
     const creationIncomplete = creationIncompleteOf(payload);
     const hasEnabledBackupSchedule = backupScheduleOf(payload);
+    const tornWorkerId = tornWorkerOf(payload);
     const crash = crashOf(payload);
     const { crash_not_restarted } = payload as {
       crash_not_restarted?: unknown;
@@ -411,6 +433,7 @@ export function parseServerFrame(raw: string): ServerFrame | null {
       ...(hasEnabledBackupSchedule !== undefined && {
         hasEnabledBackupSchedule,
       }),
+      ...(tornWorkerId !== undefined && { tornWorkerId }),
     };
   }
   if (stream === "log") {

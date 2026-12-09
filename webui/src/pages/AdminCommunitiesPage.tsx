@@ -481,6 +481,25 @@ function AdminServerRow({
       }),
   });
 
+  // The hold of a server whose world a host found damaged (#3204), cleared
+  // once the world is recovered (STORAGE.md Section 4.7).
+  const clearTorn = useMutation({
+    mutationFn: () =>
+      api.post(
+        apiPath(
+          "/api/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set",
+          { community_id: communityId, server_id: server.id },
+        ),
+      ),
+    onSuccess: () => showToast(t("admin.communities.tornCleared"), "success"),
+    onError: () => showToast(t("admin.communities.tornClearError"), "error"),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: adminCommunityServersKey(communityId),
+      }),
+  });
+
+  const tornWorker = server.working_set_torn_worker_id ?? null;
   const state = normalizeState(server.observed_state);
   const pill = statePill(stop.isPending ? transitionalState("stop") : state);
   const stopApplies = actionApplies(
@@ -507,6 +526,11 @@ function AdminServerRow({
         <span className={`pill ${pill.className}${pill.blink ? " blink" : ""}`}>
           {t(pill.labelKey)}
         </span>
+        {tornWorker !== null && (
+          <div className="field-hint">
+            {t("admin.communities.tornHeld", { worker: tornWorker })}
+          </div>
+        )}
       </td>
       <td className="row-actions">
         <button
@@ -526,6 +550,16 @@ function AdminServerRow({
         >
           {t("serverDetail.delete")}
         </button>
+        {tornWorker !== null && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={clearTorn.isPending}
+            onClick={() => clearTorn.mutate()}
+          >
+            {t("admin.communities.tornClear")}
+          </button>
+        )}
         {deleteHeld && (
           <div className="field-hint" id={deleteHeldReasonId}>
             {t(
