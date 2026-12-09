@@ -2169,8 +2169,10 @@ later refusal logs `start refused: the working set carries a torn verdict` or
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
      `restore_backup`);
    - restore a backup you have verified;
-   - accept the store's copy, the last snapshot that published, and lose what the game
-     wrote since.
+   - accept the store's copy as it stands, and lose what the game wrote since it was
+     written. Only a sound copy recovers the server: a damaged world put in the store
+     (below) is hydrated and refused at the launch again, so remove its damaged region
+     files first, as below, or take one of the other two ways.
 4. **Clear the hold,** as a platform administrator: **Clear hold** on the server in
    the community's server list on the administration's Communities page, or
    `POST /api/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set`
@@ -2192,11 +2194,14 @@ working-set root, so it can create the verdict file on a sound set too. That blo
 that server. A stop of it removes the verdict with the set, since its final snapshot
 publishes; the same steps recover it too.
 
-**A forced restore of a damaged backup.** A restore with `?force=true` of a backup the
+**A damaged world put in the store.** A restore with `?force=true` of a backup the
 region check quarantined puts a torn world in the store
-([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). The next start hydrates it, and the
-launch refuses it and records the verdict, so the server is blocked until the steps
-above (owner decision on issue #3204). To avoid the block, remove the damaged region
+([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). So do an import whose archive holds
+a torn region file and an upload of one through the Files tab at rest: both write it
+into the store as a file, and neither runs the region check that a snapshot's publish, a
+backup and a restore run. The next start hydrates the torn world, and the launch refuses
+it and records the verdict, so the server is blocked until the steps above (owner
+decision on issue #3204). To avoid the block, remove the damaged region
 files from the store's copy before that first start: the Files tab deletes a region file
 at rest like any other file, while the server is stopped and released, and the region
 check judges only the region files present. The delete loses what those regions held.
