@@ -1345,7 +1345,7 @@ describe("ServerSchedulesTab next-runs preview", () => {
     });
   });
 
-  it("shows approximation note for interval preview", async () => {
+  it("states the jitter bound under a create's interval preview", async () => {
     routeGet({ schedules: [] });
     routePost();
     renderTab(canFor(ALL_CODES));
@@ -1354,13 +1354,43 @@ describe("ServerSchedulesTab next-runs preview", () => {
       await screen.findByRole("button", { name: t("schedules.create") }),
     );
 
-    // Default mode is interval — wait for preview to render.
+    // Default mode is interval — wait for preview to render. A new schedule
+    // has no id to seed its offset, which is below 10% of the interval
+    // (#4796).
     const preview = await screen.findByTestId("next-runs-preview");
     await waitFor(() => {
       expect(
         within(preview).getByText(t("schedules.dialog.nextRunsApproximate")),
-      ).toBeInTheDocument();
+      ).toHaveTextContent("10%");
     });
+  });
+
+  it("previews an edited interval schedule's own runs, unqualified", async () => {
+    routeGet();
+    routePost();
+    renderTab(canFor(ALL_CODES));
+
+    fireEvent.click(await screen.findByText("nightly backup"));
+    fireEvent.click(screen.getByRole("button", { name: t("schedules.edit") }));
+
+    const preview = await screen.findByTestId("next-runs-preview");
+    await waitFor(() =>
+      expect(within(preview).getAllByRole("listitem")).toHaveLength(5),
+    );
+    const previewBodies = mockApi.post.mock.calls
+      .filter((call) => (call[0] as string).includes("/preview"))
+      .map((call) => JSON.parse(call[1].body));
+    expect(previewBodies).toEqual([
+      {
+        interval_seconds: 3600,
+        cron: null,
+        timezone: "UTC",
+        schedule_id: "sch1",
+      },
+    ]);
+    expect(
+      within(preview).queryByText(t("schedules.dialog.nextRunsApproximate")),
+    ).not.toBeInTheDocument();
   });
 
   it("shows loading indicator immediately on dialog open", async () => {
