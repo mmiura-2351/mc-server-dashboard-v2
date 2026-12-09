@@ -7,9 +7,10 @@ retry + cache wrapper and the offline-fixture tests compose over it):
 2. the per-version JSON carries ``downloads.server`` — the ``server.jar`` URL and
    its SHA-1.
 
-Only ``release`` versions are listed (snapshots are not offered at M1). A version
-whose JSON has no ``downloads.server`` (very old releases predate the server JAR)
-is treated as unresolvable.
+Only ``release`` versions are listed (snapshots are not offered at M1), from 1.2.5
+on: the releases before it have no ``downloads.server`` in their JSON (issue
+#4747). A version whose JSON has no ``downloads.server`` is treated as
+unresolvable.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ from mc_server_dashboard_api.versions.domain.value_objects import (
 )
 
 _MANIFEST_URL = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
+# The releases whose version document has no ``downloads.server``: Mojang publishes
+# no server JAR before 1.2.5, so no start can provision them (issue #4747).
+_NO_SERVER_DOWNLOAD = frozenset({"1.0", "1.1", "1.2.1", "1.2.2", "1.2.3", "1.2.4"})
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,9 @@ class VanillaCatalog(VersionCatalog):
         return [
             VersionRef(server_type=ServerType.VANILLA, version=str(entry["id"]))
             for entry in _versions(manifest)
-            if entry.get("type") == "release" and "id" in entry
+            if entry.get("type") == "release"
+            and "id" in entry
+            and str(entry["id"]) not in _NO_SERVER_DOWNLOAD
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:

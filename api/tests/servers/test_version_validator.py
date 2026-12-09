@@ -31,7 +31,10 @@ from tests.versions.fakes import FakeDocumentFetcher, FakeJsonFetcher
 
 _VERSION_URL = "https://example.test/1.21.1.json"
 _MANIFEST = {
-    "versions": [{"id": "1.21.1", "type": "release", "url": _VERSION_URL}],
+    "versions": [
+        {"id": "1.21.1", "type": "release", "url": _VERSION_URL},
+        {"id": "1.2.4", "type": "release", "url": "https://example.test/1.2.4.json"},
+    ],
 }
 _FORGE_METADATA = """<?xml version="1.0" encoding="UTF-8"?>
 <metadata><versioning><versions>
@@ -65,6 +68,13 @@ async def test_accepts_offered_version() -> None:
 async def test_unknown_version_rejected() -> None:
     with pytest.raises(UnknownVersionError):
         await _validator().validate(server_type="vanilla", version="9.9.9")
+
+
+@pytest.mark.asyncio
+async def test_version_without_a_server_download_rejected() -> None:
+    """The manifest lists 1.2.4, which has no server JAR to start (issue #4747)."""
+    with pytest.raises(UnknownVersionError):
+        await _validator().validate(server_type="vanilla", version="1.2.4")
 
 
 @pytest.mark.asyncio
