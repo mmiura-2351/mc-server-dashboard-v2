@@ -441,7 +441,10 @@ second term.
 | `created_at` / `updated_at` | timestamptz | |
 
 Constraints: `UNIQUE(user_id, resource_type, resource_id)` — one grant row per
-member per resource (its `permissions` set is amended in place). FK
+member per resource; a second grant for the same member and resource is refused
+(`409 grant_exists`). Nothing amends a grant's `permissions` set: the API lists,
+creates and revokes grants and has no route that changes one, so changing the
+set means revoking the grant and creating it again. FK
 `(membership_id, user_id, community_id)` → `membership(id, user_id, community_id)`
 `ON DELETE CASCADE` — a grant belongs to the membership it was made under, and its
 `user_id` / `community_id` are that membership's.
