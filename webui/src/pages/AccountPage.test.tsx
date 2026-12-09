@@ -145,6 +145,30 @@ describe("AccountPage profile", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["username", "account.profile.username"],
+    ["email", "account.profile.email"],
+  ] as const)(
+    "refuses an emptied %s before saving",
+    async (_field, labelKey) => {
+      renderPage();
+      await waitForLoaded();
+
+      const input = screen.getByLabelText(t(labelKey));
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("account.profile.save") }),
+      );
+
+      expect(
+        await within(input.closest(".field") as HTMLElement).findByText(
+          t("common.fieldError.required"),
+        ),
+      ).toBeInTheDocument();
+      expect(mockApi.patch).not.toHaveBeenCalled();
+    },
+  );
+
   it("surfaces a 409 username conflict inline", async () => {
     mockApi.patch.mockRejectedValue(
       new ApiError(409, { reason: "username_taken" }),
@@ -182,6 +206,29 @@ describe("AccountPage password", () => {
 
     expect(
       await screen.findByText(t("account.password.mismatch")),
+    ).toBeInTheDocument();
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty current password before changing it", async () => {
+    renderPage();
+    await waitForLoaded();
+
+    const current = screen.getByLabelText(t("account.password.current"));
+    fireEvent.change(screen.getByLabelText(t("account.password.new")), {
+      target: { value: "NewPass123!" },
+    });
+    fireEvent.change(screen.getByLabelText(t("account.password.confirm")), {
+      target: { value: "NewPass123!" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: t("account.password.change") }),
+    );
+
+    expect(
+      await within(current.closest(".field") as HTMLElement).findByText(
+        t("common.fieldError.required"),
+      ),
     ).toBeInTheDocument();
     expect(mockApi.put).not.toHaveBeenCalled();
   });
