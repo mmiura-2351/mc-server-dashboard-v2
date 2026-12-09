@@ -99,6 +99,22 @@ class ServerStateSink(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def mark_torn_working_sets(
+        self, *, worker_id: str, server_ids: list[str]
+    ) -> None:
+        """Mark each server of ``server_ids`` as held torn by ``worker_id`` (#3204).
+
+        The servers whose working set the Worker reported torn at registration:
+        it neither launches such a set nor hydrates over it until an operator
+        recovers it, and no start of the server is sent while it is marked. A
+        server is marked only when no mark is set, and only when it is
+        unassigned or assigned to ``worker_id`` (owner decision Q1): a set left
+        on another Worker does not hold a server that runs elsewhere. An id the
+        store does not know is skipped. One transaction, whose marks are each
+        relayed to subscribed clients as a live status event once committed.
+        """
+
+    @abc.abstractmethod
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         """Return the subset of ``server_ids`` that still exist in the store.
 

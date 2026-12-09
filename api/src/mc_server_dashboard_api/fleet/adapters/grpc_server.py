@@ -521,6 +521,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
             correlation_id,
             session,
             checked_ids,
+            torn_ids,
             previous_end,
         ) = await self._register(request_iterator, context)
         # Tracks the in-flight outbound.get() so the finally can cancel it even if
@@ -560,6 +561,15 @@ class WorkerSessionServicer(WorkerServiceServicer):
                     if previous_end is not None:
                         await self._state_sink.mark_worker_servers_unknown(
                             worker_id=worker_id.value, observed_at=previous_end
+                        )
+                    # Hold each server whose set the Worker reports torn (issue
+                    # #3204) before the ack: once acked, the Worker can be
+                    # placed on, and a start of the server must already find it
+                    # marked. A write that fails refuses the registration, which
+                    # the Worker retries.
+                    if torn_ids:
+                        await self._state_sink.mark_torn_working_sets(
+                            worker_id=worker_id.value, server_ids=torn_ids
                         )
             except TimeoutError:
                 _LOG.warning(
@@ -1144,7 +1154,7 @@ class WorkerSessionServicer(WorkerServiceServicer):
         self,
         request_iterator: AsyncIterator[pb.WorkerMessage],
         context: aio.ServicerContext,
-    ) -> tuple[WorkerId, str, SessionToken, list[str], dt.datetime | None]:
+    ) -> tuple[WorkerId, str, SessionToken, list[str], list[str], dt.datetime | None]:
         try:
             # Bounded (issue #1700): a credentialed client that connects and
             # never sends Register must not hold the RPC forever. The deadline
@@ -1197,7 +1207,15 @@ class WorkerSessionServicer(WorkerServiceServicer):
         previous = self._registry.get(worker_id)
         now = self._clock.now()
         previous_end = None if previous is None else previous.disconnected_at or now
-        held_servers = {hs.server_id: hs.generation for hs in register.held_servers}
+        # A set the Worker reports torn (issue #3204) is not recorded as held: it
+        # neither launches it nor hydrates over it, so no start may skip its
+        # hydrate for it. The registration marks its server instead (``Session``).
+        held_servers = {
+            hs.server_id: hs.generation for hs in register.held_servers if not hs.torn
+        }
+        torn_ids = list(
+            dict.fromkeys(hs.server_id for hs in register.held_servers if hs.torn)
+        )
         session = self._registry.register(
             Worker(
                 id=worker_id,
@@ -1214,14 +1232,24 @@ class WorkerSessionServicer(WorkerServiceServicer):
             held_servers=held_servers,
         )
         _LOG.info("worker registered", extra={"worker_id": worker_id.value})
-        # The ids checked for a delete: the held ones, and the ones whose scratch
-        # dir holds no working set (issue #3794). Those are checked only, never
-        # recorded as held above: they hold no world a start could skip its
-        # hydrate for.
+        # The ids checked for a delete: the held ones, the torn ones, and the ones
+        # whose scratch dir holds no working set (issue #3794). The last two are
+        # checked only, never recorded as held above: they hold no world a start
+        # could skip its hydrate for. A deleted server's torn set is reclaimed
+        # as any other.
         checked_ids = list(
-            dict.fromkeys([*held_servers, *register.unheld_scratch_server_ids])
+            dict.fromkeys(
+                [*held_servers, *torn_ids, *register.unheld_scratch_server_ids]
+            )
         )
-        return worker_id, first.correlation_id, session, checked_ids, previous_end
+        return (
+            worker_id,
+            first.correlation_id,
+            session,
+            checked_ids,
+            torn_ids,
+            previous_end,
+        )
 
     async def _handle(
         self,

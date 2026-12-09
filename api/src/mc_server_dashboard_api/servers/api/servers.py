@@ -204,6 +204,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UploadBusyError,
     WorkerNotYetReconnectedError,
     WorkingSetSeedFailedError,
+    WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.game_session import GameSession
 from mc_server_dashboard_api.servers.domain.jar_provisioner import JarProvisioningError
@@ -2098,6 +2099,10 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     # working set is only what was written. No retry clears it; deleting the
     # server and creating or importing it again does.
     ServerCreationIncompleteError: (Outcome.DENIED, "creation_incomplete"),
+    # A Worker holds the server's working set torn (issue #3204): no start is
+    # sent until a platform admin recovers the set and clears the mark. The
+    # reason is the one the Worker's own refusal answers.
+    WorkingSetTornError: (Outcome.DENIED, "working_set_torn"),
     # StartServer holds the per-server lifecycle lock for its flip; if a gated op
     # holds it past the acquire budget the start is refused as a transient 409
     # ``server_busy`` (issue #876), the same retry-able conflict the gated routes
