@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -411,6 +412,12 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 			Source      string `json:"Source"`
 			Destination string `json:"Destination"`
 		} `json:"Mounts"`
+		Ports []struct {
+			IP          string `json:"IP"`
+			PrivatePort int    `json:"PrivatePort"`
+			PublicPort  int    `json:"PublicPort"`
+			Type        string `json:"Type"`
+		} `json:"Ports"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/containers/json", q, nil, &raw); err != nil {
 		return nil, err
@@ -429,9 +436,47 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 				workingDir = m.Source
 			}
 		}
-		out = append(out, Container{ID: r.ID, Name: name, State: r.State, Labels: r.Labels, WorkingDir: workingDir})
+		// An exposed port the daemon did not publish is listed with no PublicPort.
+		var ports []PortMapping
+		for _, p := range r.Ports {
+			if p.Type == "tcp" && p.PublicPort != 0 {
+				ports = append(ports, PortMapping{
+					ContainerPort: strconv.Itoa(p.PrivatePort), HostIP: p.IP, HostPort: strconv.Itoa(p.PublicPort),
+				})
+			}
+		}
+		out = append(out, Container{ID: r.ID, Name: name, State: r.State, Labels: r.Labels, WorkingDir: workingDir, Ports: ports})
 	}
 	return out, nil
+}
+
+// PublishedPorts returns the host bindings of the container's published TCP
+// ports, as the daemon reports them once the container has started (issue
+// #4746), and whether it is running: the daemon reports no bindings for one that
+// has exited.
+func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, bool, error) {
+	var resp struct {
+		State struct {
+			Running bool `json:"Running"`
+		} `json:"State"`
+		NetworkSettings struct {
+			Ports map[string][]portBinding `json:"Ports"`
+		} `json:"NetworkSettings"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, nil, &resp); err != nil {
+		return nil, false, err
+	}
+	var out []PortMapping
+	for key, bindings := range resp.NetworkSettings.Ports {
+		port, ok := strings.CutSuffix(key, "/tcp")
+		if !ok {
+			continue
+		}
+		for _, b := range bindings {
+			out = append(out, PortMapping{ContainerPort: port, HostIP: b.HostIP, HostPort: b.HostPort})
+		}
+	}
+	return out, resp.State.Running, nil
 }
 
 // Logs opens a following stdout+stderr log stream for a running container
@@ -497,13 +542,17 @@ type statsResponse struct {
 		SystemCPUUsage uint64 `json:"system_cpu_usage"`
 	} `json:"precpu_stats"`
 	MemoryStats struct {
-		Usage uint64 `json:"usage"`
+		Usage uint64            `json:"usage"`
+		Stats map[string]uint64 `json:"stats"`
 	} `json:"memory_stats"`
 }
 
 // toStats converts the raw stats document to ContainerStats, computing CPU in
 // thousandths of a core from the cpu/precpu deltas (the formula `docker stats`
-// uses). A zero or negative system delta yields cpu_millis=0.
+// uses). A zero or negative system delta yields cpu_millis=0. Memory is also the
+// figure `docker stats` shows (issue #4818): the memory the container holds, not
+// counting its inactive file cache. That is usage minus total_inactive_file on
+// cgroup v1 or inactive_file on cgroup v2, each only when below usage; else usage.
 func (r statsResponse) toStats() ContainerStats {
 	cpuDelta := float64(r.CPUStats.CPUUsage.TotalUsage) - float64(r.PreCPUStats.CPUUsage.TotalUsage)
 	systemDelta := float64(r.CPUStats.SystemCPUUsage) - float64(r.PreCPUStats.SystemCPUUsage)
@@ -515,7 +564,13 @@ func (r statsResponse) toStats() ContainerStats {
 		}
 		cpuMillis = uint32((cpuDelta / systemDelta) * float64(cores) * 1000)
 	}
-	return ContainerStats{CPUMillis: cpuMillis, MemoryBytes: r.MemoryStats.Usage}
+	memory := r.MemoryStats.Usage
+	if v, ok := r.MemoryStats.Stats["total_inactive_file"]; ok && v < memory {
+		memory -= v
+	} else if v := r.MemoryStats.Stats["inactive_file"]; v < memory {
+		memory -= v
+	}
+	return ContainerStats{CPUMillis: cpuMillis, MemoryBytes: memory}
 }
 
 // do performs one Engine API request. body, when non-nil, is JSON-encoded; out,

@@ -44,7 +44,9 @@ const (
 	// labelRCONPort records the RCON port a launch container was created with,
 	// for the same reason: the startup sweep dials a crashed Worker's orphan
 	// there, not at the rcon.port its server.properties names now, which the
-	// server's own code can rewrite while it runs (issue #4513).
+	// server's own code can rewrite while it runs (issue #4513). It is the
+	// container port: with no network the sweep dials the host port the daemon
+	// lists the container publishing it on (issue #4746).
 	labelRCONPort = "mcsd.rcon.port"
 )
 
@@ -108,6 +110,12 @@ type dockerAPI interface {
 	// List returns the containers carrying the given label key/value pair,
 	// including stopped ones, each with its Engine container State (issue #336).
 	List(ctx context.Context, labelKey, labelValue string) ([]Container, error)
+	// PublishedPorts returns the host interface and port the daemon published
+	// each of the container's TCP ports on, and whether the container is
+	// running. A port published with no host port gets one from the daemon when
+	// the container starts, so the driver reads it after the start (issue
+	// #4746). A container that is no longer running publishes none.
+	PublishedPorts(ctx context.Context, id string) (ports []PortMapping, running bool, err error)
 	// Logs opens a following stdout+stderr log stream for a running container
 	// (FR-MON-2). The returned reader carries Docker's multiplexed stream frames
 	// (non-TTY); the caller demuxes them. Closing the reader ends the follow.
@@ -127,7 +135,8 @@ type ContainerStats struct {
 	// CPUMillis is CPU usage in thousandths of a core, derived from the cpu/
 	// precpu deltas the stats endpoint reports.
 	CPUMillis uint32
-	// MemoryBytes is the container's resident memory usage.
+	// MemoryBytes is the memory the container holds, not counting its inactive
+	// file cache (the figure `docker stats` shows).
 	MemoryBytes uint64
 }
 
@@ -191,7 +200,9 @@ type LogConfig struct {
 	Config map[string]string `json:"Config,omitempty"`
 }
 
-// PortMapping publishes a container TCP port on a host interface/port.
+// PortMapping publishes a container TCP port on a host interface/port. An empty
+// HostPort leaves the daemon to pick a free one when the container starts (issue
+// #4746).
 type PortMapping struct {
 	ContainerPort string
 	HostIP        string
@@ -214,6 +225,9 @@ type Container struct {
 	// watches while it stops the container (issue #3445). Empty when the container
 	// has no such mount.
 	WorkingDir string
+	// Ports are the container's TCP ports the daemon published on the host. With
+	// no network the sweep dials an orphan's RCON at its host port (issue #4746).
+	Ports []PortMapping
 }
 
 // ContainerInfo is the subset of a container inspection the driver needs to

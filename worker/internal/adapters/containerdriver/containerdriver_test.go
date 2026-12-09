@@ -546,6 +546,37 @@ func (f *fakeDocker) List(ctx context.Context, _, _ string) ([]Container, error)
 	return f.listResult, f.listErr
 }
 
+// PublishedPorts reports the last created container's publications, as a daemon
+// reports them once the container has started (assignHostPorts), and none once
+// it has exited (exit), as a daemon reports none for an exited container.
+func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	select {
+	case <-f.exited:
+		return nil, false, nil
+	default:
+	}
+	return assignHostPorts(f.createSpec.Ports), true, nil
+}
+
+// fakeAssignedHostPort is the host port the fake daemons give a port published
+// with no host port, as a daemon picks one at the start (issue #4746). No test
+// publishes a container port with this number.
+const fakeAssignedHostPort = "32771"
+
+// assignHostPorts is ports as the daemon publishes them: each one with no host
+// port at fakeAssignedHostPort.
+func assignHostPorts(ports []PortMapping) []PortMapping {
+	published := slices.Clone(ports)
+	for n := range published {
+		if published[n].HostPort == "" {
+			published[n].HostPort = fakeAssignedHostPort
+		}
+	}
+	return published
+}
+
 // ctxFollowReader is a log follow with nothing to send: Read blocks until ctx is
 // cancelled, as the Engine client's response body does.
 type ctxFollowReader struct{ ctx context.Context }
@@ -1979,8 +2010,8 @@ func TestStartNoNetworkPublishesRCON(t *testing.T) {
 	if !hasPort(docker.createSpec.Ports, defaultRCONPort) {
 		t.Errorf("Ports = %v, want an RCON publication when no network", docker.createSpec.Ports)
 	}
-	if got, err := d.RconAddr("s1"); got != "127.0.0.1:"+defaultRCONPort || err != nil {
-		t.Errorf("RconAddr = %q, %v, want the loopback when no network", got, err)
+	if got, err := d.RconAddr("s1"); got != "127.0.0.1:"+fakeAssignedHostPort || err != nil {
+		t.Errorf("RconAddr = %q, %v, want the published host port on the loopback when no network", got, err)
 	}
 	if got := d.GameHost("s1"); got != "" {
 		t.Errorf("GameHost = %q, want empty (loopback) when no network", got)
@@ -3235,10 +3266,17 @@ func TestSweepBoundsWedgedStop(t *testing.T) {
 // (issue #1710): a worker crash mid-snapshot may have left auto-save disabled.
 // The save-on must precede the stop so the MC shutdown hook can auto-save. It
 // dials the RCON port the container was created with, which its label records
-// (issue #4513).
+// (issue #4513), at the host port the daemon published it on, as no network is
+// configured (issue #4746).
 func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 	docker := newFakeDocker()
-	docker.listResult = []Container{{ID: "a", Name: "/mcsd-s1", State: "running", Labels: map[string]string{labelRCONPort: "26591"}}}
+	docker.listResult = []Container{{
+		ID: "a", Name: "/mcsd-s1", State: "running", Labels: map[string]string{labelRCONPort: "26591"},
+		Ports: []PortMapping{
+			{ContainerPort: "26590", HostIP: "0.0.0.0", HostPort: "26590"},
+			{ContainerPort: "26591", HostIP: rconBindIP, HostPort: fakeAssignedHostPort},
+		},
+	}}
 	var rconLines []string
 	var dialed []string
 	ctrl := &fakeRconControl{reply: "ok", lines: &rconLines}
@@ -3255,12 +3293,12 @@ func TestSweepIssuesSaveOnToRunningOrphanBeforeStop(t *testing.T) {
 	if _, err := d.Sweep(context.Background()); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
-	// save-on must have been issued via RCON, at the recorded port.
+	// save-on must have been issued via RCON, at the published host port.
 	if len(rconLines) != 1 || rconLines[0] != "save-on" {
 		t.Fatalf("rcon lines = %v, want [save-on]", rconLines)
 	}
-	if len(dialed) != 1 || dialed[0] != "127.0.0.1:26591" {
-		t.Fatalf("rcon dials = %v, want [127.0.0.1:26591]", dialed)
+	if want := "127.0.0.1:" + fakeAssignedHostPort; len(dialed) != 1 || dialed[0] != want {
+		t.Fatalf("rcon dials = %v, want [%s]", dialed, want)
 	}
 	// The stop and remove must still proceed.
 	if len(docker.stopped) != 1 || docker.stopped[0] != "a" {
@@ -3285,6 +3323,7 @@ func TestSweepSaveOnDialsWithTheContainersMinecraftVersion(t *testing.T) {
 		Name:   "/mcsd-s1",
 		State:  "running",
 		Labels: map[string]string{labelWorkerID: "w1", labelServerID: "s1", labelMCVersion: "1.20.1", labelRCONPort: defaultRCONPort},
+		Ports:  []PortMapping{{ContainerPort: defaultRCONPort, HostIP: rconBindIP, HostPort: fakeAssignedHostPort}},
 	}}
 	var dialed []execution.InstanceSpec
 	var rconLines []string

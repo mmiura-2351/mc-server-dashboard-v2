@@ -121,8 +121,9 @@ func TestContainerForgeInstallThenLaunch(t *testing.T) {
 	workingDir := filepath.Join(scratchDir, serverID)
 
 	// Seed the working dir WITHOUT the Forge args file so the launch plan needs the
-	// install step. Free ephemeral ports avoid colliding with the default
-	// 25565/25575 (and anything else on the host).
+	// install step. Free ephemeral ports avoid colliding with the default game
+	// port 25565 (and anything else on the host); RCON's host port is the
+	// daemon's pick (issue #4746).
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
 		"server.properties": "server-port=" + game + "\nrcon.port=" + rcon + "\n",

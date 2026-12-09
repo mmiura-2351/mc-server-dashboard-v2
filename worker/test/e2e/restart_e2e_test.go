@@ -158,11 +158,12 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 	serverID := newServerID(t)
 	name := "mcsd-" + serverID
 
-	// The driver publishes the game and RCON ports on the host, defaulting to
-	// Minecraft's 25565/25575 (containerdriver.ports). Those fixed ports collide
+	// The driver publishes the game port on the host at the port server.properties
+	// names, defaulting to Minecraft's 25565 (containerdriver.ports), which collides
 	// with any other server on the host (e.g. the running compose stack). Pre-seed
 	// the working dir's server.properties with free ephemeral ports so the harness
-	// container binds its own ports and never fights for the defaults.
+	// container binds its own game port and never fights for the default. RCON is
+	// published on a host port the daemon assigns (issue #4746).
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
 		"server.properties": "server-port=" + game + "\nrcon.port=" + rcon + "\n",
@@ -236,6 +237,81 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 	}
 	if res := mgr.Handle(ctx, stop); !res.Success {
 		t.Fatalf("StopServer failed: code=%v msg=%s", res.ErrorCode, res.ErrorMessage)
+	}
+}
+
+// TestContainerRestartJobStartsTwoServersOnOneRCONPort starts two servers whose
+// server.properties both name rcon.port=25575, the value the API writes into
+// every server's file, on one driver with no network configured. Both must
+// start: RCON is published on the host loopback on a port the daemon assigns per
+// container, not on the fixed 25575, which only the first server could bind
+// (issue #4746). It restarts nothing: its name carries the TestContainerRestart
+// prefix because the e2e workflow's container-restart step selects its tests by
+// that prefix.
+func TestContainerRestartJobStartsTwoServersOnOneRCONPort(t *testing.T) {
+	if os.Getenv("MCD_E2E_DOCKER") == "" {
+		t.Skip("MCD_E2E_DOCKER not set; skipping container-driver e2e (needs a Docker daemon)")
+	}
+	image := env(t, "MCD_E2E_STUB_IMAGE")
+
+	reapCtx, reapCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := reapStaleE2EContainers(reapCtx); err != nil {
+		t.Logf("e2e reaper: %v", err)
+	}
+	reapCancel()
+
+	docker, err := containerdriver.NewEngineClient("")
+	if err != nil {
+		t.Fatalf("docker engine client: %v", err)
+	}
+	driver := containerdriver.New(
+		docker,
+		containerdriver.NewImageSelector(map[int]string{stubJavaMajor: image}),
+		func(context.Context, execution.InstanceSpec, string) (execution.ServerControl, error) {
+			return nil, errNoRCON
+		},
+		// No Network: RCON is published on the host loopback.
+		containerdriver.Options{
+			WorkerID:    "e2e-restart-" + newServerID(t),
+			StopTimeout: 5 * time.Second,
+		},
+	)
+	scratchDir := t.TempDir()
+	mgr := instancemanager.New(
+		map[string]execution.ExecutionDriver{"container": driver},
+		scratchDir,
+		regionfsck.Checker{},
+		func(context.Context, string, string, string) (execution.ServerControl, error) {
+			return nil, errNoRCON
+		},
+	)
+	defer mgr.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	for n := range 2 {
+		serverID := newServerID(t)
+		seedWorkingSet(t, scratchDir, serverID, map[string]string{
+			"server.properties": "server-port=" + freePort(t) + "\nrcon.port=25575\n",
+		})
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if info, err := docker.Inspect(cleanupCtx, "mcsd-"+serverID); err == nil {
+				_ = docker.Remove(cleanupCtx, info.ID)
+			}
+		})
+		start := session.Command{
+			CommandID:        "start-" + serverID,
+			ServerID:         serverID,
+			Kind:             "StartServer",
+			Driver:           "container",
+			JarRelpath:       "server.jar",
+			MinecraftVersion: stubMCVersion,
+		}
+		if res := mgr.Handle(ctx, start); !res.Success {
+			t.Fatalf("StartServer of server %d failed: code=%v msg=%s", n+1, res.ErrorCode, res.ErrorMessage)
+		}
 	}
 }
 

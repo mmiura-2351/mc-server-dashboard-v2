@@ -585,6 +585,26 @@ class TestMissingCatalogDeps:
 
         assert result.missing_catalog_deps == []
 
+    def test_catalog_dep_satisfied_by_a_local_jar_whose_id_is_its_slug(
+        self,
+    ) -> None:
+        # A jar uploaded by hand has no project id; its manifest id equals the
+        # dependency's slug, so the dependency is present (issue #4742).
+        chunky = _plugin(
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="fALzjamp",
+            catalog_dependencies=[
+                _catalog_dep("P7dR8mSH", slug="fabric-api", title="Fabric API")
+            ],
+        )
+        fabric_api = _plugin(mod_identifier="fabric-api")
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21.1", plugins=[chunky, fabric_api]
+        )
+
+        assert result.missing_catalog_deps == []
+
     def test_optional_catalog_dep_is_not_flagged(self) -> None:
         rei = _plugin(
             mod_identifier="roughlyenoughitems",

@@ -501,6 +501,56 @@ func TestEngineClientStatsComputesCPU(t *testing.T) {
 	}
 }
 
+// The memory figure is the one `docker stats` shows: usage without the inactive
+// file cache, which grows with every file the server reads or writes (issue
+// #4818). This memory_stats document was recorded from the stats endpoint
+// (Docker Engine 29.5.3, cgroup v2) for a busybox container with a 512 MiB limit
+// that had written a 200 MiB file and read it back, and trimmed to a few keys.
+func TestEngineClientStatsSubtractsInactiveFileOnCgroupV2(t *testing.T) {
+	d := startFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"memory_stats": {
+				"usage": 216391680,
+				"limit": 536870912,
+				"stats": {"anon": 126976, "file": 209715200, "inactive_file": 209715200, "active_file": 0, "shmem": 0}
+			}
+		}`))
+	})
+	stats, err := d.client(t).Stats(context.Background(), "abc123")
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if want := uint64(216391680 - 209715200); stats.MemoryBytes != want {
+		t.Fatalf("MemoryBytes = %d, want usage - inactive_file = %d", stats.MemoryBytes, want)
+	}
+}
+
+// On cgroup v1 the stats map carries both the cgroup's own inactive_file and the
+// hierarchical total_inactive_file; `docker stats` subtracts the latter. No
+// cgroup v1 host was available, so this document is built from the key set
+// moby's statsV1 reports, not recorded.
+func TestEngineClientStatsSubtractsTotalInactiveFileOnCgroupV1(t *testing.T) {
+	d := startFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"memory_stats": {
+				"usage": 300000000,
+				"limit": 536870912,
+				"stats": {
+					"cache": 210000000, "rss": 60000000, "inactive_file": 1000000, "active_file": 0,
+					"total_cache": 230000000, "total_rss": 70000000, "total_inactive_file": 220000000, "total_active_file": 10000000
+				}
+			}
+		}`))
+	})
+	stats, err := d.client(t).Stats(context.Background(), "abc123")
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if want := uint64(300000000 - 220000000); stats.MemoryBytes != want {
+		t.Fatalf("MemoryBytes = %d, want usage - total_inactive_file = %d", stats.MemoryBytes, want)
+	}
+}
+
 func TestEngineClientLogsStreamsBody(t *testing.T) {
 	d := startFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("multiplexed-bytes"))
