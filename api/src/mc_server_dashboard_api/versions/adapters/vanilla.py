@@ -7,9 +7,10 @@ retry + cache wrapper and the offline-fixture tests compose over it):
 2. the per-version JSON carries ``downloads.server`` — the ``server.jar`` URL and
    its SHA-1.
 
-Only ``release`` versions are listed (snapshots are not offered at M1). A version
-whose JSON has no ``downloads.server`` (very old releases predate the server JAR)
-is treated as unresolvable.
+Only ``release`` versions are listed (snapshots are not offered at M1), from 1.2.5
+on: the releases before it have no ``downloads.server`` in their JSON (issue
+#4747). A version whose JSON has no ``downloads.server`` is treated as
+unresolvable.
 """
 
 from __future__ import annotations

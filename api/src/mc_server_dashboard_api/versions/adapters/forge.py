@@ -7,7 +7,9 @@ shapes were verified empirically with curl (issue #307):
 1. ``maven.minecraftforge.net/.../forge/maven-metadata.xml`` lists every
    published ``<mcversion>-<forgeversion>`` pair under ``<versioning><versions>``
    (not globally sorted). ``list_versions`` projects these to the *distinct* MC
-   versions, newest-first (consistent with the sibling catalogs).
+   versions, newest-first (consistent with the sibling catalogs), from 1.5.2 on,
+   the first with an installer, and without ``1.7.10_pre4``, which has no
+   promoted build (issue #4747).
 2. ``files.minecraftforge.net/.../forge/promotions_slim.json`` marks the
    ``<mc>-recommended`` / ``<mc>-latest`` build per MC version; the value is the
    *forge-version* segment only (e.g. ``"58.1.0"``). ``resolve`` picks the
