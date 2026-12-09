@@ -1,6 +1,7 @@
 package containerdriver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -114,4 +115,70 @@ func TestDialsUseThePortsPublishedAtLaunch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A launch container whose server exits before the read of its RCON host port,
+// as a JVM that fails fast does on a slow daemon, publishes nothing to read. The
+// launch still goes on, so the exit is reported as the server's crash, explained
+// from its output, as for one that exits a moment later, and not as a failed
+// start (issue #4746). Both launches read the port: a JAR server's at Start, a
+// Forge server's after its install.
+func TestLaunchThatExitsBeforeTheRCONPortReadReportsItsCrash(t *testing.T) {
+	refused := frame(dockerStreamStderr,
+		"Error: LinkageError occurred while loading main class net.minecraft.bundler.Main\n"+
+			"\tjava.lang.UnsupportedClassVersionError: net/minecraft/bundler/Main has been compiled by a more recent version "+
+			"of the Java Runtime (class file version 65.0), this version of the Java Runtime only recognizes class file versions up to 61.0\n")
+	for _, tc := range []struct {
+		name string
+		// launch starts s1 on a daemon whose launch container prints refused and
+		// exits with code 1 as soon as it starts, and returns its instance.
+		launch func(t *testing.T) execution.Instance
+	}{
+		{"jar launch at start", func(t *testing.T) execution.Instance {
+			docker := newFakeDocker()
+			docker.logBody = bytes.NewReader(refused)
+			docker.onStart = func() { docker.exit(1, nil) }
+			inst, err := newTestDriver(docker, nil, errors.New("no rcon")).Start(context.Background(), spec())
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			return inst
+		}},
+		{"forge launch after its install", func(t *testing.T) execution.Instance {
+			forge := newForgeFakeDocker()
+			forge.logBodies["mcsd-s1"] = string(refused)
+			dir := t.TempDir()
+			inst, err := forgeDriver(&exitAtStartDocker{forgeFakeDocker: forge, id: "mcsd-s1"}).Start(context.Background(), forgeSpec(dir))
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			writeArgsfile(t, dir)
+			forge.exit("mcsd-s1-install", 0, nil)
+			return inst
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := tc.launch(t)
+			ev := drainToEvent(t, inst.Events(), execution.StateCrashed)
+			if ev.CrashReason != execution.CrashReasonJavaIncompatible {
+				t.Fatalf("crash = %q (detail %q), want the server's own crash, java incompatible", ev.CrashReason, ev.Detail)
+			}
+			drainClosed(inst.Events())
+		})
+	}
+}
+
+// exitAtStartDocker is a Forge fake whose container id exits with code 1 as soon
+// as a start runs it.
+type exitAtStartDocker struct {
+	*forgeFakeDocker
+	id string
+}
+
+func (d *exitAtStartDocker) Start(ctx context.Context, id string) error {
+	err := d.forgeFakeDocker.Start(ctx, id)
+	if err == nil && id == d.id {
+		d.exit(id, 1, nil)
+	}
+	return err
 }

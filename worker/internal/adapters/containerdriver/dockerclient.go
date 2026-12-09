@@ -452,15 +452,19 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 
 // PublishedPorts returns the host bindings of the container's published TCP
 // ports, as the daemon reports them once the container has started (issue
-// #4746).
-func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, error) {
+// #4746), and whether it is running: the daemon reports no bindings for one that
+// has exited.
+func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, bool, error) {
 	var resp struct {
+		State struct {
+			Running bool `json:"Running"`
+		} `json:"State"`
 		NetworkSettings struct {
 			Ports map[string][]portBinding `json:"Ports"`
 		} `json:"NetworkSettings"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, nil, &resp); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var out []PortMapping
 	for key, bindings := range resp.NetworkSettings.Ports {
@@ -472,7 +476,7 @@ func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMap
 			out = append(out, PortMapping{ContainerPort: port, HostIP: b.HostIP, HostPort: b.HostPort})
 		}
 	}
-	return out, nil
+	return out, resp.State.Running, nil
 }
 
 // Logs opens a following stdout+stderr log stream for a running container

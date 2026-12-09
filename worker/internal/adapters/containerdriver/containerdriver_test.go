@@ -547,11 +547,17 @@ func (f *fakeDocker) List(ctx context.Context, _, _ string) ([]Container, error)
 }
 
 // PublishedPorts reports the last created container's publications, as a daemon
-// reports them once the container has started (assignHostPorts).
-func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, error) {
+// reports them once the container has started (assignHostPorts), and none once
+// it has exited (exit), as a daemon reports none for an exited container.
+func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return assignHostPorts(f.createSpec.Ports), nil
+	select {
+	case <-f.exited:
+		return nil, false, nil
+	default:
+	}
+	return assignHostPorts(f.createSpec.Ports), true, nil
 }
 
 // fakeAssignedHostPort is the host port the fake daemons give a port published

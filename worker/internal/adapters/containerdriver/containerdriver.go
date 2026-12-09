@@ -592,12 +592,14 @@ func (d *Driver) launchContainer(ctx context.Context, spec execution.InstanceSpe
 	}
 	// The ports are recorded once the started container holds them, so a launch
 	// that failed leaves no dial at a port it never held (issue #4746).
-	rconDial, err := rconDialPort(ctx, d.docker, d.network, id, rconPort)
+	rconDial, running, err := rconDialPort(ctx, d.docker, d.network, id, rconPort)
 	if err != nil {
 		d.removeCreated(ctx, spec.ServerID, id, err)
 		return "", err
 	}
-	d.launched.record(spec.ServerID, gamePort, rconDial)
+	if running {
+		d.launched.record(spec.ServerID, gamePort, rconDial)
+	}
 	return id, nil
 }
 
@@ -614,24 +616,34 @@ const rconReadBackTimeout = 10 * time.Second
 // container port rconPort on at the start, read back from the daemon (issue
 // #4746).
 //
+// running is false when the container has already exited, as a JVM that fails
+// fast does before a slow daemon answers the read: it publishes nothing, and
+// there is no RCON to dial. The caller records no port for it and goes on with
+// the launch, so the exit is reported with its code and log like one that comes
+// later (supervise), as it was before the read existed.
+//
 // The error never carries the daemon's status: the container started, so the
 // caller's cleanup must take it for one that may be running (removeCreated,
 // removeFailedStart), whatever the read was answered with.
-func rconDialPort(ctx context.Context, docker dockerAPI, network, id string, rconPort int) (int, error) {
+func rconDialPort(ctx context.Context, docker dockerAPI, network, id string, rconPort int) (port int, running bool, err error) {
 	if network != "" {
-		return rconPort, nil
+		return rconPort, true, nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, rconReadBackTimeout)
 	defer cancel()
-	published, err := docker.PublishedPorts(readCtx, id)
+	published, running, err := docker.PublishedPorts(readCtx, id)
 	if err != nil {
 		err = fmt.Errorf("containerdriver: read the RCON host port: %v", err)
 		if ctx.Err() == nil && readCtx.Err() != nil {
-			return 0, unavailable(err)
+			return 0, false, unavailable(err)
 		}
-		return 0, err
+		return 0, false, err
 	}
-	return publishedRCONPort(published, rconPort)
+	if !running {
+		return 0, false, nil
+	}
+	port, err = publishedRCONPort(published, rconPort)
+	return port, true, err
 }
 
 // publishedRCONPort returns the host port published publishes container port
@@ -2223,7 +2235,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
 		return
 	}
-	rconDial, err := rconDialPort(context.Background(), i.docker, i.network, id, rconPort)
+	rconDial, running, err := rconDialPort(context.Background(), i.docker, i.network, id, rconPort)
 	if err != nil {
 		i.mu.Unlock()
 		i.removeFailedStart(id, err)
@@ -2231,7 +2243,9 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
 		return
 	}
-	i.launched.record(i.spec.ServerID, gamePort, rconDial)
+	if running {
+		i.launched.record(i.spec.ServerID, gamePort, rconDial)
+	}
 	i.containerID = id
 	i.mu.Unlock()
 

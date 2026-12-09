@@ -111,10 +111,11 @@ type dockerAPI interface {
 	// including stopped ones, each with its Engine container State (issue #336).
 	List(ctx context.Context, labelKey, labelValue string) ([]Container, error)
 	// PublishedPorts returns the host interface and port the daemon published
-	// each of the container's TCP ports on. A port published with no host port
-	// gets one from the daemon when the container starts, so the driver reads it
-	// after the start (issue #4746).
-	PublishedPorts(ctx context.Context, id string) ([]PortMapping, error)
+	// each of the container's TCP ports on, and whether the container is
+	// running. A port published with no host port gets one from the daemon when
+	// the container starts, so the driver reads it after the start (issue
+	// #4746). A container that is no longer running publishes none.
+	PublishedPorts(ctx context.Context, id string) (ports []PortMapping, running bool, err error)
 	// Logs opens a following stdout+stderr log stream for a running container
 	// (FR-MON-2). The returned reader carries Docker's multiplexed stream frames
 	// (non-TTY); the caller demuxes them. Closing the reader ends the follow.
