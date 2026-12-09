@@ -175,9 +175,10 @@ const (
 // controlFunc opens an execution.ServerControl (RCON) for a server, used for the
 // graceful-stop "stop" command. rconAddr is the host:port to dial RCON at: the
 // host loopback (no network) or the container name when a user-defined network
-// is configured (issue #218), at the RCON port the server's launch container was
-// created with (issue #4513). It returns an error when RCON is unavailable; the
-// driver then falls back to SIGTERM.
+// is configured (issue #218), at the RCON port the server's launch recorded (issue
+// #4513): with no network, the host port the daemon published RCON on (issue
+// #4746). It returns an error when RCON is unavailable; the driver then falls back
+// to SIGTERM.
 type controlFunc func(ctx context.Context, spec execution.InstanceSpec, rconAddr string) (execution.ServerControl, error)
 
 // Options tunes the driver.
@@ -197,7 +198,8 @@ type Options struct {
 	GameBindIP string
 	// Network is the user-defined Docker network MC containers attach to. Empty
 	// (the default) keeps the historical behavior: containers run on the default
-	// bridge and RCON is published to the host loopback. When set, the driver
+	// bridge and RCON is published to the host loopback, on a host port the daemon
+	// assigns per container (issue #4746). When set, the driver
 	// attaches each container to this network, drops the RCON host publication, and
 	// dials RCON at the container name over the network (issue #218).
 	Network string
@@ -405,13 +407,14 @@ func New(docker dockerAPI, images *ImageSelector, openControl controlFunc, opts 
 	return d
 }
 
-// RconAddr returns the address RCON for serverID is dialed at: the RCON port its
-// launch container was created with (issue #4513), at the host loopback RCON is
-// published on when no network is configured, and at the container name when a
-// user-defined network is configured: the network's container-name DNS resolves
-// it, so RCON is reached over the network rather than the unreachable host
-// loopback (issue #218). It errors when this Worker has created no launch
-// container for the server.
+// RconAddr returns the address RCON for serverID is dialed at, as its launch
+// recorded it (issue #4513): when no network is configured, the host loopback at
+// the host port the daemon published RCON on (issue #4746); when a user-defined
+// network is configured, the container name at the RCON port the launch container
+// was created with: the network's container-name DNS resolves it, so RCON is
+// reached over the network rather than the unreachable host loopback (issue
+// #218). It errors when no launch container of the server has started on this
+// Worker.
 func (d *Driver) RconAddr(serverID string) (string, error) {
 	ports, err := d.launched.get(serverID)
 	if err != nil {
@@ -1581,9 +1584,9 @@ func (d *Driver) sweepStop(ctx context.Context, c Container, abandoned string) (
 // listens, while the rcon.port its server.properties names now is whatever the
 // server's own code last wrote there (issue #4513). A container without the
 // label is stopped without the save-on. With no network configured the dial goes
-// to the host port the daemon published that container port on, published, which
-// the daemon assigned at the start (issue #4746); a container that publishes none
-// is stopped without the save-on too.
+// to the host port the daemon published that container port on (published), a
+// port it assigned at the start (issue #4746); a container that publishes none is
+// stopped without the save-on too.
 func (d *Driver) sweepSaveOn(ctx context.Context, containerName, mcVersion, rconPort string, published []PortMapping) {
 	if d.openControl == nil || d.scratchDir == "" {
 		return
@@ -1735,9 +1738,9 @@ type instance struct {
 	// rconHost is the host the instance's RCON connections dial: empty for the
 	// host loopback, the container name when a user-defined network is configured.
 	rconHost string
-	// launched is the driver's record of the ports each launch container was
-	// created with; the instance's RCON connections dial its RCON port
-	// (issue #4513).
+	// launched is the driver's record of the ports each started launch container
+	// is dialed at; the instance's RCON connections dial its RCON port (issues
+	// #4513, #4746).
 	launched *launchPorts
 	// stopRule is the stop's escalation rule and clock, the driver's (issue #3436;
 	// see stopWatch).
@@ -2174,7 +2177,7 @@ func (i *instance) superviseInstall(installID string) {
 	// container is removed only after the launch decision, so until then it remains
 	// the current container and a concurrent Stop has a valid target (issue #306).
 	// The created launch container is not started yet.
-	id, created, err := i.createLaunchContainer(launchArgs)
+	id, gamePort, rconPort, err := i.createLaunchContainer(launchArgs)
 	if err != nil {
 		i.removeContainer(installID)
 		if i.stopWasRequested() {
@@ -2220,7 +2223,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
 		return
 	}
-	rconDial, err := rconDialPort(context.Background(), i.docker, i.network, id, created.rcon)
+	rconDial, err := rconDialPort(context.Background(), i.docker, i.network, id, rconPort)
 	if err != nil {
 		i.mu.Unlock()
 		i.removeFailedStart(id, err)
@@ -2228,7 +2231,7 @@ func (i *instance) superviseInstall(installID string) {
 		i.finishTerminal(execution.StateCrashed, "forge launch after install failed: "+err.Error())
 		return
 	}
-	i.launched.record(i.spec.ServerID, created.game, rconDial)
+	i.launched.record(i.spec.ServerID, gamePort, rconDial)
 	i.containerID = id
 	i.mu.Unlock()
 
@@ -2251,10 +2254,10 @@ func (i *instance) stopWasRequested() bool {
 // Starting is deferred to the latch-guarded critical section so a Stop can
 // abort the launch before it starts (issue #306). It publishes the ports as
 // launchContainer does.
-func (i *instance) createLaunchContainer(launchArgs []string) (string, serverPorts, error) {
-	gamePort, rconPort, err := ports(i.spec.WorkingDir)
+func (i *instance) createLaunchContainer(launchArgs []string) (id string, gamePort, rconPort int, err error) {
+	gamePort, rconPort, err = ports(i.spec.WorkingDir)
 	if err != nil {
-		return "", serverPorts{}, err
+		return "", 0, 0, err
 	}
 	portMappings := []PortMapping{
 		{ContainerPort: strconv.Itoa(gamePort), HostIP: i.gameBindIP, HostPort: strconv.Itoa(gamePort)},
@@ -2275,11 +2278,11 @@ func (i *instance) createLaunchContainer(launchArgs []string) (string, serverPor
 		MemoryLimitBytes: memoryLimitBytes(i.spec.MemoryLimitMB),
 		CPUShares:        cpuShares(i.spec.CPUMillis),
 	}
-	id, err := i.createFn(i.installCtx, i.spec, create)
+	id, err = i.createFn(i.installCtx, i.spec, create)
 	if err != nil {
-		return "", serverPorts{}, err
+		return "", 0, 0, err
 	}
-	return id, serverPorts{game: gamePort, rcon: rconPort}, nil
+	return id, gamePort, rconPort, nil
 }
 
 // installBackoffOrStopping sleeps for d in small increments, checking the
@@ -3471,7 +3474,7 @@ func rconStopDeadline(ctx context.Context) time.Time {
 }
 
 // openRCON opens an RCON connection to the instance's server at the RCON port its
-// launch container was created with, never at the rcon.port its server.properties
+// launch recorded (launchPorts), never at the rcon.port its server.properties
 // names now: the server's own code can rewrite that file while it runs (issue
 // #4513).
 func (i *instance) openRCON(ctx context.Context) (execution.ServerControl, error) {
@@ -3879,12 +3882,14 @@ var (
 // server.properties, falling back to the Minecraft defaults when the file is
 // absent or a key is unset or not an integer, as the server does (an
 // out-of-range one is an error). Start publishes the game port on the configured host
-// interface and RCON on loopback, and records both: the relay tunnel and every
-// RCON connection dial the recorded ports, never the file again (issue #4513).
+// interface at the same host port, and RCON on loopback (with no network) at a
+// host port the daemon assigns, and records where each is dialed: the relay
+// tunnel and every RCON connection dial the recorded ports, never the file again
+// (issue #4513). The no-network RCON dial uses the host port the daemon reports
+// after the start, not the container port read here (issue #4746).
 // The file itself is read by the shared no-follow reader
 // (adapters/serverproperties) and parsed by the shared Java-compatible parser
-// (internal/javaproperties). If the driver ever maps a host port that differs
-// from the container port, the no-network dials must use the host port.
+// (internal/javaproperties).
 //
 // An unreadable file fails the start instead of falling back: the fallback is
 // 25565, the relay's port, so a failed read turns a correctly tracked server
@@ -3912,39 +3917,44 @@ func ports(workingDir string) (game, rcon int, err error) {
 	return gamePort, rconPort, nil
 }
 
-// serverPorts is the game and RCON port one launch container was created with.
+// serverPorts is where one started launch container's game port and RCON are
+// dialed: the game port it was created with, and its RCON port as rconDialPort
+// returned it.
 type serverPorts struct{ game, rcon int }
 
-// launchPorts records, by server id, the ports each server's launch container
-// was created with (issue #4513). The relay tunnel and every RCON connection dial
-// these, not the ports server.properties names at the dial: the server's own code
-// can rewrite that file while it runs, and with no network configured a dial
-// that followed it would reach any port on the Worker host's loopback. A record
-// is replaced by the server's next launch and never dropped, so it still serves
-// a dial to a container that outlived a failed stop: one entry per server this
-// Worker has launched.
+// launchPorts records, by server id, the ports each server's started launch
+// container is dialed at (issues #4513, #4746). The relay tunnel and every RCON
+// connection dial these, not the ports server.properties names at the dial: the
+// server's own code can rewrite that file while it runs, and with no network
+// configured a dial that followed it would reach any port on the Worker host's
+// loopback. A record is made once the launch container has started, so a launch
+// that failed leaves none at a port it never held. It is replaced by the
+// server's next started launch and never dropped, so it still serves a dial to a
+// container that outlived a failed stop: one entry per server this Worker has
+// launched.
 type launchPorts struct {
 	mu    sync.Mutex
 	ports map[string]serverPorts
 }
 
-// record stores the ports serverID's launch container was just created with.
+// record stores the ports serverID's launch container, just started, is dialed
+// at.
 func (l *launchPorts) record(serverID string, game, rcon int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ports[serverID] = serverPorts{game: game, rcon: rcon}
 }
 
-// get returns the ports serverID's last launch container was created with. It
-// errors when this Worker has created none, as before a server's first Forge
-// install finishes; a relaunch still reads the previous launch's ports until it
-// creates its own launch container.
+// get returns the ports serverID's last started launch container is dialed at.
+// It errors when none has started on this Worker, as before a server's first
+// Forge install finishes; a relaunch still reads the previous launch's ports until
+// its own launch container has started.
 func (l *launchPorts) get(serverID string) (serverPorts, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p, ok := l.ports[serverID]
 	if !ok {
-		return serverPorts{}, fmt.Errorf("containerdriver: no launch container of server %s has been created, so it has no ports to dial", serverID)
+		return serverPorts{}, fmt.Errorf("containerdriver: no launch container of server %s has started, so it has no ports to dial", serverID)
 	}
 	return p, nil
 }

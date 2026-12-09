@@ -44,7 +44,9 @@ const (
 	// labelRCONPort records the RCON port a launch container was created with,
 	// for the same reason: the startup sweep dials a crashed Worker's orphan
 	// there, not at the rcon.port its server.properties names now, which the
-	// server's own code can rewrite while it runs (issue #4513).
+	// server's own code can rewrite while it runs (issue #4513). It is the
+	// container port: with no network the sweep dials the host port the daemon
+	// lists the container publishing it on (issue #4746).
 	labelRCONPort = "mcsd.rcon.port"
 )
 

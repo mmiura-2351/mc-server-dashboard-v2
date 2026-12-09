@@ -158,11 +158,12 @@ func TestContainerRestartRecreatesContainer(t *testing.T) {
 	serverID := newServerID(t)
 	name := "mcsd-" + serverID
 
-	// The driver publishes the game and RCON ports on the host, defaulting to
-	// Minecraft's 25565/25575 (containerdriver.ports). Those fixed ports collide
+	// The driver publishes the game port on the host at the port server.properties
+	// names, defaulting to Minecraft's 25565 (containerdriver.ports), which collides
 	// with any other server on the host (e.g. the running compose stack). Pre-seed
 	// the working dir's server.properties with free ephemeral ports so the harness
-	// container binds its own ports and never fights for the defaults.
+	// container binds its own game port and never fights for the default. RCON is
+	// published on a host port the daemon assigns (issue #4746).
 	game, rcon := freePort(t), freePort(t)
 	seedWorkingSet(t, scratchDir, serverID, map[string]string{
 		"server.properties": "server-port=" + game + "\nrcon.port=" + rcon + "\n",
