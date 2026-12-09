@@ -1533,6 +1533,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Profile (username/email) edit, password change (current + new + confirm),
   logout, delete account (typed confirm + password). Enter in the delete
   dialog's password field confirms, as its button does, once both are filled.
+  An empty username, email, current password or new password, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4776).
 
 ### 6.12 Admin area
 - **Overview**: worker count by status, total servers running, global backup
