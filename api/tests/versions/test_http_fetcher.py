@@ -8,8 +8,10 @@ non-HTTPS URL — surfaced as :class:`FetchError` for the retry/cache wrapper.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import gzip
+import json
 from collections.abc import AsyncIterator
 
 import httpx2
@@ -17,10 +19,17 @@ import pytest
 
 from mc_server_dashboard_api.versions.adapters import http_fetcher, ssrf_guard
 from mc_server_dashboard_api.versions.adapters.http_fetcher import HttpxJsonFetcher
+from mc_server_dashboard_api.versions.adapters.retry_cache import RetryCachingFetcher
+from mc_server_dashboard_api.versions.adapters.vanilla import (
+    _MANIFEST_URL,
+    VanillaCatalog,
+)
+from mc_server_dashboard_api.versions.domain.errors import CatalogUnavailableError
 from mc_server_dashboard_api.versions.domain.fetcher import (
     FetchError,
     FetchNotFoundError,
 )
+from mc_server_dashboard_api.versions.domain.value_objects import ServerType
 
 _URL = "https://example.test/manifest.json"
 
@@ -271,3 +280,39 @@ async def test_non_ascii_host_is_fetch_error(
     with pytest.raises(FetchError, match="ASCII"):
         await getattr(HttpxJsonFetcher(), method)("https://bücher.example/x.json")
     assert requested == []
+
+
+@pytest.mark.asyncio
+async def test_json_nested_past_the_parser_is_an_outage_that_keeps_the_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A body ``json.loads`` raises ``RecursionError`` for is unreadable (#4740).
+
+    The real stack answers it as it answers any other unreadable body: with no
+    cached entry, the typed outage (503 ``catalog_unavailable`` at the edge);
+    with one, the entry, which a background refresh of the body keeps.
+    """
+
+    manifest = {"versions": [{"id": "1.21.1", "type": "release"}]}
+    good = json.dumps(manifest).encode()
+    nested = b"[" * 200_000 + b"]" * 200_000
+    body = {"content": nested}
+
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=body["content"])
+
+    _install_transport(monkeypatch, handler)
+    fetcher = RetryCachingFetcher(inner=HttpxJsonFetcher())
+    catalog = VanillaCatalog(fetcher=fetcher)
+    with pytest.raises(CatalogUnavailableError):
+        await catalog.list_versions(ServerType.VANILLA)
+
+    body["content"] = good
+    offered = await catalog.list_versions(ServerType.VANILLA)  # primes the entry
+    body["content"] = nested
+    # Served from the entry; the refresh it starts reads the nested body.
+    assert await catalog.list_versions(ServerType.VANILLA) == offered
+    await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+    # A read that asks the source first falls back to the entry.
+    assert await fetcher.get_json(_MANIFEST_URL) == manifest
+    await fetcher.aclose()

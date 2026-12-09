@@ -279,10 +279,18 @@ async def test_metadata_redirect_to_disallowed_host_rejected(
             await catalog.list_versions("geysermc-floodgate", loader="paper")
 
 
-async def test_get_json_html_body_raises_catalog_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"<html><body>Service Unavailable</body></html>", id="html"),
+        # ``json.loads`` raises RecursionError for it, not ValueError (#4740).
+        pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-parser"),
+    ],
+)
+async def test_get_json_unreadable_body_raises_catalog_unavailable(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
 ) -> None:
-    """An HTML body on HTTP 200 raises CatalogUpstreamFailedError."""
+    """A 200 body it cannot read as JSON raises CatalogUpstreamFailedError."""
     import mc_server_dashboard_api.versions.adapters.ssrf_guard as ssrf_guard
 
     async def _public_resolver(_h: str) -> list[str]:
@@ -291,9 +299,7 @@ async def test_get_json_html_body_raises_catalog_unavailable(
     monkeypatch.setattr(ssrf_guard, "_async_resolve_host", _public_resolver)
 
     def _handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            200, content=b"<html><body>Service Unavailable</body></html>"
-        )
+        return httpx2.Response(200, content=body)
 
     catalog = GeyserMcCatalog()
     with _mock_transport(_handler):
