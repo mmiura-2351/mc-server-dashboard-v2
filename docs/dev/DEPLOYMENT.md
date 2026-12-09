@@ -712,8 +712,14 @@ reclaim space **on demand** from the SeaweedFS shell:
 
 ```sh
 docker compose exec seaweedfs weed shell
+> lock
 > volume.vacuum -garbageThreshold=0.1
+> unlock
 ```
+
+The shell refuses `volume.vacuum` until `lock` has run (`error: need to run
+"lock" first to continue` on SeaweedFS 4.56, checked 2026-12-09 against a
+throwaway container).
 
 This forces a vacuum pass immediately instead of waiting for the next periodic
 run. It is an **incident-recovery lever, not a second scheduled mechanism** — the
@@ -779,7 +785,9 @@ Work from the cheapest, most-reversible step to the most invasive, and re-check
 
    ```sh
    docker compose exec seaweedfs weed shell
+   > lock
    > volume.vacuum -garbageThreshold=0.1
+   > unlock
    ```
 
 3. **Restart the `seaweedfs` service** to clear any wedged state and let it
