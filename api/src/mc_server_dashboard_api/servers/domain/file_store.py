@@ -82,13 +82,16 @@ class FileStore(abc.ABC):
     """Port: the file layer's seam to the authoritative-copy file store."""
 
     @abc.abstractmethod
-    def validate_rel_path(self, rel_path: str) -> None:
+    def validate_rel_path(self, rel_path: str) -> str:
         """Reject a traversal-unsafe ``rel_path`` at the string level (FR-FILE-4).
 
-        The running branch forwards the raw ``rel_path`` to the Worker rather than
-        through this seam, so the use case asks the seam to pre-reject a doomed
-        path before dispatch. The adapter applies the same string-level rule the
+        The running branch sends ``rel_path`` to the Worker rather than through
+        this seam, so the use case asks the seam to pre-reject a doomed path
+        before dispatch. The adapter applies the same string-level rule the
         storage value object enforces, keeping the storage type behind the seam.
+        Returns the path as the store resolves it, with ``.`` components and
+        redundant separators normalised away (``.`` for the root), so a listing
+        can send the Worker the root spelling it accepts (issue #4741).
         Raises :class:`InvalidFilePathError` for a traversal-unsafe path.
         """
 

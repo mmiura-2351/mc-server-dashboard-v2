@@ -241,7 +241,7 @@ class FakeFileStore(FileStore):
         # SSH (issue #2817).
         self.symlink_loops: set[str] = set()
 
-    def validate_rel_path(self, rel_path: str) -> None:
+    def validate_rel_path(self, rel_path: str) -> str:
         # The seam's string-level rule IS the canonicaliser every decision below
         # uses -- ``StorageFileStoreAdapter.validate_rel_path`` is the same
         # ``RelPath`` construction its other methods make. A hand-rolled
@@ -249,7 +249,7 @@ class FakeFileStore(FileStore):
         # passed a C0/DEL control character through this first gate, leaving it to
         # be refused later inside ``list_dir``, where production refuses it here
         # (issue #2975).
-        _canonical(rel_path)
+        return _canonical(rel_path)
 
     async def read_file(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
@@ -2979,6 +2979,85 @@ async def test_list_dir_running_reads_control_plane() -> None:
     ]
     assert listing.truncated is False
     assert [d[0] for d in cp.dispatched] == ["list_files"]
+
+
+class _RecordsListedPath(FakeControlPlane):
+    """A control plane that records the path each ``list_files`` is sent."""
+
+    def __init__(self, *, outcome: CommandOutcome) -> None:
+        super().__init__(outcome=outcome)
+        self.listed_paths: list[str] = []
+
+    async def list_files(
+        self, *, worker_id: WorkerId, server_id: ServerId, rel_path: str
+    ) -> CommandOutcome:
+        self.listed_paths.append(rel_path)
+        return await super().list_files(
+            worker_id=worker_id, server_id=server_id, rel_path=rel_path
+        )
+
+
+@pytest.mark.parametrize("root", ["./", ".//", "./."])
+async def test_list_dir_running_sends_the_root_as_the_worker_spells_it(
+    root: str,
+) -> None:
+    """A root spelling the store accepts lists the root while running too (#4741).
+
+    The Worker lists the working-set root only as ``.`` or ``""``, so the running
+    branch sends the path the store resolves, not the caller's spelling of it.
+    """
+
+    community, at_rest_id, running_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    uow = FakeUnitOfWork()
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=at_rest_id,
+            desired=DesiredState.STOPPED,
+            observed=ObservedState.STOPPED,
+        ),
+    )
+    _seed(
+        uow,
+        _server(
+            community_id=community,
+            server_id=running_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker=uuid.uuid4(),
+        ),
+    )
+    store = FakeFileStore()
+    store.dirs["."] = [FileEntry(name="world", kind=FileEntryKind.DIRECTORY, size=0)]
+    cp = _RecordsListedPath(
+        outcome=CommandOutcome(
+            status=CommandStatus.OK,
+            listing=OutcomeFileListing(
+                entries=(
+                    OutcomeFileEntry(
+                        name="world", kind=FileEntryKind.DIRECTORY, size=0
+                    ),
+                ),
+                truncated=False,
+            ),
+        )
+    )
+    use_case = ListDir(uow=uow, control_plane=cp, file_store=store)
+
+    at_rest = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(at_rest_id),
+        rel_path=root,
+    )
+    running = await use_case(
+        community_id=CommunityId(community),
+        server_id=ServerId(running_id),
+        rel_path=root,
+    )
+
+    assert cp.listed_paths == ["."]
+    assert running == at_rest
 
 
 async def test_list_dir_running_passes_truncated_flag_through() -> None:

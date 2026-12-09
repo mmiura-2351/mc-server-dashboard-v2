@@ -375,10 +375,10 @@ class FakeFileStore(FileStore):
 
         return _by_canonical(self.dirs, container="dirs", holds="directory")
 
-    def validate_rel_path(self, rel_path: str) -> None:
+    def validate_rel_path(self, rel_path: str) -> str:
         # The adapter's pre-rejection IS the ``RelPath`` construction every other
         # method makes, so it refuses exactly what they refuse.
-        _canonical(rel_path)
+        return _canonical(rel_path)
 
     async def read_file(
         self, *, community_id: CommunityId, server_id: ServerId, rel_path: str
