@@ -166,6 +166,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     WorkingSetSeedFailedError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileEntryKind, FileStore
+from mc_server_dashboard_api.servers.domain.groups import GroupKind
 from mc_server_dashboard_api.servers.domain.lifecycle_lock import (
     HeldLifecycleLock,
     LifecycleLock,
@@ -799,6 +800,18 @@ class RestoreBackup:
         backup_id: BackupId,
         corrupt_count: int,
     ) -> None:
+        # The restored player files are the backup's, and a launch since may have
+        # cleared the mark a later group change left (issue #4822). Owe every file
+        # a group manages to the next start, which regenerates it from the current
+        # union; a kind no group manages keeps the backup's file.
+        async with self.uow:
+            groups = await self.uow.groups.list_groups_for_server(server_id)
+            managed = {group.kind for group in groups}
+            for kind in GroupKind:
+                if kind in managed:
+                    await self.uow.groups.mark_sync_pending([server_id], kind)
+            if managed:
+                await self.uow.commit()
         if corrupt_count > 0:
             # Forced restore of a known-corrupt backup: it published, but the
             # backup IS corrupt, so quarantine it; the edge audits the forced

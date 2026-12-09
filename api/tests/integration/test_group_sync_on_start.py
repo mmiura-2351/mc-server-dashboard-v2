@@ -475,7 +475,8 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_change_owed(
     assert server.observed_state is ObservedState.UNKNOWN
 
 
-# TIMEOUT_PLACEHOLDER
+# 41 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(41 * 10 + 30)
 async def test_a_restore_does_not_bring_back_an_operator_removed_before_a_launch(
     world: _World,
 ) -> None:
