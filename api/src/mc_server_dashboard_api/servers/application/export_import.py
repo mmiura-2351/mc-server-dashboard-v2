@@ -143,11 +143,16 @@ EXPORT_METADATA_FILENAME = "export_metadata.json"
 # of the box, just like a created one.
 _PROPERTIES_FILENAME = "server.properties"
 
-# The cap on the (decompressed) metadata descriptor. The descriptor is a handful
-# of short string fields, so 64 KiB is generous; the bound exists only to refuse a
-# decompression-bomb metadata member before it is materialized in memory. The
-# member is read in chunks so the guard trips mid-decompression, not after.
-_MAX_METADATA_BYTES = 64 * 1024
+# The cap on the (decompressed) metadata descriptor (issue #4836). The export
+# writes an entry for each plugin row, and a real mod's entry takes 756 to 1,965
+# bytes, 1,040 at the median. So 2 MiB holds about 1,000 rows of the largest, and
+# about 800 once each grows by the few hundred bytes the dependency-matching
+# fields (#4742-#4745) are planned to add. The cap also bounds the memory a
+# hostile descriptor takes: at most about 50 MiB of parsed objects (an empty list
+# or object every three bytes), held until the import ends, for each of the
+# ``ADMITTED_ARCHIVE_UPLOADS`` (4) imports admitted at a time. The member is read
+# in chunks so the guard trips mid-decompression, not after.
+_MAX_METADATA_BYTES = 2 * 1024 * 1024
 _METADATA_CHUNK_BYTES = 16 * 1024
 
 # The values each enum field of an exported plugin entry may hold, when present
@@ -456,8 +461,9 @@ class ImportServer:
     Each read of the archive (the metadata, the dry run and the read of the
     entries to publish) runs on the archive-validation pool it shares with the
     backup upload and the files upload's extract (:mod:`.archive_validation`,
-    issue #3912), so a crafted import can hold a thread of that pool but none of
-    the default executor's.
+    issue #3912), and so does the check of the plugin entries (issue #4836), so a
+    crafted import can hold a thread of that pool but none of the default
+    executor's, nor the event loop.
 
     ``content`` is the request's spooled upload (issue #3365), which the request
     owns. Each read takes it where it lies, and the read of the entries to
@@ -531,7 +537,9 @@ class ImportServer:
         # runs there (issue #3912). Opening the zip parses its whole directory,
         # so even the metadata read costs seconds for a crafted archive.
         metadata = await run_archive_validation(_parse_metadata, content)
-        plugin_dicts = self._checked_plugins(metadata)
+        # The plugin entries are checked there too: a descriptor at its cap holds
+        # tens of thousands, a second's work (issue #4836).
+        plugin_dicts = await run_archive_validation(self._checked_plugins, metadata)
         # Validate the whole archive (zip-slip / size / entry-count, and the root
         # server.properties path of #2869) BEFORE the row is created, so a hostile
         # archive 413/422s with no server row left behind (issue #277). The metadata
@@ -927,7 +935,7 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
                 # Read the descriptor in bounded chunks rather than ``zf.read`` so
                 # a decompression-bomb metadata member cannot be fully materialized
                 # in memory before a size check (the same defence the working-set
-                # extraction applies). The descriptor is tiny by design.
+                # extraction applies).
                 raw = bytearray()
                 with zf.open(info) as reader:
                     while True:
