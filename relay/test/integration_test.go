@@ -355,6 +355,127 @@ func TestLoginSplicePipelinedBytes(t *testing.T) {
 	}
 }
 
+// nonUTF8Name is a Login Start name whose bytes are not valid UTF-8. A proto
+// string cannot carry it (issue #4770).
+const nonUTF8Name = "\xff\xfe"
+
+// TestLoginWithNonUTF8NameRecordedWithNullUsername verifies that a login whose
+// name is not valid UTF-8 is spliced and its session still reaches the API,
+// with an empty username (RELAY.md Section 7: an unparseable Login Start is
+// recorded with a null username).
+func TestLoginWithNonUTF8NameRecordedWithNullUsername(t *testing.T) {
+	h := newHarness(t)
+
+	spliceOneLogin(t, h, nonUTF8Name)
+
+	waitFor(t, 2*time.Second, func() bool {
+		s, _ := h.api.sessionCounts()
+		return s >= 1
+	})
+	h.api.mu.Lock()
+	defer h.api.mu.Unlock()
+	if got := h.api.starts[0].GetUsername(); got != "" {
+		t.Errorf("reported username = %q, want empty", got)
+	}
+}
+
+// TestNonUTF8LoginDoesNotStopLaterSessionReports verifies that a login whose
+// name is not valid UTF-8 does not hold back the session records of later
+// logins (issue #4770).
+func TestNonUTF8LoginDoesNotStopLaterSessionReports(t *testing.T) {
+	h := newHarness(t)
+
+	spliceOneLogin(t, h, nonUTF8Name)
+	spliceOneLogin(t, h, "Steve")
+
+	waitFor(t, 2*time.Second, func() bool {
+		h.api.mu.Lock()
+		defer h.api.mu.Unlock()
+		for _, s := range h.api.starts {
+			if s.GetUsername() == "Steve" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// spliceOneLogin drives one login with the given Login Start name through the
+// relay to a fake Worker, checks the Worker receives the Login Start verbatim
+// and the player receives the Worker's reply, then closes the player and waits
+// until the Worker side has finished.
+func spliceOneLogin(t *testing.T, h *harness, name string) {
+	t.Helper()
+	serverGot := make(chan []byte, 1)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		var token string
+		select {
+		case token = <-h.api.dialTunnel:
+		case <-time.After(2 * time.Second):
+			t.Error("relay never resolved the login to a tunnel")
+			return
+		}
+		tlsConn := dialTunnelWithRetry(t, h.tunnelAddr, token)
+		if tlsConn == nil {
+			return
+		}
+		defer func() { _ = tlsConn.Close() }()
+		br := bufio.NewReader(tlsConn)
+		if _, err := readOnePacket(br); err != nil {
+			t.Errorf("read replayed handshake: %v", err)
+			return
+		}
+		loginStart, err := readOnePacket(br)
+		if err != nil {
+			t.Errorf("read replayed login start: %v", err)
+			return
+		}
+		serverGot <- loginStart
+		if _, err := tlsConn.Write([]byte{0xAB}); err != nil {
+			t.Errorf("worker write back: %v", err)
+			return
+		}
+		// Drain until the relay propagates the player's close.
+		_, _ = io.Copy(io.Discard, br)
+	}()
+
+	player, err := net.Dial("tcp", h.gameAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = player.Close() }()
+	ls := loginStartPacket(name)
+	if _, err := player.Write(append(handshakePacket(765, "amber.mc.example.com", 25565, 2), ls...)); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case got := <-serverGot:
+		if !bytes.Equal(got, ls) {
+			t.Errorf("worker received login start %x, want %x", got, ls)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker never received the login start")
+	}
+	_ = player.SetReadDeadline(time.Now().Add(2 * time.Second))
+	echo := make([]byte, 1)
+	if _, err := io.ReadFull(player, echo); err != nil {
+		t.Fatalf("player read echo: %v", err)
+	}
+	if echo[0] != 0xAB {
+		t.Errorf("player echo = %#x, want 0xAB", echo[0])
+	}
+
+	_ = player.Close()
+	select {
+	case <-workerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker side of the splice never finished")
+	}
+}
+
 // stoppedMOTD is the §-coded MOTD the fake API returns for the stopped server.
 const stoppedMOTD = "§aSakura SMP §7- §lsurvival\n§c§oClosed for tonight§r, back §ntomorrow"
 

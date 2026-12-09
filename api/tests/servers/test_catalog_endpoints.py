@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from typing import Any
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -42,12 +44,15 @@ from mc_server_dashboard_api.dependencies import (
     get_permission_checker,
     get_search_catalog,
 )
+from mc_server_dashboard_api.servers.adapters.modrinth_catalog import ModrinthCatalog
+from mc_server_dashboard_api.servers.application.catalog import GetCatalogProject
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogProject,
     CatalogSearchResponse,
     CatalogSearchResult,
     CatalogVersion,
 )
+from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     CatalogChecksumMismatchError,
     CatalogProjectNotFoundError,
@@ -67,13 +72,23 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
-from mc_server_dashboard_api.servers.domain.value_objects import ServerId
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    CommunityId as ServerCommunityId,
+)
+from mc_server_dashboard_api.servers.domain.value_objects import (
+    DesiredState,
+    ObservedState,
+    ServerId,
+    ServerName,
+    ServerType,
+)
 from mc_server_dashboard_api.servers.domain.version_validator import (
     CatalogUnavailableError as VersionCatalogUnavailableError,
 )
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
+from tests.servers.fakes import FakeUnitOfWork
 
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -355,6 +370,84 @@ def test_get_project_not_found_is_404() -> None:
     )
     assert resp.status_code == 404
     assert resp.json()["reason"] == "catalog_project_not_found"
+
+
+def test_get_project_with_a_project_less_dependency_returns_200(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Modrinth dependency named only by ``file_name`` is left out (issue #4737).
+
+    Modrinth lets a modpack name an external file with ``project_id: null``. The
+    real use case and adapter answer through the route with the upstream faked.
+    """
+
+    server = Server(
+        id=ServerId.new(),
+        community_id=ServerCommunityId(uuid.uuid4()),
+        name=ServerName("fabric"),
+        mc_edition="java",
+        mc_version="1.21.1",
+        server_type=ServerType.FABRIC,
+        config={},
+        desired_state=DesiredState.STOPPED,
+        observed_state=ObservedState.STOPPED,
+        observed_at=None,
+        assigned_worker_id=None,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    project = {"id": "1KVo5zza", "slug": "fabulously-optimized", "title": "FO"}
+    version = {
+        "id": "ver-1",
+        "version_number": "6.4.0",
+        "files": [],
+        "dependencies": [
+            {
+                "version_id": None,
+                "project_id": None,
+                "file_name": "Mod Menu Helper.zip",
+                "dependency_type": "embedded",
+            },
+            {
+                "version_id": None,
+                "project_id": "P7dR8mSH",
+                "file_name": None,
+                "dependency_type": "required",
+            },
+        ],
+    }
+
+    def _upstream(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/version"):
+            return httpx2.Response(200, json=[version])
+        return httpx2.Response(200, json=project)
+
+    app = _app(member=True, allow=True)
+    _shared_app.dependency_overrides[get_get_catalog_project] = lambda: (
+        GetCatalogProject(uow=uow, catalog=ModrinthCatalog())
+    )
+    client = _client(app)
+    real_init = httpx2.AsyncClient.__init__
+
+    def _mock_init(self: httpx2.AsyncClient, **kwargs: Any) -> None:
+        real_init(self, transport=httpx2.MockTransport(_upstream), **kwargs)
+
+    monkeypatch.setattr(httpx2.AsyncClient, "__init__", _mock_init)
+
+    resp = client.get(
+        _url(server.community_id.value, server.id.value, "/projects/1KVo5zza")
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["versions"][0]["dependencies"] == [
+        {
+            "version_id": None,
+            "project_id": "P7dR8mSH",
+            "dependency_type": "required",
+        }
+    ]
 
 
 # --- install from catalog --------------------------------------------------
