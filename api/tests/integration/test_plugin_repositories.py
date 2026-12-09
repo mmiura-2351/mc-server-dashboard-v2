@@ -12,10 +12,10 @@ catch (issue #1329):
 * ``get_by_rel_path`` and its ``.disabled``-suffix normalization (issue #1316) --
   a clean path and its disabled variant share one per-server slot, with an
   exact-path match preferred over its suffix sibling.
-* a full round-trip of the columns added across #1306/#1307/#1308/#1321
-  (``sha256``, ``mod_identifier``, ``provides``, ``dependencies``,
-  ``mc_versions``, ``side``, ``catalog_dependencies``), so the SQL adapter cannot
-  drift from the fake without a test catching it.
+* a full round-trip of the columns added across #1306/#1307/#1308/#1321/#4743
+  (``sha256``, ``mod_identifier``, ``provides``, ``provided_versions``,
+  ``dependencies``, ``mc_versions``, ``side``, ``catalog_dependencies``), so the
+  SQL adapter cannot drift from the fake without a test catching it.
 """
 
 from __future__ import annotations

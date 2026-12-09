@@ -160,8 +160,9 @@ _METADATA_CHUNK_BYTES = 16 * 1024
 # The most plugin entries the descriptor may carry (issue #4836). The import
 # adds a row for each on the event loop, after the server row commits, at about
 # 0.06 ms a row, so 4,000 hold it for about 250 ms. The export writes at least
-# 537 bytes for a row, so 2 MiB holds at most about 3,900 rows (3,860 measured),
-# and the cap refuses none the export writes within ``_MAX_METADATA_BYTES``.
+# 566 bytes for a row, ``provided_versions`` (issue #4743) included, so 2 MiB
+# holds at most about 3,700 rows (3,652 measured), and the cap refuses none the
+# export writes within ``_MAX_METADATA_BYTES``.
 _MAX_PLUGIN_ENTRIES = 4000
 
 # The values each enum field of an exported plugin entry may hold, when present
