@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"unicode/utf8"
 )
 
 // Parse caps (RELAY.md Section 7): at most 1 KiB is read per packet before a
@@ -241,7 +242,9 @@ func ReadLoginStart(r *bufio.Reader, protocolVersion int32) (LoginStart, error) 
 		return ls, nil
 	}
 	name, err := readString(br, br, maxPlayerNameLen)
-	if err != nil {
+	if err != nil || !utf8.ValidString(name) {
+		// A name that is not valid UTF-8 is unparseable too: the session record
+		// carries it in a proto string, which cannot hold it (issue #4770).
 		return ls, nil
 	}
 	ls.Name = name
