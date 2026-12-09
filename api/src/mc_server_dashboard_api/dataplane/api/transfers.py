@@ -47,7 +47,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
-from starlette.types import Message, Send
+from starlette.types import Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.dataplane.api.condition_order import (
     ConditionWriteOrder,
@@ -77,6 +77,10 @@ from mc_server_dashboard_api.http_problem import (
     ProblemException,
     problem,
     validation_problem,
+)
+from mc_server_dashboard_api.http_streaming import (
+    ClosingStreamingResponse,
+    mark_body_failed,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     MissingRegionDirectory,
@@ -1212,14 +1216,20 @@ class _ByteCounter:
             yield chunk
 
 
-class _DeadlineStreamingResponse(StreamingResponse):
-    """StreamingResponse with a per-chunk send deadline (issue #1822).
+class _DeadlineStreamingResponse(ClosingStreamingResponse):
+    """ClosingStreamingResponse with a per-chunk send deadline (issue #1822).
 
     Wraps the ASGI ``send`` callable with ``asyncio.wait_for``: if pushing a
     body chunk back-pressures longer than ``send_timeout`` seconds (the TCP
     send buffer is full because the worker stopped reading), the stream is
     aborted and :class:`_ChunkSendTimeout` raised so the generator's
     ``finally`` releases the reader lease.
+
+    A store read that fails after the headers, or a send stall, ends the body
+    without its chunked terminator (issue #4812), so the Worker sees an
+    incomplete transfer rather than a tar that ends cleanly short of the
+    working set. The closing response marks a failure of the body; the stall
+    happens in ``send``, and :meth:`__call__` marks it.
     """
 
     def __init__(
@@ -1235,6 +1245,13 @@ class _DeadlineStreamingResponse(StreamingResponse):
             send_timeout if send_timeout is not None else _CHUNK_SEND_TIMEOUT
         )
         self._server_id = server_id
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except _ChunkSendTimeout:
+            mark_body_failed(scope)
+            raise
 
     async def stream_response(self, send: Send) -> None:
         async def _timed_send(message: Message) -> None:
