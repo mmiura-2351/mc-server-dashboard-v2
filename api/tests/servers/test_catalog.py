@@ -413,6 +413,10 @@ async def test_install_from_catalog_parses_manifest() -> None:
     )
     assert plugin.mod_identifier == "fabric-api"
     assert plugin.provides == ["fabric-api-base"]
+    assert plugin.provided_versions == {
+        "fabric-api": "0.92.0",
+        "fabric-api-base": "0.92.0",
+    }
     assert plugin.mc_versions == ["1.20.4"]
 
 

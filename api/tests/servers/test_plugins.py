@@ -459,6 +459,7 @@ async def test_install_parses_manifest_metadata() -> None:
     )
     assert plugin.mod_identifier == "sodium"
     assert plugin.provides == ["sodium-extra"]
+    assert plugin.provided_versions == {"sodium": "0.5.0", "sodium-extra": "0.5.0"}
     assert plugin.mc_versions == ["1.20.4"]
     deps = {d["mod_identifier"]: d for d in plugin.dependencies}
     assert deps["fabric-api"]["required"] is True
