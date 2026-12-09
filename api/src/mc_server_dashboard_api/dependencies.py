@@ -318,6 +318,7 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
 )
 from mc_server_dashboard_api.servers.application.manage_server import (
     BedrockJoinability,
+    CountRunningServers,
     CreateServer,
     DeleteServer,
     EnabledBackupSchedules,
@@ -1946,6 +1947,13 @@ def get_list_servers(connection: HTTPConnection) -> ListServers:
 
     session_factory = create_session_factory(get_engine(connection))
     return ListServers(uow=ServersUnitOfWork(session_factory))
+
+
+def get_count_running_servers(request: Request) -> CountRunningServers:
+    """Assemble the :class:`CountRunningServers` use case (issue #4805)."""
+
+    session_factory = create_session_factory(get_engine(request))
+    return CountRunningServers(uow=ServersUnitOfWork(session_factory))
 
 
 def get_bedrock_joinability(request: Request) -> BedrockJoinability:

@@ -687,6 +687,26 @@ class ListServers:
 
 
 @dataclass(frozen=True)
+class CountRunningServers:
+    """Count the servers observed ``running``, in every community (issue #4805).
+
+    The admin Overview's figure. Only ``running`` counts: a server starting,
+    stopping, restarting, crashed, stopped or ``unknown`` does not, whatever its
+    desired state. Gated by the platform-admin axis at the edge, so no community
+    scope applies.
+    """
+
+    uow: UnitOfWork
+
+    async def __call__(self) -> int:
+        async with self.uow:
+            servers = await self.uow.servers.list_all()
+        return sum(
+            1 for server in servers if server.observed_state is ObservedState.RUNNING
+        )
+
+
+@dataclass(frozen=True)
 class BedrockJoinability:
     """Whether a server's Bedrock response fields should be surfaced (issue #1555).
 
