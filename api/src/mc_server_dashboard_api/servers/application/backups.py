@@ -1131,6 +1131,7 @@ async def _reconcile_plugins(
                 )
                 plugin.mod_identifier = manifest.mod_identifier or None
                 plugin.provides = manifest.provides
+                plugin.provided_versions = manifest.provided_versions
                 plugin.dependencies = manifest.dependencies
                 plugin.mc_versions = manifest.mc_versions
                 plugin.side = manifest.side
@@ -1315,6 +1316,7 @@ async def _ingest_ghost(
         updated_at=ts,
         mod_identifier=manifest.mod_identifier or None,
         provides=manifest.provides,
+        provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=manifest.side,

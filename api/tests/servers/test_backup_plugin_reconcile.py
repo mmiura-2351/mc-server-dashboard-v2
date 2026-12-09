@@ -755,6 +755,37 @@ async def test_restore_updates_shifted_plugin_checksum() -> None:
     assert rows[0].checksum_sha512 == hashlib.sha512(new_jar).hexdigest()
 
 
+@pytest.mark.parametrize("tracked", [False, True], ids=["ghost", "shifted"])
+async def test_a_restored_jar_records_its_version(tracked: bool) -> None:
+    """A jar the restore reads again records the version it declares (#4743).
+
+    Either it has no row (a ghost) or its row names other content (shifted).
+    """
+    server = _server()
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    if tracked:
+        plugins.seed(
+            _plugin(
+                server_id=server.id,
+                rel_path="mods/mod-a.jar",
+                filename="mod-a.jar",
+                display_name="mod-a",
+            )
+        )
+    file_store = FakeFileStore()
+    file_store.files["mods/mod-a.jar"] = _fabric_jar("mod-a")
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await _make_restore(uow, archive, file_store=file_store)(
+        community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id
+    )
+
+    [row] = await plugins.list_for_server(server.id)
+    assert row.mod_identifier == "mod-a"
+    assert row.provided_versions == {"mod-a": "1.0.0"}
+
+
 class _UnstorableCache(FakePluginCacheStore):
     """A plugin cache whose ``put`` fails the way a store outage does."""
 

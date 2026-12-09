@@ -188,6 +188,7 @@ _PLUGIN_TEXT_FIELDS = (
 _PLUGIN_STORED_FIELDS = (
     *_PLUGIN_TEXT_FIELDS,
     "provides",
+    "provided_versions",
     "dependencies",
     "mc_versions",
     "catalog_dependencies",
@@ -693,7 +694,9 @@ class ImportServer:
         the column and the index they are stored in (issue #4262). No field may
         nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
         Each JSON field, when present, must be a list of what the plugin
-        validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504).
+        validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504),
+        and ``provided_versions`` an object whose values are strings, the
+        versions the validation compares (issue #4743).
         Raises :class:`InvalidExportMetadataError` for an entry that fails any of
         these.
         """
@@ -742,6 +745,13 @@ class ImportServer:
                 isinstance(item, item_type) for item in items
             ):
                 raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
+        versions = raw.get("provided_versions", {})
+        if not isinstance(versions, dict) or not all(
+            isinstance(version, str) for version in versions.values()
+        ):
+            raise InvalidExportMetadataError(
+                "plugin provided_versions has the wrong shape"
+            )
         if len(raw.get("sha256") or "") > _MAX_PLUGIN_SHA256_CHARS:
             raise InvalidExportMetadataError("plugin sha256 is too long")
         checksum = raw.get("checksum_sha512") or ""
@@ -1075,6 +1085,7 @@ def _serialize_plugin(plugin: ServerPlugin) -> dict[str, object]:
         "enabled": plugin.enabled,
         "mod_identifier": plugin.mod_identifier,
         "provides": plugin.provides,
+        "provided_versions": plugin.provided_versions,
         "dependencies": plugin.dependencies,
         "mc_versions": plugin.mc_versions,
         "side": plugin.side,
@@ -1113,6 +1124,7 @@ def _deserialize_plugin(
         updated_at=now,
         mod_identifier=raw.get("mod_identifier"),  # type: ignore[arg-type]
         provides=raw.get("provides", []),  # type: ignore[arg-type]
+        provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
         dependencies=raw.get("dependencies", []),  # type: ignore[arg-type]
         mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
         side=raw.get("side", "both"),  # type: ignore[arg-type]

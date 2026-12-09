@@ -49,7 +49,7 @@ def _plugin(
     provides: list[str] | None = None,
     mc_versions: list[str] | None = None,
     dependencies: list[dict[str, object]] | None = None,
-    version_number: str = "1.0.0",
+    version: str | None = "1.0.0",
     source: PluginSource = PluginSource.LOCAL,
     source_project_id: str | None = None,
     catalog_dependencies: list[dict[str, object]] | None = None,
@@ -66,7 +66,7 @@ def _plugin(
         source=source,
         source_project_id=source_project_id,
         source_version_id=None,
-        version_number=version_number,
+        version_number=None,
         checksum_sha512=None,
         sha256=None,
         size_bytes=10,
@@ -76,6 +76,12 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=provides or [],
+        # The jar's declared version, for its own id and each alias (#4743).
+        provided_versions=(
+            dict.fromkeys([mod_identifier, *(provides or [])], version)
+            if mod_identifier and version is not None
+            else {}
+        ),
         dependencies=dependencies or [],
         mc_versions=mc_versions if mc_versions is not None else ["1.21"],
         catalog_dependencies=catalog_dependencies or [],
@@ -191,7 +197,7 @@ class TestVersionUnsatisfied:
             mod_identifier="sodium",
             dependencies=[_dep("fabric-api", required=True, version_range=">=0.90.0")],
         )
-        fabric_api = _plugin(mod_identifier="fabric-api", version_number="0.80.0")
+        fabric_api = _plugin(mod_identifier="fabric-api", version="0.80.0")
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[sodium, fabric_api]
         )
@@ -209,7 +215,7 @@ class TestVersionUnsatisfied:
             mod_identifier="sodium",
             dependencies=[_dep("fabric-api", required=True, version_range=">=0.90.0")],
         )
-        fabric_api = _plugin(mod_identifier="fabric-api", version_number="0.95.0")
+        fabric_api = _plugin(mod_identifier="fabric-api", version="0.95.0")
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[sodium, fabric_api]
         )
@@ -221,7 +227,7 @@ class TestVersionUnsatisfied:
             mod_identifier="sodium",
             dependencies=[_dep("fabric-api", required=True)],
         )
-        fabric_api = _plugin(mod_identifier="fabric-api", version_number="0.1.0")
+        fabric_api = _plugin(mod_identifier="fabric-api", version="0.1.0")
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[sodium, fabric_api]
         )
@@ -233,13 +239,39 @@ class TestVersionUnsatisfied:
             mod_identifier="jei",
             dependencies=[_dep("forge-lib", required=True, version_range="[2.0,)")],
         )
-        lib = _plugin(mod_identifier="forge-lib", version_number="1.5")
+        lib = _plugin(mod_identifier="forge-lib", version="1.5")
         result = validate_plugin_set(
             server_type="forge", mc_version="1.21", plugins=[jei, lib]
         )
 
         assert len(result.version_unsatisfied) == 1
         assert result.version_unsatisfied[0].version_range == "[2.0,)"
+
+    def test_an_unknown_version_is_not_a_finding(self) -> None:
+        # No version is recorded for these jars (issue #4743): they declared
+        # none, or their rows predate the record. A range on them cannot be
+        # evaluated, which errs toward not-a-finding.
+        mod = _plugin(
+            mod_identifier="mod-a",
+            dependencies=[
+                _dep("lib", required=True, version_range=">=0.90.0"),
+                {
+                    "mod_identifier": "old-lib",
+                    "version_range": "<6.2",
+                    "required": False,
+                    "conflict": True,
+                },
+            ],
+        )
+        lib = _plugin(mod_identifier="lib", version=None)
+        old_lib = _plugin(mod_identifier="old-lib", version=None)
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[mod, lib, old_lib]
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
 
 
 class TestConflicts:
@@ -331,7 +363,7 @@ class TestConflicts:
         cloth = _plugin(
             mod_identifier="cloth-config",
             provides=["cloth-config2"],
-            version_number="15.0.140",
+            version="15.0.140",
         )
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[rei, cloth]
@@ -362,7 +394,7 @@ class TestConflicts:
         cloth = _plugin(
             mod_identifier="cloth-config",
             provides=["cloth-config2"],
-            version_number="6.1",
+            version="6.1",
         )
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[rei, cloth]
@@ -385,7 +417,7 @@ class TestConflicts:
                 }
             ],
         )
-        sodium = _plugin(mod_identifier="sodium", version_number="0.5.99")
+        sodium = _plugin(mod_identifier="sodium", version="0.5.99")
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[breaking, sodium]
         )

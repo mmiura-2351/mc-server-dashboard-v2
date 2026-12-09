@@ -21,10 +21,11 @@ Five finding kinds:
   jar manifest, so this surfaces what the manifest-driven ``missing_deps``
   cannot. Captured at ingest.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but the
-  present plugin's ``version_number`` does not satisfy the required
-  ``version_range``. The range is evaluated by
+  version the present jar declares for it (``provided_versions``, issue #4743)
+  does not satisfy the required ``version_range``. The range is evaluated by
   :func:`version_range.version_satisfies` in the server's loader dialect; an
-  empty/unparseable range is treated as "any" and never flagged.
+  empty/unparseable range is treated as "any" and never flagged, and neither is
+  a present id whose version is unknown.
 * ``conflicts`` -- a dependency entry explicitly marked as a break/conflict whose
   target id is present in the set. The manifest parser emits these entries: a
   declared ``breaks``/incompatible relation is stored as a dependency dict
@@ -159,7 +160,7 @@ def validate_plugin_set(
 
 
 def _required_dep_findings(
-    plugins: list[ServerPlugin], provided: dict[str, str], loader: str
+    plugins: list[ServerPlugin], provided: dict[str, str | None], loader: str
 ) -> tuple[list[MissingDependency], list[VersionUnsatisfied]]:
     """Split required-dependency problems into absent vs present-but-out-of-range."""
 
@@ -186,7 +187,11 @@ def _required_dep_findings(
                 )
                 continue
             present_version = provided[target]
-            if version_satisfies(present_version, version_range, loader):
+            # An unknown version satisfies any range, as in
+            # ``ProvidedSet.satisfies`` (issue #4743).
+            if present_version is None or version_satisfies(
+                present_version, version_range, loader
+            ):
                 continue
             unsatisfied.append(
                 VersionUnsatisfied(
@@ -229,7 +234,7 @@ def _missing_catalog_deps(
 
 
 def _conflicts(
-    plugins: list[ServerPlugin], provided: dict[str, str], loader: str
+    plugins: list[ServerPlugin], provided: dict[str, str | None], loader: str
 ) -> list[Conflict]:
     """Flag manifest ``conflict`` edges and Modrinth catalog ``incompatible`` edges.
 
@@ -239,7 +244,8 @@ def _conflicts(
     not fire when X is present above 6.2 (issue #1324). The range is evaluated by
     :func:`version_range.version_satisfies` in the server's loader dialect, the
     same way ``version_unsatisfied`` checks required ranges; an empty/unparseable
-    range is "any version" and so always fires. A Modrinth catalog
+    range is "any version" and so always fires. When the present version is
+    unknown, only an empty or ``*`` range fires (issue #4743). A Modrinth catalog
     ``incompatible`` edge (issue #1318) is keyed by ``project_id`` and flagged
     when an installed plugin has that ``source_project_id``; the finding reports
     that plugin's ``mod_identifier`` so the checklist stays in the same namespace
@@ -263,7 +269,13 @@ def _conflicts(
                 continue
             raw_range = dep.get("version_range")
             break_range = raw_range if isinstance(raw_range, str) else ""
-            if not version_satisfies(provided[target], break_range, loader):
+            present_version = provided[target]
+            if present_version is None:
+                # An unknown version cannot be placed inside a break range, so
+                # only a break on every version fires (issue #4743).
+                if break_range.strip() not in ("", "*"):
+                    continue
+            elif not version_satisfies(present_version, break_range, loader):
                 continue
             findings.append(
                 Conflict(mod_id=plugin.mod_identifier, conflicts_with=target)

@@ -42,7 +42,7 @@ import lzma
 import tomllib
 import zipfile
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import BinaryIO
 
 from mc_server_dashboard_api.servers.application.zip_entries import (
@@ -87,6 +87,9 @@ _FORGE_MANIFEST = "META-INF/mods.toml"
 _NEOFORGE_MANIFEST = "META-INF/neoforge.mods.toml"
 _PAPER_MANIFEST = "paper-plugin.yml"
 _BUKKIT_MANIFEST = "plugin.yml"
+# The jar's own manifest, read on a Forge server for the version a Forge or
+# NeoForge descriptor leaves to the jar (``_FORGE_JAR_VERSION``).
+_JAR_MANIFEST = "META-INF/MANIFEST.MF"
 
 # Which manifest files each server type's parser reads, in priority order.
 _FAMILY_MANIFESTS: dict[str, tuple[str, ...]] = {
@@ -103,6 +106,11 @@ _FORGE_RUNTIME_IDS = frozenset({"minecraft", "forge", "neoforge"})
 # Forge/NeoForge dependency ``type`` values that mark an incompatibility.
 _FORGE_CONFLICT_TYPES = frozenset({"incompatible", "discouraged"})
 
+# The ``version`` a Forge/NeoForge descriptor gives when the build leaves it to the
+# jar: FML reads it from the ``Implementation-Version`` of the jar's
+# ``MANIFEST.MF``.
+_FORGE_JAR_VERSION = "${file.jarVersion}"
+
 
 @dataclass(frozen=True)
 class ParsedManifest:
@@ -118,10 +126,19 @@ class ParsedManifest:
     ``side`` (issue #1308) is where the content is needed -- detected from the
     Fabric ``environment`` field; Forge/NeoForge and Paper side hints are
     unreliable, so they default to ``both`` (present everywhere).
+
+    ``provided_versions`` (issue #4743) maps the jar's own id and each id in
+    ``provides`` to the version the jar declares: Fabric ``version``, Quilt
+    ``quilt_loader.version``, Forge/NeoForge ``mods[0].version``, whose
+    ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. An
+    id that is not in it has an unknown version: the jar declared none, or left
+    it to a manifest attribute the jar does not carry. A Paper plugin's
+    dependencies carry no range, so its version is not read.
     """
 
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
+    provided_versions: dict[str, str] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     side: PluginSide = "both"
@@ -150,6 +167,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         return ParsedManifest.empty()
 
     names: dict[str, str] = {}
+    jar_manifest: str | None = None
     source = io.BytesIO(jar) if isinstance(jar, bytes) else jar
     with file_faults_kept_apart(source) as archive:
         if not zipfile.is_zipfile(archive):
@@ -162,9 +180,12 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                 infos = zf.infolist()
                 wanted = set(manifests)
                 for info in infos:
-                    if info.is_dir() or info.filename not in wanted:
+                    if info.is_dir():
                         continue
-                    names[info.filename] = _read_entry_chunked(zf, info.filename)
+                    if info.filename in wanted:
+                        names[info.filename] = _read_entry_chunked(zf, info.filename)
+                    elif server_type == "forge" and info.filename == _JAR_MANIFEST:
+                        jar_manifest = _read_jar_manifest(zf)
         except _ZIP_READ_ERRORS as exc:
             raise InvalidModJarError("corrupt jar (zip)") from exc
 
@@ -174,6 +195,8 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
             continue
         result = _PARSERS[manifest_name](raw)
         if result is not None:
+            if server_type == "forge":
+                return _with_jar_version(result, jar_manifest)
             return result
     return ParsedManifest.empty()
 
@@ -214,6 +237,67 @@ def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:
                 raise InvalidModJarError("decompressed size exceeds limit")
             chunks.append(chunk)
     return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _read_jar_manifest(zf: zipfile.ZipFile) -> str | None:
+    """The jar's ``MANIFEST.MF``, or ``None`` when it does not read back.
+
+    It is read only for a version (:func:`_with_jar_version`), so a manifest past
+    the size cap or with damaged bytes leaves that version unknown and costs the
+    jar none of its descriptor's metadata.
+    """
+
+    try:
+        return _read_entry_chunked(zf, _JAR_MANIFEST)
+    except InvalidModJarError:
+        return None
+    except _ZIP_READ_ERRORS:
+        return None
+
+
+def _with_jar_version(
+    manifest: ParsedManifest, jar_manifest: str | None
+) -> ParsedManifest:
+    """``manifest`` with a ``${file.jarVersion}`` version read from the jar.
+
+    FML gives a mod that version from the ``Implementation-Version`` of the jar's
+    ``MANIFEST.MF`` (``jar_manifest``). Without one the version is unknown and
+    left out, rather than kept as the placeholder, which no range accepts.
+    """
+
+    mod_id = manifest.mod_identifier
+    if manifest.provided_versions.get(mod_id) != _FORGE_JAR_VERSION:
+        return manifest
+    jar_version = _implementation_version(jar_manifest)
+    return replace(
+        manifest,
+        provided_versions={mod_id: jar_version} if jar_version is not None else {},
+    )
+
+
+def _implementation_version(jar_manifest: str | None) -> str | None:
+    """The ``Implementation-Version`` main attribute of a jar's ``MANIFEST.MF``.
+
+    The main attributes end at the first blank line. A line that starts with a
+    space continues the one before it, and an attribute's name is matched in any
+    case, as the JAR format has it.
+    """
+
+    if jar_manifest is None:
+        return None
+    lines: list[str] = []
+    for line in jar_manifest.splitlines():
+        if not line:
+            break
+        if line.startswith(" ") and lines:
+            lines[-1] += line[1:]
+        else:
+            lines.append(line)
+    for line in lines:
+        name, sep, value = line.partition(":")
+        if sep and name.strip().lower() == "implementation-version":
+            return value.strip() or None
+    return None
 
 
 # --- per-manifest parsers --------------------------------------------------
@@ -257,9 +341,11 @@ def _parse_fabric(raw: str) -> ParsedManifest | None:
             _dep(dep_id, _fabric_range(rng), required=False, conflict=True)
         )
 
+    provides = _str_list(data.get("provides"))
     return ParsedManifest(
         mod_identifier=mod_id,
-        provides=_str_list(data.get("provides")),
+        provides=provides,
+        provided_versions=_versions(data.get("version"), mod_id, provides),
         mc_versions=_fabric_mc_versions(depends.get("minecraft")),
         dependencies=dependencies,
         side=_fabric_side(data.get("environment")),
@@ -308,9 +394,11 @@ def _parse_quilt(raw: str) -> ParsedManifest | None:
             rng = _fabric_range(entry.get("versions"))
             dependencies.append(_dep(dep_id, rng, required=False, conflict=True))
 
+    provides = _quilt_provides(loader.get("provides"))
     return ParsedManifest(
         mod_identifier=mod_id,
-        provides=_quilt_provides(loader.get("provides")),
+        provides=provides,
+        provided_versions=_versions(loader.get("version"), mod_id, provides),
         mc_versions=mc_versions,
         dependencies=dependencies,
     )
@@ -354,6 +442,7 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
     return ParsedManifest(
         mod_identifier=mod_id,
         provides=[],
+        provided_versions=_versions(first.get("version"), mod_id, []),
         mc_versions=mc_versions,
         dependencies=dependencies,
     )
@@ -505,6 +594,16 @@ def _dep(
         "required": required,
         "conflict": conflict,
     }
+
+
+def _versions(version: object, mod_id: str, provides: list[str]) -> dict[str, str]:
+    """``mod_id`` and each id in ``provides`` at the jar's declared ``version``.
+
+    Empty when the jar declares no version as a non-empty string.
+    """
+    if not isinstance(version, str) or not version:
+        return {}
+    return dict.fromkeys([mod_id, *provides], version)
 
 
 def _fabric_side(environment: object) -> PluginSide:

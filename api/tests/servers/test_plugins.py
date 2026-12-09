@@ -245,6 +245,88 @@ async def test_validate_plugin_set_unsupported_server_type() -> None:
         await uc(community_id=_COMMUNITY, server_id=server.id)
 
 
+def _jar(entries: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("server_type", "jars"),
+    [
+        pytest.param(
+            ServerType.FABRIC,
+            {
+                "fabric-api-0.91.0+1.20.4.jar": {
+                    "fabric.mod.json": json.dumps(
+                        {"id": "fabric-api", "version": "0.91.0+1.20.4"}
+                    )
+                },
+                "mod-a-1.0.jar": {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "mod-a",
+                            "version": "1.0",
+                            "depends": {"fabric-api": ">=0.90.0"},
+                        }
+                    )
+                },
+            },
+            id="fabric",
+        ),
+        pytest.param(
+            ServerType.FORGE,
+            {
+                "libmod-2.3.0.jar": {
+                    "META-INF/mods.toml": (
+                        '[[mods]]\nmodId = "libmod"\nversion = "2.3.0"\n'
+                    )
+                },
+                "usermod-1.0.0.jar": {
+                    "META-INF/mods.toml": (
+                        '[[mods]]\nmodId = "usermod"\nversion = "1.0.0"\n'
+                        "[[dependencies.usermod]]\n"
+                        'modId = "libmod"\nmandatory = true\nversionRange = "[2.0,)"\n'
+                    )
+                },
+            },
+            id="forge",
+        ),
+    ],
+)
+async def test_two_uploaded_jars_in_range_are_not_flagged(
+    server_type: ServerType, jars: dict[str, dict[str, str]]
+) -> None:
+    # A range is compared with the version the depended-on jar declares, which
+    # an upload records (issue #4743).
+    uow = FakeUnitOfWork()
+    server = _server(server_type=server_type)
+    uow.servers.seed(server)
+    install = InstallPlugin(
+        uow=uow,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
+    for filename, entries in jars.items():
+        await install(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            filename=filename,
+            display_name=filename,
+            content=io.BytesIO(_jar(entries)),
+        )
+
+    result = await ValidatePluginSet(uow=uow)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert result.missing_deps == []
+    assert result.version_unsatisfied == []
+
+
 # -- GetPlugin --
 
 

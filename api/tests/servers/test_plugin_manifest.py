@@ -440,6 +440,74 @@ versionRange = "*"
         assert deps["somelib"]["required"] is False
 
 
+_MOUSETWEAKS_TOML = """
+[[mods]]
+modId = "mousetweaks"
+version = "${file.jarVersion}"
+"""
+
+
+class TestProvidedVersions:
+    """The version the jar declares, for each id it provides (issue #4743)."""
+
+    @pytest.mark.parametrize(
+        ("server_type", "entries", "expected"),
+        [
+            pytest.param(
+                "fabric",
+                {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "luckperms",
+                            "version": "5.4.113",
+                            "provides": ["luckperms-api"],
+                        }
+                    )
+                },
+                {"luckperms": "5.4.113", "luckperms-api": "5.4.113"},
+                id="fabric",
+            ),
+            pytest.param(
+                "fabric",
+                {
+                    "quilt.mod.json": json.dumps(
+                        {"quilt_loader": {"id": "examplemod", "version": "2.0.0"}}
+                    )
+                },
+                {"examplemod": "2.0.0"},
+                id="quilt",
+            ),
+            pytest.param(
+                "forge",
+                {
+                    "META-INF/mods.toml": _MOUSETWEAKS_TOML,
+                    "META-INF/MANIFEST.MF": (
+                        "Manifest-Version: 1.0\r\n"
+                        "Implementation-Version: 2.25.1\r\n"
+                        "\r\n"
+                    ),
+                },
+                {"mousetweaks": "2.25.1"},
+                id="forge-jar-version",
+            ),
+            # Without an Implementation-Version the version is unknown, not the
+            # placeholder, which no range accepts.
+            pytest.param(
+                "forge",
+                {"META-INF/mods.toml": _MOUSETWEAKS_TOML},
+                {},
+                id="forge-jar-version-unknown",
+            ),
+        ],
+    )
+    def test_the_jar_version_comes_back_for_each_provided_id(
+        self, server_type: str, entries: dict[str, str | bytes], expected: object
+    ) -> None:
+        meta = parse_manifest(_make_jar(entries), server_type=server_type)
+
+        assert meta.provided_versions == expected
+
+
 class TestPaper:
     def test_plugin_yml(self) -> None:
         yml = """

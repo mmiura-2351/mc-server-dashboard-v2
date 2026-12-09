@@ -272,6 +272,7 @@ async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
         updated_at=_NOW,
         mod_identifier="fabric-api",
         provides=["fabric"],
+        provided_versions={"fabric-api": "0.100.0+1.21", "fabric": "0.100.0+1.21"},
         dependencies=[
             {
                 "mod_identifier": "fabricloader",
@@ -439,6 +440,7 @@ async def test_update_rewrites_columns(engine: AsyncEngine) -> None:
         sha256="newhash",
         mod_identifier="foo",
         provides=["foo-alias"],
+        provided_versions={"foo": "2.0.0", "foo-alias": "2.0.0"},
         dependencies=[{"mod_identifier": "bar", "required": False, "conflict": True}],
         mc_versions=["1.21.1"],
         side="both",
