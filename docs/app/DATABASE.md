@@ -900,6 +900,18 @@ exactly as the game and the operator left them, including changes made in-game
 (`/op`, `/whitelist add`). Detaching or deleting a server's last group of a kind
 records a row too, and its regeneration is the empty list.
 
+A backup restore records a row too (#4822), for each kind that has a group
+attached when it runs. The restore republishes the backup's `ops.json` /
+`whitelist.json`, and a launch since the last group change may have cleared the
+row that change left. The restore does not write the files, so until the next
+start the store holds the backup's copy. The next start regenerates each from
+the current union: an entry of the backup's file that no attached group holds,
+a member removed since or a player added in-game, is not in the file it
+launches. A kind with no group attached gets no row from the restore and keeps
+the backup's file, unless a row an earlier change left still stands. That
+includes a kind whose last group was detached or deleted after the backup was
+taken, once a launch has cleared the row the detach or delete left.
+
 #### `server_group_sync_pending`
 
 One row per server and kind whose file is owed a regeneration.

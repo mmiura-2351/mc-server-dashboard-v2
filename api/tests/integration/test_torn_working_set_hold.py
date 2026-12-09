@@ -112,7 +112,7 @@ async def harness(world: _World) -> AsyncIterator[_Harness]:  # noqa: F811
 async def _register(
     harness: _Harness, *, held: dict[str, int], torn: tuple[str, ...]
 ) -> pb.ApiMessage:
-    """Register the Worker over a new stream, and return the ack."""
+    """Register the Worker over a new stream, end it, and return the ack."""
 
     stub = await (
         harness.new_stub() if harness.servicer is not None else harness.start()
@@ -123,6 +123,10 @@ async def _register(
         call.read(), timeout=_ANSWER_GUARD_SECONDS
     )
     await call.done_writing()
+    # The session's teardown marks the Worker's servers unknown, and the call
+    # ends only once it has (issue #4833): left in flight, that write lands in
+    # whatever step the test takes next.
+    await asyncio.wait_for(call.code(), timeout=_ANSWER_GUARD_SECONDS)
     return ack
 
 
