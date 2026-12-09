@@ -510,9 +510,9 @@ func TestEngineClientStatsSubtractsInactiveFileOnCgroupV2(t *testing.T) {
 	d := startFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{
 			"memory_stats": {
-				"usage": 217747456,
+				"usage": 216391680,
 				"limit": 536870912,
-				"stats": {"anon": 421888, "file": 209719296, "inactive_file": 209719296, "active_file": 0, "shmem": 0}
+				"stats": {"anon": 126976, "file": 209715200, "inactive_file": 209715200, "active_file": 0, "shmem": 0}
 			}
 		}`))
 	})
@@ -520,7 +520,7 @@ func TestEngineClientStatsSubtractsInactiveFileOnCgroupV2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stats: %v", err)
 	}
-	if want := uint64(217747456 - 209719296); stats.MemoryBytes != want {
+	if want := uint64(216391680 - 209715200); stats.MemoryBytes != want {
 		t.Fatalf("MemoryBytes = %d, want usage - inactive_file = %d", stats.MemoryBytes, want)
 	}
 }
