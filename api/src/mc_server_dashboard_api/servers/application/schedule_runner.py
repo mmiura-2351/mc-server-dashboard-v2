@@ -102,8 +102,8 @@ tasks. Within a server's group, a ``command`` or ``backup`` runs before a
 of the two ranks keeps the poll's ``(next_run_at, id)`` order. Those three
 return with the server starting or stopped, and a command or backup run after
 them may then be skipped. The order holds only within one poll: a backup that
-comes due after a restart began, in a later tick, still finds the server
-starting and is skipped ``server transitional``.
+comes due in a later tick, while the server is still starting from a restart,
+is skipped ``server transitional``.
 
 Backup-only bounded retry: a failed ``backup`` occurrence arms one in-memory
 retry ~30 minutes later (lost on restart — accepted). The retry records (and, on

@@ -989,10 +989,9 @@ due schedules run one after the other. A `command` or `backup` runs before a
 even when that one came due first; otherwise they run in due order, then by
 schedule id. So a backup and a restart both set for 04:00 take the backup
 first, then restart. The order covers one tick only. A start, stop or restart
-returns with the server starting or stopped, so a backup that comes due after
-a restart began, at a later tick, still finds the server starting: it is
-recorded as a `skipped` run with the detail `server transitional`, and is not
-notified.
+returns with the server starting or stopped, so a backup that comes due at a
+later tick, while the server is still starting from a restart, is recorded as
+a `skipped` run with the detail `server transitional`, and is not notified.
 
 **A backup of a server that has not changed** (issue #4083). The store
 generation moves when a publish (a snapshot or a restore) or an at-rest
