@@ -3941,8 +3941,9 @@ type serverPorts struct{ game, rcon int }
 // connection dial these, not the ports server.properties names at the dial: the
 // server's own code can rewrite that file while it runs, and with no network
 // configured a dial that followed it would reach any port on the Worker host's
-// loopback. A record is made once the launch container has started, so a launch
-// that failed leaves none at a port it never held. It is replaced by the
+// loopback. A record is made once the launch container has started and its ports
+// were read, so a launch that failed, or exited before the read, leaves none at a
+// port it does not hold (rconDialPort). It is replaced by the
 // server's next started launch and never dropped, so it still serves a dial to a
 // container that outlived a failed stop: one entry per server this Worker has
 // launched.
