@@ -738,6 +738,7 @@ class InstallPlugin:
                     updated_at=now,
                     mod_identifier=manifest.mod_identifier or None,
                     provides=manifest.provides,
+                    provided_versions=manifest.provided_versions,
                     dependencies=manifest.dependencies,
                     mc_versions=manifest.mc_versions,
                     side=side,

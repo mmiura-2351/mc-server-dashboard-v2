@@ -952,7 +952,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `source` | text | `local` / `modrinth` / `geyser` / `unknown` (CHECK enum). `geyser` is GeyserMC's own download API, the only publisher of the Floodgate-Spigot build Modrinth does not carry for Paper ([`BEDROCK.md`](BEDROCK.md)). `unknown` is provenance lost in a backup restore: a jar re-ingested against the restored filesystem is matched by `checksum_sha512` against catalog installs elsewhere to recover its origin, and marked `unknown` only when no match is found — so the loss is recorded honestly instead of asserting a `local` manual upload. `modrinth` / `geyser` are the catalog sources whose latest version is re-resolvable, so only they support an in-place update check; a `local` upload or an `unknown` row has no upstream |
 | `source_project_id` | text nullable | catalog project id, when catalog-sourced; the key catalog dependencies are matched against first. A dependency is also present when its project's slug equals a manifest id a row provides (`mod_identifier` or `provides`): a jar uploaded by hand has no project id, and that is how it satisfies one (#4742). An install stores the project's canonical id even when the request named its slug, so the one-version-per-project guard sees an install by slug and one by id as the same project (#4738). A row from an install by slug made before that fix holds the slug; the guard also matches the identifier the request sends, so an install that names that slug is refused against it, while one that names the canonical id still passes and adds a second row, as before the fix |
 | `source_version_id` | text nullable | catalog version id, when catalog-sourced |
-| `version_number` | text nullable | the version string as published |
+| `version_number` | text nullable | the version string as published: the catalog's label for the version, which can differ from the version the jar declares (`v5.4.113-fabric` for `5.4.113`). A dependency's range is not compared with it but with `provided_versions` (#4743). The one exception is Resolve choosing a catalog version to import: it checks the range against this label, because the jar is not downloaded until it is installed |
 | `checksum_sha512` | text nullable | SHA-512 of the jar bytes at install (Modrinth integrity verification). Indexed (`ix_server_plugin_checksum_sha512`): the download cache maps a published SHA-512 to the cached `sha256`, so the same version is not re-downloaded per server |
 | `sha256` | text(64) nullable | content address of the jar in the content-addressed cache: identical content shares one cached blob keyed by this hash. A row with no cached blob recorded is NULL and is simply not deduped |
 | `size_bytes` | bigint nullable | jar size |
@@ -960,6 +960,7 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 | `installed_by` | uuid nullable | the user who installed it; **soft reference** (no FK) so the row survives the actor's deletion (Section 9) |
 | `mod_identifier` | text nullable | the jar manifest's declared id; NULL when the jar carried no recognized manifest |
 | `provides` | jsonb nullable | alias ids the jar also satisfies |
+| `provided_versions` | jsonb nullable | `{id: version}`: the version the jar declares for `mod_identifier` and for each id in `provides` (Fabric `version`, Quilt `quilt_loader.version`, Forge/NeoForge `mods.toml` `version`, whose `${file.jarVersion}` is read from the jar's `MANIFEST.MF` `Implementation-Version`). Dependency ranges are compared with it (#4743). An id it does not name has an unknown version, which is never a finding: a requirement on it is met, and a ranged `breaks` on it does not fire |
 | `dependencies` | jsonb nullable | manifest dependencies: `[{mod_identifier, version_range, required, conflict}]` |
 | `mc_versions` | jsonb nullable | the declared compatible Minecraft versions |
 | `side` | text | `server` / `client` / `both` (CHECK enum). NOT NULL, server default `both` (the safe default — a `both` jar is present everywhere). Governs working-set presence: only a jar with side in {`server`, `both`} deploys to the running server; a `client`-only jar is tracked and cached but never placed. Paper plugins are always `server` (Paper/Bukkit plugins are server-side only; a Paper server accepts no other value) |
@@ -969,12 +970,14 @@ by the `plugin:read` / `plugin:manage` permission codes (Appendix A).
 Constraints: `UNIQUE(server_id, rel_path)` (`uq_server_plugin_server_rel`) — one
 row per jar path per server. Indexes on `(server_id)` and `(checksum_sha512)`.
 Rows cascade away when their server is deleted; a Community that holds a
-server is not deleted (Section 10). The four manifest columns and
+server is not deleted (Section 10). The five manifest columns and
 `catalog_dependencies` are nullable. An ingest writes NULL to `mod_identifier`
-when the jar carried no recognized manifest, and an empty list to a JSON column
-for metadata it did not produce; a JSON column holds NULL only on a row written
-before it was added (`0021`, `0023`), until it is re-ingested (a re-install
-picks the metadata up). The repository maps a NULL JSON column to an empty list.
+when the jar carried no recognized manifest, and an empty list (an empty object
+for `provided_versions`) to a JSON column for metadata it did not produce; a
+JSON column holds NULL only on a row written before it was added (`0021`,
+`0023`, `0057`), until it is re-ingested (a re-install, an update, or a restore
+that finds the jar changed picks the metadata up). The repository maps a NULL
+JSON column to an empty list or object.
 
 **The row and the jar's file change in one order** (issue #4001). Install,
 catalog install, update, enable, disable and side change each commit the row

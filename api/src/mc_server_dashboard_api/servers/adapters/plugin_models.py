@@ -94,6 +94,12 @@ class ServerPluginModel(Base):
     # repository maps a NULL JSON column to an empty list.
     mod_identifier: Mapped[str | None] = mapped_column(String, nullable=True)
     provides: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    # {id: version} for the jar's own id and each provides alias, the version the
+    # jar declares (issue #4743). Nullable like the columns around it; the
+    # repository maps NULL to an empty object, which means every version unknown.
+    provided_versions: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB, nullable=True
+    )
     dependencies: Mapped[list[dict[str, object]] | None] = mapped_column(
         JSONB, nullable=True
     )
