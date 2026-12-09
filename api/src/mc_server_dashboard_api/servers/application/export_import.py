@@ -545,8 +545,8 @@ class ImportServer:
         # runs there (issue #3912). Opening the zip parses its whole directory,
         # so even the metadata read costs seconds for a crafted archive.
         metadata = await run_archive_validation(_parse_metadata, content)
-        # The plugin entries are checked there too: a descriptor at its cap holds
-        # tens of thousands, a second's work (issue #4836).
+        # The plugin entries are checked there too: a descriptor at its caps
+        # takes about 200 ms to check (issue #4836).
         plugin_dicts = await run_archive_validation(self._checked_plugins, metadata)
         # Validate the whole archive (zip-slip / size / entry-count, and the root
         # server.properties path of #2869) BEFORE the row is created, so a hostile
