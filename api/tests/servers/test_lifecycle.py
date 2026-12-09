@@ -9481,6 +9481,98 @@ async def test_a_final_snapshot_refused_over_corrupt_region_files_is_recorded() 
     )
 
 
+# --- a working set known torn holds the server (#3204) ----------------------
+#
+# The Worker that finds a set torn keeps it and refuses to launch it or hydrate
+# over it, and a start placed on another Worker would boot the store's copy and
+# leave the set behind. So the row names that Worker until a platform admin
+# clears it, and no start is sent while it does.
+
+
+async def test_a_stop_whose_final_snapshot_finds_the_set_torn_marks_it() -> None:
+    # O3: the stop releases as before, and marks the row with the Worker that
+    # refused the snapshot over the torn set and recorded its verdict.
+    community, server_id, worker = _ids()
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": _STOP_ANSWERS["confirmed"],
+            "snapshot": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="snapshot refused: 1/1 region files corrupt",
+                transfer_failure_reason=TransferFailureReason.WORKING_SET_CORRUPT,
+            ),
+        }
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+
+    result = await _stale_clear(uow, cp, StopIntentCounter())(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    assert stored.working_set_torn_worker_id == WorkerId(worker)
+    assert result.working_set_torn_worker_id == WorkerId(worker)
+
+
+@pytest.mark.parametrize("refused", ["hydrate", "start", "restart"])
+async def test_a_torn_working_set_refusal_marks_the_row_with_its_worker(
+    refused: str,
+) -> None:
+    # The refusal of a start's hydrate, of its launch, or of a restart's
+    # relaunch: the row names the Worker, and the answer is the 409 the edge
+    # gives the refusal. Nothing hydrates again over the set.
+    community, server_id, worker = _ids()
+    kind, precondition = {
+        "hydrate": ("HydrateTrigger", "working_set_torn"),
+        "start": ("StartServer", "working_set_torn"),
+        "restart": ("RestartServer", "running_working_set_torn"),
+    }[refused]
+    cp = FakeControlPlane(
+        place_to=WorkerId(worker),
+        outcomes={
+            refused: CommandOutcome(
+                status=worker_status(kind, precondition), message="working set torn"
+            )
+        },
+    )
+    uow = FakeUnitOfWork()
+    running = refused == "restart"
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING if running else DesiredState.STOPPED,
+            observed=ObservedState.RUNNING if running else ObservedState.STOPPED,
+            worker_id=worker if running else None,
+        )
+    )
+    use_case = (
+        RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+        if running
+        else _start_server(uow, cp)
+    )
+
+    with pytest.raises(CommandDispatchError) as excinfo:
+        await use_case(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert excinfo.value.reason == "working_set_torn"
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.working_set_torn_worker_id == WorkerId(worker)
+    assert [k for k, _, _ in cp.dispatched].count("hydrate") <= 1
+
+
 # --- a final snapshot refused BUSY or UNAVAILABLE holds the row (#3697) -----
 #
 # Releasing would let the next start place the server on another Worker, or an
