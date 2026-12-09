@@ -9061,8 +9061,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/gzip": {
+                "schema": {
+                  "contentMediaType": "application/gzip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -9165,8 +9168,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/gzip": {
+                "schema": {
+                  "contentMediaType": "application/gzip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -9770,8 +9776,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -9842,8 +9851,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -10017,8 +10029,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -10105,8 +10120,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -10626,8 +10644,17 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -10724,8 +10751,17 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "type": "string"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -14223,8 +14259,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/x-tar": {
+                "schema": {
+                  "contentMediaType": "application/x-tar",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -14499,8 +14538,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -14555,8 +14597,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -14807,8 +14852,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -14869,8 +14917,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/zip": {
+                "schema": {
+                  "contentMediaType": "application/zip",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"

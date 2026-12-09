@@ -45,6 +45,7 @@ from mc_server_dashboard_api.dependencies import (
     get_validate_plugin_set,
     require_permission,
 )
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
     RequestBodyLimitRoute,
@@ -1518,8 +1519,16 @@ _CLIENT_MODS_DOWNLOAD_PATH = (
 )
 
 
-@router.get(_CLIENT_MODS_DOWNLOAD_PATH)
-@router.head(_CLIENT_MODS_DOWNLOAD_PATH)
+@router.get(
+    _CLIENT_MODS_DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response("application/zip")},
+)
+@router.head(
+    _CLIENT_MODS_DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response("application/zip")},
+)
 async def download_client_modpack(
     request: Request,
     community_id: uuid.UUID,

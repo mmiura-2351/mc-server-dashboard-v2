@@ -69,6 +69,7 @@ from mc_server_dashboard_api.dependencies import (
 )
 from mc_server_dashboard_api.fleet.domain.errors import InvalidWorkerIdError
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     RequestBodyLimitRoute,
     request_body_limit,
@@ -332,11 +333,13 @@ def _bearer(authorization: str | None) -> str | None:
 @router.get(
     "/communities/{community_id}/servers/{server_id}/working-set",
     dependencies=[Depends(require_worker_credential)],
+    response_class=StreamingResponse,
     # Not a problem+json body, so the 204 is declared here (issue #2883).
     responses={
+        status.HTTP_200_OK: binary_openapi_response("application/x-tar"),
         status.HTTP_204_NO_CONTENT: {
             "description": "No published working set and no resolved JAR"
-        }
+        },
     },
 )
 async def hydrate_working_set(
