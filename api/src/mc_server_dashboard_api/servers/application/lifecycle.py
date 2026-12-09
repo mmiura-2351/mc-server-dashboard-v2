@@ -233,6 +233,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import (
     memory_limit_from_config,
 )
 from mc_server_dashboard_api.servers.domain.server_properties import (
+    eula_accepted,
     new_rcon_password,
     new_server_properties,
 )
@@ -2244,7 +2245,10 @@ class StartServer:
         return placed
 
     async def _check_eula(self, community_id: CommunityId, server_id: ServerId) -> None:
-        """Verify eula.txt contains ``eula=true``; raise if missing or unsigned."""
+        """Verify the server reads eula.txt as accepted; raise if missing or unsigned.
+
+        The file is read as the server reads it (:func:`eula_accepted`, #4748).
+        """
 
         try:
             content = await self.file_store.read_file(
@@ -2254,7 +2258,7 @@ class StartServer:
             )
         except ServerFileNotFoundError as exc:
             raise EulaNotAcceptedError(str(server_id.value)) from exc
-        if b"eula=true" not in content.lower():
+        if not eula_accepted(content):
             raise EulaNotAcceptedError(str(server_id.value))
 
     async def _ensure_jar(self, server: Server) -> ProvisionedJar:
