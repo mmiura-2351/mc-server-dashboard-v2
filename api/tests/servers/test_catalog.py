@@ -831,7 +831,9 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
     """Installing the same Modrinth project at a different version is rejected.
 
     Two versions of the same mod crash at MC runtime (issue #1332 item 1).
-    The guard checks source_project_id, not just rel_path.
+    The guard checks source_project_id, not just rel_path. The row stores the
+    project's canonical id even when the install named its slug, so a later
+    install by id is the same project (issue #4738).
     """
     uow = FakeUnitOfWork()
     server = _server()
@@ -863,21 +865,24 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
         cache=FakePluginCacheStore(),
         clock=FakeClock(_NOW),
     )
-    # First install succeeds.
-    await uc(
+    # First install, by slug, succeeds and stores the canonical id.
+    first = await uc(
         community_id=_COMMUNITY,
         server_id=server.id,
-        project_id="proj-1",
+        project_id="fabric-api",
         version_id="ver-1",
     )
-    # Second install of the SAME project at a DIFFERENT version is rejected.
-    with pytest.raises(PluginAlreadyExistsError):
-        await uc(
-            community_id=_COMMUNITY,
-            server_id=server.id,
-            project_id="proj-1",
-            version_id="ver-2",
-        )
+    assert first.source_project_id == "proj-1"
+    # Second install of the SAME project at a DIFFERENT version is rejected,
+    # whether it names the project by id or by slug.
+    for project_id in ("proj-1", "fabric-api"):
+        with pytest.raises(PluginAlreadyExistsError):
+            await uc(
+                community_id=_COMMUNITY,
+                server_id=server.id,
+                project_id=project_id,
+                version_id="ver-2",
+            )
 
 
 async def test_install_from_catalog_different_project_succeeds() -> None:
