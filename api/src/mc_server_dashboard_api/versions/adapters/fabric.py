@@ -74,9 +74,11 @@ class FabricCatalog(VersionCatalog):
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
-            VersionRef(server_type=ServerType.FABRIC, version=str(entry["version"]))
+            VersionRef(server_type=ServerType.FABRIC, version=entry["version"])
             for entry in _listing(games)
-            if entry.get("stable") is True and "version" in entry
+            if entry.get("stable") is True
+            and isinstance(entry.get("version"), str)
+            and entry["version"]
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
