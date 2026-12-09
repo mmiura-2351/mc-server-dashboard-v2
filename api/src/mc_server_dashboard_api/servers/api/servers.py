@@ -90,6 +90,7 @@ from mc_server_dashboard_api.dependencies import (
     require_permission,
     require_platform_admin,
 )
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
     RequestBodyLimitRoute,
@@ -1075,8 +1076,16 @@ async def list_sessions(
     )
 
 
-@router.get(_EXPORT_PATH)
-@router.head(_EXPORT_PATH)
+@router.get(
+    _EXPORT_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_EXPORT_MEDIA_TYPE)},
+)
+@router.head(
+    _EXPORT_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_EXPORT_MEDIA_TYPE)},
+)
 async def export_server(
     request: Request,
     community_id: uuid.UUID,

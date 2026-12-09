@@ -122,18 +122,64 @@ async def test_a_malformed_answer_keeps_the_listing(
 
 
 @pytest.mark.asyncio
-async def test_a_vanilla_release_entry_without_id_is_skipped() -> None:
-    """Skipped as Paper and Fabric skip an entry without its id (#4739)."""
-    manifest = {"versions": [{"id": "1.21.1", "type": "release"}, {"type": "release"}]}
+@pytest.mark.parametrize(
+    ("server_type", "url", "listing"),
+    [
+        pytest.param(
+            ServerType.VANILLA,
+            _MANIFEST_URL,
+            {
+                "versions": [
+                    {"id": "1.21.1", "type": "release"},
+                    {"type": "release"},
+                    {"id": None, "type": "release"},
+                    {"id": 5, "type": "release"},
+                    {"id": "", "type": "release"},
+                ]
+            },
+            id="vanilla",
+        ),
+        pytest.param(
+            ServerType.PAPER,
+            f"{_BASE}/versions",
+            {
+                "versions": [
+                    {"version": {"id": "1.21.1"}},
+                    {"version": {}},
+                    {"version": {"id": None}},
+                    {"version": {"id": 5}},
+                    {"version": {"id": ""}},
+                ]
+            },
+            id="paper",
+        ),
+        pytest.param(
+            ServerType.FABRIC,
+            _GAME_URL,
+            [
+                {"version": "1.21.1", "stable": True},
+                {"stable": True},
+                {"version": None, "stable": True},
+                {"version": 5, "stable": True},
+                {"version": "", "stable": True},
+            ],
+            id="fabric",
+        ),
+    ],
+)
+async def test_an_entry_whose_id_is_not_a_non_empty_string_is_skipped(
+    server_type: ServerType, url: str, listing: object
+) -> None:
+    """An id missing (#4739), null, numeric or empty is never offered (#4863)."""
     fetcher = RetryCachingFetcher(
-        inner=FakeDocumentFetcher(texts={}, payloads={_MANIFEST_URL: manifest})
+        inner=FakeDocumentFetcher(texts={}, payloads={url: listing})
     )
     catalog = _catalog(fetcher)
 
-    offered = await ListVersions(catalog=catalog)(server_type=ServerType.VANILLA)
+    offered = await ListVersions(catalog=catalog)(server_type=server_type)
     assert [ref.version for ref in offered] == ["1.21.1"]
     await CatalogVersionValidator(catalog=catalog).validate(
-        server_type="vanilla", version="1.21.1"
+        server_type=server_type.value, version="1.21.1"
     )
     await fetcher.aclose()
 

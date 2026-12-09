@@ -50,6 +50,7 @@ from mc_server_dashboard_api.dependencies import (
     require_permission,
     require_platform_admin,
 )
+from mc_server_dashboard_api.http_binary import binary_openapi_response
 from mc_server_dashboard_api.http_body_limit import (
     MULTIPART_OVERHEAD_BYTES,
     RequestBodyLimitRoute,
@@ -913,15 +914,21 @@ async def delete_backup(
 
 @router.get(
     _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
     # Not a problem+json body, so the 206 is declared here (issue #2883).
     responses={
+        status.HTTP_200_OK: binary_openapi_response(_BACKUP_MEDIA_TYPE),
         status.HTTP_206_PARTIAL_CONTENT: {
             "description": "The requested byte range of the archive",
             "content": {_BACKUP_MEDIA_TYPE: {}},
-        }
+        },
     },
 )
-@router.head(_DOWNLOAD_PATH)
+@router.head(
+    _DOWNLOAD_PATH,
+    response_class=StreamingResponse,
+    responses={status.HTTP_200_OK: binary_openapi_response(_BACKUP_MEDIA_TYPE)},
+)
 async def download_backup(
     request: Request,
     community_id: uuid.UUID,

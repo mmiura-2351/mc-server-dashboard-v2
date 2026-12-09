@@ -94,8 +94,9 @@ def _version_ids(payload: object) -> list[str]:
         if not isinstance(entry, dict):
             continue
         version = entry.get("version")
-        if isinstance(version, dict) and "id" in version:
-            ids.append(str(version["id"]))
+        version_id = version.get("id") if isinstance(version, dict) else None
+        if isinstance(version_id, str) and version_id:
+            ids.append(version_id)
     if not ids and versions:
         raise UnknownVersionError("malformed paper response")
     if not ids:
