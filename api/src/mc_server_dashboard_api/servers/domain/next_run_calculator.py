@@ -17,12 +17,18 @@ class NextRunCalculator(abc.ABC):
     """Port: validate cron expressions and compute the next occurrence."""
 
     @abc.abstractmethod
-    def validate(self, expr: str) -> None:
+    def validate(self, expr: str, tz: str, after: dt.datetime) -> None:
         """Raise ``InvalidCronExpressionError`` unless ``expr`` is a valid
-        5-field cron expression.
+        5-field cron expression with an occurrence in the IANA zone ``tz``
+        after ``after``.
 
         The write-path gate: the CRUD use case validates before a cron cadence
         is persisted, so ``next_after`` only ever sees expressions that parse.
+        An expression that parses can still have no occurrence: ``0 0 */30 2
+        1#5`` nowhere, ``* 2 * 3 0L`` in Europe/Berlin, where that hour is
+        skipped by the change to summer time (issue #4807). ``tz`` must
+        already be a known zone, and ``after`` timezone-aware: the use case
+        passes its clock's ``now``.
         """
 
     @abc.abstractmethod
@@ -43,5 +49,6 @@ class NextRunCalculator(abc.ABC):
           passes (``*/30 1 * * *`` there fires four times on 2026-11-01).
 
         ``after`` is any timezone-aware instant; the result is timezone-aware
-        UTC.
+        UTC. Raise ``InvalidCronExpressionError`` when ``expr`` has no
+        occurrence after ``after``.
         """

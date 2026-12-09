@@ -1234,11 +1234,12 @@ class InvalidScheduleCadenceError(InvalidScheduleError):
 
 
 class InvalidCronExpressionError(InvalidScheduleError):
-    """A cron expression failed the ``NextRunCalculator`` syntax validation.
+    """A cron expression failed the ``NextRunCalculator`` validation.
 
-    Raised by the calculator adapter (cron parsing lives outside the stdlib-only
-    domain); distinct from :class:`InvalidScheduleCadenceError`, which covers
-    the cron-XOR-interval shape, not cron syntax.
+    It does not parse, or it has no occurrence in the schedule's timezone
+    (issue #4807). Raised by the calculator adapter (cron parsing lives outside
+    the stdlib-only domain); distinct from :class:`InvalidScheduleCadenceError`,
+    which covers the cron-XOR-interval shape, not the expression itself.
     """
 
 
