@@ -34,6 +34,9 @@ from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
 from mc_server_dashboard_api.fleet.adapters.real_time_events import (
     InProcessRealTimeEvents,
 )
+from mc_server_dashboard_api.servers.adapters.backup_store import (
+    StorageBackupStoreAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.file_store import StorageFileStoreAdapter
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
@@ -41,6 +44,7 @@ from mc_server_dashboard_api.servers.adapters.store_generation import (
 from mc_server_dashboard_api.servers.adapters.unit_of_work import (
     SqlAlchemyUnitOfWork as ServersUnitOfWork,
 )
+from mc_server_dashboard_api.servers.application.backups import RestoreBackup
 from mc_server_dashboard_api.servers.application.groups import (
     AddPlayer,
     AttachGroup,
@@ -50,6 +54,12 @@ from mc_server_dashboard_api.servers.application.groups import (
     RemovePlayer,
 )
 from mc_server_dashboard_api.servers.application.lifecycle import StartServer
+from mc_server_dashboard_api.servers.domain.backup import (
+    Backup,
+    BackupHealth,
+    BackupId,
+    BackupSource,
+)
 from mc_server_dashboard_api.servers.domain.control_plane import CommandOutcome
 from mc_server_dashboard_api.servers.domain.errors import (
     CommandDispatchError,
@@ -140,6 +150,20 @@ async def _set_state(engine: AsyncEngine, server_id: ServerId, state: str) -> No
         )
 
 
+async def _release(engine: AsyncEngine, server_id: ServerId) -> None:
+    """Stand in for a stop whose final snapshot settled: at rest and unassigned."""
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE server SET desired_state = 'stopped', "
+                "observed_state = 'stopped', assigned_worker_id = NULL "
+                "WHERE id = :id"
+            ),
+            {"id": server_id.value},
+        )
+
+
 class _World:
     """One server on the real adapters, plus the handles the tests assert on."""
 
@@ -196,6 +220,40 @@ class _World:
             file_store=self.files,
         )(community_id=self.community_id, server_id=self.server_id)
         return cp
+
+    async def backup(self) -> BackupId:
+        """Archive the store's working set and record the backup's row."""
+
+        ref = uuid.uuid4().hex
+        await StorageBackupStoreAdapter(storage=self.storage).create_from_current(
+            community_id=self.community_id, server_id=self.server_id, storage_ref=ref
+        )
+        backup = Backup(
+            id=BackupId.new(),
+            server_id=self.server_id,
+            storage_ref=ref,
+            size_bytes=None,
+            source=BackupSource.MANUAL,
+            health=BackupHealth.HEALTHY,
+            created_by=None,
+            created_at=_NOW,
+        )
+        async with self.uow() as uow:
+            await uow.backups.add(backup)
+            await uow.commit()
+        return backup.id
+
+    async def restore(self, backup_id: BackupId) -> None:
+        await RestoreBackup(
+            uow=self.uow(),
+            backup_store=StorageBackupStoreAdapter(storage=self.storage),
+            file_store=self.files,
+            clock=FakeClock(_NOW),
+        )(
+            community_id=self.community_id,
+            server_id=self.server_id,
+            backup_id=backup_id,
+        )
 
 
 @pytest.fixture
@@ -415,3 +473,43 @@ async def test_a_start_kept_on_a_busy_worker_leaves_the_change_owed(
     assert server is not None
     assert server.assigned_worker_id == _WORKER
     assert server.observed_state is ObservedState.UNKNOWN
+
+
+# 41 fsyncs on the fs backend, at 10 s each plus 30 s (issue #3651).
+@pytest.mark.timeout(41 * 10 + 30)
+async def test_a_restore_does_not_bring_back_an_operator_removed_before_a_launch(
+    world: _World,
+) -> None:
+    # Issue #4822. The backup still names the removed operator, and the launch in
+    # between cleared the mark the removal left. The restore republishes the
+    # backup's ops.json; the next start must launch on the group's union anyway.
+    removed = uuid.uuid4()
+    group_id = await _attached_op_group(world, removed)
+    kept = uuid.uuid4()
+    await AddPlayer(uow=world.uow(), file_store=world.files)(
+        community_id=world.community_id,
+        group_id=group_id,
+        player_uuid=kept,
+        username="kept_player",
+    )
+    backup_id = await world.backup()
+    await RemovePlayer(uow=world.uow(), file_store=world.files)(
+        community_id=world.community_id,
+        group_id=group_id,
+        player_uuid=removed,
+    )
+    await world.start()
+    await _release(world.engine, world.server_id)
+
+    await world.restore(backup_id)
+    cp = await world.start()
+
+    assert [e["uuid"] for e in json.loads((await world.hydrated())["ops.json"])] == [
+        str(kept)
+    ]
+    assert cp.dispatched == [
+        ("hydrate", _WORKER, world.server_id),
+        ("start", _WORKER, world.server_id),
+    ]
+    async with world.uow() as uow:
+        assert await uow.groups.list_sync_pending(world.server_id) == []

@@ -766,6 +766,65 @@ async def test_import_rejects_malformed_json() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("size", "refused"), [(2 * 1024 * 1024, False), (2 * 1024 * 1024 + 1, True)]
+)
+async def test_import_reads_a_descriptor_up_to_2_mib(size: int, refused: bool) -> None:
+    # The cap DEPLOYMENT.md Section 11 states (issue #4836). The padding is
+    # whitespace after the JSON value, so only the size can refuse it.
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    archive = _zip({EXPORT_METADATA_FILENAME: _metadata().ljust(size)})
+    if refused:
+        with pytest.raises(InvalidExportMetadataError, match="metadata too large"):
+            await imp(
+                community_id=CommunityId(uuid.uuid4()),
+                name="x",
+                content=io.BytesIO(archive),
+            )
+        assert len(dst_uow.servers.by_id) == 0
+    else:
+        await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="x",
+            content=io.BytesIO(archive),
+        )
+        assert len(dst_uow.servers.by_id) == 1
+
+
+@pytest.mark.parametrize(("rows", "refused"), [(4000, False), (4001, True)])
+async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) -> None:
+    # The cap DEPLOYMENT.md Section 11 states (issue #4836).
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    entries = [
+        _plugin_entry(rel_path=f"mods/{i}.jar", filename=f"{i}.jar")
+        for i in range(rows)
+    ]
+    archive = _zip(
+        {EXPORT_METADATA_FILENAME: _metadata(server_type="fabric", plugins=entries)}
+    )
+    if refused:
+        with pytest.raises(InvalidExportMetadataError, match="too many plugin entries"):
+            await imp(
+                community_id=CommunityId(uuid.uuid4()),
+                name="x",
+                content=io.BytesIO(archive),
+            )
+        assert len(dst_uow.servers.by_id) == 0
+    else:
+        server = await imp(
+            community_id=CommunityId(uuid.uuid4()),
+            name="x",
+            content=io.BytesIO(archive),
+        )
+        assert len(await dst_uow.plugins.list_for_server(server.id)) == rows
+
+
 async def test_import_assigns_game_port() -> None:
     community = uuid.uuid4()
     dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
@@ -1299,6 +1358,71 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     # The id should be fresh (not the source server's id).
     assert p.id != plugin.id
     assert p.server_id == server.id
+
+
+def _modrinth_mod(*, server_id: uuid.UUID, i: int) -> ServerPlugin:
+    # A row shaped like a real Modrinth mod's: full digests, two manifest
+    # dependencies and one catalog dependency (issue #4836).
+    name = f"example-mod-{i:02d}"
+    jar = f"{name}-fabric-1.4.{i}+1.20.4.jar"
+    return replace(
+        _plugin(server_id=server_id, mod_identifier=name),
+        rel_path=f"mods/{jar}",
+        filename=jar,
+        description="A one-sentence Modrinth summary of what this mod adds to a game.",
+        source_project_id=f"Pr0j{i:04d}",
+        source_version_id=f"Ver5{i:04d}",
+        version_number=f"1.4.{i}+1.20.4",
+        checksum_sha512="a" * 128,
+        sha256="b" * 64,
+        size_bytes=400_000,
+        mc_versions=["~1.20.4"],
+        dependencies=[
+            {
+                "mod_identifier": dep,
+                "version_range": rng,
+                "required": True,
+                "conflict": False,
+            }
+            for dep, rng in (("fabric-api", ">=0.91.0"), ("cloth-config", ">=13.0.0"))
+        ],
+    )
+
+
+async def test_an_export_of_60_modrinth_mods_imports() -> None:
+    # Its descriptor passes 64 KiB, the cap the import had (issue #4836).
+    community, src_id = uuid.uuid4(), uuid.uuid4()
+    src_uow, src_store = FakeUnitOfWork(), FakeFileStore()
+    src_uow.servers.seed(
+        _server(community_id=community, server_id=src_id, server_type=ServerType.FABRIC)
+    )
+    for i in range(60):
+        row = _modrinth_mod(server_id=src_id, i=i)
+        src_uow.plugins.seed(row)
+        src_store.files[row.rel_path] = b"\x00jar"
+    export = ExportServer(uow=src_uow, clock=FakeClock(_NOW), file_store=src_store)
+    archive = await _drain(
+        (
+            await export(
+                community_id=CommunityId(community), server_id=ServerId(src_id)
+            )
+        ).stream
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+        assert zf.getinfo(EXPORT_METADATA_FILENAME).file_size > 64 * 1024
+
+    dst_uow, dst_store = FakeUnitOfWork(), FakeFileStore()
+    imp = ImportServer(
+        create_server=_create_server(dst_uow, dst_store), file_store=dst_store
+    )
+    server = await imp(
+        community_id=CommunityId(community),
+        name="imported",
+        content=io.BytesIO(archive),
+    )
+
+    imported = await dst_uow.plugins.list_for_server(server.id)
+    assert len(imported) == 60
 
 
 async def test_import_old_archive_without_plugins_succeeds() -> None:

@@ -1533,6 +1533,9 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 - Profile (username/email) edit, password change (current + new + confirm),
   logout, delete account (typed confirm + password). Enter in the delete
   dialog's password field confirms, as its button does, once both are filled.
+  An empty username, email, current password or new password, or a username
+  or email the API trims to nothing, is an inline error before anything is
+  sent (#4776).
 
 ### 6.12 Admin area
 - **Overview**: worker count by status, total servers running, global backup
@@ -1725,7 +1728,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   (`POST …/plugins`, multipart); **Browse** opens the Modrinth catalog modal — a
   debounced search (`GET …/catalog/search`) whose hits open a project detail
   view with a per-version install picker (`POST …/catalog/install`) that marks
-  the already-installed version.
+  the already-installed version. For a project already installed, every other
+  version offers **Update** instead, which is the row's update
+  (`POST …/plugins/{id}/update`) to that version, older ones included: the
+  catalog install refuses a second version of an installed project with 409
+  `plugin_already_exists`.
 - Dependency health: a validation checklist under the table
   (`GET …/plugins/validate`) flags missing dependencies, unsatisfied
   version ranges, conflicts, and MC-version mismatches, or shows an all-clear
