@@ -99,6 +99,26 @@ async def test_lists_distinct_mc_versions_newest_first() -> None:
 
 
 @pytest.mark.asyncio
+async def test_lists_no_mc_version_without_an_installer_or_a_promoted_build() -> None:
+    """Forge publishes no installer before 1.5.2 and promotes no 1.7.10_pre4 build
+    (issue #4747)."""
+    metadata = _metadata(
+        "1.1-1.3.4.29",
+        "1.4.7-6.6.2.534",
+        "1.5.1-7.7.2.682",
+        "1.5.2-7.8.1.738",
+        "1.7.2-10.12.2.1161-mc172",
+        "1.7.10_pre4-10.12.2.1139-prerelease",
+        "1.7.10-10.13.4.1614-1.7.10",
+    )
+    catalog = ForgeCatalog(
+        fetcher=FakeDocumentFetcher(texts={_METADATA_URL: metadata}, payloads={})
+    )
+    versions = await catalog.list_versions(ServerType.FORGE)
+    assert [v.version for v in versions] == ["1.7.10", "1.7.2", "1.5.2"]
+
+
+@pytest.mark.asyncio
 async def test_resolves_recommended_build_with_sha1() -> None:
     catalog, _ = _catalog()
     source = await catalog.resolve(ServerType.FORGE, "1.21.8")
