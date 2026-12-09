@@ -450,6 +450,7 @@ Execution backend: `container` (the only backend provided).
 | GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). A `since` or `until` with no UTC instant is `422 validation_error`: one whose offset moves it before year 1 or past year 9999 in UTC, or one with no offset, which is read as the API host's local time, on the first or the last day of that range, as is an `offset` past 2^63-1, PostgreSQL's largest `bigint`, here and on `/communities/{cid}/audit`, `/admin/users`, `/admin/communities` and `…/{sid}/sessions` (#4521). |
 | GET | `/communities/{cid}/audit` | Community-scoped audit (same filters minus `community`). |
 | GET | `/backups/statistics` `[A]` | Global backup statistics. |
+| GET | `/admin/servers/statistics` `[A]` | `{running}`: the number of servers whose `observed_state` is `running`, in every community (#4805). The other six observed states are not counted, whatever the desired state. After an API restart, or for a Worker that is offline, the count reflects what the Workers have reported (Section 2.6). Not audited. |
 | GET | `/storage/capacity` `[A]` | The store's free space as last measured (#4151): `{level, probe, total_bytes, free_bytes, measured_at, warn_below_percent, refuse_below_percent}`. `level` is `low` below `refuse_below_percent` free, where scheduled backups are skipped ([`CONFIGURATION.md`](../app/CONFIGURATION.md) Section 5.14), `warn` below `warn_below_percent`, `ok` at or above it, and `unknown` with no probe (`probe` null), before the first reading, or when the last one is more than five minutes old; the figures are then the last reading's, null before there is one. Always 200: it answers from the API's cached reading ([`STORAGE.md`](../app/STORAGE.md) Section 7.5). |
 | GET | `/healthz` · `/readyz` | Liveness / readiness (ops-facing, not UI-core). The Prometheus exposition is not on this API — it has its own listener. |
 | GET | `/meta` | Deployment facts the Web UI reads before a server exists: `{relay_enabled, bedrock_enabled, default_memory_limit_mb, max_memory_limit_mb}`. Requires authentication. Used by the create wizard to decide whether to surface the game-port control (relay mode auto-allocates), and by the plugins tab to decide whether to show the Bedrock/Geyser discovery hint (`bedrock_enabled` = `relay_enabled` AND the deployment's Bedrock capability flag). |
@@ -1541,7 +1542,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   sent (#4776).
 
 ### 6.12 Admin area
-- **Overview**: worker count by status, total servers running, global backup
+- **Overview**: worker count by status, the number of servers observed
+  `running` from `GET /admin/servers/statistics` (#4805), global backup
   stats, jar-pool stats, and a Storage tile from `GET /storage/capacity`
   (#4151). The tile shows the free space, the total and the percent free, cut
   (not rounded) to one decimal, with a pill per level (`ok`, `low` at `warn`,

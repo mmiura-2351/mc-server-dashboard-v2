@@ -80,6 +80,10 @@ const BACKUP_STATS = {
 
 const JAR_POOL = { count: 14, total_bytes: 2_040_109_466 };
 
+// 5 servers observed running, while the workers' assigned_count sums to 3: a
+// drain marks servers stopped before they stop (#4805).
+const SERVER_STATS = { running: 5 };
+
 // 1 TiB with 14.96% free: below the 15% the API warns at (#4151).
 const CAPACITY = {
   level: "warn",
@@ -106,6 +110,8 @@ function signedInAs(user: typeof ADMIN, capacity: unknown = CAPACITY) {
       return Promise.resolve(jsonResponse(BACKUP_STATS));
     if (url === "/api/versions/jar-pool/stats")
       return Promise.resolve(jsonResponse(JAR_POOL));
+    if (url === "/api/admin/servers/statistics")
+      return Promise.resolve(jsonResponse(SERVER_STATS));
     if (url === "/api/storage/capacity")
       return Promise.resolve(jsonResponse(capacity));
     return Promise.resolve(tokenResponse());
@@ -186,9 +192,10 @@ describe("admin overview stats", () => {
       ),
     ).toBeInTheDocument();
 
-    // Servers running = sum of assigned_count (2 + 1 + 0 = 3).
+    // Servers running = the servers observed running, not the sum of
+    // assigned_count (2 + 1 + 0 = 3) (#4805).
     const serversTile = tileByLabel(t("admin.overview.servers"));
-    expect(serversTile.querySelector(".value")?.textContent).toBe("3");
+    expect(serversTile.querySelector(".value")?.textContent).toBe("5");
 
     // Backup count + size and jar-pool stats render.
     const backupsTile = tileByLabel(t("admin.overview.backups"));
@@ -287,7 +294,7 @@ describe("admin overview stats", () => {
     expect(
       tileByLabel(t("admin.overview.servers")).querySelector(".value")
         ?.textContent,
-    ).toBe("3");
+    ).toBe("5");
     expect(
       tileByLabel(t("admin.overview.backups")).querySelector(".value")
         ?.textContent,
