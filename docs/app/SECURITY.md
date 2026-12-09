@@ -1275,15 +1275,17 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    Whoever asks, a community that still holds a server is refused `409
    community_has_servers` (issue #3218).
 2. **Listing, stopping and deleting its servers** (issue #3275, the owner's
-   decision of 2026-11-17). Three routes on the admin axis, gated by the
+   decision of 2026-11-17), and clearing a torn hold (issue #3204). Four routes
+   on the admin axis, gated by the
    platform-admin flag (`require_platform_admin`) rather than by membership, in
    `servers/api/servers.py`:
 
    | Route | Runs | Answers | Audit row |
    |---|---|---|---|
-   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal` | none (a read) |
-   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same six fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
+   | `GET /admin/communities/{cid}/servers` | `ListServers` | per server: `id`, `name`, `desired_state`, `observed_state`, `worker_assigned`, `final_snapshot_refusal`, `working_set_torn_worker_id` | none (a read) |
+   | `POST /admin/communities/{cid}/servers/{sid}/stop` | `StopServer`, graceful | the same seven fields | `server:admin_stop`: `success`, or `denied` / `error` on a refused or failed stop |
    | `DELETE /admin/communities/{cid}/servers/{sid}` | `DeleteServer` | `204` | `server:admin_delete`: `success`, or `error` on a delete that failed after its prune began ([`DATABASE.md`](DATABASE.md) Section 9) |
+   | `POST /admin/communities/{cid}/servers/{sid}/clear-torn-working-set` | `ClearTornWorkingSet` | `204`, idempotent | `server:admin_clear_torn_working_set`: `success` |
 
    They run the member routes' use cases and give the member routes' answers.
    A delete needs the server at rest with no Worker still holding it (`409
@@ -1294,12 +1296,14 @@ left to clean up: an abandoned one, an abuse case, an owner who left.
    so the community's own audit log shows the intervention under a code a
    member's stop or delete does not use.
 
-   The six fields are what the stop and delete controls read: `name`
+   The seven fields are what the admin's controls read: `name`
    identifies the server and is the delete's typed confirmation, the two
-   states with `worker_assigned` decide whether a stop or a delete applies, and
+   states with `worker_assigned` decide whether a stop or a delete applies,
    `final_snapshot_refusal` says a refused final snapshot holds the server, so
    a stop that finds its Worker gone is worded as one that releases nothing
-   (#4344). The
+   (#4344), and `working_set_torn_worker_id` names the Worker that holds the
+   server's world torn, whose hold the clear lifts once the world is recovered
+   ([`STORAGE.md`](STORAGE.md) Section 4.7). The
    member list and read answer `ServerResponse`, which carries the
    configuration, the join address and the crash detail, so those routes keep
    `allow_platform_admin` off.

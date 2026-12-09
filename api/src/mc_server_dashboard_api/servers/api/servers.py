@@ -14,7 +14,8 @@ The platform-admin cleanup routes (issue #3275) live here too, under
 platform-admin flag rather than by membership. They run the same ``ListServers``,
 ``StopServer`` and ``DeleteServer`` as the member routes, through the same error
 translation, but answer only :class:`AdminServerResponse` (what a stop and a
-delete need) and record their own audit codes. Every other server route stays
+delete need) and record their own audit codes. Beside them, the clear of a torn
+working set's mark (issue #3204) has no member route. Every other server route stays
 membership-scoped for a platform admin (docs/app/SECURITY.md Section 7).
 
 The router is thin: it resolves use cases via dependency injection, runs them, and
