@@ -349,13 +349,21 @@ async def test_get_project_encodes_slug_in_url_path() -> None:
     assert "my%20mod%2Fv2" in captured_urls[0]
 
 
-async def test_get_json_html_body_raises_catalog_unavailable() -> None:
-    """An HTML body on HTTP 200 raises CatalogUpstreamFailedError."""
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"<html><body>Service Unavailable</body></html>", id="html"),
+        # ``json.loads`` raises RecursionError for it, not ValueError (#4740).
+        pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-parser"),
+    ],
+)
+async def test_get_json_unreadable_body_raises_catalog_unavailable(
+    body: bytes,
+) -> None:
+    """A 200 body it cannot read as JSON raises CatalogUpstreamFailedError."""
 
     def _handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            200, content=b"<html><body>Service Unavailable</body></html>"
-        )
+        return httpx2.Response(200, content=body)
 
     transport = httpx2.MockTransport(_handler)
     catalog = ModrinthCatalog(base_url="https://api.modrinth.com/v2")
