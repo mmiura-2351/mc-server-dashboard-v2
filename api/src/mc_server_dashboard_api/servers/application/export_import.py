@@ -149,10 +149,11 @@ _PROPERTIES_FILENAME = "server.properties"
 # issue measured them. So 2 MiB holds about 1,000 rows of the largest, and
 # about 800 once each grows by the few hundred bytes the dependency-matching
 # fields (#4742-#4745) are planned to add. The cap also bounds the memory a
-# hostile descriptor takes: at most about 50 MiB of parsed objects (an empty list
-# or object every three bytes), held until the import ends, for each of the
-# ``ADMITTED_ARCHIVE_UPLOADS`` (4) imports admitted at a time. The member is read
-# in chunks so the guard trips mid-decompression, not after.
+# hostile descriptor takes. The crafted ones measured, each in a process of its
+# own, held at most 88 MiB until the import ended and peaked at 91 MiB while
+# their entries were checked, and ``ADMITTED_ARCHIVE_UPLOADS`` (4) imports are
+# admitted at a time: about 4 x 90 MiB in all. The member is read in chunks so
+# the guard trips mid-decompression, not after.
 _MAX_METADATA_BYTES = 2 * 1024 * 1024
 _METADATA_CHUNK_BYTES = 16 * 1024
 
@@ -471,7 +472,9 @@ class ImportServer:
     backup upload and the files upload's extract (:mod:`.archive_validation`,
     issue #3912), and so does the check of the plugin entries (issue #4836), so a
     crafted import can hold a thread of that pool but none of the default
-    executor's, nor the event loop.
+    executor's. It still holds the event loop at times, as that thread keeps the
+    GIL through the descriptor's parse and through a garbage collection: a
+    crafted one-row 2 MiB descriptor held it for up to about 250 ms.
 
     ``content`` is the request's spooled upload (issue #3365), which the request
     owns. Each read takes it where it lies, and the read of the entries to
