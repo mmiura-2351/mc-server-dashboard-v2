@@ -546,6 +546,31 @@ func (f *fakeDocker) List(ctx context.Context, _, _ string) ([]Container, error)
 	return f.listResult, f.listErr
 }
 
+// PublishedPorts reports the last created container's publications, as a daemon
+// reports them once the container has started (assignHostPorts).
+func (f *fakeDocker) PublishedPorts(context.Context, string) ([]PortMapping, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return assignHostPorts(f.createSpec.Ports), nil
+}
+
+// fakeAssignedHostPort is the host port the fake daemons give a port published
+// with no host port, as a daemon picks one at the start (issue #4746). No test
+// publishes a container port with this number.
+const fakeAssignedHostPort = "32771"
+
+// assignHostPorts is ports as the daemon publishes them: each one with no host
+// port at fakeAssignedHostPort.
+func assignHostPorts(ports []PortMapping) []PortMapping {
+	published := slices.Clone(ports)
+	for n := range published {
+		if published[n].HostPort == "" {
+			published[n].HostPort = fakeAssignedHostPort
+		}
+	}
+	return published
+}
+
 // ctxFollowReader is a log follow with nothing to send: Read blocks until ctx is
 // cancelled, as the Engine client's response body does.
 type ctxFollowReader struct{ ctx context.Context }

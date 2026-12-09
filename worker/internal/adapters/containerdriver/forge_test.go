@@ -263,6 +263,19 @@ func (f *forgeFakeDocker) List(_ context.Context, _, _ string) ([]Container, err
 	return containers, nil
 }
 
+// PublishedPorts reports the publications of the container created under id, as
+// a daemon reports them once the container has started (assignHostPorts).
+func (f *forgeFakeDocker) PublishedPorts(_ context.Context, id string) ([]PortMapping, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, spec := range slices.Backward(f.createSpecs) {
+		if spec.Name == id {
+			return assignHostPorts(spec.Ports), nil
+		}
+	}
+	return nil, errNotFound
+}
+
 func (f *forgeFakeDocker) Logs(ctx context.Context, id string) (io.ReadCloser, error) {
 	f.mu.Lock()
 	body := strings.NewReader(f.logBodies[id])

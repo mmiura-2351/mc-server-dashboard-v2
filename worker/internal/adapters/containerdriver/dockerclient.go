@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -411,6 +412,12 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 			Source      string `json:"Source"`
 			Destination string `json:"Destination"`
 		} `json:"Mounts"`
+		Ports []struct {
+			IP          string `json:"IP"`
+			PrivatePort int    `json:"PrivatePort"`
+			PublicPort  int    `json:"PublicPort"`
+			Type        string `json:"Type"`
+		} `json:"Ports"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/containers/json", q, nil, &raw); err != nil {
 		return nil, err
@@ -429,7 +436,41 @@ func (c *EngineClient) List(ctx context.Context, labelKey, labelValue string) ([
 				workingDir = m.Source
 			}
 		}
-		out = append(out, Container{ID: r.ID, Name: name, State: r.State, Labels: r.Labels, WorkingDir: workingDir})
+		// An exposed port the daemon did not publish is listed with no PublicPort.
+		var ports []PortMapping
+		for _, p := range r.Ports {
+			if p.Type == "tcp" && p.PublicPort != 0 {
+				ports = append(ports, PortMapping{
+					ContainerPort: strconv.Itoa(p.PrivatePort), HostIP: p.IP, HostPort: strconv.Itoa(p.PublicPort),
+				})
+			}
+		}
+		out = append(out, Container{ID: r.ID, Name: name, State: r.State, Labels: r.Labels, WorkingDir: workingDir, Ports: ports})
+	}
+	return out, nil
+}
+
+// PublishedPorts returns the host bindings of the container's published TCP
+// ports, as the daemon reports them once the container has started (issue
+// #4746).
+func (c *EngineClient) PublishedPorts(ctx context.Context, id string) ([]PortMapping, error) {
+	var resp struct {
+		NetworkSettings struct {
+			Ports map[string][]portBinding `json:"Ports"`
+		} `json:"NetworkSettings"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/"+id+"/json", nil, nil, &resp); err != nil {
+		return nil, err
+	}
+	var out []PortMapping
+	for key, bindings := range resp.NetworkSettings.Ports {
+		port, ok := strings.CutSuffix(key, "/tcp")
+		if !ok {
+			continue
+		}
+		for _, b := range bindings {
+			out = append(out, PortMapping{ContainerPort: port, HostIP: b.HostIP, HostPort: b.HostPort})
+		}
 	}
 	return out, nil
 }

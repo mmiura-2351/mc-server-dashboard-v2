@@ -108,6 +108,11 @@ type dockerAPI interface {
 	// List returns the containers carrying the given label key/value pair,
 	// including stopped ones, each with its Engine container State (issue #336).
 	List(ctx context.Context, labelKey, labelValue string) ([]Container, error)
+	// PublishedPorts returns the host interface and port the daemon published
+	// each of the container's TCP ports on. A port published with no host port
+	// gets one from the daemon when the container starts, so the driver reads it
+	// after the start (issue #4746).
+	PublishedPorts(ctx context.Context, id string) ([]PortMapping, error)
 	// Logs opens a following stdout+stderr log stream for a running container
 	// (FR-MON-2). The returned reader carries Docker's multiplexed stream frames
 	// (non-TTY); the caller demuxes them. Closing the reader ends the follow.
@@ -191,7 +196,9 @@ type LogConfig struct {
 	Config map[string]string `json:"Config,omitempty"`
 }
 
-// PortMapping publishes a container TCP port on a host interface/port.
+// PortMapping publishes a container TCP port on a host interface/port. An empty
+// HostPort leaves the daemon to pick a free one when the container starts (issue
+// #4746).
 type PortMapping struct {
 	ContainerPort string
 	HostIP        string
@@ -214,6 +221,9 @@ type Container struct {
 	// watches while it stops the container (issue #3445). Empty when the container
 	// has no such mount.
 	WorkingDir string
+	// Ports are the container's TCP ports the daemon published on the host. With
+	// no network the sweep dials an orphan's RCON at its host port (issue #4746).
+	Ports []PortMapping
 }
 
 // ContainerInfo is the subset of a container inspection the driver needs to
