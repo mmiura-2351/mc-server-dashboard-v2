@@ -59,8 +59,10 @@ _RESOURCE_PACK_PROMPT_KEY = "resource-pack-prompt"
 _SYNC_CHUNK_WRITES_KEY = "sync-chunk-writes"
 
 # The in-container RCON port the worker connects to (issue #335). It is never
-# published to the host (the container driver drops the host RCON publication,
-# #218), so a fixed value is fine across servers.
+# published to the host at this port: the container driver drops the host RCON
+# publication when it has a network (#218), and publishes it on a host port the
+# Docker daemon assigns per server when it has none (#4746). So a fixed value is
+# fine across servers.
 RCON_PORT = 25575
 
 # The number of random bytes behind the per-server RCON password (issue #335). The
