@@ -52,6 +52,10 @@ _METADATA_URL = f"{_MAVEN}/maven-metadata.xml"
 _PROMOTIONS_URL = (
     "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
 )
+# Forge publishes no installer before MC 1.5.2 and promotes no build of
+# ``1.7.10_pre4``, so no start can provision those versions (issue #4747).
+_FIRST_INSTALLER_MC = (1, 5, 2)
+_UNPROMOTED_MC = frozenset({"1.7.10_pre4"})
 
 
 def _installer_url(full_version: str) -> str:
@@ -81,6 +85,7 @@ class ForgeCatalog(VersionCatalog):
         return [
             VersionRef(server_type=ServerType.FORGE, version=mc)
             for mc in _distinct_mc_versions(metadata)
+            if _mc_sort_key(mc) >= _FIRST_INSTALLER_MC and mc not in _UNPROMOTED_MC
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
