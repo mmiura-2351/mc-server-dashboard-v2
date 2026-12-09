@@ -129,6 +129,20 @@ function filesBase(communityId: string, serverId: string): string {
 /** Maximum file upload size (512 MiB). */
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 
+/** The `<input>` types the user types no text into; every other is a text field. */
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
 /** Join a directory rel-path and a child name into a POSIX rel-path. */
 function joinPath(dir: string, name: string): string {
   return dir === "" ? name : `${dir}/${name}`;
@@ -1170,13 +1184,16 @@ export function ServerFilesTab({
       if (topmostDialog() !== null || isComposing(e)) {
         return;
       }
-      // Skip when a text input / textarea / contenteditable is focused — the
-      // user is typing, not issuing a file command.
-      const tag = (e.target as HTMLElement).tagName;
+      // Skip when a text field / textarea / contenteditable is focused — the
+      // user is typing, not issuing a file command. A checkbox or another
+      // control lets the keys through: a click on a row's checkbox focuses
+      // it, and the keys act on the selection it just made (#4785).
+      const target = e.target as HTMLElement;
       if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        (e.target as HTMLElement).isContentEditable
+        (target instanceof HTMLInputElement &&
+          !NON_TEXT_INPUT_TYPES.has(target.type)) ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable
       ) {
         return;
       }
@@ -1267,6 +1284,10 @@ export function ServerFilesTab({
       }
 
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        // A radio moves its group's choice with the arrows.
+        if (target instanceof HTMLInputElement && target.type === "radio") {
+          return;
+        }
         if (!listing.data || listing.data.entries.length === 0) return;
         e.preventDefault();
         // Only the rows that open are focusable; a symlink or special file is
