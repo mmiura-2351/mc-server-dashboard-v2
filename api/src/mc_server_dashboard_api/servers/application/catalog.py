@@ -468,12 +468,14 @@ class InstallFromCatalog:
 
                 # Guard: reject a second version of the same Modrinth project
                 # on this server (issue #1332). Two versions of one mod crash
-                # or produce undefined behavior at MC runtime.
+                # or produce undefined behavior at MC runtime. The request may
+                # name the project by slug, so the guard and the row use the
+                # canonical id the catalog answered with (issue #4738).
                 by_project = await self.uow.plugins.get_by_source_project_id(
-                    server_id, project_id
+                    server_id, project.project_id
                 )
                 if by_project is not None:
-                    raise PluginAlreadyExistsError(project_id)
+                    raise PluginAlreadyExistsError(project.project_id)
 
                 # A file that is not this jar at the name the jar is written to
                 # is refused before the row is added (issue #4684).
@@ -502,7 +504,7 @@ class InstallFromCatalog:
                     # Provenance follows the catalog that served the project:
                     # Modrinth or GeyserMC (Floodgate-Spigot, issue #1905).
                     source=PluginSource(project.source),
-                    source_project_id=project_id,
+                    source_project_id=project.project_id,
                     source_version_id=version_id,
                     version_number=version.version_number,
                     checksum_sha512=file.sha512 or None,
