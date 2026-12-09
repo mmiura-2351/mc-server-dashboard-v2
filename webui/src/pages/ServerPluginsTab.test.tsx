@@ -1380,7 +1380,9 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
     });
   });
 
-  it("shows 'Update' on other versions of an installed project", async () => {
+  // The catalog install refuses a second version of an installed project
+  // (409 plugin_already_exists), so "Update" takes the row's route (#4783).
+  it("updates another version of an installed project through the row's update route", async () => {
     const installed = plugin({
       source: "modrinth",
       source_project_id: "PROJ1",
@@ -1404,6 +1406,11 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
         },
       ],
     });
+    mockApi.post.mockImplementation((url: string) =>
+      url.endsWith("/catalog/install")
+        ? Promise.reject(new ApiError(409, { reason: "plugin_already_exists" }))
+        : Promise.resolve(installed),
+    );
     renderTab();
     await waitFor(() => {
       expect(screen.getByText("Browse Modrinth")).toBeInTheDocument();
@@ -1418,12 +1425,98 @@ describe("Modrinth modal: installed version indicator (issue #1350)", () => {
     );
 
     // The other version shows "Update" button.
-    await waitFor(() => {
+    const update = await waitFor(() => {
       // Find the Update button in the version list.
       const updateButtons = screen
         .getAllByText("Update")
         .filter((el) => el.tagName === "BUTTON");
       expect(updateButtons).toHaveLength(1);
+      return updateButtons[0] as HTMLElement;
+    });
+    fireEvent.click(update);
+
+    await waitFor(() => {
+      expect(mockApi.post).toHaveBeenCalledWith(
+        expect.stringContaining("/plugins/p1/update"),
+        { body: JSON.stringify({ version_id: "V2" }) },
+      );
+    });
+    expect(mockApi.post).not.toHaveBeenCalledWith(
+      expect.stringContaining("/catalog/install"),
+      expect.anything(),
+    );
+  });
+
+  it("marks the new version installed after an update from the project view", async () => {
+    const installed = plugin({
+      source: "modrinth",
+      source_project_id: "PROJ1",
+      source_version_id: "V1",
+    });
+    // The helper serves this array, so the list fetched after the update
+    // holds the new version.
+    const pluginsList = [installed];
+    mockBrowseAndDetail({
+      plugins: pluginsList,
+      projectId: "PROJ1",
+      versions: [
+        {
+          version_id: "V1",
+          version_number: "0.5.0",
+          name: "Sodium 0.5.0",
+          game_versions: ["1.21"],
+        },
+        {
+          version_id: "V2",
+          version_number: "0.6.0",
+          name: "Sodium 0.6.0",
+          game_versions: ["1.21"],
+        },
+      ],
+    });
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/p1/update")) {
+        pluginsList[0] = plugin({
+          source: "modrinth",
+          source_project_id: "PROJ1",
+          source_version_id: "V2",
+          version_number: "0.6.0",
+        });
+        return Promise.resolve(pluginsList[0]);
+      }
+      return Promise.reject(
+        new ApiError(409, { reason: "plugin_already_exists" }),
+      );
+    });
+    renderTab();
+    await waitFor(() => {
+      expect(screen.getByText("Browse Modrinth")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("Browse Modrinth"));
+    await waitFor(() => {
+      expect(screen.getByText("Rendering engine")).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByText("Rendering engine").closest("button") as HTMLElement,
+    );
+    const update = await waitFor(() => {
+      const [button] = screen
+        .getAllByText("Update")
+        .filter((el) => el.tagName === "BUTTON");
+      expect(button).toBeDefined();
+      return button as HTMLElement;
+    });
+    const dialog = update.closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(update);
+
+    expect(
+      await screen.findByText(t("plugins.updated").replace("{Noun}", "Mod")),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      const row = within(dialog)
+        .getByText("0.6.0")
+        .closest(".plugins-version-row") as HTMLElement;
+      expect(within(row).getByText("Installed")).toBeInTheDocument();
     });
   });
 
