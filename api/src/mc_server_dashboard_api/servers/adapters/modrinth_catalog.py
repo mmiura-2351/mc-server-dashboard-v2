@@ -274,13 +274,17 @@ class ModrinthCatalog(CatalogProvider):
             )
             for f in v.get("files", [])
         ]
+        # A dependency with no project, such as a modpack's external file named
+        # only by ``file_name``, has nothing to install, check or show, so it is
+        # left out (issue #4737).
         dependencies = [
             CatalogDependency(
                 version_id=d.get("version_id"),
-                project_id=d.get("project_id", ""),
+                project_id=d["project_id"],
                 dependency_type=d.get("dependency_type", "required"),
             )
             for d in v.get("dependencies", [])
+            if d.get("project_id")
         ]
         return CatalogVersion(
             version_id=v["id"],
