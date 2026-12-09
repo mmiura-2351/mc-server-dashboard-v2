@@ -12,12 +12,14 @@ Five finding kinds:
   plugin's ``provides`` list. This catches the canonical "Fabric API entirely
   absent" failure.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
-  Modrinth-sourced plugin (issue #1321) whose ``project_id`` is not present
-  anywhere in the set. Catalog deps live in a different namespace from manifest
-  deps: they are keyed by ``project_id`` and satisfied iff some installed plugin
-  has a matching ``source_project_id``. Many mods (e.g. Roughly Enough Items)
-  declare deps only in their Modrinth metadata, not the jar manifest, so this
-  surfaces what the manifest-driven ``missing_deps`` cannot. Captured at ingest.
+  Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
+  the set. Catalog deps live in a different namespace from manifest deps: they
+  are keyed by ``project_id`` and satisfied when some installed plugin has a
+  matching ``source_project_id``, or when the dep's slug is a manifest id the
+  set provides, as a jar uploaded by hand does (issue #4742). Many mods (e.g.
+  Roughly Enough Items) declare deps only in their Modrinth metadata, not the
+  jar manifest, so this surfaces what the manifest-driven ``missing_deps``
+  cannot. Captured at ingest.
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but the
   present plugin's ``version_number`` does not satisfy the required
   ``version_range``. The range is evaluated by
@@ -48,8 +50,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
+    ProvidedSet,
     incompatible_catalog_deps,
-    installed_project_ids,
+    provided_set,
     required_catalog_deps,
 )
 from mc_server_dashboard_api.servers.application.version_range import version_satisfies
@@ -142,36 +145,17 @@ def validate_plugin_set(
     """Run the phase-B validation pass over a server's installed plugin set."""
 
     loader = _loader_dialect(server_type)
-    provided = _provided_versions(plugins)
+    provided = provided_set(plugins)
     missing_deps, version_unsatisfied = _required_dep_findings(
-        plugins, provided, loader
+        plugins, provided.versions, loader
     )
     return PluginValidation(
         missing_deps=missing_deps,
-        missing_catalog_deps=_missing_catalog_deps(plugins),
+        missing_catalog_deps=_missing_catalog_deps(plugins, provided),
         version_unsatisfied=version_unsatisfied,
-        conflicts=_conflicts(plugins, provided, loader),
+        conflicts=_conflicts(plugins, provided.versions, loader),
         mc_mismatch=_mc_mismatch(plugins, mc_version, loader),
     )
-
-
-def _provided_versions(plugins: list[ServerPlugin]) -> dict[str, str]:
-    """Map every id the set satisfies to a providing plugin's ``version_number``.
-
-    An id is provided by a plugin's own ``mod_identifier`` or by its ``provides``
-    list; a provided id inherits the providing jar's version. A plugin with no
-    parsed ``mod_identifier`` (no recognized manifest) provides nothing.
-    """
-
-    provided: dict[str, str] = {}
-    for plugin in plugins:
-        if not plugin.mod_identifier:
-            continue
-        version = plugin.version_number or ""
-        provided[plugin.mod_identifier] = version
-        for pid in plugin.provides:
-            provided[pid] = version
-    return provided
 
 
 def _required_dep_findings(
@@ -216,23 +200,22 @@ def _required_dep_findings(
 
 
 def _missing_catalog_deps(
-    plugins: list[ServerPlugin],
+    plugins: list[ServerPlugin], provided: ProvidedSet
 ) -> list[MissingCatalogDependency]:
     """Flag each required Modrinth catalog dep no installed project covers.
 
     Evaluated only for Modrinth-sourced plugins (a local upload has no catalog
-    deps). A dep with ``project_id = X`` is satisfied iff some installed plugin
-    has ``source_project_id == X``; otherwise it is a missing-dependency finding
+    deps). A dep is satisfied when :meth:`ProvidedSet.has_project` finds its
+    project, by id or by slug; otherwise it is a missing-dependency finding
     carrying the dep project's slug/title for display.
     """
 
-    present = installed_project_ids(plugins)
     findings: list[MissingCatalogDependency] = []
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
         for dep in required_catalog_deps(plugin):
-            if dep.project_id in present:
+            if provided.has_project(dep.project_id, dep.slug):
                 continue
             findings.append(
                 MissingCatalogDependency(

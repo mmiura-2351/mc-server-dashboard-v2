@@ -886,7 +886,8 @@ enum LogStream {
 message Metrics {
   // cpu_millis is CPU usage in thousandths of a core (1000 == one full core).
   uint32 cpu_millis = 1;
-  // memory_bytes is the resident memory of the server process.
+  // memory_bytes is the memory the server's container holds, not counting its
+  // inactive file cache (the figure `docker stats` shows).
   uint64 memory_bytes = 2;
   // player_count is the number of connected players, when known.
   uint32 player_count = 3;

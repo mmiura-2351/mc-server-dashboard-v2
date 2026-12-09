@@ -2672,10 +2672,11 @@ func (i *instance) closeMetricsControl() {
 }
 
 // parsePlayerCount extracts the online count from a Minecraft "list" response.
-// The vanilla format is "There are N of a max of M players online: …". It
-// returns 0 when the format is unrecognised.
+// Minecraft 1.13+ replies "There are N of a max of M players online: …", and
+// 1.12.2 and earlier "There are N/M players online:…" (issue #4752). It returns
+// 0 when the format is unrecognised.
 func parsePlayerCount(reply string) uint32 {
-	// "There are 3 of a max of 20 players online: ..."
+	// "There are 3 of a max of 20 players online: ..." or "There are 3/20 players online:..."
 	const prefix = "There are "
 	idx := strings.Index(reply, prefix)
 	if idx < 0 {
@@ -2686,7 +2687,8 @@ func parsePlayerCount(reply string) uint32 {
 	if end <= 0 {
 		return 0
 	}
-	n, err := strconv.ParseUint(rest[:end], 10, 32)
+	count, _, _ := strings.Cut(rest[:end], "/")
+	n, err := strconv.ParseUint(count, 10, 32)
 	if err != nil {
 		return 0
 	}

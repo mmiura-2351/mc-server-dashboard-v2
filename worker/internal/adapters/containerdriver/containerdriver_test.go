@@ -1117,6 +1117,9 @@ func TestParsePlayerCount(t *testing.T) {
 		{"There are 3 of a max of 20 players online: a, b, c", 3},
 		{"There are 0 of a max of 20 players online:", 0},
 		{"There are 12 of a max of 100 players online: ...", 12},
+		// Minecraft 1.12.2 and earlier (issue #4752).
+		{"There are 3/20 players online:Alex, Steve, Notch", 3},
+		{"There are 0/20 players online:", 0},
 		{"", 0},
 		{"unexpected response", 0},
 		{"There are many players", 0},

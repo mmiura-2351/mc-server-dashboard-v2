@@ -7,11 +7,17 @@ shape is ``[{"project_id": str, "required"|"incompatible": bool, "slug": str |
 None, "title": str | None}]``. Both phase-B validation and phase-C resolution
 read these the same way, so the parsing lives here once.
 
-A required catalog dep is satisfied iff some installed plugin has a matching
-``source_project_id`` (Modrinth ↔ Modrinth, by id); an incompatible catalog dep
-is a conflict iff some installed/imported plugin has that ``source_project_id``
-(issue #1318). Only a Modrinth-sourced plugin's catalog deps are evaluated; a
-local upload has none.
+What the installed set provides is answered once, by :func:`provided_set`, in
+both namespaces: the manifest ids with their versions, and the catalog project
+ids. The validator, the resolver and the Dependencies expander all read it.
+
+A required catalog dep is satisfied when some installed plugin has a matching
+``source_project_id``, or when the dep project's slug equals a manifest id some
+installed plugin provides (issue #4742): a jar uploaded by hand records no
+project id, and a mod id often equals its project's slug. An incompatible
+catalog dep is a conflict iff some installed/imported plugin has that
+``source_project_id`` (issue #1318). Only a Modrinth-sourced plugin's catalog
+deps are evaluated; a local upload has none.
 """
 
 from __future__ import annotations
@@ -76,7 +82,46 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
     return _catalog_deps(plugin, flag="incompatible")
 
 
-def installed_project_ids(plugins: list[ServerPlugin]) -> set[str]:
-    """Every Modrinth ``source_project_id`` present in the installed set."""
+@dataclass(frozen=True)
+class ProvidedSet:
+    """What a server's installed plugins provide, in both dependency namespaces."""
 
-    return {p.source_project_id for p in plugins if p.source_project_id is not None}
+    versions: dict[str, str]
+    """Every manifest id a plugin provides, mapped to that plugin's version.
+
+    A plugin provides its own ``mod_identifier`` and each id in its ``provides``
+    list, all at its ``version_number`` (``""`` when it has none). A plugin with
+    no parsed ``mod_identifier`` (no recognized manifest) provides nothing."""
+    project_ids: frozenset[str]
+    """Every catalog ``source_project_id`` in the installed set."""
+
+    def has_project(self, project_id: str, slug: str | None) -> bool:
+        """Whether a catalog dependency on ``project_id`` (``slug``) is present.
+
+        Present by its project id, or when its ``slug`` is a manifest id the set
+        provides (issue #4742). A project whose slug differs from its mod id is
+        found by its project id only.
+        """
+
+        return project_id in self.project_ids or (
+            slug is not None and slug in self.versions
+        )
+
+
+def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
+    """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
+
+    versions: dict[str, str] = {}
+    for plugin in plugins:
+        if not plugin.mod_identifier:
+            continue
+        version = plugin.version_number or ""
+        versions[plugin.mod_identifier] = version
+        for pid in plugin.provides:
+            versions[pid] = version
+    return ProvidedSet(
+        versions=versions,
+        project_ids=frozenset(
+            p.source_project_id for p in plugins if p.source_project_id is not None
+        ),
+    )

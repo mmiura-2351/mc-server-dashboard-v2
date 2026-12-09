@@ -135,7 +135,8 @@ type ContainerStats struct {
 	// CPUMillis is CPU usage in thousandths of a core, derived from the cpu/
 	// precpu deltas the stats endpoint reports.
 	CPUMillis uint32
-	// MemoryBytes is the container's resident memory usage.
+	// MemoryBytes is the memory the container holds, not counting its inactive
+	// file cache (the figure `docker stats` shows).
 	MemoryBytes uint64
 }
 

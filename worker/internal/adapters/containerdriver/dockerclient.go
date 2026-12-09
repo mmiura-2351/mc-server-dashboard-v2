@@ -542,13 +542,17 @@ type statsResponse struct {
 		SystemCPUUsage uint64 `json:"system_cpu_usage"`
 	} `json:"precpu_stats"`
 	MemoryStats struct {
-		Usage uint64 `json:"usage"`
+		Usage uint64            `json:"usage"`
+		Stats map[string]uint64 `json:"stats"`
 	} `json:"memory_stats"`
 }
 
 // toStats converts the raw stats document to ContainerStats, computing CPU in
 // thousandths of a core from the cpu/precpu deltas (the formula `docker stats`
-// uses). A zero or negative system delta yields cpu_millis=0.
+// uses). A zero or negative system delta yields cpu_millis=0. Memory is also the
+// figure `docker stats` shows (issue #4818): the memory the container holds, not
+// counting its inactive file cache. That is usage minus total_inactive_file on
+// cgroup v1 or inactive_file on cgroup v2, each only when below usage; else usage.
 func (r statsResponse) toStats() ContainerStats {
 	cpuDelta := float64(r.CPUStats.CPUUsage.TotalUsage) - float64(r.PreCPUStats.CPUUsage.TotalUsage)
 	systemDelta := float64(r.CPUStats.SystemCPUUsage) - float64(r.PreCPUStats.SystemCPUUsage)
@@ -560,7 +564,13 @@ func (r statsResponse) toStats() ContainerStats {
 		}
 		cpuMillis = uint32((cpuDelta / systemDelta) * float64(cores) * 1000)
 	}
-	return ContainerStats{CPUMillis: cpuMillis, MemoryBytes: r.MemoryStats.Usage}
+	memory := r.MemoryStats.Usage
+	if v, ok := r.MemoryStats.Stats["total_inactive_file"]; ok && v < memory {
+		memory -= v
+	} else if v := r.MemoryStats.Stats["inactive_file"]; v < memory {
+		memory -= v
+	}
+	return ContainerStats{CPUMillis: cpuMillis, MemoryBytes: memory}
 }
 
 // do performs one Engine API request. body, when non-nil, is JSON-encoded; out,
