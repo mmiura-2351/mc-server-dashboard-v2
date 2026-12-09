@@ -224,14 +224,17 @@ class RunSnapshotCadenceTick:
         self._schedule_next(server, now)
 
     def _schedule_next(self, server: Server, now: dt.datetime) -> None:
-        """Make ``server`` due one interval out (plus its jitter) from ``now``."""
+        """Make ``server`` due one interval out from ``now``, the pass's start.
+
+        The jitter offsets only the first due instant (``_consider``). Added on
+        every cycle, it put each due instant just past the wake that would have
+        served it, so every cycle waited one wake more (issue #4797).
+        """
 
         interval = self._interval_for(server)
         if interval is None:
             return
-        self._next_due[server.id] = now + dt.timedelta(
-            seconds=interval + jitter_seconds(server.id, interval_seconds=interval)
-        )
+        self._next_due[server.id] = now + dt.timedelta(seconds=interval)
 
     def _interval_for(self, server: Server) -> int | None:
         try:
