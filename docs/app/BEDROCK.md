@@ -26,16 +26,24 @@
 ## 1. Scope
 
 The relay, tunnel, port-allocation, and Geyser-detection machinery are all
-**server-type-agnostic**: Geyser detection and `bedrock_port` allocation treat
-Paper, Fabric, and NeoForge identically, whether Geyser arrives from the plugin
-catalog or a local upload, because Geyser ships a build for each of those three
-loaders (Section 4 lists the manifest ids detection keys on). Vanilla is
-permanently unsupported: it has no plugin/mod directory, so there is nowhere to
-install Geyser. Where these docs emphasise **Paper**, that is about
-validation coverage only: a real Bedrock client join is exercised end-to-end on
-Paper (with Floodgate; Section 4's version-skew note bounds which server
-versions such a join works against). Fabric and NeoForge are not covered by
-that end-to-end verification.
+**server-type-agnostic**: Geyser detection and `bedrock_port` allocation do not
+consult the server type, whether Geyser arrives from the plugin catalog or a
+local upload (Section 4 lists the manifest ids detection keys on). Bedrock
+support by server type:
+
+- **Paper** and **Fabric** are supported. The plugin catalog queries Modrinth
+  with the server type's loader (`paper`, `fabric`), and the Geyser project
+  publishes builds for both.
+- **Forge** (MinecraftForge) is unsupported. The catalog queries Modrinth with
+  the loader `forge`, and the Geyser project publishes no build for that
+  loader, so the catalog offers no Geyser version on a Forge server.
+- **Vanilla** is unsupported: it has no plugin/mod directory, so there is
+  nowhere to install Geyser.
+
+Where these docs emphasise **Paper**, that is about validation coverage only: a
+real Bedrock client join is exercised end-to-end on Paper (with Floodgate;
+Section 4's version-skew note bounds which server versions such a join works
+against). Fabric is not covered by that end-to-end verification.
 
 ## 2. Activation
 
@@ -104,7 +112,8 @@ next to the Java `join_hostname` badge (see `../ui/WEBUI_SPEC.md`).
 - **Detection trusts jar-declared identity.** Geyser detection keys on the
   jar's declared manifest id — `Geyser-Spigot` (Paper `plugin.yml` `name`),
   `geyser-fabric` (Fabric `fabric.mod.json` `id`), or `geyser_neoforge`
-  (Forge/NeoForge `neoforge.mods.toml` `modId`) — or the Modrinth project id
+  (NeoForge `neoforge.mods.toml` `modId`, a descriptor the `forge` type's
+  manifest parser reads) — or the Modrinth project id
   (`is_geyser_plugin`), so a hostile locally-uploaded jar that merely declares
   one of those identities self-allocates a Bedrock UDP port on install and,
   once the server is running, opens a relay tunnel to its container port — both
