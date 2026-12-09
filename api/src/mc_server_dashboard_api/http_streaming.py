@@ -55,7 +55,9 @@ it returned or raised. The server then writes the chunked terminator
 :class:`ClosingStreamingResponse` marks a body that failed, and
 :class:`AbortFailedBodyMiddleware`, outside every ``BaseHTTPMiddleware`` layer,
 holds back the final message of a marked response. The exception reaches the
-server, which closes the connection with the body unfinished.
+server, which closes the connection with the body unfinished. The data plane's
+hydrate takes the same path (issue #4812), and :func:`mark_body_failed` marks
+its send stall, a failure that happens outside the body.
 """
 
 from __future__ import annotations
@@ -199,6 +201,19 @@ class _BodyFailure:
     failed = False
 
 
+def mark_body_failed(scope: Scope) -> None:
+    """Mark the response to ``scope`` as one whose body failed after its headers.
+
+    :class:`AbortFailedBodyMiddleware` then holds back its final body message.
+    For a failure the body stream does not raise, such as the hydrate's send
+    stall (issue #4812); :class:`ClosingStreamingResponse` marks one it raises.
+    """
+
+    failure = scope.get(_BODY_FAILURE_KEY)
+    if isinstance(failure, _BodyFailure):
+        failure.failed = True
+
+
 class _FailureMarking(AsyncIterator[Content]):
     """A response body that marks and logs its own failure (issue #3321).
 
@@ -222,9 +237,7 @@ class _FailureMarking(AsyncIterator[Content]):
         except StopAsyncIteration:
             raise
         except Exception as exc:
-            failure = self._scope.get(_BODY_FAILURE_KEY)
-            if isinstance(failure, _BodyFailure):
-                failure.failed = True
+            mark_body_failed(self._scope)
             # :class:`_Counted` already logs its short body, with both numbers.
             if not isinstance(exc, ShortResponseBodyError):
                 _logger.error(
