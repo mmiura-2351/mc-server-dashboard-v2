@@ -885,6 +885,41 @@ async def test_install_from_catalog_duplicate_project_different_version() -> Non
             )
 
 
+async def test_install_from_catalog_by_slug_refused_by_a_slug_row() -> None:
+    """A row installed by slug before issue #4738 holds the slug; an install
+    by that slug at another version is still the same project."""
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    uow.plugins.seed(_plugin(server_id=server.id, source_project_id="fabric-api"))
+
+    project = _project()
+    version, content = _version(
+        version_id="ver-2",
+        version_number="0.93.0",
+        filename="fabric-api-0.93.0.jar",
+        file_content=b"different-jar-bytes-v2",
+    )
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(project, [version])
+    catalog.seed_file(version.files[0].url, content)
+
+    uc = InstallFromCatalog(
+        uow=uow,
+        catalog=catalog,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
+    with pytest.raises(PluginAlreadyExistsError):
+        await uc(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            project_id="fabric-api",
+            version_id="ver-2",
+        )
+
+
 async def test_install_from_catalog_different_project_succeeds() -> None:
     """Installing a different Modrinth project on the same server succeeds."""
     uow = FakeUnitOfWork()

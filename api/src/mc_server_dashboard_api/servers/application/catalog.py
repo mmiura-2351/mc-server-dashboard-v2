@@ -469,13 +469,16 @@ class InstallFromCatalog:
                 # Guard: reject a second version of the same Modrinth project
                 # on this server (issue #1332). Two versions of one mod crash
                 # or produce undefined behavior at MC runtime. The request may
-                # name the project by slug, so the guard and the row use the
-                # canonical id the catalog answered with (issue #4738).
-                by_project = await self.uow.plugins.get_by_source_project_id(
-                    server_id, project.project_id
-                )
-                if by_project is not None:
-                    raise PluginAlreadyExistsError(project.project_id)
+                # name the project by slug, so the row stores the canonical id
+                # the catalog answered with (issue #4738). A row installed by
+                # slug before that fix holds the slug, so the guard also
+                # matches the identifier the request sent.
+                for key in dict.fromkeys((project.project_id, project_id)):
+                    by_project = await self.uow.plugins.get_by_source_project_id(
+                        server_id, key
+                    )
+                    if by_project is not None:
+                        raise PluginAlreadyExistsError(project.project_id)
 
                 # A file that is not this jar at the name the jar is written to
                 # is refused before the row is added (issue #4684).
