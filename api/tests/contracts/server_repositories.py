@@ -1786,6 +1786,58 @@ class ServerRepositoryContract:
             condition[written] if changed else condition[held]
         )
 
+    @pytest.mark.parametrize(
+        ("assigned", "held", "write", "after"),
+        [
+            # The mark lands on a row unassigned or assigned to its Worker
+            # (owner decision Q1), and keeps the Worker named first.
+            ("none", "none", "mark", "worker"),
+            ("worker", "none", "mark", "worker"),
+            ("other", "none", "mark", "none"),
+            ("none", "other", "mark", "other"),
+            # Only the clear takes it off, on the server of its community.
+            ("none", "worker", "clear", "none"),
+            ("none", "worker", "clear-of-another-community", "worker"),
+            ("none", "none", "clear", "none"),
+        ],
+    )
+    async def test_a_torn_working_set_mark_lands_only_where_it_may(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+        assigned: str,
+        held: str,
+        write: str,
+        after: str,
+    ) -> None:
+        # Issue #3204.
+        worker = WorkerId(uuid.uuid4())
+        workers = {"none": None, "worker": worker, "other": WorkerId(uuid.uuid4())}
+        item = server(contract_community_id)
+        item.assigned_worker_id = workers[assigned]
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            holder = workers[held]
+            if holder is not None:
+                assert await tx.repository.mark_working_set_torn(item.id, holder)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            if write == "mark":
+                wrote = await tx.repository.mark_working_set_torn(item.id, worker)
+            else:
+                community = (
+                    CommunityId(uuid.uuid4())
+                    if write == "clear-of-another-community"
+                    else item.community_id
+                )
+                wrote = await tx.repository.clear_working_set_torn(community, item.id)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            row = await tx.repository.get_by_id(item.id)
+        assert row is not None
+        assert row.working_set_torn_worker_id == workers[after]
+        assert wrote is (workers[after] != workers[held])
+
     async def test_missing_updates_do_not_insert(
         self,
         server_repository_harness: RepositoryHarness[ServerRepository],

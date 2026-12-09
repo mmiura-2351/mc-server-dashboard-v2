@@ -813,6 +813,7 @@ class _RecordingLateSnapshotSink(LateSnapshotResultSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,
@@ -1329,6 +1330,7 @@ class _DownLateSnapshotSink(_RecordingLateSnapshotSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,
@@ -1338,6 +1340,7 @@ class _DownLateSnapshotSink(_RecordingLateSnapshotSink):
             worker_id=worker_id,
             code=code,
             message=message,
+            transfer_failure_reason=transfer_failure_reason,
             received_at=received_at,
         )
         raise ConnectionRefusedError("connect call failed")
@@ -1381,6 +1384,7 @@ class _SupersededDuringWriteSink(_RecordingLateSnapshotSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,
@@ -1390,6 +1394,7 @@ class _SupersededDuringWriteSink(_RecordingLateSnapshotSink):
             worker_id=worker_id,
             code=code,
             message=message,
+            transfer_failure_reason=transfer_failure_reason,
             received_at=received_at,
         )
         self._state.open_session(self._owner, 2)

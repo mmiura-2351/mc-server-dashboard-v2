@@ -28,6 +28,7 @@ from mc_server_dashboard_api.fleet.adapters.control_plane import (
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     CommandResultCode,
+    TransferFailureReason,
     WorkerNotConnectedError,
 )
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
@@ -479,6 +480,7 @@ class _Sink(LateSnapshotResultSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,

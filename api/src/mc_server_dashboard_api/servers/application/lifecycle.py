@@ -217,6 +217,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerNotRunningError,
     SnapshotUploadInFlightError,
     WorkerNotYetReconnectedError,
+    WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.file_store import FileStore
 from mc_server_dashboard_api.servers.domain.groups import GroupKind, PendingGroupSync
@@ -414,6 +415,47 @@ async def record_corrupt_working_set(
         await uow.commit()
 
 
+async def _hold_torn_working_set(
+    uow: UnitOfWork, server_id: ServerId, worker_id: WorkerId, outcome: CommandOutcome
+) -> None:
+    """Mark the server when its Worker refused over a set it knows is torn (#3204).
+
+    ``WORKING_SET_TORN`` answers a hydrate or a launch the Worker refused because
+    the set it holds is torn: it keeps the set, which may hold the only copy of
+    the world. The row then names that Worker, and no start of the server is
+    sent until a platform admin has recovered the set and cleared the mark.
+
+    Its own transaction, and best effort: a failed write is logged and leaves
+    the refusal's answer as it is. The Worker refuses the next start placed on
+    it in the same way, and reports the set at its next registration, and
+    either marks the row again.
+    """
+
+    if outcome.status is not CommandStatus.WORKING_SET_TORN:
+        return
+    try:
+        async with uow:
+            marked = await uow.servers.mark_working_set_torn(server_id, worker_id)
+            await uow.commit()
+    except Exception:
+        _LOG.warning(
+            "worker %s refused server %s over a torn working set, and the mark "
+            "that holds the server could not be written",
+            worker_id.value,
+            server_id.value,
+            exc_info=True,
+        )
+        return
+    if marked:
+        _LOG.warning(
+            "worker %s holds the working set of server %s torn; no start of the "
+            "server is sent until a platform admin recovers the set and clears "
+            "the mark (STORAGE.md Section 4.7, issue #3204)",
+            worker_id.value,
+            server_id.value,
+        )
+
+
 def _unanswered_hydrate(exc: Exception) -> bool:
     """Whether a start's hydrate reached the Worker and got no answer (#3923).
 
@@ -528,6 +570,9 @@ class _FinalSnapshot:
     published: bool = False
     # It failed: the release records this (issue #3977).
     failure: FinalSnapshotFailure | None = None
+    # The Worker refused it over a working set torn at rest, and recorded its
+    # verdict: the release marks the row with that Worker (issue #3204).
+    torn_worker_id: WorkerId | None = None
 
 
 async def _record_final_snapshot(
@@ -539,6 +584,7 @@ async def _record_final_snapshot(
     records nothing: the row stays held, and the reconciler takes the snapshot
     again. ``server`` is the row as read before the snapshot. A release that
     records nothing still clears a record of the hold it ends (issue #4007).
+    A snapshot refused over a torn set marks the row (issue #3204).
     """
 
     if snapshot.failure is not None:
@@ -549,6 +595,29 @@ async def _record_final_snapshot(
         await uow.servers.clear_final_snapshot_failure(
             server.id, server.final_snapshot_failure
         )
+    if snapshot.torn_worker_id is not None and await uow.servers.mark_working_set_torn(
+        server.id, snapshot.torn_worker_id
+    ):
+        _LOG.warning(
+            "worker %s refused the final snapshot of server %s over a torn "
+            "working set; the server is released, and no start of it is sent until "
+            "a platform admin recovers the set and clears the mark (STORAGE.md "
+            "Section 4.7, issue #3204)",
+            snapshot.torn_worker_id.value,
+            server.id.value,
+        )
+
+
+def _torn_by(worker_id: WorkerId, outcome: CommandOutcome) -> WorkerId | None:
+    """The Worker that holds the set torn, if the final snapshot says so (#3204).
+
+    The process is gone, so the set is at rest: a refusal over corrupt region
+    files is the Worker's verdict that it is torn, recorded beside the set.
+    """
+
+    if outcome.transfer_failure_reason is TransferFailureReason.WORKING_SET_CORRUPT:
+        return worker_id
+    return None
 
 
 def _of_the_hold(failure: FinalSnapshotFailure | None) -> bool:
@@ -585,7 +654,8 @@ def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
     A release clears the hydrate mark and the recorded refusal with the
     assignment, so the response does not show either on a server no Worker holds.
     It shows what the release recorded of the final snapshot (issue #3977), or
-    cleared of the hold (issue #4007).
+    cleared of the hold (issue #4007), and the mark of a torn set (issue #3204),
+    which the release writes only where none is set.
     """
 
     server.assigned_worker_id = None
@@ -597,6 +667,8 @@ def _reflect_release(server: Server, snapshot: _FinalSnapshot) -> None:
         or _of_the_hold(server.final_snapshot_failure)
     ):
         server.final_snapshot_failure = snapshot.failure
+    if server.working_set_torn_worker_id is None:
+        server.working_set_torn_worker_id = snapshot.torn_worker_id
 
 
 async def _load(
@@ -806,6 +878,12 @@ class StartServer:
                 # other start path needs desired=running, which only this flip
                 # sets, so this is the one check.
                 raise ServerCreationIncompleteError(str(server_id.value))
+            if server.working_set_torn_worker_id is not None:
+                # A Worker holds the working set torn (issue #3204): it would
+                # refuse the launch, and another Worker would boot the store's
+                # copy and leave the set behind. Refused whatever the server's
+                # pin (issue #4096), before anything is written or placed.
+                raise WorkingSetTornError(str(server_id.value))
             if server.desired_state is DesiredState.RUNNING:
                 raise InvalidLifecycleTransitionError(str(server_id.value))
             if server.assigned_worker_id is not None:
@@ -1219,6 +1297,11 @@ class StartServer:
                 # Not an orphan (already assigned, or no longer desired-running):
                 # nothing for this path to reconcile.
                 raise InvalidLifecycleTransitionError(str(server_id.value))
+            if server.working_set_torn_worker_id is not None:
+                # Held until a platform admin clears it (issue #3204), as in
+                # ``__call__``. The reconciler selects no marked row; this covers
+                # a mark written since it read the row.
+                raise WorkingSetTornError(str(server_id.value))
             # Make the owed player-group file changes first, as ``__call__`` does
             # (issue #3223): this path always hydrates, so the store is what gets
             # launched. No Worker holds an unassigned server, so no snapshot can
@@ -1457,6 +1540,10 @@ class StartServer:
                 or server.assigned_worker_id is None
             ):
                 raise InvalidLifecycleTransitionError(str(server_id.value))
+            if server.working_set_torn_worker_id is not None:
+                # Held until a platform admin clears it (issue #3204), as in
+                # ``place_and_start``.
+                raise WorkingSetTornError(str(server_id.value))
             worker_id = server.assigned_worker_id
             owed_marks, owed_edits = await render_pending_group_files(
                 self.uow, server_id
@@ -1762,6 +1849,7 @@ class StartServer:
                 timeout_seconds=remaining,
             )
             if not hydrate.success:
+                await _hold_torn_working_set(self.uow, server_id, worker_id, hydrate)
                 return hydrate
             # The unpack succeeded, so the Worker's scratch IS the store's working set
             # at (at least) that generation. Record it ONLY now: a failed hydrate
@@ -1957,6 +2045,7 @@ class StartServer:
                 stop_intent_count=stop_intent_count,
                 edits=edits,
             )
+        await _hold_torn_working_set(self.uow, server_id, worker_id, outcome)
         return outcome
 
     async def _record_running(
@@ -3324,6 +3413,7 @@ class StopServer:
                     answered_at=snapshot.answered_at,
                     published=snapshot.success,
                     failure=_final_snapshot_failure(worker_id, snapshot),
+                    torn_worker_id=_torn_by(worker_id, snapshot),
                 ),
                 server=server,
                 worker_id=worker_id,
@@ -4420,6 +4510,7 @@ class StopServer:
                             _FinalSnapshot(
                                 published=outcome.success,
                                 failure=_final_snapshot_failure(worker_id, outcome),
+                                torn_worker_id=_torn_by(worker_id, outcome),
                             ),
                         )
                     await self.uow.commit()
@@ -4700,6 +4791,9 @@ class RestartServer:
                 reason=FAILED_STOP_ORPHAN_REASON,
             )
         if not outcome.success:
+            # The relaunch refused over a torn set leaves the server down, as
+            # every relaunch refusal does, and held (issue #3204).
+            await _hold_torn_working_set(self.uow, server_id, worker_id, outcome)
             raise _dispatch_failure(
                 server_id=server_id, kind="RestartServer", outcome=outcome
             )

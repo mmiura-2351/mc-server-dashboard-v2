@@ -17,13 +17,15 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
+from mc_server_dashboard_api.fleet.adapters.control_plane import ControlPlaneState
 from mc_server_dashboard_api.fleet.domain.control_plane import (
     Command as FleetCommand,
 )
@@ -37,8 +39,14 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     ControlPlane as FleetControlPlane,
 )
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId as FleetWorkerId
+from mc_server_dashboard_api.servers.adapters import (
+    late_snapshot_result_sink as late_sink_module,
+)
 from mc_server_dashboard_api.servers.adapters.control_plane import (
     FleetControlPlaneAdapter,
+)
+from mc_server_dashboard_api.servers.adapters.late_snapshot_result_sink import (
+    ServersLateSnapshotResultSink,
 )
 from mc_server_dashboard_api.servers.adapters.store_generation import (
     StorageGenerationReader,
@@ -9479,6 +9487,151 @@ async def test_a_final_snapshot_refused_over_corrupt_region_files_is_recorded() 
     assert stored.working_set_condition == WorkingSetCondition(
         reason=WorkingSetConditionReason.CORRUPT
     )
+
+
+# --- a working set known torn holds the server (#3204) ----------------------
+#
+# The Worker that finds a set torn keeps it and refuses to launch it or hydrate
+# over it, and a start placed on another Worker would boot the store's copy and
+# leave the set behind. So the row names that Worker until a platform admin
+# clears it, and no start is sent while it does.
+
+
+@pytest.mark.parametrize("answered", ["in-time", "late"])
+async def test_a_stop_whose_final_snapshot_finds_the_set_torn_marks_it(
+    answered: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # O3: the stop releases as before, and marks the row with the Worker that
+    # refused the snapshot over the torn set and recorded its verdict. So does
+    # the result that arrives after the stop stopped waiting for it: its
+    # reason crosses from the Worker's message to the release.
+    community, server_id, worker = _ids()
+    if answered == "late":
+        uow = FakeUnitOfWork()
+        # Held as a stop whose final snapshot timed out leaves it.
+        uow.servers.seed(
+            _server(
+                community_id=community,
+                server_id=server_id,
+                desired=DesiredState.STOPPED,
+                observed=ObservedState.STOPPED,
+                worker_id=worker,
+            )
+        )
+        monkeypatch.setattr(
+            late_sink_module, "SqlAlchemyUnitOfWork", lambda _factory, _events: uow
+        )
+        state = ControlPlaneState(
+            late_snapshot_sink=ServersLateSnapshotResultSink(
+                cast("async_sessionmaker[AsyncSession]", None),
+                control_plane=FakeControlPlane(),
+                clock=FakeClock(_NOW),
+                store_generation=FakeStoreGenerationReader(),
+                stop_convergence=StopConvergenceGuard(),
+                unrecorded_stops=UnrecordedStops(),
+                unannounced_refusals=UnannouncedRefusals(),
+            )
+        )
+        owner = FleetWorkerId(str(worker))
+        state.register_pending("cmd-1", owner, snapshot_server_id=str(server_id))
+        state.discard_pending("cmd-1")  # the stop stopped waiting
+        await state.resolve(
+            "cmd-1",
+            owner,
+            pb.CommandResult(
+                success=False,
+                error=pb.CommandError(
+                    code=pb.COMMAND_ERROR_CODE_TRANSFER_FAILED,
+                    message="snapshot refused: 1/1 region files corrupt",
+                    transfer_failure_reason=(
+                        pb.TRANSFER_FAILURE_REASON_WORKING_SET_CORRUPT
+                    ),
+                ),
+            ),
+            received_at=_NOW,
+        )
+        late = uow.servers.by_id[ServerId(server_id)]
+        assert late.assigned_worker_id is None
+        assert late.working_set_torn_worker_id == WorkerId(worker)
+        return
+    cp = FakeControlPlane(
+        outcomes={
+            "stop": _STOP_ANSWERS["confirmed"],
+            "snapshot": CommandOutcome(
+                status=CommandStatus.TRANSFER_FAILED,
+                message="snapshot refused: 1/1 region files corrupt",
+                transfer_failure_reason=TransferFailureReason.WORKING_SET_CORRUPT,
+            ),
+        }
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING,
+            observed=ObservedState.RUNNING,
+            worker_id=worker,
+        )
+    )
+
+    result = await _stale_clear(uow, cp, StopIntentCounter())(
+        community_id=CommunityId(community), server_id=ServerId(server_id)
+    )
+
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.assigned_worker_id is None
+    assert stored.working_set_torn_worker_id == WorkerId(worker)
+    assert result.working_set_torn_worker_id == WorkerId(worker)
+
+
+@pytest.mark.parametrize("refused", ["hydrate", "start", "restart"])
+async def test_a_torn_working_set_refusal_marks_the_row_with_its_worker(
+    refused: str,
+) -> None:
+    # The refusal of a start's hydrate, of its launch, or of a restart's
+    # relaunch: the row names the Worker, and the answer is the 409 the edge
+    # gives the refusal. Nothing hydrates again over the set.
+    community, server_id, worker = _ids()
+    kind, precondition = {
+        "hydrate": ("HydrateTrigger", "working_set_torn"),
+        "start": ("StartServer", "working_set_torn"),
+        "restart": ("RestartServer", "running_working_set_torn"),
+    }[refused]
+    cp = FakeControlPlane(
+        place_to=WorkerId(worker),
+        outcomes={
+            refused: CommandOutcome(
+                status=worker_status(kind, precondition), message="working set torn"
+            )
+        },
+    )
+    uow = FakeUnitOfWork()
+    running = refused == "restart"
+    uow.servers.seed(
+        _server(
+            community_id=community,
+            server_id=server_id,
+            desired=DesiredState.RUNNING if running else DesiredState.STOPPED,
+            observed=ObservedState.RUNNING if running else ObservedState.STOPPED,
+            worker_id=worker if running else None,
+        )
+    )
+    use_case = (
+        RestartServer(uow=uow, control_plane=cp, clock=FakeClock(_NOW))
+        if running
+        else _start_server(uow, cp)
+    )
+
+    with pytest.raises(CommandDispatchError) as excinfo:
+        await use_case(
+            community_id=CommunityId(community), server_id=ServerId(server_id)
+        )
+
+    assert excinfo.value.reason == "working_set_torn"
+    stored = uow.servers.by_id[ServerId(server_id)]
+    assert stored.working_set_torn_worker_id == WorkerId(worker)
+    assert [k for k, _, _ in cp.dispatched].count("hydrate") <= 1
 
 
 # --- a final snapshot refused BUSY or UNAVAILABLE holds the row (#3697) -----

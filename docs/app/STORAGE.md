@@ -2126,9 +2126,25 @@ directory: when an operator moves the directory away (below), when the server's 
 reclaims it, or when a snapshot of the stopped server publishes and the Worker removes
 the directory, which only a set that checks sound reaches.
 
+The API holds the server on that Worker once it learns of the tear, in the server's
+`working_set_torn_worker_id` ([`DATABASE.md`](DATABASE.md) Section 7): when the Worker
+refuses a start's hydrate or launch, or a restart's relaunch, `WORKING_SET_TORN`; when it
+refuses a stop's final snapshot over a corrupt region, whether the answer reaches the stop
+in time or arrives after the stop stopped waiting; and when it registers and reports the set torn while the server is
+unassigned or assigned to it (CONTROL_PLANE.md Section 4.1). The mark names the first
+Worker that reported the tear. A release, an API restart and that Worker's later
+registrations leave it, and only a platform administrator clears it (step 4 below).
+While it stands, no start of the server is sent to that Worker or to any other: a start
+answers `409 working_set_torn` before anything is placed, and the reconciler takes no
+action on the server.
+
 **What the operator sees.** A start or a restart answered `409 working_set_torn`, and,
 once a snapshot was refused, the server page's corrupt notice
-([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.4). On the Worker, the check that found
+([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.4). Once the API has marked the
+server, the page shows the hold's notice, naming the Worker, in place of the corrupt
+one, and the platform administrator's list of the community's servers names the Worker
+under the server's state, with **Clear hold** (WEBUI_SPEC.md Section 6.12). The API logs
+a `WARN` naming the Worker and the server each time it marks one. On the Worker, the check that found
 the tear logs a `WARN` naming the server, the working dir, the generation the marker
 records (`recorded_generation`) and the first corrupt file (`example`, `reason`):
 
@@ -2143,7 +2159,8 @@ later refusal logs `start refused: the working set carries a torn verdict` or
 **Steps,** on the Worker host the `WARN` names:
 
 1. **Stop the server**, if it is not stopped. Its final snapshot is refused, so the
-   stop releases it and the Worker keeps the set (Section 4.6).
+   stop releases it, the Worker keeps the set (Section 4.6), and the API marks the
+   server if it has not already.
 2. **Archive `<scratch>/<id>` whole,** marker and verdict included, then move the
    directory out of the scratch root. With the directory gone, the Worker holds
    nothing for the server, and nothing is left for a hydrate or a launch to refuse.
@@ -2152,9 +2169,20 @@ later refusal logs `start refused: the working set carries a torn verdict` or
      (`POST /api/communities/{community_id}/servers/{server_id}/backups/upload`, then
      `restore_backup`);
    - restore a backup you have verified;
-   - accept the store's copy, the last snapshot that published, and lose what the game
-     wrote since.
-4. **Start the server.** Its start hydrates the store's copy, the restored world in the
+   - accept the store's copy as it stands, and lose what the game wrote since it was
+     written. Only a sound copy recovers the server: a damaged world put in the store
+     (below) is hydrated and refused at the launch again, so remove its damaged region
+     files first, as below, or take one of the other two ways.
+4. **Clear the hold,** as a platform administrator: **Clear hold** on the server in
+   the community's server list on the administration's Communities page, or
+   `POST /api/admin/communities/{community_id}/servers/{server_id}/clear-torn-working-set`
+   (`204`, idempotent, recorded as `server:admin_clear_torn_working_set`). Clear it only
+   after step 2. While the directory and its verdict are still on the Worker, a start
+   placed on that Worker is refused and marks the server again, and so does the
+   Worker's next registration while the server is unassigned, but a start placed on
+   another Worker hydrates the store's copy there and boots it. The clear leaves the
+   corrupt notice, which stays until a snapshot of the server publishes (Section 8).
+5. **Start the server.** Its start hydrates the store's copy, the restored world in the
    first two cases. Until the Worker next registers, the API may still count the moved
    set as held and send the start without a hydrate; the Worker refuses that start for
    the missing directory, and the API sends it again with the hydrate (CONTROL_PLANE.md
@@ -2166,21 +2194,28 @@ working-set root, so it can create the verdict file on a sound set too. That blo
 that server. A stop of it removes the verdict with the set, since its final snapshot
 publishes; the same steps recover it too.
 
-**A forced restore of a damaged backup.** A restore with `?force=true` of a backup the
+**A damaged world put in the store.** A restore with `?force=true` of a backup the
 region check quarantined puts a torn world in the store
-([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). The next start hydrates it, and the
-launch refuses it and records the verdict, so the server is blocked until the steps
-above (owner decision on issue #3204). To avoid the block, remove the damaged region
+([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). So do an import whose archive holds
+a torn region file and an upload of one through the Files tab at rest: both write it
+into the store as a file, and neither runs the region check that a snapshot's publish, a
+backup and a restore run. The next start hydrates the torn world, and the launch refuses
+it and records the verdict, so the server is blocked until the steps above (owner
+decision on issue #3204). To avoid the block, remove the damaged region
 files from the store's copy before that first start: the Files tab deletes a region file
 at rest like any other file, while the server is stopped and released, and the region
 check judges only the region files present. The delete loses what those regions held.
 
-**What this does not cover yet.** The verdict lives on the Worker that holds the set.
-The API does not read it yet (`HeldServer.torn` is advertised and ignored), so it does
-not keep the server on that Worker: a start the API places on another Worker hydrates
-the store's copy there and boots it, and the torn set stays where it was. A server
-deleted while it holds a torn set is reclaimed as any other, the set and its verdict
-included (Section 4.6), so archive the set before deleting the server.
+**What this does not cover yet.** The API leaves the server unmarked here. A mark that
+a refused start or restart fails to write is only logged. A Worker's report
+of a torn set marks nothing while the server is assigned to another Worker (owner
+decision on issue #3204). In each case the verdict stays on the Worker: a start placed
+on that Worker is refused and marks the server, and so does that Worker's next
+registration while the server is unassigned, but a start the API places on another
+Worker before then hydrates the store's copy there and boots it, and the torn set stays
+where it was. A server deleted while it holds a torn set is reclaimed as any other, the
+set and its verdict included (Section 4.6), so archive the set before deleting the
+server.
 
 ---
 
@@ -3201,10 +3236,11 @@ page shows it with its recovery ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section
 recovered the world** (Section 4.7). A check of the set at rest, the stop's final
 snapshot's or else the next hydrate's or launch's, records it torn, so the Worker that
 holds it refuses the server's next hydrate and launch: a backup restore and a start no longer replace the corrupt scratch, which may
-hold progression the store lacks (issue #3204). That holds on the Worker that holds the
-set; a start the API places on another Worker hydrates the store's copy there (Section
-4.7). A late
-final-snapshot result does not record it. Nor does an on-demand snapshot, whose
+hold progression the store lacks (issue #3204). The API marks the server held on that
+Worker too, and then sends no start of it to any Worker until a platform administrator
+has recovered the world and cleared the mark (Section 4.7, with the cases it misses). A late
+final-snapshot result does not record the condition, though its release marks the server.
+Nor does an on-demand snapshot, whose
 backup already fails in front of the operator; the next periodic snapshot does.
 
 **The Worker's generation marker reaches the disk after its tree.** The Worker

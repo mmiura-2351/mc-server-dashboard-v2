@@ -415,6 +415,78 @@ describe("admin communities server cleanup (#3275)", () => {
     });
   });
 
+  // A server held because a host found its world damaged (#3204): the row
+  // names that Worker, and Clear sends the admin route.
+  it("shows a held server's Worker and clears the hold through the admin route", async () => {
+    let cleared: string | undefined;
+    let serverListCalls = 0;
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/admin/communities/c1/servers") {
+          serverListCalls += 1;
+          return Promise.resolve(
+            jsonResponse([
+              C1_SERVERS[0],
+              { ...C1_SERVERS[1], working_set_torn_worker_id: "w-torn" },
+            ]),
+          );
+        }
+        if (
+          url.endsWith("/clear-torn-working-set") &&
+          method(input, init) === "POST"
+        ) {
+          cleared = url;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("creative");
+    const held = rowOf(dialog, "creative");
+    expect(
+      within(held).getByText(
+        t("admin.communities.tornHeld", { worker: "w-torn" }),
+      ),
+    ).toBeInTheDocument();
+    // A server nothing holds offers no clear.
+    expect(
+      within(rowOf(dialog, "survival")).queryByRole("button", {
+        name: t("admin.communities.tornClear"),
+      }),
+    ).not.toBeInTheDocument();
+
+    const callsBefore = serverListCalls;
+    fireEvent.click(
+      within(held).getByRole("button", {
+        name: t("admin.communities.tornClear"),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(cleared).toBe(
+        "/api/admin/communities/c1/servers/s2/clear-torn-working-set",
+      );
+    });
+    await waitFor(() => {
+      expect(serverListCalls).toBeGreaterThan(callsBefore);
+    });
+  });
+
   // A non-member admin cannot open the server's page, so the toast does not
   // send them there (#4282).
   it("names what a non-member admin can do when a held server's stop is refused", async () => {

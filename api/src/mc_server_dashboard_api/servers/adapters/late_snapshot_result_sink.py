@@ -11,7 +11,8 @@ immediately and the Worker's own account of the failure reaches the release log
 (#2766). The result's code crosses too, so a late refusal that keeps the Worker
 (``BUSY`` or ``UNAVAILABLE``) holds the row instead (issue #3697), and so does a
 late failure while the data plane still commits the snapshot's upload (issue
-#4004).
+#4004). Its transfer failure reason crosses as well, so a late refusal over a
+torn set marks the row it releases (issue #3204).
 
 The servicer depends on the fleet-domain Port; this adapter fulfils it against the
 ``StopServer`` use case's guarded clear, building a fresh use case per call from
@@ -28,12 +29,18 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    CommandResultCode,
+    TransferFailureReason,
+)
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
     LateSnapshotResultSink,
 )
 from mc_server_dashboard_api.fleet.domain.real_time_events import RealTimeEvents
-from mc_server_dashboard_api.servers.adapters.control_plane import _STATUS_BY_CODE
+from mc_server_dashboard_api.servers.adapters.control_plane import (
+    _STATUS_BY_CODE,
+    _TRANSFER_REASON_BY_FLEET_REASON,
+)
 from mc_server_dashboard_api.servers.adapters.unit_of_work import SqlAlchemyUnitOfWork
 from mc_server_dashboard_api.servers.application.lifecycle import StopServer
 from mc_server_dashboard_api.servers.application.stop_convergence import (
@@ -128,6 +135,7 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,
@@ -151,6 +159,9 @@ class ServersLateSnapshotResultSink(LateSnapshotResultSink):
             outcome=CommandOutcome(
                 status=_STATUS_BY_CODE[code],
                 message=message or "",
+                transfer_failure_reason=_TRANSFER_REASON_BY_FLEET_REASON[
+                    transfer_failure_reason
+                ],
                 answered_at=received_at,
             ),
             retry=retry,

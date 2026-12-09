@@ -53,6 +53,7 @@ from mc_server_dashboard_api.fleet.domain.control_plane import (
     CommandResultCode,
     ReclaimDeletedServerCommand,
     StopServerCommand,
+    TransferFailureReason,
 )
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.late_snapshot_sink import (
@@ -94,6 +95,7 @@ def _register_message(
     worker_id: str = _WORKER_ID,
     held_servers: dict[str, int] | None = None,
     unheld_scratch_server_ids: list[str] | None = None,
+    torn: tuple[str, ...] = (),
 ) -> pb.WorkerMessage:
     caps = pb.WorkerCapabilities(
         drivers=[pb.EXECUTION_DRIVER_KIND_CONTAINER],
@@ -107,7 +109,7 @@ def _register_message(
             worker_version="1.0.0",
             capabilities=caps,
             held_servers=[
-                pb.HeldServer(server_id=sid, generation=gen)
+                pb.HeldServer(server_id=sid, generation=gen, torn=sid in torn)
                 for sid, gen in (held_servers or {}).items()
             ],
             unheld_scratch_server_ids=unheld_scratch_server_ids or [],
@@ -3737,6 +3739,7 @@ class _OutageLateSnapshotSink(LateSnapshotResultSink):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,

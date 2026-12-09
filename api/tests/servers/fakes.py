@@ -1312,6 +1312,34 @@ class FakeServerRepository(ServerRepository):
         server.working_set_condition = condition
         return True
 
+    async def mark_working_set_torn(
+        self, server_id: ServerId, worker_id: WorkerId
+    ) -> bool:
+        # Mirror the real adapter's guard (issue #3204): no mark yet, and a row
+        # unassigned or assigned to the Worker that holds the torn set.
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.working_set_torn_worker_id is not None
+            or server.assigned_worker_id not in (None, worker_id)
+        ):
+            return False
+        server.working_set_torn_worker_id = worker_id
+        return True
+
+    async def clear_working_set_torn(
+        self, community_id: CommunityId, server_id: ServerId
+    ) -> bool:
+        server = self.by_id.get(server_id)
+        if (
+            server is None
+            or server.community_id != community_id
+            or server.working_set_torn_worker_id is None
+        ):
+            return False
+        server.working_set_torn_worker_id = None
+        return True
+
     async def mark_worker_servers_unknown(
         self, worker_id: WorkerId, observed_at: dt.datetime
     ) -> int:

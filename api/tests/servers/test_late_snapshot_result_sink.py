@@ -23,7 +23,10 @@ from typing import NoReturn, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    CommandResultCode,
+    TransferFailureReason,
+)
 from mc_server_dashboard_api.servers.adapters import (
     late_snapshot_result_sink as sink_module,
 )
@@ -113,6 +116,7 @@ async def test_clear_logs_on_non_uuid_server_id(
             worker_id=_UUID,
             code=CommandResultCode.TRANSFER_FAILED,
             message="transfer_failed",
+            transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
             received_at=_READ_AT,
         )
     assert any(record.levelno == logging.ERROR for record in caplog.records)
@@ -127,6 +131,7 @@ async def test_clear_logs_on_non_uuid_worker_id(
             worker_id="worker-1",
             code=CommandResultCode.OK,
             message=None,
+            transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
             received_at=_READ_AT,
         )
     assert any(record.levelno == logging.ERROR for record in caplog.records)
@@ -160,6 +165,7 @@ async def test_clear_carries_the_worker_message_into_the_release_error(
             worker_id=str(worker_id),
             code=CommandResultCode.TRANSFER_FAILED,
             message=detail,
+            transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
             received_at=_READ_AT,
         )
 
@@ -194,6 +200,7 @@ async def test_a_release_that_fails_to_be_written_is_recorded_for_the_reconciler
             worker_id=str(worker_id),
             code=CommandResultCode.OK,
             message=None,
+            transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
             received_at=_READ_AT,
         )
 
@@ -229,6 +236,7 @@ async def test_a_late_refusal_reaches_the_use_case_and_holds_the_row(
         worker_id=str(worker_id),
         code=code,
         message="a leftover container may still run",
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=_READ_AT,
     )
 
@@ -257,6 +265,7 @@ async def test_a_late_release_forgets_the_refusal_owed_its_frame(
         worker_id=str(worker_id),
         code=CommandResultCode.OK,
         message=None,
+        transfer_failure_reason=TransferFailureReason.UNSPECIFIED,
         received_at=_READ_AT,
     )
 

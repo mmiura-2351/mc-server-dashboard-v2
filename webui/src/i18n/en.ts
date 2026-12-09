@@ -644,6 +644,14 @@ export const en = {
     "Snapshots are refused: region files are damaged",
   "serverDetail.workingSet.corrupt.body":
     "The latest snapshot of this server was not saved. Some region files of the world on the server's host are damaged, and saving them would put damaged files in the saved copy. The saved copy is unchanged, and each snapshot is refused until this is resolved. To recover, stop the server. It then cannot start until a platform administrator has recovered the world. This notice clears once a snapshot succeeds.",
+  // A host holds the server's world damaged (#3204): a region check found
+  // damaged region files in it at rest. No start is sent to any host until a
+  // platform administrator has recovered the world (STORAGE.md Section 4.7)
+  // and cleared the hold, which takes the notice down.
+  "serverDetail.workingSetTorn.title":
+    "Cannot start: the world on its host is damaged",
+  "serverDetail.workingSetTorn.body":
+    "A region check found damaged region files in this server's world on host {worker}. The host keeps that world as it is, since it may hold changes the saved copy lacks, and the server cannot be started on any host until a platform administrator has recovered the world. This notice clears once they have.",
   // A server whose creation has not finished (#4068). Another client can read
   // the flag while the creation is still running, so the banner covers that
   // too. The body is also Start's reason (a dashboard card's tooltip), and
@@ -1710,6 +1718,10 @@ export const en = {
     "Delete server (platform admin)",
   // A platform admin choosing the server's Worker, or Automatic (#4096).
   "communitySettings.audit.op.server:set_worker": "Choose server Worker",
+  // A platform admin clearing the hold of a server whose world a host found
+  // damaged, once it is recovered (#3204).
+  "communitySettings.audit.op.server:admin_clear_torn_working_set":
+    "Clear damaged-world hold (platform admin)",
   "communitySettings.audit.op.server:export": "Export server",
   "communitySettings.audit.op.server:import": "Import server",
   "communitySettings.audit.op.backup:create": "Create backup",
@@ -2095,6 +2107,15 @@ export const en = {
   "admin.communities.stopFinalSnapshotRefused":
     "The server's host refused the final save again, so the server stays held. The save is retried automatically, and stopping the server again later retries it at once. To free the server without it, ask a community member who may stop the server to release it without saving.",
   "admin.communities.colState": "State",
+  // A server held because host {worker} found its world damaged (#3204).
+  // Clear it only once the world is recovered (STORAGE.md Section 4.7): a
+  // clear before the world is moved aside is undone by the host's next
+  // refusal or registration.
+  "admin.communities.tornHeld":
+    "Held: Worker {worker} found the world damaged. Recover it (STORAGE.md Section 4.7), then clear the hold.",
+  "admin.communities.tornClear": "Clear hold",
+  "admin.communities.tornCleared": "Hold cleared. The server can start again.",
+  "admin.communities.tornClearError": "Could not clear the hold.",
   "admin.communities.prev": "Previous",
   "admin.communities.next": "Next",
   "admin.communities.range": "{from}–{to} of {total}",

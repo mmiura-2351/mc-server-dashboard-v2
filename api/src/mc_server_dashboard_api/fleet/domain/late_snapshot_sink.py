@@ -25,7 +25,10 @@ from __future__ import annotations
 import abc
 import datetime as dt
 
-from mc_server_dashboard_api.fleet.domain.control_plane import CommandResultCode
+from mc_server_dashboard_api.fleet.domain.control_plane import (
+    CommandResultCode,
+    TransferFailureReason,
+)
 
 
 class LateSnapshotResultSink(abc.ABC):
@@ -39,6 +42,7 @@ class LateSnapshotResultSink(abc.ABC):
         worker_id: str,
         code: CommandResultCode,
         message: str | None,
+        transfer_failure_reason: TransferFailureReason,
         received_at: dt.datetime,
         retry: bool = False,
         hold: dt.datetime | None = None,
@@ -71,6 +75,11 @@ class LateSnapshotResultSink(abc.ABC):
         a cause it never observed. The caller resolves it, so a failed result always
         carries something to log — mirroring the ``message or status.value`` every
         other failed-command log in the API renders.
+
+        ``transfer_failure_reason`` is the result's reason, ``UNSPECIFIED`` when
+        it names none. A ``WORKING_SET_CORRUPT`` is the Worker's verdict that the
+        set it still holds is torn, so the release marks the row with that
+        Worker, as the stop's own answer would have (issue #3204).
 
         ``received_at`` is the instant the API read the result off the stream
         (issue #4117), which each held retry of it carries too. A failed write

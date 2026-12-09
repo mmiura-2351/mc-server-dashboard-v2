@@ -30,6 +30,7 @@ from mc_server_dashboard_api.community.domain.value_objects import (
 )
 from mc_server_dashboard_api.dependencies import (
     get_audit_recorder,
+    get_clear_torn_working_set,
     get_current_user,
     get_delete_server,
     get_list_servers,
@@ -38,6 +39,9 @@ from mc_server_dashboard_api.dependencies import (
     get_stop_server,
 )
 from mc_server_dashboard_api.identity.domain.entities import User
+from mc_server_dashboard_api.servers.application.torn_working_set import (
+    ClearTornWorkingSet,
+)
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -54,6 +58,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from tests.audit.fakes import RecordingAuditRecorder
 from tests.client_utils import enter_client
 from tests.identity.fakes import make_user
+from tests.servers.fakes import FakeUnitOfWork
 
 _NOW = dt.datetime(2026, 11, 28, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -88,6 +93,7 @@ def _server(
     observed: ObservedState = ObservedState.RUNNING,
     worker: WorkerId | None = None,
     refusal: FinalSnapshotRefusal | None = None,
+    torn: WorkerId | None = None,
 ) -> Server:
     return Server(
         id=ServerId(uuid.uuid4()),
@@ -104,6 +110,7 @@ def _server(
         created_at=_NOW,
         updated_at=_NOW,
         final_snapshot_refusal=refusal,
+        working_set_torn_worker_id=torn,
     )
 
 
@@ -122,6 +129,7 @@ def _client(
     list_: _FakeUseCase | None = None,
     stop: _FakeUseCase | None = None,
     delete: _FakeUseCase | None = None,
+    clear: _FakeUseCase | ClearTornWorkingSet | None = None,
     recorder: RecordingAuditRecorder | None = None,
 ) -> TestClient:
     app = _shared_app
@@ -135,6 +143,8 @@ def _client(
         app.dependency_overrides[get_stop_server] = lambda: stop
     if delete is not None:
         app.dependency_overrides[get_delete_server] = lambda: delete
+    if clear is not None:
+        app.dependency_overrides[get_clear_torn_working_set] = lambda: clear
     if recorder is not None:
         app.dependency_overrides[get_audit_recorder] = lambda: recorder
     return enter_client(TestClient(app))
@@ -151,6 +161,7 @@ _CLEANUP_FIELDS = {
     "observed_state",
     "worker_assigned",
     "final_snapshot_refusal",
+    "working_set_torn_worker_id",
 }
 
 
@@ -159,14 +170,17 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
 ):
     community = uuid.uuid4()
     running = _server(community, name="survival", worker=WorkerId(uuid.uuid4()))
-    # Held by its Worker's refused final snapshot (#4344).
+    # Held by its Worker's refused final snapshot (#4344), which also holds
+    # its working set torn (#3204).
+    holder = WorkerId(uuid.uuid4())
     held = _server(
         community,
         name="creative",
         desired=DesiredState.STOPPED,
         observed=ObservedState.STOPPED,
-        worker=WorkerId(uuid.uuid4()),
+        worker=holder,
         refusal=FinalSnapshotRefusal.BUSY,
+        torn=holder,
     )
     list_ = _FakeUseCase(result=[running, held])
 
@@ -183,6 +197,7 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
             "observed_state": "running",
             "worker_assigned": True,
             "final_snapshot_refusal": None,
+            "working_set_torn_worker_id": None,
         },
         {
             "id": str(held.id.value),
@@ -191,6 +206,7 @@ def test_non_member_admin_lists_a_community_s_servers_with_cleanup_fields_only()
             "observed_state": "stopped",
             "worker_assigned": True,
             "final_snapshot_refusal": "busy",
+            "working_set_torn_worker_id": str(holder.value),
         },
     ]
     assert all(set(row) == _CLEANUP_FIELDS for row in resp.json())
@@ -265,16 +281,56 @@ def test_non_member_admin_deletes_a_server_through_delete_server_and_is_audited(
     ]
 
 
+def test_non_member_admin_clears_a_torn_working_set_mark_and_is_audited() -> None:
+    # Issue #3204: the mark that holds a server whose working set a Worker
+    # found torn, cleared once the set is recovered.
+    admin = _admin()
+    community = uuid.uuid4()
+    server = _server(
+        community,
+        desired=DesiredState.STOPPED,
+        observed=ObservedState.STOPPED,
+        torn=WorkerId(uuid.uuid4()),
+    )
+    uow = FakeUnitOfWork()
+    uow.servers.seed(server)
+    recorder = RecordingAuditRecorder()
+
+    resp = _client(admin, clear=ClearTornWorkingSet(uow=uow), recorder=recorder).post(
+        f"/api/admin/communities/{community}/servers/{server.id.value}"
+        "/clear-torn-working-set"
+    )
+
+    assert resp.status_code == 204
+    assert uow.servers.by_id[server.id].working_set_torn_worker_id is None
+    assert recorder.events == [
+        AuditEvent(
+            operation="server:admin_clear_torn_working_set",
+            outcome=Outcome.SUCCESS,
+            actor_id=admin.id.value,
+            community_id=community,
+            target_type="server",
+            target_id=server.id.value,
+        )
+    ]
+
+
 @pytest.mark.parametrize(
     ("method", "suffix"),
-    [("GET", ""), ("POST", "/{server}/stop"), ("DELETE", "/{server}")],
-    ids=["list", "stop", "delete"],
+    [
+        ("GET", ""),
+        ("POST", "/{server}/stop"),
+        ("DELETE", "/{server}"),
+        ("POST", "/{server}/clear-torn-working-set"),
+    ],
+    ids=["list", "stop", "delete", "clear-torn-working-set"],
 )
 def test_the_admin_cleanup_routes_refuse_a_user_who_is_not_a_platform_admin(
     method: str, suffix: str
 ) -> None:
     list_, stop, delete = _FakeUseCase(result=[]), _FakeUseCase(), _FakeUseCase()
-    client = _client(make_user(), list_=list_, stop=stop, delete=delete)
+    clear = _FakeUseCase()
+    client = _client(make_user(), list_=list_, stop=stop, delete=delete, clear=clear)
     path = f"/api/admin/communities/{uuid.uuid4()}/servers" + suffix.format(
         server=uuid.uuid4()
     )
@@ -282,7 +338,7 @@ def test_the_admin_cleanup_routes_refuse_a_user_who_is_not_a_platform_admin(
     resp = client.request(method, path)
 
     assert resp.status_code == 403
-    assert list_.calls == stop.calls == delete.calls == []
+    assert list_.calls == stop.calls == delete.calls == clear.calls == []
 
 
 @pytest.mark.parametrize(

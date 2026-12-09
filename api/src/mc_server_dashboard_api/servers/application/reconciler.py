@@ -911,6 +911,11 @@ class RunReconcilerTick:
         """Map a candidate to its reconciling action, or ``None`` to skip."""
 
         if server.desired_state is DesiredState.RUNNING:
+            if server.working_set_torn_worker_id is not None:
+                # A Worker holds the working set torn (issue #3204): it refuses
+                # the launch, and another would boot the store's copy. Held
+                # until a platform admin clears the mark.
+                return None
             if server.assigned_worker_id is None:
                 return "place_and_start"
             if server.observed_state not in _NOT_RUNNING:

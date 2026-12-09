@@ -163,6 +163,7 @@ def _events_app() -> FastAPI:
         working_set_condition = None
         backup_retention = None
         creation_incomplete = False
+        working_set_torn_worker_id = None
 
         def crash_not_restarted(self) -> bool:
             return False

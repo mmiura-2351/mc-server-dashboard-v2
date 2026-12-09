@@ -110,6 +110,7 @@ class FakeServerStateSink(ServerStateSink):
         # which stamps when called; a registration passes the previous
         # session's end (issues #3745, #4463).
         self.unknown_stamps: list[dt.datetime | None] = []
+        self.torn_marks: list[tuple[str, list[str]]] = []
         self.counted_for: list[str] = []
         self._running_ids = running_ids or {}
         # Server ids whose next record_observed_state call raises, simulating a
@@ -158,6 +159,12 @@ class FakeServerStateSink(ServerStateSink):
     ) -> None:
         self.unknown_for.append(worker_id)
         self.unknown_stamps.append(observed_at)
+
+    async def mark_torn_working_sets(
+        self, *, worker_id: str, server_ids: list[str]
+    ) -> None:
+        # The torn sets each registration reported, as (worker, ids) (#3204).
+        self.torn_marks.append((worker_id, list(server_ids)))
 
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         if self._known_server_ids is None:

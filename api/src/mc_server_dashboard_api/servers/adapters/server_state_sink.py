@@ -319,6 +319,35 @@ class ServersServerStateSink(ServerStateSink):
             await repo.mark_worker_servers_unknown(WorkerId(parsed), observed_at)
             await commit_and_publish(session.commit, repo, self._real_time_events)
 
+    async def mark_torn_working_sets(
+        self, *, worker_id: str, server_ids: list[str]
+    ) -> None:
+        parsed = _parse_id(worker_id, kind="worker_id")
+        if parsed is None:
+            return
+        ids = [
+            ServerId(server_uuid)
+            for server_uuid in (_parse_id(sid, kind="server_id") for sid in server_ids)
+            if server_uuid is not None
+        ]
+        if not ids:
+            return
+        async with self._session_factory() as session:
+            repo = SqlAlchemyServerRepository(session)
+            marked = [
+                server_id
+                for server_id in ids
+                if await repo.mark_working_set_torn(server_id, WorkerId(parsed))
+            ]
+            await commit_and_publish(session.commit, repo, self._real_time_events)
+        for server_id in marked:
+            _LOG.warning(
+                "the worker reported the server's working set torn; no start of "
+                "the server is sent until a platform admin recovers the set and "
+                "clears the mark (STORAGE.md Section 4.7, issue #3204)",
+                extra={"worker_id": worker_id, "server_id": str(server_id.value)},
+            )
+
     async def existing_server_ids(self, *, server_ids: list[str]) -> set[str]:
         # Unparseable (non-UUID) IDs are treated as existing so the caller never
         # classifies them as deleted. The Worker advertises only UUID-named

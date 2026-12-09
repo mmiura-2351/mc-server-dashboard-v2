@@ -330,6 +330,19 @@ class ServerCreationIncompleteError(ServerError):
     """
 
 
+class WorkingSetTornError(ServerError):
+    """A Worker holds the server's working set known to be torn (issue #3204).
+
+    The set may hold the only copy of the world, so that Worker neither launches
+    it nor hydrates over it, and a start placed on another Worker would boot the
+    store's copy and leave the set behind. So every start path refuses the
+    server before it writes or places anything, until a platform admin has
+    recovered the set and cleared the mark (STORAGE.md Section 4.7). The edge
+    maps it to 409 ``working_set_torn``, the reason the Worker's own refusal
+    answers.
+    """
+
+
 class EulaNotAcceptedError(ServerError):
     """The server's eula.txt does not contain ``eula=true``.
 

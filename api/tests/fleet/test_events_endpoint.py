@@ -116,6 +116,7 @@ class _FakeServer:
     working_set_condition: WorkingSetCondition | None = None
     backup_retention: dict[str, int] | None = None
     creation_incomplete: bool = False
+    working_set_torn_worker_id: WorkerId | None = None
 
     def crash_not_restarted(self) -> bool:
         return self.not_restarted
@@ -129,9 +130,10 @@ class _FakeReadServer:
     state, ``assigned`` as its Worker, ``crash`` as its last crash's reason
     and detail, ``refusal`` as its final-snapshot refusal, ``condition`` as
     its working-set condition, ``retention`` as its backup retention policy
-    and ``creation_incomplete`` as whether its creation has yet to finish,
-    which the on-subscribe snapshot frame carries (#1795, #3428, #3818, #3281,
-    #4054, #900, #4169, #4068).
+    ``creation_incomplete`` as whether its creation has yet to finish and
+    ``torn`` as the Worker that holds its working set torn, which the
+    on-subscribe snapshot frame carries (#1795, #3428, #3818, #3281, #4054,
+    #900, #4169, #4068, #3204).
     """
 
     def __init__(
@@ -147,6 +149,7 @@ class _FakeReadServer:
         condition: WorkingSetCondition | None = None,
         retention: dict[str, int] | None = None,
         creation_incomplete: bool = False,
+        torn: WorkerId | None = None,
     ) -> None:
         self._found = found
         self.state = state
@@ -158,6 +161,7 @@ class _FakeReadServer:
         self.condition = condition
         self.retention = retention
         self.creation_incomplete = creation_incomplete
+        self.torn = torn
 
     async def __call__(self, **_kwargs: object) -> object:
         if not self._found:
@@ -173,6 +177,7 @@ class _FakeReadServer:
             working_set_condition=self.condition,
             backup_retention=self.retention,
             creation_incomplete=self.creation_incomplete,
+            working_set_torn_worker_id=self.torn,
         )
 
 
@@ -437,6 +442,7 @@ def test_slow_consumer_receives_a_gap_frame_then_a_fresh_snapshot() -> None:
         "working_set_condition": None,
         "backup_retention": None,
         "creation_incomplete": False,
+        "working_set_torn_worker_id": None,
         "has_enabled_backup_schedule": False,
     }
     assert third["payload"] == {"state": "3"}
@@ -608,6 +614,7 @@ def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() ->
         ),
         retention={"keep_last": 7},
         creation_incomplete=True,
+        torn=WorkerId(worker),
     )
     app = _app(bus=bus, read_server=read_server)
     client = _client(app)
@@ -632,6 +639,7 @@ def test_status_subscription_opens_with_a_snapshot_of_the_states_and_worker() ->
         },
         "backup_retention": {"keep_last": 7},
         "creation_incomplete": True,
+        "working_set_torn_worker_id": str(worker),
         "has_enabled_backup_schedule": False,
     }
     assert frame["ts"].endswith("Z")
@@ -653,7 +661,7 @@ def test_snapshot_wire_text_is_the_compact_frame_shape() -> None:
         '"final_snapshot_failure":null,"final_snapshot_failed_worker_id":null,'
         '"working_set_condition":null,'
         '"backup_retention":null,"creation_incomplete":false,'
-        '"has_enabled_backup_schedule":false}}'
+        '"working_set_torn_worker_id":null,"has_enabled_backup_schedule":false}}'
     )
 
 

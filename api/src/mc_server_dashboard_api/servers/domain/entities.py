@@ -116,6 +116,13 @@ class Server:
     # Worker. Written only by :meth:`ServerRepository.update_pinned_worker`,
     # while the server is quiescent.
     pinned_worker_id: WorkerId | None = None
+    # The Worker that holds the server's working set known to be torn (issue
+    # #3204), or ``None``. That Worker neither launches the set nor hydrates
+    # over it, and no start of the server is sent while it is set, so the
+    # store's copy does not boot elsewhere either. Written by
+    # :meth:`ServerRepository.mark_working_set_torn`, cleared only by
+    # :meth:`ServerRepository.clear_working_set_torn`, a platform admin's.
+    working_set_torn_worker_id: WorkerId | None = None
 
     def observe(self, state: ObservedState, at: dt.datetime) -> None:
         """Reflect an observed-state write that landed (issues #292, #3281).

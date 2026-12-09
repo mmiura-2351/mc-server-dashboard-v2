@@ -2685,6 +2685,26 @@ async def test_crash_the_worker_may_retry_is_restarted(
     assert reconciler._attempts[server.id].failures == 1
 
 
+@pytest.mark.parametrize("worker", [None, _WORKER], ids=["unassigned", "assigned"])
+async def test_a_server_marked_torn_is_not_started(worker: WorkerId | None) -> None:
+    # Issue #3204: a Worker holds the server's working set torn. It refuses the
+    # launch, and a placement elsewhere would boot the store's copy, so the
+    # reconciler leaves the server until a platform admin clears the mark.
+    uow = FakeUnitOfWork()
+    server = _server(
+        desired=DesiredState.RUNNING, observed=ObservedState.STOPPED, worker=worker
+    )
+    server.working_set_torn_worker_id = _WORKER
+    uow.servers.seed(server)
+    cp = FakeControlPlane(place_to=_WORKER)
+    reconciler = _reconciler(uow, cp, FakeClock(_NOW))
+
+    await reconciler.tick()
+
+    assert cp.dispatched == []
+    assert server.id not in reconciler._attempts
+
+
 async def test_start_intent_newer_than_a_crash_not_retried_is_replayed() -> None:
     # The operator stopped the server after that crash and started it again. The
     # row reads crashed, with the old reason, until the Worker reports the new

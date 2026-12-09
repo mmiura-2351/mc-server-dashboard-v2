@@ -74,8 +74,10 @@ class RealTimeEvent:
     (issue #3977), one for a snapshot publish the data plane refused for its
     working set, or the publish that ends that, ``working_set_condition``
     (issue #900), one for a write of its backup retention policy
-    ``backup_retention`` (issue #4169), and one for the end of its creation
-    ``creation_incomplete: false`` (issue #4068); each event carries only the
+    ``backup_retention`` (issue #4169), one for the end of its creation
+    ``creation_incomplete: false`` (issue #4068), and one for the mark of a
+    working set a Worker holds torn, or its clear,
+    ``working_set_torn_worker_id`` (issue #3204); each event carries only the
     fields its write changed. A
     ``GAP`` event carries an empty payload.
 

@@ -236,10 +236,11 @@ export function useServerEvents(
     // The live observed and desired states, assignment, final-snapshot
     // refusal, failed final snapshot, working-set condition, backup retention
     // policy, whether the creation has yet to finish, whether a backup
-    // schedule is enabled, last crash and whether the reconciler leaves it
-    // alone, not yet superseded by a REST read, each stamped with when it was
-    // received (#3213). They are stamped apart, as different frames carry them
-    // (#3428, #3818, #4054, #3977, #900, #4169, #4068, #4167, #3281).
+    // schedule is enabled, the Worker that holds the working set torn, last
+    // crash and whether the reconciler leaves it alone, not yet superseded by
+    // a REST read, each stamped with when it was received (#3213). They are
+    // stamped apart, as different frames carry them (#3428, #3818, #4054,
+    // #3977, #900, #4169, #4068, #4167, #3204, #3281).
     let observed: { value: string; at: number } | null = null;
     let desired: { value: string; at: number } | null = null;
     let assigned: { value: string | null; at: number } | null = null;
@@ -250,6 +251,7 @@ export function useServerEvents(
     let retention: { value: RetentionPolicy | null; at: number } | null = null;
     let unfinished: { value: boolean; at: number } | null = null;
     let backingUp: { value: boolean; at: number } | null = null;
+    let torn: { value: string | null; at: number } | null = null;
     let crash: { value: Crash; at: number } | null = null;
     let notRestarted: { value: boolean; at: number } | null = null;
 
@@ -272,6 +274,7 @@ export function useServerEvents(
           | "backup_retention"
           | "creation_incomplete"
           | "has_enabled_backup_schedule"
+          | "working_set_torn_worker_id"
           | "crash_reason"
           | "crash_detail"
           | "crash_not_restarted"
@@ -321,6 +324,9 @@ export function useServerEvents(
         if (backingUp !== null && backingUp.at < readStartedAt) {
           backingUp = null;
         }
+        if (torn !== null && torn.at < readStartedAt) {
+          torn = null;
+        }
         if (crash !== null && crash.at < readStartedAt) {
           crash = null;
         }
@@ -343,6 +349,7 @@ export function useServerEvents(
           ...(backingUp !== null && {
             has_enabled_backup_schedule: backingUp.value,
           }),
+          ...(torn !== null && { working_set_torn_worker_id: torn.value }),
           ...(crash !== null && crashFields(crash.value)),
           ...(notRestarted !== null && {
             crash_not_restarted: notRestarted.value,
@@ -404,6 +411,13 @@ export function useServerEvents(
     const applyBackingUp = (value: boolean) => {
       backingUp = { value, at: stamp() };
       patch({ has_enabled_backup_schedule: value });
+    };
+
+    // The Worker that holds the working set torn, `null` once a platform
+    // admin clears it (#3204): the header's notice follows it.
+    const applyTorn = (value: string | null) => {
+      torn = { value, at: stamp() };
+      patch({ working_set_torn_worker_id: value });
     };
 
     // The last crash (#3281), which the crash banner explains: a crashed
@@ -469,6 +483,9 @@ export function useServerEvents(
         if (frame.hasEnabledBackupSchedule !== undefined) {
           applyBackingUp(frame.hasEnabledBackupSchedule);
         }
+        if (frame.tornWorkerId !== undefined) {
+          applyTorn(frame.tornWorkerId);
+        }
         if (frame.state !== undefined) {
           applyState(frame.state);
           // The API stores this report's reason and detail as the last
@@ -509,6 +526,9 @@ export function useServerEvents(
         }
         if (frame.hasEnabledBackupSchedule !== undefined) {
           applyBackingUp(frame.hasEnabledBackupSchedule);
+        }
+        if (frame.tornWorkerId !== undefined) {
+          applyTorn(frame.tornWorkerId);
         }
         applyState(frame.state);
         if (frame.crash !== undefined) {

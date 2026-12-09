@@ -196,3 +196,10 @@ class ServerModel(Base):
     creation_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
+    # The Worker that holds the server's working set known to be torn (issue
+    # #3204), or NULL. Set by that Worker's report or refusal, cleared only by a
+    # platform admin. While it is set, no start of the server is sent. No FK, as
+    # ``assigned_worker_id``.
+    working_set_torn_worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
