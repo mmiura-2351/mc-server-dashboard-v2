@@ -165,14 +165,17 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
     if not isinstance(pack, dict):
         raise InvalidResourcePackError("invalid pack.mcmeta: missing 'pack' key")
 
-    # Since Java Edition 1.21.9 (25w31a) a pack declares ``min_format`` and
-    # ``max_format``, and ``pack_format`` is optional unless the pack also
-    # supports resource pack formats below 65 (minecraft.wiki "Pack.mcmeta").
-    # Either field is accepted here; the game decides compatibility (issue #4736).
-    if not (_is_integer(pack.get("pack_format")) or _is_format(pack.get("min_format"))):
+    # Since Java Edition 1.21.9 (25w31a) a pack declares the required fields
+    # ``min_format`` and ``max_format``, and ``pack_format`` is optional unless
+    # the pack also supports resource pack formats below 65 (minecraft.wiki
+    # "Pack.mcmeta"). A pack is accepted with an integer ``pack_format``, or with
+    # both of the others; the game decides compatibility (issue #4736).
+    if not _is_integer(pack.get("pack_format")) and not (
+        _is_format(pack.get("min_format")) and _is_format(pack.get("max_format"))
+    ):
         raise InvalidResourcePackError(
-            "invalid pack.mcmeta: needs an integer pack_format, or a min_format"
-            " that is an integer or [major, minor]"
+            "invalid pack.mcmeta: needs an integer pack_format, or both min_format"
+            " and max_format, each an integer, [major] or [major, minor]"
         )
 
 
@@ -182,9 +185,11 @@ def _is_integer(value: object) -> bool:
 
 
 def _is_format(value: object) -> bool:
-    """Whether ``value`` is a format version: an integer, or ``[major, minor]``."""
+    """Whether ``value`` is a format version: an integer, ``[major]`` or
+    ``[major, minor]``.
+    """
     if isinstance(value, list):
-        return len(value) == 2 and all(_is_integer(v) for v in value)
+        return len(value) in (1, 2) and all(_is_integer(v) for v in value)
     return _is_integer(value)
 
 

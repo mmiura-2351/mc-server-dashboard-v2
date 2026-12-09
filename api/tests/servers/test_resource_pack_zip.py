@@ -54,8 +54,9 @@ class TestValidPackAtRoot:
 
 
 class TestMinFormatWithoutPackFormat:
-    """A pack.mcmeta that declares ``min_format`` and no ``pack_format``, the
-    format since Java Edition 1.21.9, is accepted (issue #4736).
+    """A pack.mcmeta that declares ``min_format`` and ``max_format`` and no
+    ``pack_format``, the format since Java Edition 1.21.9, is accepted, and one
+    that declares only ``min_format`` is refused (issue #4736).
     """
 
     def test_integer_min_format_accepted(self) -> None:
@@ -67,6 +68,17 @@ class TestMinFormatWithoutPackFormat:
         mcmeta = {"pack": {"description": "x", "min_format": [69, 0], "max_format": 75}}
         content = _make_zip({"pack.mcmeta": json.dumps(mcmeta)})
         assert _normalized(content) == content
+
+    def test_single_element_min_format_accepted(self) -> None:
+        mcmeta = {"pack": {"description": "x", "min_format": [69], "max_format": 75}}
+        content = _make_zip({"pack.mcmeta": json.dumps(mcmeta)})
+        assert _normalized(content) == content
+
+    def test_min_format_without_max_format_refused(self) -> None:
+        mcmeta = {"pack": {"description": "x", "min_format": 69}}
+        content = _make_zip({"pack.mcmeta": json.dumps(mcmeta)})
+        with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
+            _normalized(content)
 
 
 class TestFolderWrappedSingleLevel:
