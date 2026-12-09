@@ -1896,7 +1896,9 @@ class Metrics(_message.Message):
     cpu_millis: _builtins.int
     """cpu_millis is CPU usage in thousandths of a core (1000 == one full core)."""
     memory_bytes: _builtins.int
-    """memory_bytes is the resident memory of the server process."""
+    """memory_bytes is the memory the server's container holds, not counting its
+    inactive file cache (the figure `docker stats` shows).
+    """
     player_count: _builtins.int
     """player_count is the number of connected players, when known."""
     def __init__(

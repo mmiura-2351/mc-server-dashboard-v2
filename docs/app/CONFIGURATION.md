@@ -1565,9 +1565,18 @@ Every log line the Worker writes goes through that handler, so each follows
 
 The Worker captures each running server's console output and streams it to the
 API as `LogLine` events (FR-MON-2), and samples basic per-server runtime metrics
-(CPU and resident memory; CPU in thousandths of a core) on the
+(CPU and memory; CPU in thousandths of a core) on the
 `worker.metrics_interval_seconds` cadence (FR-MON-3). The container driver reads
-metrics from the Docker Engine stats endpoint. When a metric source is
+metrics from the Docker Engine stats endpoint. The memory figure is the one
+`docker stats` shows: the memory the server's container holds, not counting its
+inactive file cache. The driver subtracts `total_inactive_file` (cgroup
+version 1) or else `inactive_file` from the stats' `usage`, each only when the
+value is below `usage`, and otherwise reports `usage`. Measured in test
+containers on cgroup v2 with Docker Engine 29.5.3: writing a 200 MiB file, then
+re-reading and rewriting it, raised `usage` by 206.0 MiB and the figure by
+5.9 MiB; files in `/tmp` (which count against the limit, above) were counted,
+and so was a ZGC heap, which is shared memory, on Temurin 11. When a
+metric source is
 unavailable (an unreachable daemon, an exited process) the Worker emits an
 *up-only*
 sample — the server id with zero stats — so the API still learns the server is
