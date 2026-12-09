@@ -15,6 +15,7 @@ import contextlib
 import datetime as dt
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import cast
 
@@ -2935,6 +2936,101 @@ async def test_exception_in_one_server_group_does_not_stop_others() -> None:
     assert _runs(env, ok) == [ScheduleRunOutcome.SUCCESS]
     advanced = env.uow.schedules.by_id[ok.id].next_run_at
     assert advanced is not None and advanced > _NOW
+
+
+# --- order within one server's due set (issue #4806) ------------------------
+#
+# The poll lists a tie in id order, and an id is random. Fixed here so that the
+# start, stop or restart sorts first in the poll, as half of such pairs do.
+_POLLED_FIRST = ScheduleId(uuid.UUID(int=1))
+_POLLED_SECOND = ScheduleId(uuid.UUID(int=2))
+
+
+@pytest.mark.parametrize(
+    "lifecycle_lead",
+    [
+        pytest.param(dt.timedelta(0), id="tie"),
+        pytest.param(dt.timedelta(seconds=3), id="lifecycle-3s-earlier"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("make_server", "action", "lifecycle", "dispatched"),
+    [
+        pytest.param(
+            _running_server,
+            ScheduleAction.BACKUP,
+            ScheduleAction.RESTART,
+            ["snapshot", "restart"],
+            id="backup-restart",
+        ),
+        pytest.param(
+            _running_server,
+            ScheduleAction.BACKUP,
+            ScheduleAction.STOP,
+            # The stop's own final snapshot follows it.
+            ["snapshot", "stop", "snapshot"],
+            id="backup-stop",
+        ),
+        pytest.param(
+            _running_server,
+            ScheduleAction.COMMAND,
+            ScheduleAction.RESTART,
+            ["command", "restart"],
+            id="command-restart",
+        ),
+        pytest.param(
+            _running_server,
+            ScheduleAction.COMMAND,
+            ScheduleAction.STOP,
+            ["command", "stop", "snapshot"],
+            id="command-stop",
+        ),
+        # A backup of a server at rest dispatches nothing: only its outcome
+        # tells the order, since the start leaves the server transitional.
+        pytest.param(
+            _stopped_server,
+            ScheduleAction.BACKUP,
+            ScheduleAction.START,
+            ["hydrate", "start"],
+            id="backup-start",
+        ),
+    ],
+)
+async def test_a_command_or_backup_runs_before_a_lifecycle_action_due_in_its_tick(
+    make_server: Callable[[], Server],
+    action: ScheduleAction,
+    lifecycle: ScheduleAction,
+    dispatched: list[str],
+    lifecycle_lead: dt.timedelta,
+) -> None:
+    env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
+    server = make_server()
+    due = _NOW - dt.timedelta(seconds=10)
+    first = replace(
+        _schedule(
+            server,
+            action=action,
+            command="say hi" if action is ScheduleAction.COMMAND else None,
+            # A backup of a stopped server needs the option off; elsewhere it
+            # keeps the API default, on.
+            only_when_running=False if lifecycle is ScheduleAction.START else None,
+            next_run_at=due,
+        ),
+        id=_POLLED_SECOND,
+    )
+    then = replace(
+        _schedule(server, action=lifecycle, next_run_at=due - lifecycle_lead),
+        id=_POLLED_FIRST,
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(first)
+    env.uow.schedules.seed(then)
+
+    await env.runner.tick()
+
+    assert [kind for kind, _, _ in env.control_plane.dispatched] == dispatched
+    assert _rows(env, first) == [(ScheduleRunOutcome.SUCCESS, None)]
+    assert _rows(env, then) == [(ScheduleRunOutcome.SUCCESS, None)]
 
 
 # --- listing-time staleness (issue #1947) -----------------------------------
