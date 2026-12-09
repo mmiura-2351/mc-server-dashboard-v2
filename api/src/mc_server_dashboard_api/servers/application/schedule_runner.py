@@ -818,6 +818,13 @@ class RunScheduleTick:
                 # It ran already: only its record is retried, never the run.
                 continue
             by_server[schedule.server_id].append(schedule)
+        # Within one server, a command or backup runs before a start, stop or
+        # restart (issue #4806): each of those returns with the server starting
+        # or stopped, where a command or backup behind it may be skipped. The
+        # sort is stable, so each rank keeps the poll's (next_run_at, id) order.
+        lifecycle = (ScheduleAction.START, ScheduleAction.STOP, ScheduleAction.RESTART)
+        for group in by_server.values():
+            group.sort(key=lambda schedule: schedule.action in lifecycle)
 
         sem = asyncio.Semaphore(_MAX_CONCURRENT_RUNS)
 
