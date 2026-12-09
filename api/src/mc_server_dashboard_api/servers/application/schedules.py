@@ -246,8 +246,6 @@ class CreateSchedule:
             await _require_server(self.uow, community_id, server_id)
             await _authorize_write(authorize, action)
             cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
-            if cadence.cron is not None:
-                self.calculator.validate(cadence.cron)
             require_name_fits(name)
             now = self.clock.now()
             schedule = Schedule(
@@ -267,6 +265,9 @@ class CreateSchedule:
                 last_run_at=None,
                 created_by=created_by,
             )
+            # After the entity, which has checked the timezone.
+            if cadence.cron is not None:
+                self.calculator.validate(cadence.cron, schedule.timezone, now)
             _validate_warning_offsets(schedule)
             await _ensure_unique_name(self.uow, server_id, schedule.name)
             if enabled:
@@ -363,8 +364,6 @@ class UpdateSchedule:
             cadence = existing.cadence
             if cron is not None or interval_seconds is not None:
                 cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
-                if cadence.cron is not None:
-                    self.calculator.validate(cadence.cron)
             if name is not None:
                 require_name_fits(name)
             new_enabled = existing.enabled if enabled is None else enabled
@@ -389,6 +388,12 @@ class UpdateSchedule:
                 next_run_at=None,
                 updated_at=now,
             )
+            # After the entity, which has checked the timezone. A new zone
+            # alone can leave the expression with no occurrence (issue #4807).
+            if updated.cadence.cron is not None and (
+                cron is not None or timezone is not None
+            ):
+                self.calculator.validate(updated.cadence.cron, updated.timezone, now)
             _validate_warning_offsets(updated)
             if updated.name != existing.name:
                 await _ensure_unique_name(
@@ -500,13 +505,13 @@ class PreviewSchedule:
         schedule_id: ScheduleId | None = None,
     ) -> list[dt.datetime]:
         cadence = Cadence(cron=cron, interval_seconds=interval_seconds)
-        if cadence.cron is not None:
-            self.calculator.validate(cadence.cron)
         try:
             zoneinfo.ZoneInfo(timezone)
         except (ValueError, zoneinfo.ZoneInfoNotFoundError):
             raise InvalidScheduleTimezoneError(timezone)
         now = self.clock.now()
+        if cadence.cron is not None:
+            self.calculator.validate(cadence.cron, timezone, now)
         runs: list[dt.datetime] = []
         after = now
         for _ in range(_PREVIEW_COUNT):
