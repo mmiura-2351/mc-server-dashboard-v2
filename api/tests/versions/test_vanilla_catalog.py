@@ -51,6 +51,21 @@ async def test_lists_only_release_versions() -> None:
 
 
 @pytest.mark.asyncio
+async def test_lists_no_release_older_than_the_first_server_download() -> None:
+    """Mojang publishes no server JAR before 1.2.5 (issue #4747)."""
+    releases = ("1.3.1", "1.2.5", "1.2.4", "1.2.3", "1.2.2", "1.2.1", "1.1", "1.0")
+    manifest = {
+        "versions": [
+            {"id": v, "type": "release", "url": f"https://example.test/{v}.json"}
+            for v in releases
+        ]
+    }
+    catalog = VanillaCatalog(fetcher=FakeJsonFetcher({_MANIFEST_URL: manifest}))
+    versions = await catalog.list_versions(ServerType.VANILLA)
+    assert [v.version for v in versions] == ["1.3.1", "1.2.5"]
+
+
+@pytest.mark.asyncio
 async def test_resolves_server_jar_with_sha1() -> None:
     catalog, _ = _catalog()
     source = await catalog.resolve(ServerType.VANILLA, "1.21.1")
