@@ -199,12 +199,12 @@ _GEYSER_MOD_IDENTIFIERS = frozenset(
     {"geyser-spigot", "geyser-fabric", "geyser_neoforge"}
 )
 # Secondary signal for catalog installs whose jar carried no readable manifest:
-# the Modrinth Geyser project (https://modrinth.com/plugin/geyser). Installs may
-# reference the project by its immutable id or its slug, and the plugin row
-# stores whichever was used. This signal is intentionally loader-agnostic -- the
-# one Modrinth Geyser project serves every loader, matching the
-# server-type-agnostic tunnel/port machinery (BEDROCK.md Section 1) -- so a
-# catalog Geyser install is detected regardless of loader.
+# the Modrinth Geyser project (https://modrinth.com/plugin/geyser). A catalog
+# install stores the project's immutable id; a row from an install by slug made
+# before issue #4738 holds the slug, so both are listed. This signal is
+# intentionally loader-agnostic -- the one Modrinth Geyser project serves every
+# loader, matching the server-type-agnostic tunnel/port machinery (BEDROCK.md
+# Section 1) -- so a catalog Geyser install is detected regardless of loader.
 _GEYSER_MODRINTH_PROJECT_IDS = frozenset({"wKkoqHrH", "geyser"})
 
 

@@ -5002,6 +5002,20 @@ describe("ServerDetailPage Console tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("color-keys each server line by its stream", async () => {
+    await openConsole({ observed_state: "running" });
+    act(() => {
+      MockWebSocket.last().message(
+        serverFrame("log", { line: "out line", stream: "stdout" }),
+      );
+      MockWebSocket.last().message(
+        serverFrame("log", { line: "err line", stream: "stderr" }),
+      );
+    });
+    expect(screen.getByText("out line")).toHaveClass("log-line", "stdout");
+    expect(screen.getByText("err line")).toHaveClass("log-line", "stderr");
+  });
+
   it("renders the gap marker as a missed-events divider", async () => {
     await openConsole({ observed_state: "running" });
     act(() => {
