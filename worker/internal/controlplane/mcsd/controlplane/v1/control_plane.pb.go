@@ -408,6 +408,14 @@ const (
 	// id, so a retry is not known to succeed once something settles. It is
 	// retryable, but the API backs off its retries like any other failure.
 	CommandErrorCode_COMMAND_ERROR_CODE_UNAVAILABLE CommandErrorCode = 13
+	// A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
+	// because the server's working set on this Worker is torn (issue #3204): a
+	// region check of the set at rest found a corrupt region file, now or
+	// earlier. The set may hold the only copy of the world, so the Worker
+	// neither boots it nor replaces it, and writes nothing to it but its verdict.
+	// No retry succeeds until an operator has removed the set (STORAGE.md
+	// Section 4.7).
+	CommandErrorCode_COMMAND_ERROR_CODE_WORKING_SET_TORN CommandErrorCode = 14
 )
 
 // Enum value maps for CommandErrorCode.
@@ -427,6 +435,7 @@ var (
 		11: "COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE",
 		12: "COMMAND_ERROR_CODE_EXPIRED",
 		13: "COMMAND_ERROR_CODE_UNAVAILABLE",
+		14: "COMMAND_ERROR_CODE_WORKING_SET_TORN",
 	}
 	CommandErrorCode_value = map[string]int32{
 		"COMMAND_ERROR_CODE_UNSPECIFIED":                  0,
@@ -443,6 +452,7 @@ var (
 		"COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE": 11,
 		"COMMAND_ERROR_CODE_EXPIRED":                      12,
 		"COMMAND_ERROR_CODE_UNAVAILABLE":                  13,
+		"COMMAND_ERROR_CODE_WORKING_SET_TORN":             14,
 	}
 )
 
@@ -1029,7 +1039,13 @@ type HeldServer struct {
 	// server_id is the API's identifier for the held server.
 	ServerId string `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// generation is the working-set generation in the Worker's scratch.
-	Generation    uint64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	Generation uint64 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
+	// torn says the Worker holds a verdict that this working set is torn (issue
+	// #3204): a region check of the set at rest found a corrupt region file. The
+	// Worker refuses to launch the set or to hydrate over it until an operator
+	// removes the set (STORAGE.md Section 4.7), and generation stays the one the
+	// set was at. An older Worker never sets it.
+	Torn          bool `protobuf:"varint,3,opt,name=torn,proto3" json:"torn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1076,6 +1092,13 @@ func (x *HeldServer) GetGeneration() uint64 {
 		return x.Generation
 	}
 	return 0
+}
+
+func (x *HeldServer) GetTorn() bool {
+	if x != nil {
+		return x.Torn
+	}
+	return false
 }
 
 // WorkerCapabilities is what a Worker advertises at registration (FR-WRK-1).
@@ -3230,13 +3253,14 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0eworker_version\x18\x02 \x01(\tR\rworkerVersion\x12L\n" +
 	"\fcapabilities\x18\x03 \x01(\v2(.mcsd.controlplane.v1.WorkerCapabilitiesR\fcapabilities\x12C\n" +
 	"\fheld_servers\x18\x04 \x03(\v2 .mcsd.controlplane.v1.HeldServerR\vheldServers\x129\n" +
-	"\x19unheld_scratch_server_ids\x18\x05 \x03(\tR\x16unheldScratchServerIds\"I\n" +
+	"\x19unheld_scratch_server_ids\x18\x05 \x03(\tR\x16unheldScratchServerIds\"]\n" +
 	"\n" +
 	"HeldServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
-	"generation\"\xbd\x01\n" +
+	"generation\x12\x12\n" +
+	"\x04torn\x18\x03 \x01(\bR\x04torn\"\xbd\x01\n" +
 	"\x12WorkerCapabilities\x12C\n" +
 	"\adrivers\x18\x01 \x03(\x0e2).mcsd.controlplane.v1.ExecutionDriverKindR\adrivers\x12\x1f\n" +
 	"\vmax_servers\x18\x02 \x01(\rR\n" +
@@ -3389,7 +3413,7 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"!FILE_ACCESS_REASON_IS_A_DIRECTORY\x10\x01\x12&\n" +
 	"\"FILE_ACCESS_REASON_NOT_A_DIRECTORY\x10\x02\x12&\n" +
 	"\"FILE_ACCESS_REASON_SYMLINK_REFUSED\x10\x03\x12(\n" +
-	"$FILE_ACCESS_REASON_PAYLOAD_TOO_LARGE\x10\x04*\xae\x04\n" +
+	"$FILE_ACCESS_REASON_PAYLOAD_TOO_LARGE\x10\x04*\xd7\x04\n" +
 	"\x10CommandErrorCode\x12\"\n" +
 	"\x1eCOMMAND_ERROR_CODE_UNSPECIFIED\x10\x00\x12'\n" +
 	"#COMMAND_ERROR_CODE_SERVER_NOT_FOUND\x10\x01\x12$\n" +
@@ -3405,7 +3429,8 @@ const file_mcsd_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x123\n" +
 	"/COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE\x10\v\x12\x1e\n" +
 	"\x1aCOMMAND_ERROR_CODE_EXPIRED\x10\f\x12\"\n" +
-	"\x1eCOMMAND_ERROR_CODE_UNAVAILABLE\x10\r*\xf6\x01\n" +
+	"\x1eCOMMAND_ERROR_CODE_UNAVAILABLE\x10\r\x12'\n" +
+	"#COMMAND_ERROR_CODE_WORKING_SET_TORN\x10\x0e*\xf6\x01\n" +
 	"\vCrashReason\x12\x1c\n" +
 	"\x18CRASH_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!CRASH_REASON_FORGE_INSTALL_FAILED\x10\x01\x12,\n" +

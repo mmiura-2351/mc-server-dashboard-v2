@@ -255,6 +255,7 @@ func TestMapErrorCode(t *testing.T) {
 		{"server.properties unreadable", session.CommandErrorServerPropertiesUnreadable, controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_SERVER_PROPERTIES_UNREADABLE},
 		{"expired", session.CommandErrorExpired, controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_EXPIRED},
 		{"unavailable", session.CommandErrorUnavailable, controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_UNAVAILABLE},
+		{"working set torn", session.CommandErrorWorkingSetTorn, controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_WORKING_SET_TORN},
 		{"unrecognized", session.CommandErrorCode(99), controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_INTERNAL},
 	}
 	for _, tc := range tests {

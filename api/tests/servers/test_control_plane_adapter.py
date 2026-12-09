@@ -662,6 +662,8 @@ async def test_list_files_dispatches_and_carries_listing() -> None:
         (CommandResultCode.EXPIRED, CommandStatus.EXPIRED),
         # The Worker's backend did not answer the start (issue #3673).
         (CommandResultCode.UNAVAILABLE, CommandStatus.UNAVAILABLE),
+        # The start's working set is torn (issue #3204).
+        (CommandResultCode.WORKING_SET_TORN, CommandStatus.WORKING_SET_TORN),
     ],
 )
 async def test_sanitized_start_failure_maps_to_status(

@@ -2,10 +2,10 @@ package instancemanager
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -164,20 +164,19 @@ func TestScanHeldServersMissingScratchRoot(t *testing.T) {
 	}
 }
 
-// TestScanHeldServersTornRegionForcesHydrate verifies a held set whose region file
-// is structurally torn is advertised at generation 0 even though its marker records
-// gen N (issue #834): a periodic running-id snapshot makes the gen-N marker durable
+// TestScanHeldServersRecordsATornVerdict verifies a held set whose region file is
+// structurally torn is recorded torn and advertised torn, at the generation its marker
+// records (issue #3204): a periodic running-id snapshot makes the gen-N marker durable
 // while the live world is never fsynced, so a power loss can leave a durable gen-N
-// marker next to a torn local world. Advertising gen N would let the #767 skip gate
-// boot the torn world; advertising 0 forces a hydrate that recovers the consistent
-// store copy.
+// marker next to a torn local world (issue #834). The set may hold the only copy of the
+// world, so it is neither booted nor hydrated over, and its marker is left as it is.
 //
 // This is the QUIESCED leg (quiesced=true): the boot whose container orphan sweep
 // succeeded, where the fsck's verdict is trustworthy because no live writer is left.
 // The other leg — the same fixture on a boot whose sweep did not establish that — is
 // TestScanHeldServersAdvertisesTheRecordedGenerationWhenQuiescenceIsUnproven, and the
 // two together are the whole rule (issue #3171).
-func TestScanHeldServersTornRegionForcesHydrate(t *testing.T) {
+func TestScanHeldServersRecordsATornVerdict(t *testing.T) {
 	scratch := t.TempDir()
 
 	// A held set whose region is genuinely torn but whose marker still records gen 9.
@@ -195,6 +194,7 @@ func TestScanHeldServersTornRegionForcesHydrate(t *testing.T) {
 	if err := stampGeneration(filepath.Join(scratch, tornServerID), 9); err != nil {
 		t.Fatal(err)
 	}
+	tornMarker := readMarkerBytes(t, filepath.Join(scratch, tornServerID))
 
 	// A held set whose region is structurally sound, with marker gen 4: untouched.
 	sound := filepath.Join(scratch, soundServerID, "region")
@@ -213,47 +213,44 @@ func TestScanHeldServersTornRegionForcesHydrate(t *testing.T) {
 	sort.Slice(got, func(i, j int) bool { return got[i].ServerID < got[j].ServerID })
 	want := []session.HeldServer{
 		{ServerID: soundServerID, Generation: 4},
-		{ServerID: tornServerID, Generation: 0},
+		{ServerID: tornServerID, Generation: 9, Torn: true},
 	}
-	if len(got) != len(want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("held = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("held = %v, want %v", got, want)
-		}
 	}
 
 	// The verdict is PERSISTED, not just returned (issue #3178): the session replaces the
 	// boot list with the in-session HeldServers() before every Register, and that scan runs
 	// no fsck, so a verdict held only in this return value never reaches the API. The torn
-	// set's marker therefore reads 0 from now on, and every later scan reports 0 until a
-	// hydrate's own marker write replaces it.
-	if gen := readGeneration(filepath.Join(scratch, tornServerID)); gen != 0 {
-		t.Errorf("torn-server marker = %d after the quiesced boot scan, want 0: the in-session "+
-			"scan every Register sends reads the marker, so a torn verdict that is not written "+
-			"there is advertised at the recorded generation and boots the torn world (issue #3178)", gen)
+	// set therefore carries a verdict file from now on, which that scan reads.
+	if !tornVerdictOnDisk(t, filepath.Join(scratch, tornServerID)) {
+		t.Error("no torn verdict in the torn set after the quiesced boot scan: the in-session " +
+			"scan every Register sends reads it, so a verdict not written there never reaches the API (issue #3178)")
 	}
 	m := New(nil, scratch, regionfsck.Checker{}, nil).WithGenerationKey(testGenerationKey)
 	closeWithTest(t, m)
 	inSession := m.HeldServers()
 	sort.Slice(inSession, func(i, j int) bool { return inSession[i].ServerID < inSession[j].ServerID })
-	if len(inSession) != len(want) || inSession[0] != want[0] || inSession[1] != want[1] {
+	if !slices.Equal(inSession, want) {
 		t.Errorf("HeldServers() after the boot scan = %v, want %v: the registration payload must "+
 			"carry the boot fsck's verdict (issue #3178)", inSession, want)
 	}
-	// A sound set is judged, not touched: its marker is the exact bytes it was.
-	if after := readMarkerBytes(t, filepath.Join(scratch, soundServerID)); string(after) != string(soundMarker) {
-		t.Errorf("sound-server marker = %q after the boot scan, want it byte-identical %q", after, soundMarker)
+	// Both markers are the exact bytes they were: the torn set keeps the generation it
+	// was at, which a recovery needs (STORAGE.md Section 4.7).
+	for id, before := range map[string][]byte{soundServerID: soundMarker, tornServerID: tornMarker} {
+		if after := readMarkerBytes(t, filepath.Join(scratch, id)); string(after) != string(before) {
+			t.Errorf("%s marker = %q after the boot scan, want it byte-identical %q", id, after, before)
+		}
 	}
 }
 
-// TestScanHeldServersFailedTornMarkerRewriteIsBestEffort verifies a torn verdict whose
-// marker rewrite fails degrades to the pre-#3178 behaviour instead of failing the scan:
-// the boot list still says 0, the marker keeps its recorded generation (so the in-session
-// scan advertises that, the same outcome as a fsck I/O error), and the failure is logged
-// with the recorded generation so an operator can tell what the API was told.
-func TestScanHeldServersFailedTornMarkerRewriteIsBestEffort(t *testing.T) {
+// TestScanHeldServersFailedTornVerdictWriteIsBestEffort verifies a torn verdict that
+// cannot be written does not fail the scan: the boot list still reports the set torn,
+// the marker keeps its recorded generation, and the failure is logged with that
+// generation. Nothing boots the set meanwhile: the next hydrate or launch checks it
+// itself (issue #3204). The write is failed by a directory at the verdict's name, which
+// the server can plant and the rename cannot replace.
+func TestScanHeldServersFailedTornVerdictWriteIsBestEffort(t *testing.T) {
 	scratch := t.TempDir()
 	torn := filepath.Join(scratch, tornServerID, "region")
 	if err := os.MkdirAll(torn, 0o750); err != nil {
@@ -265,23 +262,23 @@ func TestScanHeldServersFailedTornMarkerRewriteIsBestEffort(t *testing.T) {
 	if err := stampGeneration(filepath.Join(scratch, tornServerID), 9); err != nil {
 		t.Fatal(err)
 	}
-	orig := rewriteTornMarker
-	rewriteTornMarker = func(*GenerationKey, string, string, uint64) error { return errors.New("injected: disk full") }
-	t.Cleanup(func() { rewriteTornMarker = orig })
+	if err := os.Mkdir(filepath.Join(scratch, tornServerID, tornVerdictName), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	h := &capturingSlogHandler{}
 
 	got := ScanHeldServers(scratch, testGenerationKey, regionfsck.Checker{}, true, slog.New(h))
 
-	want := []session.HeldServer{{ServerID: tornServerID, Generation: 0}}
-	if len(got) != 1 || got[0] != want[0] {
+	want := []session.HeldServer{{ServerID: tornServerID, Generation: 9, Torn: true}}
+	if !slices.Equal(got, want) {
 		t.Errorf("held = %v, want %v", got, want)
 	}
 	if gen := readGeneration(filepath.Join(scratch, tornServerID)); gen != 9 {
-		t.Errorf("torn-server marker = %d, want 9 untouched by the failed rewrite", gen)
+		t.Errorf("torn-server marker = %d, want 9 untouched", gen)
 	}
 	var logged bool
 	for _, r := range h.records {
-		if r.Level != slog.LevelWarn || !strings.Contains(r.Message, "could not be rewritten") {
+		if r.Level != slog.LevelWarn || !strings.Contains(r.Message, "could not be written") {
 			continue
 		}
 		r.Attrs(func(a slog.Attr) bool {
@@ -292,15 +289,15 @@ func TestScanHeldServersFailedTornMarkerRewriteIsBestEffort(t *testing.T) {
 		})
 	}
 	if !logged {
-		t.Errorf("no WARN reporting the failed marker rewrite with recorded_generation=9; records: %v", h.records)
+		t.Errorf("no WARN reporting the failed verdict write with recorded_generation=9; records: %v", h.records)
 	}
 }
 
-// TestScanHeldServersTornSetWithoutAMarkerGainsNone verifies the torn-verdict rewrite is
-// skipped when the marker already reads 0 — in particular when there is no marker at all.
-// An absent marker already advertises 0, and it is also the launch guard's refusal
-// predicate (issue #2802): creating one here would let a start the API skipped the
-// hydrate for boot the torn world instead of being refused and replayed with the hydrate.
+// TestScanHeldServersTornSetWithoutAMarkerGainsNone verifies a torn set with no marker
+// is recorded torn and still gains no marker (issue #3204). An absent marker is the
+// launch guard's refusal predicate (issue #2802), so creating one here would let a start
+// the API skipped the hydrate for reach the set; the verdict then refuses that
+// hydrate.
 func TestScanHeldServersTornSetWithoutAMarkerGainsNone(t *testing.T) {
 	scratch := t.TempDir()
 	torn := filepath.Join(scratch, tornServerID, "region")
@@ -313,9 +310,12 @@ func TestScanHeldServersTornSetWithoutAMarkerGainsNone(t *testing.T) {
 
 	got := ScanHeldServers(scratch, testGenerationKey, regionfsck.Checker{}, true, nil)
 
-	want := session.HeldServer{ServerID: tornServerID, Generation: 0}
+	want := session.HeldServer{ServerID: tornServerID, Generation: 0, Torn: true}
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("held = %v, want [%v]", got, want)
+	}
+	if !tornVerdictOnDisk(t, filepath.Join(scratch, tornServerID)) {
+		t.Error("no torn verdict in the torn set after the quiesced boot scan")
 	}
 	if _, err := os.Stat(filepath.Join(scratch, tornServerID, generationFile)); !os.IsNotExist(err) {
 		t.Errorf("torn-server gained a generation marker (stat err = %v), want none: an absent "+

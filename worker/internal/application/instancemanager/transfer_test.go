@@ -3,6 +3,7 @@ package instancemanager
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -279,6 +280,55 @@ func TestHydrateTriggerTransferFailureIsCoded(t *testing.T) {
 	res := m.Handle(context.Background(), hydrateCmd())
 	if res.Success || res.ErrorCode != session.CommandErrorTransferFailed {
 		t.Fatalf("HydrateTrigger failure = %+v, want transfer-failed", res)
+	}
+}
+
+// A hydrate over a working set known to be torn is refused before any transfer
+// (issue #3204): the set may hold the only copy of the world, and a hydrate would
+// park it at .displaced-<id> or, with that slot occupied, discard it. It is known
+// torn either by a verdict an earlier check left, or by the check the hydrate runs
+// itself once the set is at rest. Either way the transfer is never called, so the
+// refusal covers a 200 (a published set or a JAR-only tar) and a 204 alike, the
+// occupied slot is left byte-identical, and the working dir gains nothing but the
+// verdict.
+func TestHydrateRefusesATornWorkingSet(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		region  []byte
+		verdict bool
+	}{
+		{name: "verdict present", region: healthyRegion(), verdict: true},
+		{name: "tear found now", region: tornRegion()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &fakeTransfer{gen: 3}
+			m := newManager(t, &fakeDriver{}, nil).WithTransfer(tr)
+			seedWorkingSet(t, m, s1, tc.region)
+			dir := filepath.Join(m.scratchDir, s1)
+			if tc.verdict {
+				plantTornVerdict(t, dir)
+			}
+			seedDisplaced(t, m, s1)
+			before := treeOf(t, m.scratchDir)
+
+			res := m.Handle(context.Background(), hydrateCmd())
+
+			if res.Success || res.ErrorCode != session.CommandErrorWorkingSetTorn {
+				t.Fatalf("hydrate over a torn set = %+v, want working_set_torn", res)
+			}
+			if len(tr.hydrated) != 0 {
+				t.Fatalf("transfer hydrated %v, want no transfer over a torn set", tr.hydrated)
+			}
+			if !tornVerdictOnDisk(t, dir) {
+				t.Fatal("no torn verdict in the working dir after the refusal")
+			}
+			after := treeOf(t, m.scratchDir)
+			delete(after, filepath.Join(s1, tornVerdictName))
+			delete(before, filepath.Join(s1, tornVerdictName))
+			if !maps.Equal(after, before) {
+				t.Fatalf("scratch root after the refusal = %v, want %v and the verdict", after, before)
+			}
+		})
 	}
 }
 

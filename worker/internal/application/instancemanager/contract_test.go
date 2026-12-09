@@ -165,6 +165,7 @@ func wantCode(t *testing.T, code string) (success bool, errCode session.CommandE
 		"server_properties_unreadable": session.CommandErrorServerPropertiesUnreadable,
 		"expired":                      session.CommandErrorExpired,
 		"unavailable":                  session.CommandErrorUnavailable,
+		"working_set_torn":             session.CommandErrorWorkingSetTorn,
 	}
 	c, ok := codes[code]
 	if !ok {
@@ -453,9 +454,37 @@ func driveRow(t *testing.T, row contractRow) session.CommandResult {
 		seedScratch(t, m, serverID)
 		return m.Handle(ctx, contractCmd(t, row.Kind, serverID))
 
+	case "working_set_torn":
+		// A stopped server whose working set is present at rest, and a region check
+		// of it finds a corrupt region file (issue #3204).
+		m := newContractManager(t, &fakeDriver{})
+		tearRegion(t, seedScratch(t, m, serverID))
+		return m.Handle(ctx, contractCmd(t, row.Kind, serverID))
+
+	case "running_working_set_torn":
+		// A running server whose working set a region check finds torn (issue
+		// #3204): a restart's relaunch checks it once the instance has stopped. A
+		// running snapshot's pre-pack check retries, without the delay here.
+		m := newContractManager(t, &fakeDriver{})
+		m.fsckRetryDelay = 0
+		startRunning(t, m)
+		tearRegion(t, filepath.Join(m.scratchDir, serverID))
+		return m.Handle(ctx, contractCmd(t, row.Kind, serverID))
+
 	default:
 		t.Fatalf("contract table: no fixture for precondition %q", row.Precondition)
 		return session.CommandResult{}
+	}
+}
+
+// tearRegion writes a torn region file into the working set in dir.
+func tearRegion(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "region"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "region", "r.0.0.mca"), tornRegion(), 0o640); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -353,18 +353,18 @@ const s1 = "5d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a"
 // meaningful on a quiesced set, which regionfsck states as its own contract. After a
 // FAILED sweep an orphan can still be running with <scratch>/<id> bind-mounted and the
 // Worker does not know it (nothing re-adopts containers, PR #3170), so the scan can read a
-// mid-write world, call it torn and advertise generation 0 — a false "hydrate me" that
-// dispatches a destructive hydrate over a live world.
+// mid-write world and call it torn — a false verdict that blocks a live server until an
+// operator removes it (issue #3204).
 //
-// Both legs are asserted at the Register payload, the only place the verdict acts (issue
-// #3178). run() hands its scan result to session.NewRunner, but Runner.runOnce REPLACES
-// caps.HeldServers with the command handler's in-session HeldServers() before every
-// registration, including the first (session.go, issue #1711), and that scan reads the
-// generation marker without a fsck. The boot verdict reaches the wire only because a
-// quiesced boot rewrites a torn set's marker to 0; a verdict kept only in the boot list is
-// overwritten before the first Register leaves. The WARN assertions stay alongside: the
-// line is what an operator reads, and on the quiesced leg it is the only surviving record
-// of the marker's original generation (STORAGE.md Section 4.6).
+// Both legs are asserted at the Register payload, which is how the verdict reaches the
+// API (issue #3178). run() hands its scan result to session.NewRunner, but Runner.runOnce
+// REPLACES caps.HeldServers with the command handler's in-session HeldServers() before
+// every registration, including the first (session.go, issue #1711), and that scan runs
+// no fsck. The boot verdict reaches the wire only because a quiesced boot writes it to a
+// file that scan reads; a verdict kept only in the boot list is overwritten before the
+// first Register leaves. The WARN assertions stay alongside: the line is what an operator
+// reads, and it names the generation and the corrupt file a recovery needs (STORAGE.md
+// Section 4.7).
 func TestBootDoesNotJudgeHeldWorldsWhenTheOrphanSweepFails(t *testing.T) {
 	scratch := t.TempDir()
 	seedTornWorkingSet(t, filepath.Join(scratch, s1), 9)
@@ -385,14 +385,17 @@ func TestBootDoesNotJudgeHeldWorldsWhenTheOrphanSweepFails(t *testing.T) {
 
 	// The set must still be ENUMERATED, at its recorded generation: dropping it from the
 	// advertisement would report nothing held and make the API hydrate every server on this
-	// Worker, and a 0 would send a hydrate over what may be a running orphan's live world.
-	if want := map[string]uint64{s1: 9}; !maps.Equal(first, want) {
+	// Worker, and a torn verdict could block what may be a running orphan's live world.
+	if want := map[string]advertised{s1: {gen: 9}}; !maps.Equal(first, want) {
 		t.Errorf("Register #1 held_servers = %v, want %v: a boot whose orphan sweep failed must "+
 			"advertise the recorded generation unjudged (issue #3171)", first, want)
 	}
 	if got, err := os.ReadFile(filepath.Join(scratch, s1, ".mcsd_generation")); err != nil || string(got) != string(seeded) {
-		t.Errorf("s1 marker = %q (err %v) after an unquiesced boot, want %q untouched: a boot "+
-			"that cannot prove no orphan is writing must not persist a torn verdict (issue #3171)", got, err, seeded)
+		t.Errorf("s1 marker = %q (err %v) after an unquiesced boot, want %q untouched", got, err, seeded)
+	}
+	if _, err := os.Lstat(filepath.Join(scratch, s1, ".mcsd_generation.torn")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("s1 torn verdict stat err = %v after an unquiesced boot, want none written: a boot "+
+			"that cannot prove no orphan is writing must not persist a torn verdict (issue #3171)", err)
 	}
 	out := logged()
 	if strings.Contains(out, "has a corrupt region") {
@@ -409,11 +412,10 @@ func TestBootDoesNotJudgeHeldWorldsWhenTheOrphanSweepFails(t *testing.T) {
 }
 
 // The quiesced leg: on a boot whose sweep DID establish that nothing is writing, a
-// genuinely torn set must be advertised at generation 0 (issue #834) — on the FIRST
-// Register and on every re-registration after it (issue #3178). The API replaces its held
-// map wholesale on each Register, so a reconnect that went back to the recorded generation
-// would re-open the skip gate before the hydrate ran, and the server would boot the torn
-// world after all.
+// genuinely torn set must be advertised torn, at the generation its marker records (issue
+// #3204) — on the FIRST Register and on every re-registration after it (issue #3178). The
+// API replaces its held map wholesale on each Register, so a reconnect that dropped the
+// verdict would lose it.
 //
 // This leg is also what keeps the failed-sweep leg honest: both use the same fixture, so
 // if that image ever stopped reading as torn, this test fails instead of the other one
@@ -435,22 +437,21 @@ func TestBootJudgesATornHeldWorldWhenTheOrphanSweepSucceeds(t *testing.T) {
 	second := cp.nextRegister(t)
 	stop()
 
-	want := map[string]uint64{s1: 0}
-	for i, got := range []map[string]uint64{first, second} {
+	want := map[string]advertised{s1: {gen: 9, torn: true}}
+	for i, got := range []map[string]advertised{first, second} {
 		if !maps.Equal(got, want) {
 			t.Errorf("Register #%d held_servers = %v, want %v: a torn held set must reach the API "+
-				"at generation 0 on every registration of a boot whose orphan sweep succeeded, "+
-				"or the marker the power loss made durable boots the torn world (issues #834, "+
-				"#3178)", i+1, got, want)
+				"torn, at its recorded generation, on every registration of a boot whose orphan "+
+				"sweep succeeded (issues #3178, #3204)", i+1, got, want)
 		}
 	}
 	out := logged()
 	for _, want := range []string{
-		"held set has a corrupt region; its generation marker now reads 0",
+		"held set has a corrupt region; recorded it torn",
 		`"server_id":"` + s1 + `"`,
-		// The rewrite erases the original generation from disk; this line is where an
-		// operator recovering a displaced torn tree finds it (STORAGE.md Section 4.6).
+		// What an operator recovering the set needs (STORAGE.md Section 4.7).
 		`"recorded_generation":9`,
+		`"example":"r.0.0.mca"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("boot log does not contain %q (issues #834, #3178)\nboot log:\n%s", want, out)
@@ -458,17 +459,15 @@ func TestBootJudgesATornHeldWorldWhenTheOrphanSweepSucceeds(t *testing.T) {
 	}
 }
 
-// A set the boot judged torn stops being advertised as torn as soon as a hydrate repairs
-// it, without waiting for a reboot (issue #3178). The verdict is persisted in the marker
-// rather than remembered anywhere else, so the hydrate's own marker write
-// (handleHydrate -> recordGeneration) is what clears it: there is no separate verdict to
-// invalidate, and therefore none that can go stale.
+// A hydrate over a set the boot judged torn is refused WORKING_SET_TORN on the wire, and
+// the set stays advertised torn (issue #3204): the set may hold the only copy of the
+// world, so no hydrate replaces it, and only an operator removes the verdict.
 //
 // run() cannot host this leg (it builds the real data-plane client), so the composition is
 // rebuilt from the same real parts — the quiesced boot scan, a real Manager, the real
 // control-plane adapter and session Runner — with only the data plane faked: a Transfer
-// that swaps in a sound tree and reports the generation the store served.
-func TestHydratedTornHeldSetIsAdvertisedAtItsServedGenerationWithoutAReboot(t *testing.T) {
+// that would swap in a sound tree, were it called.
+func TestHydrateOverABootJudgedTornSetIsRefusedAndTheSetStaysTorn(t *testing.T) {
 	scratch := t.TempDir()
 	seedTornWorkingSet(t, filepath.Join(scratch, s1), 9)
 	key := instancemanager.LoadGenerationKey(scratch, nil)
@@ -478,8 +477,8 @@ func TestHydratedTornHeldSetIsAdvertisedAtItsServedGenerationWithoutAReboot(t *t
 
 	cp := newRegistrationRecorder()
 	results := make(chan *controlplanev1.CommandResult, 1)
-	// On the first stream only, play the API's part: dispatch the hydrate the 0 asked for,
-	// wait for its result, then end the stream so the Worker re-registers.
+	// On the first stream only, play the API's part: dispatch a hydrate, wait for its
+	// result, then end the stream so the Worker re-registers.
 	cp.afterAck = func(n int, stream controlplanev1.WorkerService_SessionServer) error {
 		if n != 1 {
 			return nil
@@ -524,20 +523,20 @@ func TestHydratedTornHeldSetIsAdvertisedAtItsServedGenerationWithoutAReboot(t *t
 	go func() { _ = runner.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
-	if got, want := cp.nextRegister(t), map[string]uint64{s1: 0}; !maps.Equal(got, want) {
-		t.Fatalf("Register #1 held_servers = %v, want %v: the boot judged s1 torn (issue #3178)", got, want)
+	want := map[string]advertised{s1: {gen: 9, torn: true}}
+	if got := cp.nextRegister(t); !maps.Equal(got, want) {
+		t.Fatalf("Register #1 held_servers = %v, want %v: the boot judged s1 torn (issue #3204)", got, want)
 	}
 	select {
 	case r := <-results:
-		if !r.GetSuccess() {
-			t.Fatalf("hydrate result = %v, want success", r)
+		if r.GetSuccess() || r.GetError().GetCode() != controlplanev1.CommandErrorCode_COMMAND_ERROR_CODE_WORKING_SET_TORN {
+			t.Fatalf("hydrate result = %v, want refused WORKING_SET_TORN", r)
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("no CommandResult for the hydrate reached the control plane")
 	}
-	if got, want := cp.nextRegister(t), map[string]uint64{s1: 9}; !maps.Equal(got, want) {
-		t.Errorf("Register #2 held_servers = %v, want %v: a hydrate that repaired the set must "+
-			"stop it being advertised as torn without a reboot (issue #3178)", got, want)
+	if got := cp.nextRegister(t); !maps.Equal(got, want) {
+		t.Errorf("Register #2 held_servers = %v, want %v: a refused hydrate leaves the set torn (issue #3204)", got, want)
 	}
 }
 
@@ -576,11 +575,10 @@ func TestBootReportsTheServerItsOrphanSweepRemovedStopped(t *testing.T) {
 	}
 }
 
-// soundTreeTransfer is the repair leg's data plane: Hydrate replaces the working set with
-// a structurally sound one and reports gen as the store generation it served. It writes
-// no marker itself, so the marker the next Register reads is handleHydrate's own write.
-// The embedded Transfer is nil, so any other data-plane call panics the test — nothing
-// else should be reached.
+// soundTreeTransfer is the refused hydrate's data plane: Hydrate would replace the working
+// set with a structurally sound one and report gen as the store generation it served, so
+// a hydrate that reached it would clear the tear. The embedded Transfer is nil, so any
+// other data-plane call panics the test — nothing else should be reached.
 type soundTreeTransfer struct {
 	instancemanager.Transfer
 	gen uint64
@@ -604,7 +602,7 @@ func (s soundTreeTransfer) Hydrate(_ context.Context, _, _, workingDir, _ string
 type registrationRecorder struct {
 	controlplanev1.UnimplementedWorkerServiceServer
 
-	registers chan map[string]uint64
+	registers chan map[string]advertised
 	afterAck  func(n int, stream controlplanev1.WorkerService_SessionServer) error
 
 	mu sync.Mutex
@@ -612,7 +610,14 @@ type registrationRecorder struct {
 }
 
 func newRegistrationRecorder() *registrationRecorder {
-	return &registrationRecorder{registers: make(chan map[string]uint64, 16)}
+	return &registrationRecorder{registers: make(chan map[string]advertised, 16)}
+}
+
+// advertised is one held_servers entry of a Register: the generation and whether the
+// Worker reports the set torn (issue #3204).
+type advertised struct {
+	gen  uint64
+	torn bool
 }
 
 func (s *registrationRecorder) Session(stream controlplanev1.WorkerService_SessionServer) error {
@@ -623,9 +628,9 @@ func (s *registrationRecorder) Session(stream controlplanev1.WorkerService_Sessi
 	if first.GetRegister() == nil {
 		return status.Error(codes.FailedPrecondition, "first message must be Register")
 	}
-	held := map[string]uint64{}
+	held := map[string]advertised{}
 	for _, h := range first.GetRegister().GetHeldServers() {
-		held[h.GetServerId()] = h.GetGeneration()
+		held[h.GetServerId()] = advertised{gen: h.GetGeneration(), torn: h.GetTorn()}
 	}
 	s.mu.Lock()
 	s.n++
@@ -666,10 +671,10 @@ func (s *registrationRecorder) start(t *testing.T) string {
 
 // nextRegister returns the held_servers of the next Register the recorder received.
 // The budget only bounds a boot that never registers; it is generous because the
-// boot before the first Register fsyncs (the torn verdict's marker rewrite):
+// boot before the first Register fsyncs (the torn verdict's write):
 // under a parallel `make check` that has outlasted thirty seconds, and under
 // artificial disk load a minute (issue #3354).
-func (s *registrationRecorder) nextRegister(t *testing.T) map[string]uint64 {
+func (s *registrationRecorder) nextRegister(t *testing.T) map[string]advertised {
 	t.Helper()
 	select {
 	case held := <-s.registers:
@@ -870,6 +875,19 @@ func cancelOnFirstDial(t *testing.T, cancel context.CancelFunc) string {
 // reading as torn.
 func seedTornWorkingSet(t *testing.T, dir string, gen int) {
 	t.Helper()
+	// The marker is the Worker's own, signed under the key at the scratch root that boot
+	// loads too (issue #3349), so it is written the way the Worker writes it: by a hydrate
+	// through a manager given that key, whose data plane leaves the tree as it is. The
+	// hydrate runs before the region is torn, since a hydrate over a torn set is refused
+	// (issue #3204).
+	scratch, id := filepath.Dir(dir), filepath.Base(dir)
+	m := instancemanager.New(nil, scratch, regionfsck.Checker{}, nil).
+		WithGenerationKey(instancemanager.LoadGenerationKey(scratch, nil)).
+		WithTransfer(stampOnlyTransfer{gen: uint64(gen)})
+	defer m.Close()
+	if res := m.Handle(context.Background(), session.Command{CommandID: "seed", ServerID: id, Kind: "HydrateTrigger"}); !res.Success {
+		t.Fatalf("stamping %s's marker: %+v", id, res)
+	}
 	region := make([]byte, 2*4096)
 	region[2] = 2 // location entry 0: sector offset 2, which is EOF in an 8 KiB file.
 	region[3] = 1 // one sector.
@@ -878,17 +896,6 @@ func seedTornWorkingSet(t *testing.T, dir string, gen int) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "region", "r.0.0.mca"), region, 0o640); err != nil {
 		t.Fatal(err)
-	}
-	// The marker is the Worker's own, signed under the key at the scratch root that boot
-	// loads too (issue #3349), so it is written the way the Worker writes it: by a hydrate
-	// through a manager given that key, whose data plane leaves the tree as it is.
-	scratch, id := filepath.Dir(dir), filepath.Base(dir)
-	m := instancemanager.New(nil, scratch, regionfsck.Checker{}, nil).
-		WithGenerationKey(instancemanager.LoadGenerationKey(scratch, nil)).
-		WithTransfer(stampOnlyTransfer{gen: uint64(gen)})
-	defer m.Close()
-	if res := m.Handle(context.Background(), session.Command{CommandID: "seed", ServerID: id, Kind: "HydrateTrigger"}); !res.Success {
-		t.Fatalf("stamping %s's marker: %+v", id, res)
 	}
 }
 

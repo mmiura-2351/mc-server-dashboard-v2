@@ -155,6 +155,7 @@ _CODE_FROM_PROTO: dict[int, CommandResultCode] = {
     ),
     pb.COMMAND_ERROR_CODE_EXPIRED: CommandResultCode.EXPIRED,
     pb.COMMAND_ERROR_CODE_UNAVAILABLE: CommandResultCode.UNAVAILABLE,
+    pb.COMMAND_ERROR_CODE_WORKING_SET_TORN: CommandResultCode.WORKING_SET_TORN,
 }
 
 # Map the wire file-access reason onto the domain reason (issue #548). An

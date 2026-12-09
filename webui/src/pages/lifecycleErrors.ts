@@ -20,9 +20,10 @@
  * (issue #4068) — `member_name_refused`, a start whose stored files hold a
  * folder or path the host could not save (issue #3976) —
  * `launch_file_is_a_directory`, a start or restart whose player-group file
- * has a folder at its name (issue #3299) — and `pinned_worker_unavailable`,
- * a start of a server pinned to a Worker that cannot take it, worded by its
- * `worker_state` (issue #4096).
+ * has a folder at its name (issue #3299) — `working_set_torn`, a start or
+ * restart whose world on the host is damaged (issue #3204) — and
+ * `pinned_worker_unavailable`, a start of a server pinned to a Worker that
+ * cannot take it, worded by its `worker_state` (issue #4096).
  *
  * Three reasons keep the state-changed treatment: `invalid_transition`,
  * `transition_conflict` and `server_not_running` each mean the server really
@@ -183,6 +184,14 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // the server. No retry clears it, so the message names the remedy on both
 // verbs: delete that folder in the Files tab while the server is stopped.
 //
+// `working_set_torn` is a start, or a restart's relaunch, that the host
+// refused because a region check of the server's world on it found damaged
+// region files (issue #3204). The host neither boots that world nor replaces
+// it with the saved copy, which may lack changes it holds. No retry clears it,
+// and no member can: a platform administrator recovers the world (STORAGE.md
+// Section 4.7). So the message is the same on both verbs, and it names who
+// recovers the server rather than a step to take.
+//
 // The refetch is deliberately kept (issue #2420): it is not a side effect of
 // this mapping — every lifecycle mutation invalidates in `onSettled` regardless
 // of outcome (useLifecycleMutation.ts) — and for the stop and
@@ -204,6 +213,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
   member_name_refused: "dashboard.lifecycle.memberNameRefused",
   launch_file_is_a_directory: "dashboard.lifecycle.launchFileIsADirectory",
+  working_set_torn: "dashboard.lifecycle.workingSetTorn",
 };
 
 // `pinned_worker_unavailable` is a start of a server a platform admin pinned to

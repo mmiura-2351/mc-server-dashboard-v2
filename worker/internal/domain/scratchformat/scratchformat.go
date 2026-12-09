@@ -13,6 +13,15 @@ import (
 // set inside scratchDir/<server_id>. The marker shares that tree's lifecycle.
 const GenerationMarkerFile = ".mcsd_generation"
 
+// TornVerdictFile records inside scratchDir/<server_id> that a region check of
+// the working set at rest found a corrupt region file (issue #3204). While it is
+// there the Worker neither launches the set nor hydrates over it. Only an
+// operator removes it. It carries GenerationMarkerFile's prefix, so every site
+// that keeps the marker Worker-private keeps it so too: a snapshot leaves it out,
+// a held-set scan does not count it as world content, and the API refuses an edit
+// or an upload of it.
+const TornVerdictFile = GenerationMarkerFile + ".torn"
+
 // HydratePrefix starts the names of per-hydrate temp and superseded trees at
 // the scratch root. Held-set scans skip them and cleanup sweeps reclaim them.
 const HydratePrefix = ".hydrate-"

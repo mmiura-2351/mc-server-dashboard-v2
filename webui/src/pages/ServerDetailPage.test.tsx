@@ -1317,27 +1317,28 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
 
   // Both the words of a known reason and the status of one this client does not
   // word name the reason the API sent. A start on that same Worker loses the
-  // working set too while a player-group change is owed (#4311).
+  // working set too while a player-group change is owed (#4311), unless that
+  // Worker finds the files damaged and keeps them (#3204).
   it.each([
     [
       "en",
       "transfer_failed",
-      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "en",
       "invalid_state",
-      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
     [
       "ja",
       "invalid_state",
-      /invalid_state.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+      /invalid_state.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
   ] as const)(
     "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
@@ -1665,9 +1666,12 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       within(dialog).getByText(t("serverDetail.release.dialogBody")),
     ).toBeInTheDocument();
     // A start on that same Worker loses the progression too while a
-    // player-group change is owed (#4311).
+    // player-group change is owed (#4311), unless that Worker finds the files
+    // damaged and keeps them (#3204).
     expect(
-      within(dialog).getByText(/start on the same host .*player groups/),
+      within(dialog).getByText(
+        /start on the same host .*player groups.*If that host finds those files damaged, it keeps them/,
+      ),
     ).toBeInTheDocument();
     // Cancel takes the default focus: the confirm gives up the progression
     // since the last snapshot, and cannot be undone.
@@ -1948,7 +1952,9 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
     });
   }
 
-  // A corrupt set's refusal names no files, and is recovered from a backup.
+  // A corrupt set's refusal names no files. Once the server is stopped, its
+  // host neither starts it nor replaces its world, so a platform administrator
+  // recovers it (issue #3204): a backup restore and a start do not.
   const corrupt = server({
     working_set_condition: {
       reason: "working_set_corrupt",
@@ -1977,13 +1983,13 @@ describe("ServerDetailPage a server whose snapshots are refused (#900)", () => {
       "en",
       "corrupt",
       "Snapshots are refused: region files are damaged",
-      /stop the server and restore a backup\. The next start then loads the restored world, so changes since that backup are lost\. This notice clears once a snapshot succeeds\./,
+      /stop the server\. It then cannot start until a platform administrator has recovered the world\. This notice clears once a snapshot succeeds\./,
     ],
     [
       "ja",
       "corrupt",
       "スナップショットが拒否されています: リージョンファイルが破損しています",
-      /サーバーを停止してからバックアップを復元してください。次の起動では復元したワールドが読み込まれるため、そのバックアップ以降の変更は失われます。この表示は、スナップショットが成功すると消えます。/,
+      /サーバーを停止してください。停止したサーバーは、プラットフォーム管理者がワールドを復旧するまで起動できません。この表示は、スナップショットが成功すると消えます。/,
     ],
   ] as const)(
     "shows the notice with its recovery (%s, %s)",

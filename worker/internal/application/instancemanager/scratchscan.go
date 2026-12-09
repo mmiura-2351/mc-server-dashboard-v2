@@ -64,29 +64,25 @@ func isServerIDName(name string) bool {
 // world back, while a STALE held generation (e.g. an A->B->A leftover scratch) must
 // still hydrate.
 //
-// A held set is structurally fsck'd by regions before its generation is advertised (issue
-// #834): a periodic running-id snapshot records the gen-N marker durably while the
-// live world files are written by the Minecraft process and never fsynced by the
-// Worker, so a power loss right after a snapshot can leave a durable gen-N marker
-// next to a TORN local world. Advertising gen N would let the #767 skip gate boot
-// that torn world even though the store holds a consistent copy. So a held set with
-// a structurally corrupt region is advertised at generation 0 — held, but at an
-// unknown generation the API treats as older than any published store generation,
-// forcing the hydrate that recovers the consistent store copy.
+// A held set is structurally fsck'd by regions (issue #834): a periodic running-id
+// snapshot records the gen-N marker durably while the live world files are written by
+// the Minecraft process and never fsynced by the Worker, so a power loss right after a
+// snapshot can leave a durable gen-N marker next to a TORN local world. A held set
+// with a structurally corrupt region is reported torn, at the generation its marker
+// records (issue #3204). The set may hold the only copy of the world: the store's copy
+// may be the setup-only seed, or older than the set by any number of refused
+// snapshots. So the Worker neither boots it nor lets a hydrate replace it; an
+// operator recovers it (STORAGE.md Section 4.7).
 //
-// The verdict is PERSISTED: the set's marker is rewritten to 0 (issue #3178). The list
-// this returns is not what reaches the API — the session replaces it with the in-session
-// HeldServers() before every Register, the first included (issue #1711), and that scan
-// runs no fsck — so a verdict kept only here would never leave the process. With the
-// marker at 0, every later registration advertises 0 too, and the hydrate it dispatches
-// clears it through its own marker write (handleHydrate's recordGeneration), with no
-// verdict anywhere else that could go stale. A restart re-reads 0 as well, so even a
-// later boot whose sweep fails still sends the hydrate. The costs, accepted: the boot
-// scan writes to disk; the original generation survives only in the WARN (which a manual
-// recovery from a displaced torn tree needs, STORAGE.md Section 4.6); and a false torn
-// verdict is durable, costing one hydrate that parks the replaced tree aside as any
-// hydrate does. A rewrite that fails is logged and degrades to advertising the recorded
-// generation, the same best-effort class as a fsck I/O error.
+// The verdict is PERSISTED as a file beside the marker (scratchformat.TornVerdictFile,
+// issue #3178). The list this returns is not what reaches the API — the session
+// replaces it with the in-session HeldServers() before every Register, the first
+// included (issue #1711), and that scan runs no fsck — so a verdict kept only here
+// would never leave the process. The hydrate and the launch refuse a set that carries
+// it (handleHydrate, launchReserved), and a set that carries it is not checked again
+// here. Only an operator removes it. A verdict write that fails is logged; the boot
+// list still reports the set torn, and the next hydrate or launch checks the set
+// itself and refuses it.
 //
 // A marker the read REFUSES — a link, a FIFO, a directory, an oversized file, any of
 // which the server's own code can plant (issue #3336) — is read as 0 with a WARN, like an
@@ -99,36 +95,29 @@ func isServerIDName(name string) bool {
 // quiesced is the CALLER's statement that no container this Worker started can still
 // be writing into a scratch tree — the same premise the boot reclaims above require,
 // established by the container orphan sweep and by nothing else. The fsck is skipped
-// when it is false, no marker is rewritten, and every held set is advertised at its
-// RECORDED generation (issue #3171). A torn verdict is only meaningful on a quiesced set
-// (regionfsck states that contract at its own site): after a failed sweep an orphan
-// can still be running with <scratch>/<id> bind-mounted, and since nothing re-adopts
-// containers the Worker does not even know the world is live, so the scan would read a
-// world mid-write, judge a healthy set torn and advertise a 0 that dispatches a
-// DESTRUCTIVE hydrate over it. Reporting the marker is the scan's honest answer in that state:
-// the marker is on disk, and judging what it names is what quiescence buys.
+// when it is false, no verdict is written, and a held set is reported torn only when
+// it already carries a verdict (issue #3171). A torn verdict is only meaningful on a
+// quiesced set (regionfsck states that contract at its own site): after a failed sweep
+// an orphan can still be running with <scratch>/<id> bind-mounted, and since nothing
+// re-adopts containers the Worker does not even know the world is live, so the scan
+// would read a world mid-write, judge a healthy set torn and block the server until an
+// operator removes the verdict. Reporting the marker is the scan's honest answer in
+// that state: the marker is on disk, and judging what it names is what quiescence buys.
 //
-// The costs of the two directions are not symmetric, which is what settles it. An
-// unjudged genuinely-torn set is booted at its recorded generation for this one boot,
-// with the consistent store copy still in place and the fsck arriving at the next boot
-// whose sweep succeeds — the same "wait for a boot that can prove it" the reclaims
-// above take. A judged live world is hydrated over while its server writes, and that
-// loses the world's progression AND everything written after it (the descriptors keep
-// writing into unlinked inodes). Skipping the scan entirely — the other candidate —
-// advertises NOTHING held, so the API hydrates every server on this Worker, which is
-// strictly worse than either.
+// Nothing is lost by the skip. An unjudged torn set is not booted: the hydrate and the
+// launch each check a set at rest themselves, after ending what the driver left running
+// for the server (handleHydrate, launchReserved). Skipping the scan entirely — the
+// other candidate — advertises NOTHING held, so the API hydrates every server on this
+// Worker.
 //
 // The fsck uses the single region rule set (issue #927/#926 item 1): a held scratch
 // of a crashed or non-gracefully-stopped 26.x server is live-format (unaligned tails)
-// and structurally sound, so it now PASSES and the worker advertises its held
-// generation — no forced gen-0 recovery hydrate that would discard up to a full
-// snapshot-interval of progression even though the scratch was fine. A genuinely
-// torn scratch (a referenced chunk overrunning EOF, an entry past EOF, a severed
-// prefix) still fails the byte-precise check and falls back to gen 0 as before. The
-// fsck reads only the region headers (regionfsck), so it is bounded; it runs at most
-// once per held set per boot. A fsck I/O error is best-effort (logged, the
-// recorded generation stands): the API gate remains the correctness backstop, and
-// the startup scan must not wedge on a read fault.
+// and structurally sound, so it PASSES. A genuinely torn scratch (a referenced chunk
+// overrunning EOF, an entry past EOF, a severed prefix) fails the byte-precise check
+// and is reported torn. The fsck reads only the region headers (regionfsck), so it is
+// bounded; it runs at most once per held set per boot. A fsck I/O error is best-effort
+// (logged, the set is not reported torn): the startup scan must not wedge on a read
+// fault, and the next hydrate or launch checks the set again.
 //
 // A subdirectory whose only content is the generation marker is treated as EMPTY
 // and SKIPPED: it holds no real working set, so the API must still hydrate (never
@@ -158,44 +147,33 @@ func ScanHeldServers(scratchDir string, key *GenerationKey, regions regioncheck.
 		if !hasWorkingSet(workingDir) {
 			continue
 		}
+		gen := recordedGeneration(key, workingDir, entry.Name(), log)
 		held = append(held, session.HeldServer{
 			ServerID:   entry.Name(),
-			Generation: heldGeneration(key, workingDir, entry.Name(), regions, quiesced, log),
+			Generation: gen,
+			Torn:       heldSetTorn(workingDir, entry.Name(), gen, regions, quiesced, log),
 		})
 	}
 	return held
 }
 
-// rewriteTornMarker is the marker write heldGeneration persists a torn verdict with —
-// writeGeneration, indirected through a package var (mirroring readSweptTree) so a test
-// can fail it without a chmod fixture, which root ignores. Production always uses
-// writeGeneration, with the random temp suffix: ScanHeldServers has no Manager to
-// draw one from.
-var rewriteTornMarker = func(key *GenerationKey, workingDir, serverID string, gen uint64) error {
-	return writeGeneration(key, workingDir, serverID, gen, randomMarkerTempSuffix)
-}
-
-// heldGeneration returns the generation to advertise for a held working set: the
-// recorded marker generation when the set is structurally sound, or 0 when a region
-// fsck finds it torn (issue #834) — a 0 forces the API to hydrate, recovering the
-// consistent store copy over the torn local world. A torn set's marker is rewritten to
-// 0 (skipped when it already reads 0, which covers an absent marker: creating one would
-// drop the launch guard's refusal, issue #2802) so the in-session scan every Register
-// sends carries the verdict (issue #3178); the WARN is then the only record of the
-// recorded generation, which is why it names it. A fsck I/O error leaves the recorded
-// generation untouched (best-effort, logged): the API integrity gate is the correctness
-// backstop, so the scan must not wedge on a read fault. A failed rewrite is the same
-// class: logged, and the marker's recorded generation is what registrations then carry.
+// heldSetTorn reports whether the boot scan reports a held set torn (issue #3204): it
+// carries a verdict, or, on a quiesced boot, a region fsck finds a corrupt region file
+// now. A tear found now is recorded in a verdict (writeTornVerdict), so the in-session
+// scan every Register sends carries it (issue #3178), and the WARN names the recorded
+// generation and the first corrupt file, which a recovery needs (STORAGE.md Section
+// 4.7). The marker is left as it is. A fsck I/O error reports the set sound (best
+// effort, logged): the scan must not wedge on a read fault, and the next hydrate or
+// launch checks the set itself.
 //
 // The fsck does not run at all unless the caller established quiescence (issue
 // #3171): on a world a container may still be writing, a torn verdict is not a fact
-// about the world but an artefact of the read, and the 0 it produces — persisted in the
-// marker, at that — sends a destructive hydrate over a live server. The recorded
-// generation is what the Worker can honestly say there, and the fsck resumes at the
-// next boot that can prove the premise. ScanHeldServers' doc has the full argument,
-// including why skipping the advertisement instead is worse.
-func heldGeneration(key *GenerationKey, workingDir, serverID string, regions regioncheck.Checker, quiesced bool, log *slog.Logger) uint64 {
-	gen := recordedGeneration(key, workingDir, serverID, log)
+// about the world but an artefact of the read, and the verdict would block a live
+// server for good. ScanHeldServers' doc has the full argument.
+func heldSetTorn(workingDir, serverID string, gen uint64, regions regioncheck.Checker, quiesced bool, log *slog.Logger) bool {
+	if tornVerdictPresent(workingDir) {
+		return true
+	}
 	if !quiesced {
 		if log != nil {
 			log.Warn("skipping the held-set region fsck: the container orphan sweep did not "+
@@ -204,7 +182,7 @@ func heldGeneration(key *GenerationKey, workingDir, serverID string, regions reg
 				"generation and re-checking at the next boot whose sweep succeeds (issue #3171)",
 				"server_id", serverID, "generation", gen)
 		}
-		return gen
+		return false
 	}
 	report, err := regions.CheckWorkingSet(context.Background(), workingDir)
 	if err != nil {
@@ -212,37 +190,32 @@ func heldGeneration(key *GenerationKey, workingDir, serverID string, regions reg
 			log.Warn("held-set region fsck failed; advertising recorded generation",
 				"server_id", serverID, "generation", gen, "error", err)
 		}
-		return gen
+		return false
 	}
 	if !report.Healthy() {
-		var rewriteErr error
-		if gen != 0 {
-			rewriteErr = rewriteTornMarker(key, workingDir, serverID, 0)
-		}
+		writeErr := writeTornVerdict(workingDir, randomMarkerTempSuffix)
 		if log != nil {
 			first := report.Corrupt[0]
-			attrs := []any{"server_id", serverID, "recorded_generation", gen,
+			attrs := []any{"server_id", serverID, "working_dir", workingDir, "recorded_generation", gen,
 				"corrupt", len(report.Corrupt), "scanned", report.Scanned,
 				"example", filepath.Base(first.Path), "reason", first.Reason.String()}
-			if rewriteErr != nil {
-				log.Warn("held set has a corrupt region but its generation marker could not be "+
-					"rewritten to 0; registrations advertise the recorded generation until a "+
-					"hydrate rewrites the marker or a later quiesced boot judges the set again",
-					append(attrs, "error", rewriteErr)...)
+			if writeErr != nil {
+				log.Warn("held set has a corrupt region, but its torn verdict could not be written; "+
+					"the next hydrate or launch checks the set again and refuses it",
+					append(attrs, "error", writeErr)...)
 			} else {
-				log.Warn("held set has a corrupt region; its generation marker now reads 0, forcing "+
-					"a hydrate (recorded_generation is the only surviving record of the original, "+
-					"see STORAGE.md Section 4.6)", attrs...)
+				log.Warn("held set has a corrupt region; recorded it torn: the Worker neither launches "+
+					"it nor hydrates over it until an operator recovers it (STORAGE.md Section 4.7)", attrs...)
 			}
 		}
-		return 0
+		return true
 	}
 	if report.Skipped > 0 && log != nil {
 		// Nothing should be deleting or replacing files in a quiesced set.
 		log.Warn("held-set region fsck skipped entries that vanished or changed type mid-scan; advertising recorded generation",
 			"server_id", serverID, "generation", gen, "skipped", report.Skipped, "scanned", report.Scanned)
 	}
-	return gen
+	return false
 }
 
 // HeldServers returns the working sets this Worker currently holds in its local
@@ -251,11 +224,12 @@ func heldGeneration(key *GenerationKey, workingDir, serverID string, regions reg
 // reflects servers placed or generations advanced since boot — which makes this, not
 // ScanHeldServers, what the API is told.
 //
-// It runs no region fsck, and it does not need one: the torn-region verdict (issue
-// #834) is reached once, by the quiesced boot scan, and persisted in the very marker
-// read here (issue #3178), so a torn set reads 0 until a hydrate replaces the tree and
-// rewrites the marker. Re-judging here would pay a region walk per held world on every
-// reconnect and, worse, read worlds this Worker is running mid-write.
+// It runs no region fsck, and it does not need one: a torn verdict (issue #3204) is
+// reached by a check of the set at rest — the quiesced boot scan, a hydrate, a launch
+// or a stopped server's snapshot — and persisted in a file read here (issue #3178), so
+// a torn set is reported torn until an operator removes the verdict. Re-judging here
+// would pay a region walk per held world on every reconnect and, worse, read worlds
+// this Worker is running mid-write.
 //
 // A directory whose name is not a server id is skipped (issue #3395) and logged at
 // INFO the first time this manager sees it, so a permanent stray is named once rather
@@ -287,6 +261,7 @@ func (m *Manager) HeldServers() []session.HeldServer {
 		held = append(held, session.HeldServer{
 			ServerID:   entry.Name(),
 			Generation: recordedGeneration(m.genKey, workingDir, entry.Name(), m.logger),
+			Torn:       tornVerdictPresent(workingDir),
 		})
 	}
 	return held

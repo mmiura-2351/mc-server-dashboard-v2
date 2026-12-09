@@ -174,8 +174,8 @@ func writeGenerationGuarded(key *GenerationKey, workingDir, serverID string, gen
 }
 
 // randomMarkerTempSuffix names one marker temp. It is the suffix every production
-// marker write draws: the Manager's markerTempSuffix and the held-set scan's
-// rewriteTornMarker.
+// marker write draws: the Manager's markerTempSuffix and the held-set scan's torn
+// verdict (heldSetTorn).
 func randomMarkerTempSuffix() string { return strconv.FormatUint(rand.Uint64(), 36) }
 
 // createGenerationTemp creates a marker temp in the directory behind dirFd and returns
@@ -485,4 +485,52 @@ func generationMarkerPresent(workingDir string) error {
 		return nofollow.ErrNotRegular
 	}
 	return nil
+}
+
+// tornVerdictPresent reports whether workingDir holds a torn verdict (issue #3204):
+// a regular file at scratchformat.TornVerdictFile, judged without following a link,
+// as generationMarkerPresent judges the marker. Anything else at the name, or a
+// working dir that cannot be opened, is no verdict.
+func tornVerdictPresent(workingDir string) bool {
+	dirFd, err := nofollow.OpenDir(workingDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(dirFd) }()
+	var st unix.Stat_t
+	if err := unix.Fstatat(dirFd, scratchformat.TornVerdictFile, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return false
+	}
+	return st.Mode&unix.S_IFMT == unix.S_IFREG
+}
+
+// writeTornVerdict records in workingDir that its working set is torn (issue #3204).
+// The verdict is an empty file, published as the marker is: created under a marker
+// temp name, renamed into place, and made durable with the directory. Like the
+// marker, every step acts on one descriptor of workingDir, so a link the server
+// planted at either name is neither followed nor written through (issue #3336).
+//
+// Unlike writeGeneration it creates nothing but the verdict: not the working dir,
+// whose absence the launch guard refuses on, and not the marker. Inside a Manager
+// the caller holds the working-set lock (workingSetLocks), since the rename
+// publishes a name.
+func writeTornVerdict(workingDir string, tempSuffix func() string) error {
+	dirFd, err := nofollow.OpenDir(workingDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(dirFd) }()
+	tmpName, tmp, err := createGenerationTemp(dirFd, tempSuffix)
+	if err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = unix.Unlinkat(dirFd, tmpName, 0)
+		return err
+	}
+	if err := unix.Renameat(dirFd, tmpName, dirFd, scratchformat.TornVerdictFile); err != nil {
+		_ = unix.Unlinkat(dirFd, tmpName, 0)
+		return &os.LinkError{Op: "rename", Old: tmpName, New: scratchformat.TornVerdictFile, Err: err}
+	}
+	return unix.Fsync(dirFd)
 }

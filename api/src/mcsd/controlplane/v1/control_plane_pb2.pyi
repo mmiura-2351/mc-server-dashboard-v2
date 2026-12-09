@@ -313,6 +313,15 @@ class _CommandErrorCodeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Comm
     id, so a retry is not known to succeed once something settles. It is
     retryable, but the API backs off its retries like any other failure.
     """
+    COMMAND_ERROR_CODE_WORKING_SET_TORN: _CommandErrorCode.ValueType  # 14
+    """A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
+    because the server's working set on this Worker is torn (issue #3204): a
+    region check of the set at rest found a corrupt region file, now or
+    earlier. The set may hold the only copy of the world, so the Worker
+    neither boots it nor replaces it, and writes nothing to it but its verdict.
+    No retry succeeds until an operator has removed the set (STORAGE.md
+    Section 4.7).
+    """
 
 class CommandErrorCode(_CommandErrorCode, metaclass=_CommandErrorCodeEnumTypeWrapper):
     """CommandErrorCode classifies a command failure."""
@@ -387,6 +396,15 @@ inspect the server's containers. Not DRIVER_UNAVAILABLE, which says the
 driver is not offered at all. Not BUSY either: no other command holds the
 id, so a retry is not known to succeed once something settles. It is
 retryable, but the API backs off its retries like any other failure.
+"""
+COMMAND_ERROR_CODE_WORKING_SET_TORN: CommandErrorCode.ValueType  # 14
+"""A StartServer, a RestartServer's relaunch or a HydrateTrigger was refused
+because the server's working set on this Worker is torn (issue #3204): a
+region check of the set at rest found a corrupt region file, now or
+earlier. The set may hold the only copy of the world, so the Worker
+neither boots it nor replaces it, and writes nothing to it but its verdict.
+No retry succeeds until an operator has removed the set (STORAGE.md
+Section 4.7).
 """
 Global___CommandErrorCode: _TypeAlias = CommandErrorCode  # noqa: Y015
 
@@ -729,19 +747,28 @@ class HeldServer(_message.Message):
 
     SERVER_ID_FIELD_NUMBER: _builtins.int
     GENERATION_FIELD_NUMBER: _builtins.int
+    TORN_FIELD_NUMBER: _builtins.int
     server_id: _builtins.str
     """server_id is the API's identifier for the held server."""
     generation: _builtins.int
     """generation is the working-set generation in the Worker's scratch."""
+    torn: _builtins.bool
+    """torn says the Worker holds a verdict that this working set is torn (issue
+    #3204): a region check of the set at rest found a corrupt region file. The
+    Worker refuses to launch the set or to hydrate over it until an operator
+    removes the set (STORAGE.md Section 4.7), and generation stays the one the
+    set was at. An older Worker never sets it.
+    """
     def __init__(
         self,
         *,
         server_id: _builtins.str = ...,
         generation: _builtins.int = ...,
+        torn: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["generation", b"generation", "server_id", b"server_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["generation", b"generation", "server_id", b"server_id", "torn", b"torn"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
