@@ -23,6 +23,7 @@ from mc_server_dashboard_api.servers.domain.next_run_calculator import (
 )
 
 _UTC = dt.timezone.utc
+_NOW = dt.datetime(2026, 12, 9, tzinfo=_UTC)
 
 
 @pytest.fixture
@@ -33,7 +34,7 @@ def calculator() -> NextRunCalculator:
 def test_validate_accepts_five_field_expression(
     calculator: NextRunCalculator,
 ) -> None:
-    calculator.validate("*/5 * * * *")
+    calculator.validate("*/5 * * * *", "UTC", _NOW)
 
 
 @pytest.mark.parametrize("bad", ["61 * * * *", "* * *", "not a cron", ""])
@@ -41,7 +42,7 @@ def test_validate_rejects_malformed_expression(
     calculator: NextRunCalculator, bad: str
 ) -> None:
     with pytest.raises(InvalidCronExpressionError):
-        calculator.validate(bad)
+        calculator.validate(bad, "UTC", _NOW)
 
 
 @pytest.mark.parametrize("bad", ["* * * * * *", "30 2 * * * *"])
@@ -53,7 +54,35 @@ def test_validate_rejects_six_field_seconds_expression(
     # fixup only to 5-field expressions — a persisted 6-field expression
     # would silently get different DST semantics.
     with pytest.raises(InvalidCronExpressionError):
-        calculator.validate(bad)
+        calculator.validate(bad, "UTC", _NOW)
+
+
+def test_validate_rejects_expression_with_no_occurrence(
+    calculator: NextRunCalculator,
+) -> None:
+    # Day 1 or 31 of February that is also its fifth Monday: the expression
+    # parses, but cronsim finds no occurrence (issue #4807).
+    with pytest.raises(InvalidCronExpressionError):
+        calculator.validate("0 0 */30 2 1#5", "UTC", _NOW)
+
+
+@pytest.mark.parametrize(
+    ("expr", "tz"),
+    [
+        # 02:xx on the last Sunday of March: the hour summer time skips there.
+        ("* 2 * 3 0L", "Europe/Berlin"),
+        # 02:xx on the second Sunday of March, skipped since 2007. It still
+        # occurred in 2000-2006, so only a search from ``now`` refuses it.
+        ("* 2 * 3 0#2", "America/New_York"),
+    ],
+)
+def test_validate_rejects_expression_that_only_matches_a_skipped_hour(
+    calculator: NextRunCalculator, expr: str, tz: str
+) -> None:
+    # A minute field starting with ``*`` matches local times as they occur,
+    # so the expression never fires in that zone (issue #4807).
+    with pytest.raises(InvalidCronExpressionError):
+        calculator.validate(expr, tz, _NOW)
 
 
 def test_next_after_returns_first_utc_occurrence(

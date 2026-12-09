@@ -54,7 +54,7 @@ class VanillaCatalog(VersionCatalog):
         return [
             VersionRef(server_type=ServerType.VANILLA, version=str(entry["id"]))
             for entry in _versions(manifest)
-            if entry.get("type") == "release"
+            if entry.get("type") == "release" and "id" in entry
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:

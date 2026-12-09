@@ -121,6 +121,23 @@ async def test_a_malformed_answer_keeps_the_listing(
     await fetcher.aclose()
 
 
+@pytest.mark.asyncio
+async def test_a_vanilla_release_entry_without_id_is_skipped() -> None:
+    """Skipped as Paper and Fabric skip an entry without its id (#4739)."""
+    manifest = {"versions": [{"id": "1.21.1", "type": "release"}, {"type": "release"}]}
+    fetcher = RetryCachingFetcher(
+        inner=FakeDocumentFetcher(texts={}, payloads={_MANIFEST_URL: manifest})
+    )
+    catalog = _catalog(fetcher)
+
+    offered = await ListVersions(catalog=catalog)(server_type=ServerType.VANILLA)
+    assert [ref.version for ref in offered] == ["1.21.1"]
+    await CatalogVersionValidator(catalog=catalog).validate(
+        server_type="vanilla", version="1.21.1"
+    )
+    await fetcher.aclose()
+
+
 _DETAIL_URL = "https://piston-meta.example/1.21.1.json"
 # Every document a resolve of 1.21.1 reads, beside the listings above.
 _RESOLVE_TEXTS = {_installer_sha1_url("1.21.1-52.0.1"): "a" * 40}

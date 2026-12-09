@@ -119,13 +119,16 @@ def _seed_schedule(
     enabled: bool = True,
     command: str | None = None,
     warning_steps: tuple[WarningStep, ...] = (),
+    cron: str | None = None,
 ) -> Schedule:
     schedule = Schedule(
         id=ScheduleId.new(),
         server_id=server_id,
         name=name,
         action=action,
-        cadence=Cadence.from_interval(3600),
+        cadence=Cadence.from_interval(3600)
+        if cron is None
+        else Cadence.from_cron(cron),
         enabled=enabled,
         created_at=_NOW,
         updated_at=_NOW,
@@ -550,6 +553,23 @@ async def test_update_switches_cadence_from_interval_to_cron() -> None:
     assert updated.cadence.cron == "0 3 * * *"
     assert updated.cadence.interval_seconds is None
     assert updated.next_run_at == dt.datetime(2026, 7, 12, 3, 0, tzinfo=dt.timezone.utc)
+
+
+async def test_update_timezone_alone_refuses_a_cron_with_no_occurrence_there() -> None:
+    # 02:xx on the last Sunday of March occurs in UTC, but in Europe/Berlin it
+    # is the hour summer time skips, so the schedule would never fire. Seeded
+    # disabled, so no next run is computed: only the validation can refuse it
+    # (issue #4807).
+    uow, server = _uow()
+    seeded = _seed_schedule(uow, server.id, enabled=False, cron="* 2 * 3 0L")
+    with pytest.raises(InvalidCronExpressionError):
+        await _update(uow)(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            schedule_id=seeded.id,
+            authorize=_allow,
+            timezone="Europe/Berlin",
+        )
 
 
 # --- warning offset vs interval cadence (issue #1852) -----------------------
