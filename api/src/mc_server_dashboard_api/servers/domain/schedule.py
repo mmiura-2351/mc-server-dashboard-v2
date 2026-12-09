@@ -336,7 +336,7 @@ _MICROSECOND = dt.timedelta(microseconds=1)
 
 
 def next_interval_run(
-    schedule_id: ScheduleId, *, interval_seconds: int, after: dt.datetime
+    schedule_id: ScheduleId | None, *, interval_seconds: int, after: dt.datetime
 ) -> dt.datetime:
     """Return the first interval occurrence strictly after ``after`` (UTC).
 
@@ -348,12 +348,17 @@ def next_interval_run(
     occurrence recomputed *from* a previous occurrence could round back onto
     it and violate the strictly-after contract. ``after`` must be
     timezone-aware; an interval cadence measures absolute elapsed time, so the
-    schedule's display timezone plays no part here.
+    schedule's display timezone plays no part here. Without a ``schedule_id``
+    (a preview of a schedule not yet created) the grid is unshifted.
     """
 
-    jitter_us = round(
-        interval_jitter_seconds(schedule_id, interval_seconds=interval_seconds)
-        * 1_000_000
+    jitter_us = (
+        0
+        if schedule_id is None
+        else round(
+            interval_jitter_seconds(schedule_id, interval_seconds=interval_seconds)
+            * 1_000_000
+        )
     )
     interval_us = interval_seconds * 1_000_000
     after_us = (after - _EPOCH) // _MICROSECOND

@@ -72,6 +72,7 @@ from mc_server_dashboard_api.servers.domain.schedule import (
     ScheduleRun,
     ScheduleRunId,
     ScheduleRunOutcome,
+    next_interval_run,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -607,16 +608,41 @@ def test_preview_cron_returns_5_datetimes() -> None:
         assert "T" in entry
 
 
-def test_preview_interval_returns_5_datetimes() -> None:
-    app = _app(member=True, allow=True, preview=_preview_use_case())
-    client = _client(app)
-    resp = client.post(
-        _preview_url(uuid.uuid4(), uuid.uuid4()),
-        json={"interval_seconds": 3600},
+# 15:37 UTC is off the 30-minute grid, so a list counted from ``now``
+# (``now + k * interval``) cannot pass for the grid (issue #4796).
+_OFF_GRID_NOW = dt.datetime(2026, 12, 9, 15, 37, tzinfo=dt.timezone.utc)
+
+
+def _preview_runs(body: dict[str, object]) -> list[dt.datetime]:
+    preview = PreviewSchedule(
+        clock=FakeClock(_OFF_GRID_NOW), calculator=CronsimNextRunCalculator()
     )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert len(body["next_runs"]) == 5
+    app = _app(member=True, allow=True, preview=preview)
+    resp = _client(app).post(_preview_url(uuid.uuid4(), uuid.uuid4()), json=body)
+    assert resp.status_code == 200, resp.text
+    return [dt.datetime.fromisoformat(run) for run in resp.json()["next_runs"]]
+
+
+def test_preview_interval_lists_the_epoch_grid() -> None:
+    assert _preview_runs({"interval_seconds": 1800}) == [
+        dt.datetime(2026, 12, 9, hour, minute, tzinfo=dt.timezone.utc)
+        for hour, minute in ((16, 0), (16, 30), (17, 0), (17, 30), (18, 0))
+    ]
+
+
+def test_preview_interval_with_schedule_id_lists_that_schedules_runs() -> None:
+    schedule_id = ScheduleId(uuid.UUID(int=1))
+    expected: list[dt.datetime] = []
+    after = _OFF_GRID_NOW
+    for _ in range(5):
+        after = next_interval_run(schedule_id, interval_seconds=1800, after=after)
+        expected.append(after)
+
+    runs = _preview_runs(
+        {"interval_seconds": 1800, "schedule_id": str(schedule_id.value)}
+    )
+
+    assert runs == expected
 
 
 def test_preview_no_cadence_is_422() -> None:

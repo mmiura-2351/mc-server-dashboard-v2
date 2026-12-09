@@ -870,7 +870,7 @@ export const ja: Record<TranslationKey, string> = {
   "schedules.dialog.nextRuns": "次回の実行予定",
   "schedules.dialog.nextRunsLoading": "計算中…",
   "schedules.dialog.nextRunsApproximate":
-    "概算値です。実際の時刻はスケジュールごとのジッターにより多少異なる場合があります。",
+    "概算値です。保存後は、この間隔で並ぶ各時刻から、間隔の10%未満の一定時間だけ遅れて実行されます。そのため、初回の実行が先頭の時刻より前になることがあります。",
   "schedules.dialog.intervalLabel": "実行間隔",
   "schedules.dialog.intervalUnitLabel": "間隔の単位",
   "schedules.dialog.unit.minutes": "分",
