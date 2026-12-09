@@ -3130,7 +3130,8 @@ type Metrics struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// cpu_millis is CPU usage in thousandths of a core (1000 == one full core).
 	CpuMillis uint32 `protobuf:"varint,1,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
-	// memory_bytes is the resident memory of the server process.
+	// memory_bytes is the memory the server's container holds, not counting its
+	// inactive file cache (the figure `docker stats` shows).
 	MemoryBytes uint64 `protobuf:"varint,2,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
 	// player_count is the number of connected players, when known.
 	PlayerCount   uint32 `protobuf:"varint,3,opt,name=player_count,json=playerCount,proto3" json:"player_count,omitempty"`

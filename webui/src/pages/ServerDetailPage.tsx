@@ -1389,7 +1389,9 @@ const LogRow = memo(function LogRow({ entry }: { entry: LogEntry }) {
     return <div className="log-gap">{t("serverDetail.missedEvents")}</div>;
   }
   return (
-    <div className={`log-line ${entry.kind}`}>
+    <div
+      className={`log-line ${entry.kind === "line" ? entry.stream : entry.kind}`}
+    >
       {entry.kind === "command" ? "> " : ""}
       {entry.stripped}
     </div>
