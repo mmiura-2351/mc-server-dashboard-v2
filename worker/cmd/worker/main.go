@@ -264,11 +264,12 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// stopped once registered (issues #3486, #3514).
 	var swept []string
 
-	// containerRconAddr resolves the RCON dial address for a server: the RCON port
-	// its launch container was created with (issue #4513), at the host loopback,
-	// or at the MC container's name when a network is configured so RCON is
-	// reached over the docker network rather than the unreachable host loopback
-	// (issue #218). With no container driver built there is no such port.
+	// containerRconAddr resolves the RCON dial address for a server, as its launch
+	// recorded it (issue #4513): at the host loopback, on the host port the daemon
+	// published RCON on (issue #4746), or at the MC container's name when a network
+	// is configured so RCON is reached over the docker network rather than the
+	// unreachable host loopback (issue #218). With no container driver built there
+	// is no such port.
 	containerRconAddr := func(serverID string) (string, error) {
 		return "", fmt.Errorf("no container driver runs server %s", serverID)
 	}
@@ -334,8 +335,9 @@ func buildInstanceManager(ctx context.Context, cfg config.Config, genKey *instan
 	// ServerCommand forwarding and the pre-snapshot save-all open RCON by server
 	// id; the dial address is resolved from the driver that actually runs that
 	// server. Only a container-driven server has one: the RCON port its launch
-	// container was created with (issue #4513), over the network at its container
-	// name when one is configured, else on the host loopback (issue #218).
+	// recorded (issue #4513), over the network at its container name when one is
+	// configured, else on the host loopback at the host port the daemon published
+	// (issues #218, #4746).
 	openControl := func(ctx context.Context, serverID, driver, mcVersion string) (execution.ServerControl, error) {
 		addr, err := resolveRconAddr(driver, containerRconAddr, serverID)
 		if err != nil {
@@ -404,8 +406,8 @@ func (a bedrockTunnelerAdapter) Close(serverID string) { a.m.Close(serverID) }
 // resolveRconAddr picks the RCON dial address for a server. Only a
 // container-driven server has one: the address the container driver derives
 // from its topology (its container name when a network is configured, the host
-// loopback otherwise, issue #218) and the RCON port its launch container was
-// created with (issue #4513). containerRconAddr is the container driver's
+// loopback otherwise, issue #218) and the RCON port its launch recorded (issues
+// #4513, #4746). containerRconAddr is the container driver's
 // resolver, or the no-container-driver stub that always errors. Any other
 // driver errors: no port was recorded for it to dial.
 func resolveRconAddr(driver string, containerRconAddr func(string) (string, error), serverID string) (string, error) {

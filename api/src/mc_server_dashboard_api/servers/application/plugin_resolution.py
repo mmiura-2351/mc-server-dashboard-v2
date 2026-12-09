@@ -16,8 +16,10 @@ via :class:`InstallFromCatalog`).
 Classification of each required dependency:
 
 * ``already_satisfied`` -- the installed set already provides the id at a version
-  in range (the dep is not a finding). Re-running after apply yields this, so
-  apply is idempotent.
+  in range (the dep is not a finding). A catalog dependency, keyed by project
+  id, is satisfied by an installed plugin with that ``source_project_id``, or by
+  one whose manifest id is the project's slug, as a jar uploaded by hand has
+  (issue #4742). Re-running after apply yields this, so apply is idempotent.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range. The concrete ``will_import``
@@ -64,8 +66,9 @@ from typing import Literal
 
 from mc_server_dashboard_api.servers.application.catalog import InstallFromCatalog
 from mc_server_dashboard_api.servers.application.catalog_deps import (
+    ProvidedSet,
     incompatible_catalog_deps,
-    installed_project_ids,
+    provided_set,
     required_catalog_deps,
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
@@ -227,20 +230,6 @@ def _dep_project_id(dep: dict[str, object]) -> str | None:
     return project_id if isinstance(project_id, str) and project_id else None
 
 
-def _provided_versions(plugins: list[ServerPlugin]) -> dict[str, str]:
-    """Map every id the installed set satisfies to a providing plugin's version."""
-
-    provided: dict[str, str] = {}
-    for plugin in plugins:
-        if not plugin.mod_identifier:
-            continue
-        version = plugin.version_number or ""
-        provided[plugin.mod_identifier] = version
-        for pid in plugin.provides:
-            provided[pid] = version
-    return provided
-
-
 def resolve_dependencies(
     *,
     server_type: str,
@@ -257,7 +246,7 @@ def resolve_dependencies(
     """
 
     loader = _loader_dialect(server_type)
-    provided = _provided_versions(plugins)
+    provided = provided_set(plugins).versions
     entries: list[ResolutionEntry] = []
     for dep in _required_deps(plugins):
         present = provided.get(dep.identifier)
@@ -463,6 +452,12 @@ class _FrontierDep:
     required_by: str | None
     """The id whose resolution surfaced this edge (``None`` at depth 0)."""
 
+    @property
+    def is_catalog_edge(self) -> bool:
+        """Whether the edge is a catalog dependency, keyed by its project id."""
+
+        return self.identifier == self.project_id
+
 
 def _frontier_from_plugin(
     plugin: ServerPlugin, depth: int, required_by: str | None
@@ -493,7 +488,9 @@ def _frontier_from_plugin(
 
 
 def _catalog_frontier(
-    plugins: list[ServerPlugin], manifest_frontier: list[_FrontierDep]
+    plugins: list[ServerPlugin],
+    provided: ProvidedSet,
+    manifest_frontier: list[_FrontierDep],
 ) -> list[_FrontierDep]:
     """Depth-0 frontier entries for installed Modrinth plugins' catalog deps (#1321).
 
@@ -504,19 +501,19 @@ def _catalog_frontier(
     keeps working unchanged.
 
     Dedup against the manifest frontier and the installed set: a dep whose
-    project is already installed (by ``source_project_id``) or already queued by a
-    manifest dep that captured the same ``project_id`` is skipped, so a project
-    needed via both a manifest dep and a catalog dep is planned/imported once.
+    project is already installed (by ``source_project_id``, or by a manifest id
+    equal to its stored slug, issue #4742) or already queued by a manifest dep
+    that captured the same ``project_id`` is skipped, so a project needed via
+    both a manifest dep and a catalog dep is planned/imported once.
     """
 
-    present = installed_project_ids(plugins)
     manifest_project_ids = {f.project_id for f in manifest_frontier if f.project_id}
     seen: set[str] = set()
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         for dep in required_catalog_deps(plugin):
             if (
-                dep.project_id in present
+                provided.has_project(dep.project_id, dep.slug)
                 or dep.project_id in manifest_project_ids
                 or dep.project_id in seen
             ):
@@ -603,8 +600,9 @@ async def resolve_closure(
     entries: list[ResolutionEntry] = []
     # Each dep id is classified at most once: a cycle (A->B->A) terminates, and a
     # dep required by two plugins is resolved once. ``provided`` (the installed
-    # set's ids) is the only already-satisfied source -- an import resolved this
-    # run is not re-required by a deeper dep without going through ``visited``.
+    # set's ids and project ids) is the only already-satisfied source -- an
+    # import resolved this run is not re-required by a deeper dep without going
+    # through ``visited``.
     visited: set[str] = set()
     # Every requirer (by added-id, or ``None`` for an installed root) that pulled
     # in each dep id; drives orphan-of-blocked pruning.
@@ -612,17 +610,17 @@ async def resolve_closure(
     # ``(import_project_id, target_project_id)`` incompatible edges declared by the
     # imports walked this run, threaded into conflict detection (issue #1318).
     import_incompatible_edges: list[tuple[str, str]] = []
-    provided = _provided_versions(plugins)
-    # Installed plugins' Modrinth ``source_project_id``s. A transitive dep keyed by
-    # ``project_id`` (depth >= 1) is already satisfied when one of these matches --
-    # the same recognition #1321 applies to the depth-0 catalog-dep seeding (issue
-    # #1325). The manifest namespace (``provided``) cannot cover a project_id key.
-    installed_projects = installed_project_ids(plugins)
+    # A transitive dep keyed by ``project_id`` (depth >= 1) is already satisfied
+    # when an installed ``source_project_id`` matches -- the same recognition
+    # #1321 applies to the depth-0 catalog-dep seeding (issue #1325) -- or when
+    # the project's slug, known once the lookup below has fetched the project,
+    # is a manifest id the set provides (issue #4742).
+    provided = provided_set(plugins)
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         frontier.extend(_frontier_from_plugin(plugin, depth=0, required_by=None))
-    frontier.extend(_catalog_frontier(plugins, frontier))
+    frontier.extend(_catalog_frontier(plugins, provided, frontier))
 
     while frontier:
         next_frontier: list[_FrontierDep] = []
@@ -632,11 +630,11 @@ async def resolve_closure(
                 continue
             visited.add(dep.identifier)
 
-            present = provided.get(dep.identifier)
+            present = provided.versions.get(dep.identifier)
             if (
                 present is not None
                 and version_satisfies(present, dep.version_range, range_loader)
-            ) or dep.identifier in installed_projects:
+            ) or dep.identifier in provided.project_ids:
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
@@ -669,6 +667,21 @@ async def resolve_closure(
                 loader=loader,
                 mc_version=mc_version,
             )
+            if (
+                will_import is not None
+                and dep.is_catalog_edge
+                and provided.has_project(will_import.project_id, will_import.slug)
+            ):
+                entries.append(
+                    ResolutionEntry(
+                        dep.identifier,
+                        dep.version_range,
+                        "already_satisfied",
+                        depth=dep.depth,
+                        required_by=dep.required_by,
+                    )
+                )
+                continue
             status: ResolutionStatus = "needs_import" if will_import else "unresolvable"
             entries.append(
                 ResolutionEntry(
@@ -695,6 +708,7 @@ async def resolve_closure(
     entries = _block_and_prune(
         entries,
         plugins=plugins,
+        provided=provided,
         requirers=requirers,
         import_incompatible_edges=import_incompatible_edges,
     )
@@ -755,6 +769,7 @@ def _block_and_prune(
     entries: list[ResolutionEntry],
     *,
     plugins: list[ServerPlugin],
+    provided: ProvidedSet,
     requirers: dict[str, set[str | None]],
     import_incompatible_edges: list[tuple[str, str]],
 ) -> list[ResolutionEntry]:
@@ -778,14 +793,9 @@ def _block_and_prune(
     Returns the entries with ``blocked`` set on every conflicting/orphaned one.
     """
 
-    installed_ids: set[str] = set()
+    installed_ids = set(provided.versions)
     installed_conflict_edges = _conflict_edges(plugins)
-    for plugin in plugins:
-        if plugin.mod_identifier:
-            installed_ids.add(plugin.mod_identifier)
-            installed_ids.update(plugin.provides)
-
-    installed_project_ids_present = installed_project_ids(plugins)
+    installed_project_ids_present = set(provided.project_ids)
     incompatible_edges = (
         _installed_incompatible_edges(plugins) + import_incompatible_edges
     )
@@ -1000,6 +1010,12 @@ class ApplyPluginResolution:
     Idempotent: with nothing newly resolvable the picks come back
     ``already_satisfied`` and nothing is installed.
 
+    A dep whose jar declares, as its own id, a mod id an installed plugin
+    already has is not installed beside it: the install is refused and the dep
+    listed in ``failed`` (issue #4742). The plan matches a jar uploaded by hand
+    only by its project's slug, so where the slug differs from the mod id the
+    plan still says ``needs_import`` and this refusal is what keeps one copy.
+
     A per-dep Modrinth lookup/install failure is isolated: that dep's id is added
     to the returned ``failed`` list and the remaining deps still apply. The
     lifecycle/at-rest gate is NOT swallowed -- a running server aborts the whole
@@ -1040,6 +1056,7 @@ class ApplyPluginResolution:
             seen_versions.add(wi.version_id)
             # Per-dep isolation covers install failures (catalog unreachable,
             # bad/oversized/tampered jar, an id already installed at this path,
+            # a jar whose mod id an installed plugin has, issue #4742,
             # something that is not the dep's jar at its name, issue #4684).
             # The lifecycle gate errors (``ServerFilesUnsettledError`` /
             # ``ServerAssignedError`` / ``ServerBusyError``) from the install are
@@ -1056,6 +1073,7 @@ class ApplyPluginResolution:
                     project_id=wi.project_id,
                     version_id=wi.version_id,
                     installed_by=applied_by,
+                    refuse_installed_mod_id=True,
                 )
             except (
                 CatalogUpstreamFailedError,

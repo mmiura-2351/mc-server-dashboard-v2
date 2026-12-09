@@ -739,7 +739,7 @@ family is unsupported on `vanilla` servers (422 `unsupported_server_type`).
 | GET | `…/{sid}/plugins/updates` | Batch-check every installed plugin for a newer catalog version (`plugin:read`); catalog upstream failure is 502 `catalog_upstream_failed`. |
 | GET | `…/{sid}/plugins/validate` | Phase-B dependency/compatibility checklist — missing deps, unsatisfied version ranges, conflicts, MC-version mismatch (`plugin:read`). Read-only; never mutates the set. |
 | POST | `…/{sid}/plugins/resolve` | Plan dependency auto-resolution: the transitive closure of required deps, each classified satisfied / needs-import / unresolvable / blocked (`plugin:read`). Read-only — nothing is downloaded or installed. |
-| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684); a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
+| POST | `…/{sid}/plugins/resolve/apply` | Apply that plan: install each non-blocked needs-import dep from the catalog, then re-plan (`plugin:manage`). Per-dep install failures are isolated in `failed`, among them a dep whose jar's name holds something the catalog install refuses as in the way, which is left as it was (#4684), and a dep whose jar declares as its own id a mod id a plugin on the server already has, which the apply does not install as a second copy (#4742); a content directory that is a regular file is in the way of every jar written there, so it ends the apply with 409 `destination_exists` instead, and a storage outage ends it with 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}` | Read one installed plugin by id (`plugin:read`). |
 | DELETE | `…/{sid}/plugins/{pid}` | Remove an installed plugin (`plugin:manage`). Returns `204`; a storage outage is 503 `storage_unavailable` (see **Storage outages** below). |
 | GET | `…/{sid}/plugins/{pid}/updates` | Check a single plugin for a newer catalog version (`plugin:read`). |
@@ -1726,7 +1726,9 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   version (`POST …/plugins/{id}/update`), remove (`DELETE …/plugins/{id}`, plain
   confirm dialog), and — for Modrinth-sourced rows — a **Dependencies** expander
   (`GET …/plugins/{id}/dependencies`) listing each dependency as
-  required/optional and installed/missing.
+  required/optional and installed/missing. A dependency is installed when a
+  plugin on the server is that catalog project, or provides a mod id equal to
+  the project's slug, as a jar uploaded by hand may (#4742).
 - Install (`plugin:manage`): local `.jar` upload with a progress bar
   (`POST …/plugins`, multipart); **Browse** opens the Modrinth catalog modal — a
   debounced search (`GET …/catalog/search`) whose hits open a project detail

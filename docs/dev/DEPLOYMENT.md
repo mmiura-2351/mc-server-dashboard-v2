@@ -1616,7 +1616,8 @@ Its handling depends on `driver.container.network` (env
   default `bridge` has no container-name DNS, so pointing this at `bridge` lets
   the attach succeed but the RCON dial silently fails.
 - **Unset** (bare-metal worker): RCON is published to the host loopback
-  (`127.0.0.1`) and dialed there.
+  (`127.0.0.1`), on a port the Docker daemon assigns per server, and dialed
+  there.
 
 ## 8. TLS guidance
 

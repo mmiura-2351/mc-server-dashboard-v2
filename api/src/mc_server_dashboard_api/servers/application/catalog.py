@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
+from mc_server_dashboard_api.servers.application.catalog_deps import provided_set
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
 )
@@ -390,6 +391,7 @@ class InstallFromCatalog:
         project_id: str,
         version_id: str,
         installed_by: uuid.UUID | None = None,
+        refuse_installed_mod_id: bool = False,
     ) -> ServerPlugin:
         # Phase 1: Read server metadata (no lock needed).
         async with self.uow:
@@ -479,6 +481,17 @@ class InstallFromCatalog:
                     )
                     if by_project is not None:
                         raise PluginAlreadyExistsError(project.project_id)
+
+                # Guard, for Resolve's apply only: a jar whose mod id an
+                # installed plugin already declares as its own is a second copy
+                # of that mod (issue #4742). A jar uploaded by hand records no
+                # project id, so the guard above does not see it.
+                if refuse_installed_mod_id and manifest.mod_identifier:
+                    installed = await self.uow.plugins.list_for_server(server_id)
+                    if any(
+                        p.mod_identifier == manifest.mod_identifier for p in installed
+                    ):
+                        raise PluginAlreadyExistsError(manifest.mod_identifier)
 
                 # A file that is not this jar at the name the jar is written to
                 # is refused before the row is added (issue #4684).
@@ -922,7 +935,7 @@ class ListPluginDependencies:
         async with self.uow:
             await _load(self.uow, community_id, server_id)
             plugin = await self.uow.plugins.get_by_id(server_id, plugin_id)
-            all_plugins = await self.uow.plugins.list_catalog_plugins(server_id)
+            all_plugins = await self.uow.plugins.list_for_server(server_id)
         if plugin is None:
             raise PluginNotFoundError(str(plugin_id.value))
         # Dependency listing stays Modrinth-only: GeyserMC's Floodgate declares no
@@ -938,9 +951,10 @@ class ListPluginDependencies:
         if installed_version is None:
             return []
 
-        installed_project_ids = {
-            p.source_project_id for p in all_plugins if p.source_project_id
-        }
+        # The validator's match: by project id, or by the slug fetched below
+        # against the mod ids every plugin provides, a hand-uploaded one too
+        # (issue #4742).
+        provided = provided_set(all_plugins)
         sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
 
         async def _fetch_dep(dep: CatalogDependency) -> PluginDependencyInfo:
@@ -959,7 +973,7 @@ class ListPluginDependencies:
                     dependency_type=dep.dependency_type,
                     project_title=project_title,
                     project_slug=project_slug,
-                    installed=dep.project_id in installed_project_ids,
+                    installed=provided.has_project(dep.project_id, project_slug),
                 )
 
         results = await asyncio.gather(
