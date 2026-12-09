@@ -53,6 +53,22 @@ class TestValidPackAtRoot:
             assert mcmeta["pack"]["pack_format"] == 15
 
 
+class TestMinFormatWithoutPackFormat:
+    """A pack.mcmeta that declares ``min_format`` and no ``pack_format``, the
+    format since Java Edition 1.21.9, is accepted (issue #4736).
+    """
+
+    def test_integer_min_format_accepted(self) -> None:
+        mcmeta = {"pack": {"description": "x", "min_format": 69, "max_format": 69}}
+        content = _make_zip({"pack.mcmeta": json.dumps(mcmeta)})
+        assert _normalized(content) == content
+
+    def test_major_minor_min_format_accepted(self) -> None:
+        mcmeta = {"pack": {"description": "x", "min_format": [69, 0], "max_format": 75}}
+        content = _make_zip({"pack.mcmeta": json.dumps(mcmeta)})
+        assert _normalized(content) == content
+
+
 class TestFolderWrappedSingleLevel:
     def test_prefix_stripped(self) -> None:
         content = _make_zip(

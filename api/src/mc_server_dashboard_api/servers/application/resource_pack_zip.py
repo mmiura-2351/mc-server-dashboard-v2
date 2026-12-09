@@ -165,11 +165,27 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
     if not isinstance(pack, dict):
         raise InvalidResourcePackError("invalid pack.mcmeta: missing 'pack' key")
 
-    fmt = pack.get("pack_format")
-    if not isinstance(fmt, int) or isinstance(fmt, bool):
+    # Since Java Edition 1.21.9 (25w31a) a pack declares ``min_format`` and
+    # ``max_format``, and ``pack_format`` is optional unless the pack also
+    # supports resource pack formats below 65 (minecraft.wiki "Pack.mcmeta").
+    # Either field is accepted here; the game decides compatibility (issue #4736).
+    if not (_is_integer(pack.get("pack_format")) or _is_format(pack.get("min_format"))):
         raise InvalidResourcePackError(
-            "invalid pack.mcmeta: pack_format must be an integer"
+            "invalid pack.mcmeta: needs an integer pack_format, or a min_format"
+            " that is an integer or [major, minor]"
         )
+
+
+def _is_integer(value: object) -> bool:
+    """Whether ``value`` is a JSON integer (``bool`` is an ``int`` in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_format(value: object) -> bool:
+    """Whether ``value`` is a format version: an integer, or ``[major, minor]``."""
+    if isinstance(value, list):
+        return len(value) == 2 and all(_is_integer(v) for v in value)
+    return _is_integer(value)
 
 
 def _validate_nested(zf: zipfile.ZipFile, name: str, depth: int) -> BinaryIO:
