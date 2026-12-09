@@ -1898,27 +1898,6 @@ def download_grant_resource(
 
 
 @dataclass(frozen=True)
-class ResolveBackup:
-    """Load one community-scoped backup's metadata (issue #2313).
-
-    Exists so the download-grant mint endpoint can 404 an unknown or cross-server
-    backup id through the exact same lookup the download itself uses — a grant is
-    never minted for a backup the caller could not have downloaded.
-    """
-
-    uow: UnitOfWork
-
-    async def __call__(
-        self,
-        *,
-        community_id: CommunityId,
-        server_id: ServerId,
-        backup_id: BackupId,
-    ) -> Backup:
-        return await _load_backup(self.uow, community_id, server_id, backup_id)
-
-
-@dataclass(frozen=True)
 class DownloadBackup:
     """Stream a backup archive in its native format (backup:read, issue #281).
 

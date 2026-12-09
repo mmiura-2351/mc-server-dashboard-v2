@@ -101,7 +101,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     UnreadableArchiveError,
     UploadBusyError,
 )
-from mc_server_dashboard_api.servers.domain.file_store import FileStore
+from mc_server_dashboard_api.servers.domain.file_store import FileEntry, FileStore
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId as ServersCommunityId,
@@ -480,7 +480,7 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
         export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
         app = _app(member=True, allow=True, export=export, recorder=recorder)
     else:
-        resolve = ResolveServerExport(uow=uow)
+        resolve = ResolveServerExport(uow=uow, file_store=store)
         app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
     client = _client(app)
     if route == "export":
@@ -944,6 +944,20 @@ def test_export_head_without_credentials_is_401() -> None:
 # --- the zip stream is begun before the headers (issue #3317) ---------------
 
 
+class _UnlistableFileStore(FakeFileStore):
+    """A store whose listing fails, as the zip's first store call then would."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self._error = error
+
+    async def list_dir(
+        self, *, community_id: ServersCommunityId, server_id: ServerId, rel_path: str
+    ) -> list[FileEntry]:
+        raise self._error
+
+
+@pytest.mark.parametrize("route", ["export", "download-grant"])
 @pytest.mark.parametrize(
     ("stream_error", "expected"),
     [
@@ -952,21 +966,35 @@ def test_export_head_without_credentials_is_401() -> None:
     ],
 )
 def test_export_whose_store_fails_on_open_answers_a_status(
-    stream_error: Exception, expected: tuple[int, str]
+    route: str, stream_error: Exception, expected: tuple[int, str]
 ) -> None:
     """The zip pins the working set and lists it on its first iteration. That
     used to run after the 200 was sent, so a store that failed there was an
-    aborted 200 rather than a status the client could act on."""
+    aborted 200 rather than a status the client could act on. The grant's
+    pre-flight lists the working-set root too, so the mint answers the same
+    status and issues no grant (issue #4758)."""
 
     recorder = RecordingAuditRecorder()
-    app = _app(
-        member=True,
-        allow=True,
-        export=_FakeExport(stream_error=stream_error),
-        recorder=recorder,
-    )
-
-    resp = _client(app).get(_export_url(uuid.uuid4(), uuid.uuid4()), headers=_bearer())
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    if route == "export":
+        app = _app(
+            member=True,
+            allow=True,
+            export=_FakeExport(stream_error=stream_error),
+            recorder=recorder,
+        )
+        resp = _client(app).get(
+            _export_url(community, server.id.value), headers=_bearer()
+        )
+    else:
+        uow = ServersFakeUnitOfWork()
+        uow.servers.seed(server)
+        resolve = ResolveServerExport(
+            uow=uow, file_store=_UnlistableFileStore(stream_error)
+        )
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+        resp = _mint(_client(app), community, server.id.value)
 
     assert (resp.status_code, resp.json()["reason"]) == expected
     # Nothing left the system, so no export is recorded.
