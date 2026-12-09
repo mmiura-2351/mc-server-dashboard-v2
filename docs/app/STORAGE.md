@@ -2129,8 +2129,8 @@ the directory, which only a set that checks sound reaches.
 The API holds the server on that Worker once it learns of the tear, in the server's
 `working_set_torn_worker_id` ([`DATABASE.md`](DATABASE.md) Section 7): when the Worker
 refuses a start's hydrate or launch, or a restart's relaunch, `WORKING_SET_TORN`; when it
-refuses a stop's final snapshot over a corrupt region and the stop is still waiting for
-the answer; and when it registers and reports the set torn while the server is
+refuses a stop's final snapshot over a corrupt region, whether the answer reaches the stop
+in time or arrives after the stop stopped waiting; and when it registers and reports the set torn while the server is
 unassigned or assigned to it (CONTROL_PLANE.md Section 4.1). The mark names the first
 Worker that reported the tear. A release, an API restart and that Worker's later
 registrations leave it, and only a platform administrator clears it (step 4 below).
@@ -2201,10 +2201,8 @@ files from the store's copy before that first start: the Files tab deletes a reg
 at rest like any other file, while the server is stopped and released, and the region
 check judges only the region files present. The delete loses what those regions held.
 
-**What this does not cover yet.** The API leaves the server unmarked here. A stop's
-final-snapshot result that arrives after the stop has stopped waiting for it releases
-the server without marking it, as it records no corrupt condition either (Section 8).
-A mark that a refused start or restart fails to write is only logged. A Worker's report
+**What this does not cover yet.** The API leaves the server unmarked here. A mark that
+a refused start or restart fails to write is only logged. A Worker's report
 of a torn set marks nothing while the server is assigned to another Worker (owner
 decision on issue #3204). In each case the verdict stays on the Worker: a start placed
 on that Worker is refused and marks the server, and so does that Worker's next
@@ -3236,7 +3234,8 @@ holds it refuses the server's next hydrate and launch: a backup restore and a st
 hold progression the store lacks (issue #3204). The API marks the server held on that
 Worker too, and then sends no start of it to any Worker until a platform administrator
 has recovered the world and cleared the mark (Section 4.7, with the cases it misses). A late
-final-snapshot result does not record it. Nor does an on-demand snapshot, whose
+final-snapshot result does not record the condition, though its release marks the server.
+Nor does an on-demand snapshot, whose
 backup already fails in front of the operator; the next periodic snapshot does.
 
 **The Worker's generation marker reaches the disk after its tree.** The Worker
