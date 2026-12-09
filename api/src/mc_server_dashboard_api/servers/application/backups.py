@@ -626,6 +626,14 @@ class RestoreBackup:
     holding just those keys, exactly as a create seeds it, rather than leaving the
     worker to fall back to 25565.
 
+    The republished ``ops.json`` / ``whitelist.json`` are the backup's too, and a
+    launch since the last group change may have cleared the mark that change left
+    (issue #4822). The restore does not rewrite them. As its first step after the
+    publish, it records the group-sync mark
+    (:meth:`GroupRepository.mark_sync_pending`) for each kind that has a group
+    attached at that moment, so the next start regenerates the file from the
+    current union. A kind with no group attached gets no mark.
+
     After a successful restore, plugin rows are reconciled against the restored
     filesystem (issue #1336): orphan DB rows are dropped, ghost files are ingested,
     and shifted checksums are updated. The reconciliation requires ``file_store``,
@@ -633,7 +641,7 @@ class RestoreBackup:
     callers without plugin support are unaffected. ``file_store`` also gates the
     properties re-apply, for the same reason.
 
-    Both post-publication steps run for EVERY restore that published, a forced
+    The post-publication steps run for EVERY restore that published, a forced
     corrupt one included (issue #3222): a corrupt world region says nothing about
     the jars beside it. A restored plugin directory that cannot be listed raises
     :class:`PluginReconcileIncompleteError` with the rows untouched (issue #3221),
@@ -644,7 +652,7 @@ class RestoreBackup:
     surfaces as :class:`BackupRestoreIncompleteError`, wrapping the step's own
     error and carrying the corrupt count of a forced corrupt backup that
     published, so the edge audits the force-restore whatever failed after it.
-    A store that fails past its flip has published, so both steps still run over
+    A store that fails past its flip has published, so the steps still run over
     the restored working set; one of them failing is then the answer, with the
     store's failure logged.
     """
@@ -803,7 +811,7 @@ class RestoreBackup:
         # The restored player files are the backup's, and a launch since may have
         # cleared the mark a later group change left (issue #4822). Owe every file
         # a group manages to the next start, which regenerates it from the current
-        # union; a kind no group manages keeps the backup's file.
+        # union; a kind no group manages gets no mark.
         async with self.uow:
             groups = await self.uow.groups.list_groups_for_server(server_id)
             managed = {group.kind for group in groups}
