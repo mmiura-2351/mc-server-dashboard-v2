@@ -2170,8 +2170,10 @@ publishes; the same steps recover it too.
 region check quarantined puts a torn world in the store
 ([`WEBUI_SPEC.md`](../ui/WEBUI_SPEC.md) Section 6.7). The next start hydrates it, and the
 launch refuses it and records the verdict, so the server is blocked until the steps
-above (owner decision on issue #3204). So repair the restored world's damaged region
-files at rest, in the Files tab while the server is stopped, before its first start.
+above (owner decision on issue #3204). To avoid the block, remove the damaged region
+files from the store's copy before that first start: the Files tab deletes a region file
+at rest like any other file, while the server is stopped and released, and the region
+check judges only the region files present. The delete loses what those regions held.
 
 **What this does not cover yet.** The verdict lives on the Worker that holds the set.
 The API does not read it yet (`HeldServer.torn` is advertised and ignored), so it does

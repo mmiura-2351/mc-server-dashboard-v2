@@ -610,7 +610,7 @@ export const en = {
   // have taken the upload (#4493), so neither the title nor a reason says so.
   "serverDetail.snapshotFailed.title": "The final save could not be confirmed",
   "serverDetail.snapshotFailed.body":
-    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host, or if its files are edited or restored before it starts. A start on host {worker} loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. This notice clears once the server runs again or a snapshot of it succeeds.",
+    "When this server last stopped, its latest world could not be confirmed as saved. Reason: {reason}. Host {worker} still holds the latest files. Changes since the last snapshot are lost if the server starts on another host. A start on host {worker} replaces them if its files are edited or restored before it starts, or if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. If host {worker} finds those files damaged, it keeps them instead and does not start the server until a platform administrator has recovered the world. This notice clears once the server runs again or a snapshot of it succeeds.",
   "serverDetail.snapshotFailed.reason.transferFailed":
     "the host could not confirm that the save reached storage (transfer_failed)",
   "serverDetail.snapshotFailed.reason.notConnected":
@@ -658,7 +658,7 @@ export const en = {
   "serverDetail.release.dialogTitle":
     "Release this server without its final save?",
   "serverDetail.release.dialogBody":
-    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host, or as soon as its files are edited or restored. A start on the same host loses them too if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
+    "The server's host has not saved this server's latest world. If you release it now, changes since the last snapshot can be lost: they are gone if the server next starts on another host. A start on the same host replaces them if its files are edited or restored first, or if a change to the server's player groups made since it last started is not yet written to its files, because the start writes that change first. If that host finds those files damaged, it keeps them instead and does not start the server until a platform administrator has recovered the world. A copy of the server may still be running on that host, so starting it elsewhere could run the same world twice. This cannot be undone.",
   "serverDetail.release.confirm": "Release without saving",
   // 409 invalid_transition: neither a refusal nor session ends hold the
   // server any more (#4007).

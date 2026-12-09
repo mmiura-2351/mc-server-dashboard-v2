@@ -1317,27 +1317,28 @@ describe("ServerDetailPage a server whose final snapshot failed (#3977)", () => 
 
   // Both the words of a known reason and the status of one this client does not
   // word name the reason the API sent. A start on that same Worker loses the
-  // working set too while a player-group change is owed (#4311).
+  // working set too while a player-group change is owed (#4311), unless that
+  // Worker finds the files damaged and keeps them (#3204).
   it.each([
     [
       "en",
       "transfer_failed",
-      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+      /transfer_failed.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "en",
       "invalid_state",
-      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups/,
+      /invalid_state.*Host 9d4adc8c still holds.*start on host 9d4adc8c .*player groups.*If host 9d4adc8c finds those files damaged, it keeps them.*platform administrator has recovered the world/,
     ],
     [
       "ja",
       "transfer_failed",
-      /transfer_failed.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+      /transfer_failed.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
     [
       "ja",
       "invalid_state",
-      /invalid_state.*ホスト 9d4adc8c に残っています.*プレイヤーグループ.*ホスト 9d4adc8c で起動しても同じ/,
+      /invalid_state.*ホスト 9d4adc8c に残っています.*ホスト 9d4adc8c で起動した場合も.*プレイヤーグループ.*ホスト 9d4adc8c がそのファイルの破損を検出した場合は、ファイルをそのまま保持し.*プラットフォーム管理者がワールドを復旧するまで/,
     ],
   ] as const)(
     "names the reason, the Worker that holds the working set, and a start there that loses it (%s, %s)",
@@ -1665,9 +1666,12 @@ describe("ServerDetailPage a server held by a refused final snapshot (#4057)", (
       within(dialog).getByText(t("serverDetail.release.dialogBody")),
     ).toBeInTheDocument();
     // A start on that same Worker loses the progression too while a
-    // player-group change is owed (#4311).
+    // player-group change is owed (#4311), unless that Worker finds the files
+    // damaged and keeps them (#3204).
     expect(
-      within(dialog).getByText(/start on the same host .*player groups/),
+      within(dialog).getByText(
+        /start on the same host .*player groups.*If that host finds those files damaged, it keeps them/,
+      ),
     ).toBeInTheDocument();
     // Cancel takes the default focus: the confirm gives up the progression
     // since the last snapshot, and cannot be undone.

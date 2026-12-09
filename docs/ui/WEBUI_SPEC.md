@@ -180,8 +180,10 @@ since that hold has no bound either.
 Its confirmation must say the three things the release gives up:
 
 - the progression since the last snapshot, which is lost once the server
-  starts on another Worker, or once a write to its files advances the store,
-  after which even the same Worker hydrates over it;
+  starts on another Worker, or once a write to its files advances the store
+  and the same Worker then hydrates over it at a start. A Worker that finds
+  the set damaged keeps it instead and does not start the server until a
+  platform administrator has recovered the world (#3204);
 - a copy of the server may still run on the old Worker until that Worker
   next starts the server, reclaims it or boots, so a start elsewhere can run
   the world twice;
@@ -192,10 +194,12 @@ entry of the Stop menu (Section 6.4; #4057): title "Release this server
 without its final save?"; body "The server's host has not saved this
 server's latest world. If you release it now, changes since the last
 snapshot can be lost: they are gone if the server next starts on another
-host, or as soon as its files are edited or restored. A start on the same
-host loses them too if a change to the server's player groups made since it
+host. A start on the same host replaces them if its files are edited or
+restored first, or if a change to the server's player groups made since it
 last started is not yet written to its files, because the start writes that
-change first. A copy of the server may still be running on that host, so
+change first. If that host finds those files damaged, it keeps them instead
+and does not start the server until a platform administrator has recovered
+the world. A copy of the server may still be running on that host, so
 starting it elsewhere could run the same world twice. This cannot be undone.";
 confirm (danger) "Release without saving"; Cancel has the default focus.
 
@@ -1150,10 +1154,13 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   [`CONTROL_PLANE.md`](../app/CONTROL_PLANE.md) Section 5.1). It says that the
   Worker, by its short id, still holds
   the latest files, and what loses the changes since the last snapshot: a start
-  on another Worker, an edit or restore of the files first, or a start on that
-  same Worker while a player-group change made since the server last started
+  on another Worker, or a start on that same Worker after an edit or restore of
+  the files, or while a player-group change made since the server last started
   is still owed, because the start writes it to the store first and the Worker
-  then hydrates over the files it holds (#4311). It does not hold Start. There
+  then hydrates over the files it holds (#4311). It also says that a Worker
+  that finds those files damaged keeps them instead and does not start the
+  server until a platform administrator has recovered the world (#3204). It
+  does not hold Start. There
   is nothing to dismiss: the notice follows the server read, the
   snapshot and the status frames (Section 2.6), and the API clears it once a
   snapshot of the server publishes or the server next runs. So it stays while
