@@ -8,8 +8,8 @@ the fakes serve recorded fixtures keyed by URL. The pinned upstream shapes
   ``<mcversion>-<forgeversion>`` pair under ``<versioning><versions>``.
 - ``files.minecraftforge.net/.../forge/promotions_slim.json`` marks the
   ``<mc>-recommended`` / ``<mc>-latest`` build per MC version; the value is the
-  *forge-version* segment only (e.g. ``"58.1.0"``), so the full version is
-  ``<mc>-<value>``.
+  *forge-version* segment only (e.g. ``"58.1.0"``). The metadata spells the
+  build's full version ``<mc>-<value>``, or with a suffix for a few old builds.
 - the installer JAR is ``.../forge/<v>/forge-<v>-installer.jar`` with a sibling
   ``.sha1`` whose body is the bare lowercase-hex SHA-1.
 """
@@ -165,78 +165,76 @@ class _RetryCacheStyleFetcher(JsonFetcher):
         return self._texts[url]
 
 
-def _legacy_fixtures() -> tuple[str, dict[str, object], str, str, str]:
-    """Shared fixtures for the legacy-suffix tests."""
-    metadata_xml = """<?xml version="1.0" encoding="UTF-8"?>
-    <metadata><versioning><versions>
-      <version>1.7.10-10.13.4.1614</version>
-    </versions></versioning></metadata>"""
-    promotions: dict[str, object] = {
-        "promos": {"1.7.10-recommended": "10.13.4.1614"},
-    }
-    standard = "1.7.10-10.13.4.1614"
-    suffixed = "1.7.10-10.13.4.1614-1.7.10"
-    legacy_sha1 = "c" * 40
-    return metadata_xml, promotions, standard, suffixed, legacy_sha1
+def _metadata(*versions: str) -> str:
+    entries = "".join(f"<version>{v}</version>" for v in versions)
+    return (
+        f"<metadata><versioning><versions>{entries}</versions></versioning></metadata>"
+    )
 
 
+# Recorded from maven-metadata.xml and promotions_slim.json (2026-12-09): the
+# promoted build, then its neighbours as the metadata lists them.
+@pytest.mark.parametrize(
+    ("mc", "build", "listed"),
+    [
+        (
+            "1.7.10",
+            "10.13.4.1614",
+            ("1.7.10-10.13.4.1614-1.7.10", "1.7.10-10.13.4.1566-1.7.10"),
+        ),
+        (
+            "1.7.2",
+            "10.12.2.1161",
+            (
+                "1.7.2-10.12.2.1161-mc172",
+                "1.7.2-10.12.2.1155-mc172",
+                "1.7.2-10.12.2.1147",
+            ),
+        ),
+        (
+            "1.10",
+            "12.18.0.2000",
+            ("1.10-12.18.0.2000-1.10.0", "1.10-12.18.0.1999-1.10.0"),
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_resolve_falls_back_to_legacy_suffixed_version() -> None:
-    """A 404 on the standard .sha1 falls back to legacy {mc}-{forge}-{mc} naming."""
-    metadata_xml, promotions, standard, suffixed, legacy_sha1 = _legacy_fixtures()
+async def test_resolve_names_the_installer_as_the_metadata_spells_the_build(
+    mc: str, build: str, listed: tuple[str, ...]
+) -> None:
+    """A few old builds carry a suffix only the metadata knows (issue #4870)."""
+    published = listed[0]
+    unlisted = {f"{mc}-{build}", f"{mc}-{build}-{mc}"} - {published}
     fetcher = FakeDocumentFetcher(
         texts={
-            _METADATA_URL: metadata_xml,
-            _installer_sha1_url(suffixed): legacy_sha1,
+            _METADATA_URL: _metadata(*listed),
+            _installer_sha1_url(published): "c" * 40,
         },
-        payloads={_PROMOTIONS_URL: promotions},
-        not_found_urls={_installer_sha1_url(standard)},
+        payloads={_PROMOTIONS_URL: {"promos": {f"{mc}-latest": build}}},
+        not_found_urls={_installer_sha1_url(name) for name in unlisted},
     )
     catalog = ForgeCatalog(fetcher=fetcher)
-    source = await catalog.resolve(ServerType.FORGE, "1.7.10")
-    assert source.url == _installer_url(suffixed)
-    assert source.expected_hash == legacy_sha1
-    assert source.hash_algorithm is HashAlgorithm.SHA1
-    assert source.version == "1.7.10"
+    source = await catalog.resolve(ServerType.FORGE, mc)
+    assert source.url == _installer_url(published)
+    assert source.expected_hash == "c" * 40
+    assert source.version == mc
 
 
 @pytest.mark.asyncio
-async def test_resolve_legacy_suffix_with_retry_cache_404() -> None:
-    """Same fallback through the production retry-cache wrapper's 404 surface."""
-    metadata_xml, promotions, standard, suffixed, legacy_sha1 = _legacy_fixtures()
-    fetcher = _RetryCacheStyleFetcher(
-        texts={
-            _METADATA_URL: metadata_xml,
-            _installer_sha1_url(suffixed): legacy_sha1,
-        },
-        payloads={_PROMOTIONS_URL: promotions},
-        not_found_urls={_installer_sha1_url(standard)},
-    )
-    catalog = ForgeCatalog(fetcher=fetcher)
-    source = await catalog.resolve(ServerType.FORGE, "1.7.10")
-    assert source.url == _installer_url(suffixed)
-    assert source.expected_hash == legacy_sha1
-    assert source.hash_algorithm is HashAlgorithm.SHA1
-    assert source.version == "1.7.10"
-
-
-@pytest.mark.asyncio
-async def test_resolve_transient_outage_on_standard_sha1_stays_unavailable() -> None:
+async def test_resolve_transient_outage_on_sha1_stays_unavailable() -> None:
     """A transient outage must not be misread as "version does not exist" (#2147).
 
-    The legacy fallback is for definitive 404s only: a modern version has no
-    legacy-suffixed name, so falling back on a transient failure would 404 there
-    and report UnknownVersionError (422) for a version that exists.
+    Only a 404 on the installer's .sha1 means the build has no installer.
     """
-    metadata_xml, promotions, standard, _suffixed, _sha1 = _legacy_fixtures()
+    suffixed = "1.7.10-10.13.4.1614-1.7.10"
     fetcher = _RetryCacheStyleFetcher(
-        texts={_METADATA_URL: metadata_xml},
-        payloads={_PROMOTIONS_URL: promotions},
+        texts={_METADATA_URL: _metadata(suffixed)},
+        payloads={_PROMOTIONS_URL: {"promos": {"1.7.10-recommended": "10.13.4.1614"}}},
     )
     catalog = ForgeCatalog(fetcher=fetcher)
     with pytest.raises(CatalogUnavailableError):
         await catalog.resolve(ServerType.FORGE, "1.7.10")
-    assert fetcher.calls[-1] == _installer_sha1_url(standard)
+    assert fetcher.calls[-1] == _installer_sha1_url(suffixed)
 
 
 def test_installer_url_encodes_special_characters() -> None:
@@ -256,8 +254,8 @@ def test_installer_sha1_url_encodes_special_characters() -> None:
 
 
 @pytest.mark.asyncio
-async def test_resolve_raises_unknown_when_both_sha1_fetches_404() -> None:
-    """Pre-1.5.2 versions: neither standard nor legacy .sha1 exists (issue #1941)."""
+async def test_resolve_raises_unknown_when_the_sha1_404s() -> None:
+    """Pre-1.5.2 versions publish no installer .sha1 (issue #1941)."""
     metadata_xml = """<?xml version="1.0" encoding="UTF-8"?>
     <metadata><versioning><versions>
       <version>1.4.7-6.6.2.534</version>
@@ -265,12 +263,10 @@ async def test_resolve_raises_unknown_when_both_sha1_fetches_404() -> None:
     promotions: dict[str, object] = {
         "promos": {"1.4.7-recommended": "6.6.2.534"},
     }
-    standard = "1.4.7-6.6.2.534"
-    legacy = "1.4.7-6.6.2.534-1.4.7"
     fetcher = FakeDocumentFetcher(
         texts={_METADATA_URL: metadata_xml},
         payloads={_PROMOTIONS_URL: promotions},
-        not_found_urls={_installer_sha1_url(standard), _installer_sha1_url(legacy)},
+        not_found_urls={_installer_sha1_url("1.4.7-6.6.2.534")},
     )
     catalog = ForgeCatalog(fetcher=fetcher)
     with pytest.raises(UnknownVersionError) as excinfo:
