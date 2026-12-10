@@ -98,9 +98,10 @@ MAX_VERSIONS_PER_ID = 8
 
 # A dependency range longer than ``MAX_RANGE_CHARS`` is unknown too (issue
 # #4902): a check parses the whole range once for each version of its id, so
-# its length bounds the check's cost. The longest of 778 ranges in fourteen real
-# Fabric jars, nested jars included, is 31 characters. The cap holds a two-sided
-# interval at ``MAX_VERSION_CHARS``, or eight Maven intervals of real versions.
+# its length bounds the check's cost. The longest range in the ten real Fabric
+# jars measured for #4745, nested jars included, is 31 characters (Create's
+# ``breaks`` on Sodium). The cap holds a two-sided interval at
+# ``MAX_VERSION_CHARS``, or eight Maven intervals of real versions.
 MAX_RANGE_CHARS = 512
 
 
