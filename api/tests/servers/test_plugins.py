@@ -12,7 +12,7 @@ import random
 import threading
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 
 import pytest
@@ -245,7 +245,7 @@ async def test_validate_plugin_set_unsupported_server_type() -> None:
         await uc(community_id=_COMMUNITY, server_id=server.id)
 
 
-def _jar(entries: dict[str, str]) -> bytes:
+def _jar(entries: Mapping[str, str | bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         for name, data in entries.items():
@@ -325,6 +325,91 @@ async def test_two_uploaded_jars_in_range_are_not_flagged(
 
     assert result.missing_deps == []
     assert result.version_unsatisfied == []
+
+
+@pytest.mark.parametrize(
+    ("server_type", "jars"),
+    [
+        # Fabric API ships its modules as mods nested in its jar, and other mods
+        # depend on them by id (issue #4745).
+        pytest.param(
+            ServerType.FABRIC,
+            {
+                "fabric-api-0.97.3+1.20.4.jar": {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "fabric-api",
+                            "version": "0.97.3+1.20.4",
+                            "jars": [
+                                {"file": "META-INF/jars/fabric-api-base-0.97.3.jar"}
+                            ],
+                        }
+                    ),
+                    "META-INF/jars/fabric-api-base-0.97.3.jar": _jar(
+                        {
+                            "fabric.mod.json": json.dumps(
+                                {"id": "fabric-api-base", "version": "0.4.37"}
+                            )
+                        }
+                    ),
+                },
+                "spark-1.10.58-fabric.jar": {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "spark",
+                            "version": "1.10.58",
+                            "depends": {"fabric-api-base": "*"},
+                        }
+                    )
+                },
+            },
+            id="fabric-nested-mod",
+        ),
+        pytest.param(
+            ServerType.PAPER,
+            {
+                "EconBridge.jar": {
+                    "plugin.yml": (
+                        "name: EconBridge\nversion: 1.0.0\nmain: e.Main\n"
+                        "provides: [Vault]\n"
+                    )
+                },
+                "Shop.jar": {
+                    "plugin.yml": (
+                        "name: Shop\nversion: 1.0.0\nmain: s.Main\ndepend: [Vault]\n"
+                    )
+                },
+            },
+            id="plugin-yml-provides",
+        ),
+    ],
+)
+async def test_an_id_a_jar_provides_beyond_its_own_satisfies_a_dependency(
+    server_type: ServerType, jars: dict[str, dict[str, str | bytes]]
+) -> None:
+    uow = FakeUnitOfWork()
+    server = _server(server_type=server_type)
+    uow.servers.seed(server)
+    install = InstallPlugin(
+        uow=uow,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )
+    for filename, entries in jars.items():
+        await install(
+            community_id=_COMMUNITY,
+            server_id=server.id,
+            filename=filename,
+            display_name=filename,
+            content=io.BytesIO(_jar(entries)),
+        )
+
+    result = await ValidatePluginSet(uow=uow)(
+        community_id=_COMMUNITY, server_id=server.id
+    )
+
+    assert result.missing_deps == []
 
 
 # -- GetPlugin --

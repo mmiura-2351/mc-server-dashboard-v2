@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import random
 import struct
 import zipfile
 from typing import NoReturn
@@ -506,6 +507,49 @@ class TestProvidedVersions:
         meta = parse_manifest(_make_jar(entries), server_type=server_type)
 
         assert meta.provided_versions == expected
+
+
+class TestNestedJars:
+    """The mods nested in a Fabric jar (issue #4745)."""
+
+    def test_a_nested_jar_over_the_cap_is_skipped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mc_server_dashboard_api.servers.application import plugin_manifest
+
+        monkeypatch.setattr(plugin_manifest, "_MAX_NESTED_JAR_BYTES", 4096)
+        big = _make_jar(
+            {
+                "fabric.mod.json": json.dumps({"id": "big-lib", "version": "1.0.0"}),
+                # Random bytes do not compress, so the nested jar passes the cap.
+                "Blob.class": random.Random(0).randbytes(8192),
+            }
+        )
+        small = _make_jar(
+            {"fabric.mod.json": json.dumps({"id": "small-lib", "version": "2.0.0"})}
+        )
+        jar = _make_jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {
+                        "id": "examplemod",
+                        "version": "3.0.0",
+                        "jars": [
+                            {"file": "META-INF/jars/big-lib.jar"},
+                            {"file": "META-INF/jars/small-lib.jar"},
+                        ],
+                    }
+                ),
+                "META-INF/jars/big-lib.jar": big,
+                "META-INF/jars/small-lib.jar": small,
+            }
+        )
+
+        meta = parse_manifest(jar, server_type="fabric")
+
+        assert meta.mod_identifier == "examplemod"
+        assert meta.provides == ["small-lib"]
+        assert meta.provided_versions == {"examplemod": "3.0.0", "small-lib": "2.0.0"}
 
 
 class TestPaper:

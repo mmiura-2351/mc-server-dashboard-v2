@@ -24,7 +24,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.application.version_range import version_satisfies
+from mc_server_dashboard_api.servers.application.version_range import (
+    newest_version,
+    version_satisfies,
+)
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -92,8 +95,10 @@ class ProvidedSet:
 
     A plugin provides its own ``mod_identifier`` and each id in its ``provides``
     list, each at the version the jar declares for it, its ``provided_versions``
-    entry (issue #4743), and ``None`` when that version is unknown. A plugin with
-    no parsed ``mod_identifier`` (no recognized manifest) provides nothing."""
+    entry (issue #4743), and ``None`` when that version is unknown. An id more
+    than one plugin provides, as a library nested in several jars is, maps to
+    the newest of their versions (:func:`newest_version`, issue #4745). A plugin
+    with no parsed ``mod_identifier`` (no recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
 
@@ -131,7 +136,10 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
-            versions[pid] = plugin.provided_versions.get(pid)
+            version = plugin.provided_versions.get(pid)
+            versions[pid] = (
+                newest_version(versions[pid], version) if pid in versions else version
+            )
     return ProvidedSet(
         versions=versions,
         project_ids=frozenset(

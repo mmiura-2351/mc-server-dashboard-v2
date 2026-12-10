@@ -23,6 +23,12 @@ paper         ``paper-plugin.yml`` / ``plugin.yml``  YAML subset
 (A ``fabric`` server runs Fabric or Quilt mods; a ``forge`` server runs Forge or
 NeoForge mods, so each family tries both of its descriptors.)
 
+The ids a jar provides beyond its own (issue #4745) are read from two places:
+the mods nested in a Fabric jar, which its ``fabric.mod.json`` lists under
+``jars`` and each of which carries a ``fabric.mod.json`` of its own, at every
+level; and a ``plugin.yml``'s ``provides``. A Forge or NeoForge jar's nested
+jars and its further ``[[mods]]`` entries are not read.
+
 Robustness contract:
 
 * Bytes that do not open as a zip, do not read back as one (a damaged,
@@ -32,6 +38,9 @@ Robustness contract:
   returns :meth:`ParsedManifest.empty` rather than raising. The install still
   succeeds (the loader is known from the server type); the jar simply carries no
   dependency metadata.
+* A nested jar that does not read back, or that a cap on nested jars skips
+  (``_MAX_NESTED_DEPTH`` and the limits beside it), costs the jar only the mods
+  in it: it never raises.
 """
 
 from __future__ import annotations
@@ -45,6 +54,7 @@ import zlib
 from dataclasses import dataclass, field, replace
 from typing import BinaryIO
 
+from mc_server_dashboard_api.servers.application.version_range import newest_version
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     has_more_entries_than,
@@ -56,6 +66,20 @@ from mc_server_dashboard_api.servers.domain.plugin import PluginSide
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
 _MAX_ENTRY_COUNT = 50_000
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
+
+# Limits on the jars nested in a Fabric jar (issue #4745), which are read into
+# memory to be opened. Measured on real jars (2026-12): Fabric API nests 50 jars
+# of 2.6 MB in all; Create nests 122 of 29.3 MB in all, three levels deep, and
+# Polymer nests four levels deep; the largest nested jar seen, 4.1 MB, is in
+# Create. The count and the bytes are one budget for the whole tree, and all
+# its nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a jar
+# records no more nested metadata than one manifest may hold. A nested jar past
+# any of them is skipped, and so is one that does not read back: it costs the
+# jar only that nested mod, never the install or the jar's own metadata.
+_MAX_NESTED_DEPTH = 8
+_MAX_NESTED_JARS = 512
+_MAX_NESTED_JAR_BYTES = 16 * 1024 * 1024
+_MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -127,13 +151,19 @@ class ParsedManifest:
     Fabric ``environment`` field; Forge/NeoForge and Paper side hints are
     unreliable, so they default to ``both`` (present everywhere).
 
+    ``provides`` are the ids the jar provides beyond its own: the aliases its
+    descriptor declares (Fabric/Quilt and ``plugin.yml`` ``provides``), then the
+    id and the aliases of each mod nested in a Fabric jar (issue #4745).
+
     ``provided_versions`` (issue #4743) maps the jar's own id and each id in
-    ``provides`` to the version the jar declares: Fabric ``version``, Quilt
+    ``provides`` to the version declared for it: Fabric ``version``, Quilt
     ``quilt_loader.version``, Forge/NeoForge ``mods[0].version``, whose
-    ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. An
-    id that is not in it has an unknown version: the jar declared none, or left
-    it to a manifest attribute the jar does not carry. A Paper plugin's
-    dependencies carry no range, so its version is not read.
+    ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. A
+    nested mod's ids take the version that mod declares, and an id several
+    nested mods provide takes the newest. An id that is not in it has an
+    unknown version: the jar declared none, or left it to a manifest attribute
+    the jar does not carry. A Paper plugin's dependencies carry no range, so its
+    version is not read.
     """
 
     mod_identifier: str
@@ -168,6 +198,7 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
 
     names: dict[str, str] = {}
     jar_manifest: str | None = None
+    nested: list[ParsedManifest] = []
     source = io.BytesIO(jar) if isinstance(jar, bytes) else jar
     with file_faults_kept_apart(source) as archive:
         if not zipfile.is_zipfile(archive):
@@ -186,6 +217,14 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                         names[info.filename] = _read_entry_chunked(zf, info.filename)
                     elif server_type == "forge" and info.filename == _JAR_MANIFEST:
                         jar_manifest = _read_jar_manifest(zf)
+                fabric = names.get(_FABRIC_MANIFEST)
+                if server_type == "fabric" and fabric is not None:
+                    budget = _NestedBudget(
+                        jars=_MAX_NESTED_JARS,
+                        jar_bytes=_MAX_NESTED_TOTAL_BYTES,
+                        manifest_bytes=_MAX_MANIFEST_BYTES,
+                    )
+                    nested = _nested_mods(zf, fabric, budget, depth=1)
         except _ZIP_READ_ERRORS as exc:
             raise InvalidModJarError("corrupt jar (zip)") from exc
 
@@ -197,6 +236,8 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         if result is not None:
             if server_type == "forge":
                 return _with_jar_version(result, jar_manifest)
+            if manifest_name == _FABRIC_MANIFEST:
+                return _with_nested(result, nested)
             return result
     return ParsedManifest.empty()
 
@@ -225,6 +266,18 @@ def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:
     exceeded -- before the full entry is materialised -- so a malicious jar with
     an extreme compression ratio cannot exhaust memory.
     """
+    return _read_bounded(zf, name, _MAX_MANIFEST_BYTES).decode(
+        "utf-8", errors="replace"
+    )
+
+
+def _read_bounded(
+    zf: zipfile.ZipFile, name: str | zipfile.ZipInfo, limit: int
+) -> bytes:
+    """A zip entry's bytes, read in chunks.
+
+    Raises :class:`InvalidModJarError` as soon as they pass ``limit``.
+    """
     chunks: list[bytes] = []
     total = 0
     with zf.open(name) as f:
@@ -233,10 +286,10 @@ def _read_entry_chunked(zf: zipfile.ZipFile, name: str) -> str:
             if not chunk:
                 break
             total += len(chunk)
-            if total > _MAX_MANIFEST_BYTES:
+            if total > limit:
                 raise InvalidModJarError("decompressed size exceeds limit")
             chunks.append(chunk)
-    return b"".join(chunks).decode("utf-8", errors="replace")
+    return b"".join(chunks)
 
 
 def _read_jar_manifest(zf: zipfile.ZipFile) -> str | None:
@@ -298,6 +351,137 @@ def _implementation_version(jar_manifest: str | None) -> str | None:
         if sep and name.strip().lower() == "implementation-version":
             return value.strip() or None
     return None
+
+
+# --- nested jars -------------------------------------------------------------
+# A Fabric jar lists the jars nested in it under ``jars`` in its
+# ``fabric.mod.json`` (Jar-in-Jar), and Fabric Loader loads each one's mod beside
+# the jar's own (issue #4745). Fabric API ships its modules so.
+
+
+@dataclass
+class _NestedBudget:
+    """What the jars nested in one jar may still take, at every level together."""
+
+    jars: int
+    jar_bytes: int
+    manifest_bytes: int
+
+
+def _nested_mods(
+    zf: zipfile.ZipFile, manifest: str, budget: _NestedBudget, *, depth: int
+) -> list[ParsedManifest]:
+    """The mods nested in the jar ``zf``, at every level, in the order it lists them.
+
+    ``manifest`` is the jar's ``fabric.mod.json``. ``depth`` is the level of the
+    jars it lists: 1 for those in the jar a server holds.
+    """
+
+    if depth > _MAX_NESTED_DEPTH:
+        return []
+    mods: list[ParsedManifest] = []
+    for path in _fabric_jar_paths(manifest):
+        if budget.jars == 0:
+            break
+        budget.jars -= 1
+        mods.extend(_nested_mod(zf, path, budget, depth=depth))
+    return mods
+
+
+def _nested_mod(
+    zf: zipfile.ZipFile, path: str, budget: _NestedBudget, *, depth: int
+) -> list[ParsedManifest]:
+    """The mod of the jar nested at ``path`` in ``zf``, then the mods nested in it.
+
+    Empty when that jar is not in ``zf``, would pass the budget, does not read
+    back, or carries no usable ``fabric.mod.json``. Its bytes are charged to the
+    budget before they are read, and the read stops at the size the jar's entry
+    declares.
+    """
+
+    info = _entry(zf, path)
+    if info is None or info.file_size > min(_MAX_NESTED_JAR_BYTES, budget.jar_bytes):
+        return []
+    budget.jar_bytes -= info.file_size
+    try:
+        archive = io.BytesIO(_read_bounded(zf, info, info.file_size))
+        # Before the nested jar is opened, as the jar itself is.
+        if not zipfile.is_zipfile(archive) or has_more_entries_than(
+            archive, _MAX_ENTRY_COUNT
+        ):
+            return []
+        with zipfile.ZipFile(archive) as inner:
+            manifest_info = _entry(inner, _FABRIC_MANIFEST)
+            if manifest_info is None:
+                return []
+            data = _read_bounded(inner, manifest_info, budget.manifest_bytes)
+            budget.manifest_bytes -= len(data)
+            manifest = data.decode("utf-8", errors="replace")
+            mod = _parse_fabric(manifest)
+            if mod is None:
+                return []
+            return [mod, *_nested_mods(inner, manifest, budget, depth=depth + 1)]
+    except InvalidModJarError:
+        return []
+    except _ZIP_READ_ERRORS:
+        return []
+
+
+def _entry(zf: zipfile.ZipFile, name: str) -> zipfile.ZipInfo | None:
+    """The entry ``name`` of ``zf``, or ``None`` when it has none."""
+
+    try:
+        return zf.getinfo(name)
+    except KeyError:
+        return None
+
+
+def _fabric_jar_paths(manifest: str) -> list[str]:
+    """The paths of the jars a ``fabric.mod.json`` lists under ``jars``."""
+
+    try:
+        data = json.loads(manifest)
+    except _UNPARSABLE:
+        return []
+    jars = data.get("jars") if isinstance(data, dict) else None
+    if not isinstance(jars, list):
+        return []
+    return [
+        entry["file"]
+        for entry in jars
+        if isinstance(entry, dict) and isinstance(entry.get("file"), str)
+    ]
+
+
+def _with_nested(
+    manifest: ParsedManifest, nested: list[ParsedManifest]
+) -> ParsedManifest:
+    """``manifest`` with the ids its nested mods provide added to ``provides``.
+
+    A nested mod provides its own id and its ``provides``, each at the version
+    that mod declares, never at the jar's. The jar's own ids keep their
+    versions. An id more than one nested mod provides is recorded at the newest
+    of their versions (:func:`newest_version`), the copy Fabric Loader loads.
+    """
+
+    own = {manifest.mod_identifier, *manifest.provides}
+    versions: dict[str, str | None] = {}
+    for mod in nested:
+        for pid in (mod.mod_identifier, *mod.provides):
+            if pid in own:
+                continue
+            version = mod.provided_versions.get(pid)
+            versions[pid] = (
+                newest_version(versions[pid], version) if pid in versions else version
+            )
+    return replace(
+        manifest,
+        provides=[*manifest.provides, *versions],
+        provided_versions={
+            **manifest.provided_versions,
+            **{pid: v for pid, v in versions.items() if v is not None},
+        },
+    )
 
 
 # --- per-manifest parsers --------------------------------------------------
@@ -465,7 +649,7 @@ def _parse_paper(raw: str) -> ParsedManifest | None:
 
     return ParsedManifest(
         mod_identifier=name,
-        provides=[],
+        provides=_str_list(data.get("provides")),
         mc_versions=mc_versions,
         dependencies=dependencies,
         side="server",

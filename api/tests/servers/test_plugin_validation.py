@@ -18,6 +18,9 @@ import io
 import json
 import uuid
 import zipfile
+from collections.abc import Mapping
+
+import pytest
 
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
@@ -35,7 +38,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 _NOW = dt.datetime(2026, 6, 20, 12, 0, 0, tzinfo=dt.timezone.utc)
 
 
-def _jar(entries: dict[str, str]) -> bytes:
+def _jar(entries: Mapping[str, str | bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in entries.items():
@@ -221,6 +224,109 @@ class TestVersionUnsatisfied:
         )
 
         assert result.version_unsatisfied == []
+
+    def test_a_nested_mod_is_compared_at_its_own_version(self) -> None:
+        # Fabric API 0.97.3 nests fabric-networking-api-v1 3.1.9 (issue #4745):
+        # a range on the nested id is compared with 3.1.9, not with 0.97.3.
+        nested = _jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {"id": "fabric-networking-api-v1", "version": "3.1.9+2fc1ea2b4f"}
+                )
+            }
+        )
+        meta = parse_manifest(
+            _jar(
+                {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "fabric-api",
+                            "version": "0.97.3+1.20.4",
+                            "jars": [
+                                {
+                                    "file": (
+                                        "META-INF/jars/"
+                                        "fabric-networking-api-v1-0.97.3.jar"
+                                    )
+                                }
+                            ],
+                        }
+                    ),
+                    "META-INF/jars/fabric-networking-api-v1-0.97.3.jar": nested,
+                }
+            ),
+            server_type="fabric",
+        )
+        fabric_api = _plugin(mod_identifier="fabric-api", provides=meta.provides)
+        fabric_api.provided_versions = meta.provided_versions
+        luckperms = _plugin(
+            mod_identifier="luckperms",
+            dependencies=[
+                _dep("fabric-networking-api-v1", required=True, version_range=">=1.0.0")
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[luckperms, fabric_api]
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+
+    @pytest.mark.parametrize("copies", ["older-row-last", "older-row-first", "one-jar"])
+    def test_an_id_two_copies_provide_is_compared_at_the_newest(
+        self, copies: str
+    ) -> None:
+        # Fabric API nests fabric-api-base 0.4.37 and Mod Menu nests 0.4.35;
+        # Fabric Loader loads the newest copy (issue #4745), whatever the order
+        # of the rows or of the jars nested in one jar.
+        def nesting(mod_id: str, base: str, *extra: tuple[str, bytes]) -> bytes:
+            jars = {f"META-INF/jars/{name}.jar": jar for name, jar in extra}
+            jars[f"META-INF/jars/base-{base}.jar"] = _jar(
+                {
+                    "fabric.mod.json": json.dumps(
+                        {"id": "fabric-api-base", "version": base}
+                    )
+                }
+            )
+            manifest = {
+                "id": mod_id,
+                "version": "1.0.0",
+                "jars": [{"file": path} for path in jars],
+            }
+            return _jar({"fabric.mod.json": json.dumps(manifest), **jars})
+
+        def row(jar: bytes) -> ServerPlugin:
+            meta = parse_manifest(jar, server_type="fabric")
+            plugin = _plugin(mod_identifier=meta.mod_identifier, provides=meta.provides)
+            plugin.provided_versions = meta.provided_versions
+            return plugin
+
+        fabric_api = nesting("fabric-api", "0.4.37")
+        modmenu = nesting("modmenu", "0.4.35")
+        rows = {
+            "older-row-last": [row(fabric_api), row(modmenu)],
+            "older-row-first": [row(modmenu), row(fabric_api)],
+            "one-jar": [row(nesting("bundle", "0.4.37", ("modmenu", modmenu)))],
+        }[copies]
+        dependant = _plugin(
+            mod_identifier="needs-base",
+            dependencies=[
+                _dep("fabric-api-base", required=True, version_range=">=0.4.36"),
+                {
+                    "mod_identifier": "fabric-api-base",
+                    "version_range": "<0.4.36",
+                    "required": False,
+                    "conflict": True,
+                },
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[dependant, *rows]
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
 
     def test_empty_range_present_is_not_flagged(self) -> None:
         sodium = _plugin(
