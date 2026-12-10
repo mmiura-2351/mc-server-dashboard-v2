@@ -2184,13 +2184,17 @@ later refusal logs `start refused: the working set carries a torn verdict` or
    after step 2. While the directory and its verdict are still on the Worker, a start
    placed on that Worker is refused and marks the server again, and so does the
    Worker's next registration while the server is unassigned, but a start placed on
-   another Worker hydrates the store's copy there and boots it. The clear leaves the
+   another Worker hydrates the store's copy there and boots it, unless that Worker
+   already holds a working set of the server at the store's generation or newer, which
+   the start boots instead (CONTROL_PLANE.md Section 5.1). The clear leaves the
    corrupt notice, which stays until a snapshot of the server publishes (Section 8).
 5. **Start the server.** Its start hydrates the store's copy, the restored world in the
    first two cases. Until the Worker next registers, the API may still count the moved
    set as held and send the start without a hydrate; the Worker refuses that start for
    the missing directory, and the API sends it again with the hydrate (CONTROL_PLANE.md
-   Section 5.1).
+   Section 5.1). In the third case, a start placed on another Worker that already
+   holds a working set of the server at the store's generation or newer boots that set
+   instead, by the same rule.
 
 Repair in place is not supported: a store write, such as a backup restore, makes the
 server's next start hydrate over the repaired set. The server's own code can write in the
@@ -2216,8 +2220,11 @@ of a torn set marks nothing while the server is assigned to another Worker (owne
 decision on issue #3204). In each case the verdict stays on the Worker: a start placed
 on that Worker is refused and marks the server, and so does that Worker's next
 registration while the server is unassigned, but a start the API places on another
-Worker before then hydrates the store's copy there and boots it, and the torn set stays
-where it was. A server deleted while it holds a torn set is reclaimed as any other, the
+Worker before then hydrates the store's copy there and boots it, unless it is an
+operator's or a schedule's start and that Worker already holds a working set of the
+server at the store's generation or newer, which the start boots instead
+(CONTROL_PLANE.md Section 5.1). Either way, the torn set stays where it was. A server
+deleted while it holds a torn set is reclaimed as any other, the
 set and its verdict included (Section 4.6), so archive the set before deleting the
 server.
 
