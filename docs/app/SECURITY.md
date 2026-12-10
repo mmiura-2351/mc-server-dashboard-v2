@@ -851,8 +851,26 @@ uid.
 
 The worker hands the bind-mounted working set to that user before each
 container create, and still reads, snapshots and deletes everything in it
-afterwards — as root in the shipped topology, or as the very same user when it
-runs unprivileged. Because that hand-over is root re-owning a tree hostile code
+afterwards, as root in the shipped topology, whatever modes the server set. A
+worker that runs unprivileged runs its servers as the very same user, with no
+such override, so a server can lock it out of the server's own entries (issue
+#4821). A file or directory the server makes unreadable to its owner (`chmod
+000`) fails every snapshot of the server, the final one after a stop included:
+the snapshot answers `TRANSFER_FAILED`, naming the entry with `permission
+denied`. The pack reports it (`datatransfer: pack: open <path>: permission
+denied`). While the server runs, the settle scan before the pack reports a
+directory it cannot open instead, and the snapshot is then refused
+`quiesce_unavailable` with a `WARN` (`snapshot refused: could not quiesce
+running world`). The server records the failed final snapshot as
+`transfer_failed` ([`DATABASE.md`](DATABASE.md), `final_snapshot_failure`),
+and the scratch stays. A directory the server makes read-only to its owner,
+which the pack still reads, fails the scratch removal after the final snapshot,
+and one unreadable or read-only fails the reclaim of a deleted server's scratch:
+each logs a `WARN` (`failed to remove scratch dir after final snapshot`,
+`failed to reclaim deleted-server scratch`) with the path and the error, and
+leaves what it could not remove. The removal of a displaced or superseded
+working set fails on either the same way and logs nothing. Because that
+hand-over is root re-owning a tree hostile code
 wrote, it is done only once no container of that server — launch or install —
 is alive (a live or unaccounted-for one refuses the start, with no ownership
 change), and it walks the tree by directory descriptor without following
