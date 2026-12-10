@@ -1430,7 +1430,7 @@ export function ServerFilesTab({
         />
       )}
       <div className={`file-layout${openFile !== null ? " two-pane" : ""}`}>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the Files menu, which Shift+F10 or the ContextMenu key opens on a row's focused control or on an empty folder's message */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the Files menu, which Shift+F10 or the ContextMenu key opens on a row's focused control, and an empty folder's message button opens */}
         <div
           className={`card file-tree${dragOver ? " drop-zone-active" : ""}`}
           onDragEnter={onDragEnter}
@@ -2015,16 +2015,29 @@ function Listing({
       >
         {listing.entries.length === 0 && (
           <li>
-            {/* An empty folder has no row to focus, so its message is the
-                Tab stop where Shift+F10 or the ContextMenu key opens the
-                empty-space menu: Upload file and New folder (#4784). */}
-            <p
-              className="sub"
-              tabIndex={
-                contextMenuHasItems(null, menuCanEdit, running) ? 0 : undefined
-              }
-            >
-              {t("files.empty")}
+            <p className="sub">
+              {contextMenuHasItems(null, menuCanEdit, running) ? (
+                // An empty folder has no row to focus, so its message is the
+                // button that opens the empty-space menu, with Upload file and
+                // New folder: Enter, Space, Shift+F10 or the ContextMenu key
+                // (#4784).
+                <button
+                  type="button"
+                  className="file-empty-menu"
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setContextMenu({ entry: null, x: r.left, y: r.bottom });
+                  }}
+                >
+                  {t("files.empty")}{" "}
+                  <span className="visually-hidden">
+                    {t("files.emptyMenuHint")}
+                  </span>
+                </button>
+              ) : (
+                t("files.empty")
+              )}
             </p>
           </li>
         )}

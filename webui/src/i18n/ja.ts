@@ -970,6 +970,8 @@ export const ja: Record<TranslationKey, string> = {
     "このディレクトリを一覧表示できませんでした。更新してみてください。",
   "files.openError": "このファイルを開けませんでした。",
   "files.empty": "このディレクトリは空です。",
+  "files.emptyMenuHint":
+    "フォルダの操作: ファイルのアップロードまたはフォルダの作成",
   "files.noSelection": "表示または編集するファイルを選択してください。",
   "files.truncated":
     "一覧が省略されました — エントリが多すぎてすべては表示できません。",

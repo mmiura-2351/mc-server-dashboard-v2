@@ -849,26 +849,40 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
-  // Upload and New folder live only in the Files menu. Shift+F10 or the
-  // ContextMenu key fires `contextmenu` at the focused element, and an empty
-  // folder has no row to focus, so its message is the Tab stop (#4784).
-  it("opens the Files menu from the focused message of an empty folder (#4784)", async () => {
+  // Upload and New folder live only in the Files menu. An empty folder has no
+  // row to focus, so its message is a button that opens the empty-space menu:
+  // Enter and Space click it, and Shift+F10 or the ContextMenu key fires
+  // `contextmenu` at it (#4784).
+  it("opens the Files menu from the message button of an empty folder (#4784)", async () => {
     routeGet({ detail: server(), list: listing([]) });
     renderPage();
     await openFiles();
-    const empty = await screen.findByText(t("files.empty"));
+    const trigger = await screen.findByRole("button", {
+      name: `${t("files.empty")} ${t("files.emptyMenuHint")}`,
+    });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    const expectFilesMenu = () => {
+      expect(
+        screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", {
+          name: t("files.contextMenu.newFolder"),
+        }),
+      ).toBeInTheDocument();
+    };
 
-    expect(empty).toHaveAttribute("tabindex", "0");
-    empty.focus();
-    expect(empty).toHaveFocus();
-    fireEvent.contextMenu(empty);
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+    fireEvent.contextMenu(trigger);
+    expectFilesMenu();
 
-    expect(
-      screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: t("files.contextMenu.newFolder") }),
-    ).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    // Enter or Space on a native button: happy-dom does not turn the key into
+    // the click a browser fires.
+    fireEvent.click(trigger);
+    expectFilesMenu();
   });
 
   // The gate reads the cached state, so a start can race past it. The 409
