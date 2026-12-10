@@ -63,7 +63,10 @@ class UpdateProfile:
                 new_email.ensure_writable()
 
             if new_name is not None and new_name != user.username:
-                if await self.uow.users.get_by_username(new_name) is not None:
+                # Compared by id: the store folds case unlike Python (#4759), so
+                # a name unequal here can still be the caller's own.
+                taken = await self.uow.users.get_by_username(new_name)
+                if taken is not None and taken.id != user_id:
                     raise UsernameAlreadyExistsError(new_name.value)
             if new_email is not None and new_email != user.email:
                 if await self.uow.users.get_by_email(new_email) is not None:
