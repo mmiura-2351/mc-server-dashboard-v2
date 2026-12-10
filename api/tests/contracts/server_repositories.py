@@ -68,6 +68,8 @@ from mc_server_dashboard_api.servers.domain.schedule_repository import (
     ScheduleRunRepository,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
+    JAR_DELIVERED_CONFIG_FIELD,
+    JAR_KEY_CONFIG_FIELD,
     MAX_STATUS_DETAIL_BYTES,
     CommunityId,
     CrashReason,
@@ -317,6 +319,44 @@ class ServerRepositoryContract:
         assert stored.name == ServerName("srv")
         assert stored.config == {"properties": {"motd": "original"}}
         assert stored.backup_retention == {"nested": {"keep": 2}}
+
+    async def test_update_keeps_the_delivered_jar_the_row_holds_when_it_writes(
+        self,
+        server_repository_harness: RepositoryHarness[ServerRepository],
+        contract_community_id: CommunityId,
+    ) -> None:
+        # Issue #4801: an edit reads the row, a start's launch then records the
+        # JAR it delivered, and the edit's write must not put back what it read.
+        item = server(contract_community_id)
+        item.config = {
+            JAR_KEY_CONFIG_FIELD: "a" * 64,
+            JAR_DELIVERED_CONFIG_FIELD: "0" * 64,
+        }
+        assert item.assigned_worker_id is not None
+        async with server_repository_harness.open() as tx:
+            await tx.repository.add(item)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            edit = await tx.repository.get_by_id(item.id)
+        assert edit is not None
+        async with server_repository_harness.open() as tx:
+            await tx.repository.record_delivered_jar(
+                item.id, item.assigned_worker_id, "a" * 64, updated_at=_NOW
+            )
+            await tx.commit()
+        edit.config = {**edit.config, "snapshot_interval_seconds": 900}
+        edit.updated_at = _LATER
+        async with server_repository_harness.open() as tx:
+            await tx.repository.update(edit)
+            await tx.commit()
+        async with server_repository_harness.open() as tx:
+            stored = await tx.repository.get_by_id(item.id)
+        assert stored is not None
+        assert stored.config == {
+            JAR_KEY_CONFIG_FIELD: "a" * 64,
+            JAR_DELIVERED_CONFIG_FIELD: "a" * 64,
+            "snapshot_interval_seconds": 900,
+        }
 
     async def test_update_writes_only_edit_fields_and_detaches_them(
         self,
