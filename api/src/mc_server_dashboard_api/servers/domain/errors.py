@@ -779,7 +779,8 @@ class BackupUnreadableError(ServerError):
     recorded ``UNREADABLE`` — refused before any read, ``force`` or not — and for
     one whose archive the restore itself fails to read back (issue #3230) or
     finds holding a member the store will not extract (issues #3371, #3237) or
-    inflating past the decompressed-size cap (issue #3237).
+    inflating past the decompressed-size cap (issue #3237), or finds missing from
+    the store (issue #4824).
 
     Distinct from :class:`BackupCorruptError` (the archived *world* is structurally
     corrupt — the bytes are all there, the contents are bad) and from
@@ -788,9 +789,9 @@ class BackupUnreadableError(ServerError):
 
     ``why`` is what the store said was wrong with the archive, when a read just
     found it: the bytes that do not read, the member it will not extract and why,
-    or the cap. The sweep and the restore log it, so an operator can tell the
-    cases apart; no answer carries it (issue #3975). It is ``None`` for a backup
-    already recorded ``UNREADABLE``.
+    the cap, or that the archive is missing. The sweep and the restore log it, so
+    an operator can tell the cases apart; no answer carries it (issue #3975). It
+    is ``None`` for a backup already recorded ``UNREADABLE``.
     """
 
     def __init__(self, storage_ref: str, *, why: str | None = None) -> None:

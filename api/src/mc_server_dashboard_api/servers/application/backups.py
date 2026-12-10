@@ -614,7 +614,9 @@ class RestoreBackup:
     integrity sweep that reads the archive back in full revises it. A restore that
     is itself the first read to find the archive unreadable (issue #3230) is
     refused the same way and records ``UNREADABLE``, the verdict the sweep would
-    have reached, so the next attempt is refused up front.
+    have reached, so the next attempt is refused up front. So is one that finds no
+    archive in the store at all (issue #4824): the row exists, so it is not
+    :class:`BackupNotFoundError`.
 
     A backup carries the working set as it was when the backup was taken, so the
     republished ``server.properties`` holds the platform-managed values of THAT
