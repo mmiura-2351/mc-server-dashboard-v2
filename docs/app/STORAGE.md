@@ -249,10 +249,13 @@ state, `DeleteServer` retains **exactly two** artifacts under the server directo
 **neither of which has a DB row** (they are operator-level artifacts):
 
 1. **The latest backup archive, if one exists** — `backups/<newest-id>.tar.gz`. The
-   newest backup by `created_at` is kept; every older archive is deleted,
-   archive-first per the `delete_backup` ordering convention (Section 3.3). (The
+   newest backup by `created_at` whose archive the store lists is kept; every
+   other archive is deleted, archive-first per the `delete_backup` ordering
+   convention (Section 3.3). A newer backup whose archive is already gone (a
+   dangling row) is passed over, so the archive kept is the latest that exists
+   (issue #4815). (The
    per-file `versions/` tree is not pruned here — it is removed by the working-set
-   prune in point 2, before any archive delete.) Selection is the literal
+   prune in point 2, before any archive delete.) Selection is otherwise the literal
    latest-by-`created_at` **regardless of `health`** ("latest existing", not
    "latest healthy"): a QUARANTINED newest archive is still the one kept. The mandatory `final.tar.gz`
    below is the safety net — it is strictly newer and is the recommended recovery
@@ -283,7 +286,7 @@ directory. The retained archives are unreferenced orphans by design (not the bug
 database says which archive under the server was kept on purpose. So, after it
 deletes the older archives and before it deletes the row, `DeleteServer` writes
 `kept-backup.json` at the server root: `{"kept_backup": "<newest-id>"}`, or
-`{"kept_backup": null}` when the server had no backup. An archive can still land
+`{"kept_backup": null}` when the server had no backup archive. An archive can still land
 in `backups/` after the delete, from a backup that lost its lifecycle lock, and
 none of its rows can name it. The row-less archive reclaim (Section 4.3) deletes
 each archive under a deleted server that the record does not name, once that
@@ -299,8 +302,9 @@ any other GC. A retry that finds the pointer already gone treats the prune as do
 and finishes the GC without re-packing, so it can never overwrite a good
 `final.tar.gz` with an empty/partial pack built from a half-deleted source. Each
 attempt writes the kept-archive record again, replacing the last one, so a retry
-whose newest backup changed since the failed attempt records its own choice: the
-record the reclaim reads is the one the attempt whose row delete committed wrote.
+whose latest existing archive changed since the failed attempt records its own
+choice: the record the reclaim reads is the one the attempt whose row delete
+committed wrote.
 
 **Operator recovery / disk reclaim.** Both retained artifacts are plain `tar.gz`
 archives in the server's prior directory. To recover the data, an operator creates

@@ -2937,6 +2937,30 @@ async def test_delete_with_backups_keeps_newest_archive_and_prunes_the_rest() ->
     assert server.id not in uow.servers.by_id
 
 
+async def test_delete_keeps_the_newest_backup_whose_archive_exists() -> None:
+    # Issue #4815: the newest row's archive is already gone (a dangling row), so the
+    # latest existing archive is the second-newest. It is the one kept and recorded.
+    uow = FakeUnitOfWork()
+    store = FakeBackupArchiveStore()
+    store.archives.update({"old", "mid"})
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    uow.servers.seed(server)
+    base = dt.datetime(2026, 6, 10, tzinfo=dt.timezone.utc)
+    uow.backups.seed(_backup(server.id, ref="old", created_at=base))
+    uow.backups.seed(
+        _backup(server.id, ref="mid", created_at=base + dt.timedelta(hours=1))
+    )
+    uow.backups.seed(
+        _backup(server.id, ref="new", created_at=base + dt.timedelta(hours=2))
+    )
+    await DeleteServer(uow=uow, backup_store=store)(
+        community_id=community, server_id=server.id
+    )
+    assert store.archives == {"mid"}
+    assert store.kept[server.id] == "mid"
+
+
 async def test_delete_with_no_backups_keeps_only_the_packed_working_set() -> None:
     uow = FakeUnitOfWork()
     store = FakeBackupArchiveStore()
