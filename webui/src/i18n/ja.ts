@@ -1828,7 +1828,7 @@ export const ja: Record<TranslationKey, string> = {
     "どのサーバーも使用していないダウンロード済みサーバーJARを削除します。",
   "admin.versions.gcDialog.title": "ディスク容量を解放しますか?",
   "admin.versions.gcDialog.body":
-    "稼働中のどのサーバーも使用していないダウンロード済みサーバーJARを削除します。次に必要になったときに再ダウンロードされます。",
+    "どのサーバーも使用していないダウンロード済みサーバーJARを削除します。次に必要になったときに再ダウンロードされます。",
   "admin.versions.gcDialog.confirm": "未使用ファイルを削除",
   // Interpolated with freed bytes + deleted count, e.g.
   // "Freed 412 MiB by deleting 3 unused JARs.".
@@ -2167,6 +2167,7 @@ export const ja: Record<TranslationKey, string> = {
     "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",
   "plugins.resolve.apply": "依存関係をインストール",
   "plugins.resolve.cancel": "キャンセル",
+  "plugins.resolve.retry": "再試行",
   "plugins.resolve.applied": "依存関係をインストールしました。",
   "plugins.resolve.appliedWithFailures":
     "一部の依存関係をインストールできませんでした。",
