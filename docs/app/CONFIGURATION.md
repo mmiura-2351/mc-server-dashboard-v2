@@ -317,11 +317,12 @@ unless** `control.tls.insecure=true`; a blank value counts as unset for both
 (the secret-blank rule of Section 3). With neither the cert/key pair nor
 `insecure=true` set — or with only one of cert/key set — `create_app` fails fast
 at startup; with `control.tls.insecure=true` the listener binds plaintext
-(local/dev only) and logs a `WARN`. Production must set the cert/key pair (or
-terminate TLS at a reverse proxy and run the listener `insecure=true` behind it
-— see CONTROL_PLANE.md Section 2). This mirrors the Worker's `api.tls.*`
-required-unless-insecure rule (Section 6.1): the Worker verifies this
-certificate against its `api.tls.ca_file`.
+and logs a `WARN`. Production must set the cert/key pair, terminate TLS at a
+reverse proxy and run the listener `insecure=true` behind it, or keep the
+plaintext listener on a private network whose only members are first-party
+services, as the shipped compose stack does (CONTROL_PLANE.md Section 2). This
+mirrors the Worker's `api.tls.*` required-unless-insecure rule (Section 6.1):
+the Worker verifies this certificate against its `api.tls.ca_file`.
 
 ³ **Reconciler grace floor (duplicate-start + stop-hold safety).** Keep
 `reconciler.grace_seconds > max(control.hydrate_timeout_seconds + control.command_timeout_seconds, control.snapshot_timeout_seconds, control.stop_timeout_seconds)`.
@@ -1198,7 +1199,8 @@ can run**, and **where its scratch space is**.
 counts as unset (the secret-blank rule of Section 3, which the Worker applies to
 every required key and to the `api.tls.client_*` pair as well). With neither
 set, configuration validation fails fast at startup; with `api.tls.insecure=true`
-the Worker dials plaintext (local/dev only). Production must set `api.tls.ca_file`.
+the Worker dials plaintext. Production must set `api.tls.ca_file`, except on the
+shipped compose stack's private first-party network (the `api.tls.insecure` row).
 
 ### 6.2 Advertised capabilities
 
