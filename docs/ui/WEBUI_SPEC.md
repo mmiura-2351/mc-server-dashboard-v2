@@ -2159,7 +2159,11 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   without the save (6.4; the admin Communities page words it apart, 6.12);
   `creation_incomplete`, a start of a server whose creation did not finish
   (#4068), says the server cannot be started and that the remedy is to delete
-  it and create or import it again, since no retry clears it (6.4).
+  it and create or import it again, since no retry clears it (6.4);
+  `deletion_incomplete`, a start of a server whose delete did not finish
+  (#4813), says the server cannot be changed or started and to delete it
+  again. The Files, Backups, Plugins and Settings tabs and the header Export
+  name it the same way.
   The refetch is unconditional on every lifecycle mutation regardless of the
   toast, so a moved server still shows up.
 - The release without the snapshot (6.4) names its two 409s rather than

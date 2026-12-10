@@ -17,7 +17,8 @@
  * its Worker refused again (issue #4056) — `server_assigned`, the export
  * mint of a server a stop still holds (issue #4146) —
  * `creation_incomplete`, a start of a server whose creation did not finish
- * (issue #4068) — `member_name_refused`, a start whose stored files hold a
+ * (issue #4068) — `deletion_incomplete`, a start or an export of a server
+ * whose delete did not finish (issue #4813) — `member_name_refused`, a start whose stored files hold a
  * folder or path the host could not save (issue #3976) —
  * `launch_file_is_a_directory`, a start or restart whose player-group file
  * has a folder at its name (issue #3299) — `working_set_torn`, a start or
@@ -171,6 +172,10 @@ export type LifecycleAction = "start" | "stop" | "restart";
 // ended. No retry clears it, so the message names the remedy, deleting the
 // server and creating or importing it again (issue #4068).
 //
+// `deletion_incomplete` is a start or an export mint of a server whose delete
+// got past its working-set prune and whose row stayed (issue #4813). No retry
+// clears it, so the message names the remedy, deleting the server again.
+//
 // `member_name_refused` is a start whose hydrate refused the stored files: they
 // hold a folder nested deeper than 128 levels or a path longer than 847
 // bytes, which the host's snapshot could never save (issue #3976). Only a start
@@ -211,6 +216,7 @@ const SPECIFIC_409_MESSAGE: Record<string, TranslationKey> = {
   final_snapshot_refused: "dashboard.lifecycle.finalSnapshotRefused",
   server_assigned: "common.serverAssigned",
   creation_incomplete: "dashboard.lifecycle.creationIncomplete",
+  deletion_incomplete: "common.deletionIncomplete",
   member_name_refused: "dashboard.lifecycle.memberNameRefused",
   launch_file_is_a_directory: "dashboard.lifecycle.launchFileIsADirectory",
   working_set_torn: "dashboard.lifecycle.workingSetTorn",

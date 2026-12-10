@@ -36,6 +36,9 @@ export function backupErrorPresentation(
       // (#3998): the server reads stopped, and waiting for the release is the
       // remedy (#4003). Worded by the refusal the caller knows (#4057, #4146).
       return serverAssignedKey(refusal);
+    case "deletion_incomplete":
+      // A create or restore on a server whose delete did not finish (#4813).
+      return "common.deletionIncomplete";
     case "server_busy":
     case "worker_busy":
       // Two layers, one remedy (issue #2436). `server_busy` is API-side
