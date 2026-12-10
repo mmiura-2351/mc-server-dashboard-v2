@@ -338,13 +338,22 @@ def test_refresh_declares_no_store() -> None:
     assert resp.headers["cache-control"] == "no-store"
 
 
-def test_refresh_reads_token_from_cookie_when_body_omits_it() -> None:
+# A cookie client may send no body at all, or an empty JSON object (issue #4761).
+_EMPTY_BODIES = pytest.mark.parametrize(
+    "body", [None, {}], ids=["no-body", "empty-object"]
+)
+
+
+@_EMPTY_BODIES
+def test_refresh_reads_token_from_cookie_when_body_omits_it(
+    body: dict[str, str] | None,
+) -> None:
     # Cookie clients POST an empty body; the refresh token is read from the
     # cookie and the rotated token re-set on the cookie (issue #363).
     fake = _Fake(result=TokenPair(access_token="acc2", refresh_token="ref2"))
     client = _client(refresh=fake)
     client.cookies.set("mcd_refresh", "ref1")
-    resp = client.post("/api/auth/refresh", json={})
+    resp = client.post("/api/auth/refresh", json=body)
     assert resp.status_code == 200
     assert fake.calls == [{"refresh_token": "ref1", "superseded_token": None}]
     cookie = _set_cookie_header(resp, "mcd_refresh")
@@ -494,11 +503,14 @@ def test_logout_returns_204() -> None:
     assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
 
 
-def test_logout_reads_token_from_cookie_and_clears_it() -> None:
+@_EMPTY_BODIES
+def test_logout_reads_token_from_cookie_and_clears_it(
+    body: dict[str, str] | None,
+) -> None:
     fake = _Fake(result=None)
     client = _client(logout=fake)
     client.cookies.set("mcd_refresh", "ref")
-    resp = client.post("/api/auth/logout", json={})
+    resp = client.post("/api/auth/logout", json=body)
     assert resp.status_code == 204
     assert fake.calls == [{"refresh_token": "ref", "superseded_token": None}]
     cookie = _set_cookie_header(resp, "mcd_refresh")
