@@ -8423,6 +8423,7 @@ async def _crash_captured(
     clock = FakeClock(_NOW)
     scheduler = RunSnapshotCadenceTick(
         uow=uow,
+        make_uow=lambda: uow,
         control_plane=cp,
         clock=clock,
         default_interval_seconds=3600,

@@ -38,18 +38,29 @@ Worker not known to hold its server's working set (``awaiting_hydrate``, issues
 nothing is logged there, so retrying them every tick costs nothing, and the
 snapshot is taken as soon as the Worker reconnects or the hydrate lands.
 
+A tick takes each Worker's servers in turn, and the Workers side by side (issue
+#4798): at most one periodic snapshot is in flight per Worker, and within a tick
+a server's snapshot does not wait for the snapshots of another Worker's servers.
+The Workers bound the fan-out, so there is no cap like the schedule runner's.
+Each Worker's servers run on a unit of work of their own, as each concurrent
+schedule run does (issue #1947): a unit of work holds one session at a time.
+Every server in a tick is measured against the instant the tick began.
+
 Considering one server is isolated from considering the next (issue #2752): an
 exception that no branch below handles is logged with its traceback and advances
 that server's next-due like a failed dispatch, rather than aborting the tick and
-starving every server behind the offender in iteration order — every tick, since
-its next-due never advanced either. The loop-level catch in the adapter stays as
-the last resort (issue #1760).
+starving every server behind the offender on its Worker — every tick, since its
+next-due never advanced either. The loop-level catch in the adapter stays as the
+last resort (issue #1760).
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
+from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.command_dispatch import (
@@ -80,6 +91,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     ObservedState,
     ServerId,
+    WorkerId,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -144,6 +156,9 @@ class RunSnapshotCadenceTick:
     """
 
     uow: UnitOfWork
+    # A fresh unit of work for each Worker's servers, which run beside the
+    # other Workers' (issue #4798).
+    make_uow: Callable[[], UnitOfWork]
     control_plane: ControlPlane
     clock: Clock
     default_interval_seconds: int
@@ -167,9 +182,34 @@ class RunSnapshotCadenceTick:
         # does not grow without bound; one that comes back is re-scheduled afresh.
         for stale in self._next_due.keys() - live_ids:
             del self._next_due[stale]
+        # One snapshot in flight per Worker, the Workers side by side (issue
+        # #4798). The groups share the next-due map and the nothing_held record,
+        # each server's entry touched by its own group only, on one event loop.
+        by_worker: defaultdict[WorkerId | None, list[Server]] = defaultdict(list)
+        for server in servers:
+            by_worker[server.assigned_worker_id].append(server)
+        # return_exceptions=True keeps the tick waiting for every group even when
+        # one raises past its per-server handler. Returning early left the other
+        # groups running unawaited, and the next tick could then put a second
+        # snapshot on the same Worker. What escaped is logged, as the reconciler
+        # does (#871).
+        results = await asyncio.gather(
+            *(self._consider_in_turn(group, now) for group in by_worker.values()),
+            return_exceptions=True,
+        )
+        for group, result in zip(by_worker.values(), results, strict=True):
+            if isinstance(result, Exception):
+                _LOG.exception(
+                    "periodic snapshot pass failed for servers %s; continuing",
+                    ", ".join(str(server.id.value) for server in group),
+                    exc_info=result,
+                )
+
+    async def _consider_in_turn(self, servers: list[Server], now: dt.datetime) -> None:
+        uow = self.make_uow()
         for server in servers:
             try:
-                await self._consider(server, now)
+                await self._consider(server, uow, now)
             except Exception:  # noqa: BLE001 - one server must not abort the tick
                 # An unexpected failure is isolated to its own server (issue
                 # #2752): log it with the traceback, advance next-due exactly as a
@@ -183,7 +223,9 @@ class RunSnapshotCadenceTick:
                 )
                 self._schedule_next(server, now)
 
-    async def _consider(self, server: Server, now: dt.datetime) -> None:
+    async def _consider(
+        self, server: Server, uow: UnitOfWork, now: dt.datetime
+    ) -> None:
         interval = self._interval_for(server)
         if interval is None:
             return
@@ -218,7 +260,7 @@ class RunSnapshotCadenceTick:
             # The assigned Worker is gone; skip without advancing next-due so the
             # snapshot is retried once it reconnects (FR-WRK-4, FR-DATA-5).
             return
-        await self._dispatch(server)
+        await self._dispatch(server, uow)
         # Reschedule whatever the dispatch answered: a failure is retried on this
         # server's own interval rather than on every tick (issue #2485).
         self._schedule_next(server, now)
@@ -256,7 +298,7 @@ class RunSnapshotCadenceTick:
             floor=self.min_interval_seconds,
         )
 
-    async def _dispatch(self, server: Server) -> None:
+    async def _dispatch(self, server: Server, uow: UnitOfWork) -> None:
         """Dispatch one snapshot and classify the answer in the log.
 
         Every outcome leaves next-due to advance (issue #2485); what differs is how
@@ -308,9 +350,9 @@ class RunSnapshotCadenceTick:
                 server.id.value,
                 outcome.message or outcome.status.value,
             )
-            await record_corrupt_working_set(self.uow, server, outcome)
+            await record_corrupt_working_set(uow, server, outcome)
             return
-        await _clear_final_snapshot_failure(self.uow, server)
+        await _clear_final_snapshot_failure(uow, server)
         if server.observed_state is ObservedState.CRASHED:
             # The crash-time capture published, and the at-rest branch it took
             # drops the scratch after a publish, so the next trigger would only be
