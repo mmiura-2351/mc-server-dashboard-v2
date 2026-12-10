@@ -31,9 +31,11 @@ a lockout another attempt set on its count stays. Any other error or a cancel
 after the record keeps the record as a failure, and any lockout it set.
 SECURITY.md Section 2 lists what this costs concurrent logins.
 
-Two enumeration-defence details: brute-force state keys on the case-folded
-:attr:`Username.key`, so failures spread across spelling variants of one username
-aggregate and lock together; and the unknown-user path still runs
+Two enumeration-defence details: brute-force state keys on
+:meth:`LoginAttemptStore.username_key`, the name folded as the account lookup
+folds it, so failures spread across spellings that reach one account aggregate
+and lock together (issue #4759), and the key is the same whether or not the
+account exists; and the unknown-user path still runs
 :meth:`PasswordHasher.verify` against a :class:`DummyPasswordHash` so it costs the
 same as the wrong-password path and cannot be told apart by timing.
 
@@ -182,11 +184,12 @@ class Login:
         self, *, username: str, password: str, ip: str | None = None
     ) -> LoginResult:
         name = Username(username)
-        key = name.key
         now = self.clock.now()
 
         attempt = (
-            await self._record(key, ip, now=now) if self.brute_force.enabled else None
+            await self._record(await self.attempts.username_key(name), ip, now=now)
+            if self.brute_force.enabled
+            else None
         )
 
         try:
@@ -241,7 +244,7 @@ class Login:
             await self.attempts.settle_attempt(
                 attempt.id, success=True, failure_reason=None
             )
-            await self.attempts.clear_lockout(key)
+            await self.attempts.clear_lockout(attempt.username)
             await self._prune(now=now)
         return LoginResult(pair=pair, user_id=user.id.value)
 

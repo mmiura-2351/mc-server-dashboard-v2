@@ -39,6 +39,7 @@ from mc_server_dashboard_api.identity.domain.login_attempt_store import (
     Lockout,
     LoginAttemptStore,
 )
+from mc_server_dashboard_api.identity.domain.value_objects import Username
 
 # Marker stored in ``login_attempt.failure_reason`` on a registration row so its
 # per-IP count is isolated from the login per-username/per-IP *failure* counts
@@ -70,6 +71,13 @@ class SqlAlchemyLoginAttemptStore(LoginAttemptStore):
         async with self._session_factory() as session:
             yield session
             await session.commit()
+
+    async def username_key(self, username: Username) -> str:
+        # PostgreSQL's lower(), the fold of the account lookup and of the
+        # uq_user_username_lower index: Python has no copy of its table (#4759).
+        async with self._transaction() as session:
+            key = await session.scalar(select(func.lower(username.value)))
+        return str(key)
 
     @asynccontextmanager
     async def serialized(
