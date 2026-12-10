@@ -6254,11 +6254,10 @@ async def test_start_sends_the_new_server_seed_for_the_row_port(
 async def test_place_and_start_always_hydrates_even_if_worker_holds_working_set() -> (
     None
 ):
-    # The skip-hydrate gate is for same-worker restart ONLY (redispatch_start).
-    # A fresh placement ALWAYS hydrates, even when the chosen Worker reports holding
-    # the working set: a server that moved A->B->A returns via place_and_start, and
-    # A's leftover scratch is STALE (B advanced + snapshotted it). Starting on stale
-    # leftover scratch is the opposite regression the fix must avoid (issue #696).
+    # A start (__call__) and redispatch_start apply the skip-hydrate gate to the
+    # Worker they launch on (#1007). Only the reconciler's placement of an
+    # unassigned server (place_and_start) ALWAYS hydrates, even when the chosen
+    # Worker reports holding the working set (CONTROL_PLANE.md Section 5.1).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(

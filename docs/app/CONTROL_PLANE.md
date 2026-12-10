@@ -1612,10 +1612,15 @@ A record that outlives its scratch anyway, or a forged registration value
 replays it with a hydrate. The store generation is a per-server counter the
 authoritative Storage bumps on each `commit_snapshot` and stamps onto each hydrate
 / snapshot transfer, so the Worker's reported generation and the store's share one
-number space. A fresh placement always hydrates: a first launch or a relocation
-onto a different Worker must pull the authoritative working set (a server that
-moved A→B→A returns via fresh placement, where A's leftover scratch is stale
-because B advanced and snapshotted it).
+number space. A start, an operator's or a schedule's, places the server and then
+applies the skip condition above to the Worker it placed it on (#1007), as the
+same-worker re-dispatch does. A server that moved A→B→A therefore hydrates on its
+return to A when B published a snapshot, which leaves A's leftover scratch behind
+the store, and boots A's leftover while nothing has moved the store past it, as
+when B ran the server and never published (its final snapshot failed, or B went
+away and the server was released without one).
+Only the reconciler's placement of an unassigned server (`place_and_start`) always
+hydrates, whatever the placed Worker holds.
 
 ### 5.2 Worker-side transfer deadline
 
