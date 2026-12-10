@@ -251,16 +251,12 @@ echo "$head_sha" > "$STAMP_FILE"
 rm -f "$HEALTH_FILE"
 
 # ── 6. Healthcheck ────────────────────────────────────────────────────────────
-api_port="${API_HTTP_PORT:-8000}"
-if [ -f .env ]; then
-	api_port="$({ grep -E '^API_HTTP_PORT=' .env || true; } | cut -d= -f2 | tr -d '[:space:]')"
-	api_port="${api_port:-8000}"
-fi
-
-echo "deploy: waiting for API healthcheck (port ${api_port})..."
+# Where Compose publishes the API, asked on every attempt; see scripts/update.sh.
+echo "deploy: waiting for API healthcheck..."
 ok=0
 for i in $(seq 1 30); do
-	if curl -sf "http://localhost:${api_port}/api/healthz" > /dev/null 2>&1; then
+	if api_url="$(scripts/api_url.sh 2> /dev/null)" &&
+		curl -sf "${api_url}/api/healthz" > /dev/null 2>&1; then
 		ok=1
 		break
 	fi
@@ -269,12 +265,12 @@ done
 
 if [ "$ok" -ne 1 ]; then
 	echo "failed" > "$HEALTH_FILE"
-	echo "deploy: ERROR -- API healthcheck failed after 60s." >&2
+	echo "deploy: ERROR -- API healthcheck failed after 60s${api_url:+ at ${api_url}}." >&2
 	echo "  The stack is running ${head_sha:0:7}; that is stamped in ${STAMP_FILE} and the" >&2
 	echo "  failure in ${HEALTH_FILE}. Investigate (docker compose logs api), then re-run" >&2
 	echo "  'make update' -- it will re-start and re-check without rebuilding anything." >&2
 	exit 1
 fi
 echo "ok" > "$HEALTH_FILE"
-echo "deploy: API healthcheck passed."
+echo "deploy: API healthcheck passed at ${api_url}."
 echo "deploy: deployed ${head_sha:0:7} successfully."

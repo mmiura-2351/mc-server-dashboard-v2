@@ -385,6 +385,11 @@ operator-visible signal for a Worker that will not register is the terminal
 status code.
 
 Before it acks, the API rebuilds the Worker's assignments from the database.
+The registration reset them, so until the rebuild lands the Worker is no
+placement candidate: its load and committed memory would read zero, and a
+placement could pass its server cap and the memory gate (issue #4799). A start
+of a server pinned to it answers `409 pinned_worker_unavailable` meanwhile,
+with `worker_state: "not_connected"`, or `"draining"` when it is drained.
 When the Worker's previous session with this process has ended, the API then
 repeats that session's teardown write, which marks the Worker's servers
 `unknown` (Section 4.4), stamped with the session's end (issue #3745). That
@@ -1607,10 +1612,15 @@ A record that outlives its scratch anyway, or a forged registration value
 replays it with a hydrate. The store generation is a per-server counter the
 authoritative Storage bumps on each `commit_snapshot` and stamps onto each hydrate
 / snapshot transfer, so the Worker's reported generation and the store's share one
-number space. A fresh placement always hydrates: a first launch or a relocation
-onto a different Worker must pull the authoritative working set (a server that
-moved A→B→A returns via fresh placement, where A's leftover scratch is stale
-because B advanced and snapshotted it).
+number space. A start, an operator's or a schedule's, places the server and then
+applies the skip condition above to the Worker it placed it on (#1007), as the
+same-worker re-dispatch does. A server that moved A→B→A therefore hydrates on its
+return to A when B published a snapshot, which leaves A's leftover scratch behind
+the store, and boots A's leftover while nothing has moved the store past it, as
+when B ran the server and never published (its final snapshot failed, or B went
+away and the server was released without one).
+Only the reconciler's placement of an unassigned server (`place_and_start`) always
+hydrates, whatever the placed Worker holds.
 
 ### 5.2 Worker-side transfer deadline
 

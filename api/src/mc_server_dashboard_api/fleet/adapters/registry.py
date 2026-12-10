@@ -107,6 +107,14 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         # Worker's current registration, not its advertisement (issue #4005).
         # Reset with the map on every (re)register.
         self._held_recorded: dict[WorkerId, set[str]] = {}
+        # The Workers whose current registration has had its assignments rebuilt
+        # (set_assignment). register drops the id along with the committed map it
+        # resets: until the rebuild lands, the Worker's load and committed memory
+        # read zero, and a placement against them would pass its server cap and
+        # the memory gate, so it is no placement candidate (issue #4799). A
+        # rebuild that fails never adds the id, and the refused registration
+        # marks the Worker offline (issue #1958).
+        self._rebuilt: set[WorkerId] = set()
 
     def register(
         self, worker: Worker, held_servers: Mapping[str, int] = MappingProxyType({})
@@ -133,6 +141,7 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         self._confirmed_seq[worker.id] = {}
         self._decremented_seq[worker.id] = {}
         self._reserved.setdefault(worker.id, {})
+        self._rebuilt.discard(worker.id)
         session = self._next_session
         self._next_session += 1
         self._sessions[worker.id] = session
@@ -285,6 +294,7 @@ class InMemoryWorkerRegistry(WorkerRegistry):
         # confirm still counts (#778).
         for committed_id in filtered_assignments:
             self._reserved[worker_id].pop(committed_id, None)
+        self._rebuilt.add(worker_id)
 
     def candidates_for_placement(self) -> list[PlacementCandidate]:
         now = self._clock.now()
@@ -313,7 +323,9 @@ class InMemoryWorkerRegistry(WorkerRegistry):
                 + self.reserved_memory_mb(worker.id),
             )
             for worker in self._workers.values()
-            if worker.status(now=now, timeout=self._timeout) is WorkerStatus.ONLINE
+            # Not before the registration's rebuild has restored its load (#4799).
+            if worker.id in self._rebuilt
+            and worker.status(now=now, timeout=self._timeout) is WorkerStatus.ONLINE
         ]
 
     def list_workers(self) -> list[WorkerSnapshot]:

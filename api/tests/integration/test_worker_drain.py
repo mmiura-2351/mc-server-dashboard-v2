@@ -41,7 +41,7 @@ from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import WorkerServiceStub
 from tests.audit.fakes import RecordingAuditRecorder
-from tests.fleet.fakes import FakeClock, make_worker
+from tests.fleet.fakes import FakeClock, make_worker, register_rebuilt
 from tests.identity.fakes import make_user
 from tests.integration.migrate import downgrade_base, upgrade_head
 
@@ -256,8 +256,9 @@ def _api_process() -> Iterator[tuple[TestClient, InMemoryWorkerRegistry]]:
         registry = app.state.worker_registry
         # What the gRPC session does on Register, with a fresh heartbeat so the
         # Worker is live under the app's real clock.
-        registry.register(
-            make_worker(worker_id=_WORKER_ID, at=dt.datetime.now(dt.timezone.utc))
+        register_rebuilt(
+            registry,
+            make_worker(worker_id=_WORKER_ID, at=dt.datetime.now(dt.timezone.utc)),
         )
         yield client, registry
 

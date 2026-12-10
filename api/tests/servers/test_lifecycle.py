@@ -831,7 +831,7 @@ async def test_two_concurrent_starts_only_one_takes_the_last_slot() -> None:
 
     from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
     from tests.fleet.fakes import FakeClock as FleetFakeClock
-    from tests.fleet.fakes import make_worker
+    from tests.fleet.fakes import make_worker, register_rebuilt
 
     community = uuid.uuid4()
     server_a, server_b = uuid.uuid4(), uuid.uuid4()
@@ -839,7 +839,9 @@ async def test_two_concurrent_starts_only_one_takes_the_last_slot() -> None:
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
     )
-    registry.register(make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW)
+    )
     cp = _registry_backed_control_plane(registry)
 
     # Yield between placement and commit so BOTH starts read the worker's load
@@ -890,14 +892,16 @@ async def test_reregister_between_commit_and_increment_does_not_double_count() -
     # increment. The deferred increment must then be a no-op, not a second count.
     from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
     from tests.fleet.fakes import FakeClock as FleetFakeClock
-    from tests.fleet.fakes import make_worker
+    from tests.fleet.fakes import make_worker, register_rebuilt
 
     community, server_id, _ = _ids()
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
     )
-    registry.register(make_worker(worker_id=str(worker_uuid), max_servers=4, at=_NOW))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=4, at=_NOW)
+    )
     cp = _registry_backed_control_plane(registry)
 
     # A UnitOfWork whose commit simulates a Worker reconnect landing mid-commit: the
@@ -2885,14 +2889,16 @@ async def test_start_release_reservation_when_commit_raises() -> None:
     # landed, releasing only undercounts by one until the next rebuild — safe.)
     from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
     from tests.fleet.fakes import FakeClock as FleetFakeClock
-    from tests.fleet.fakes import make_worker
+    from tests.fleet.fakes import make_worker, register_rebuilt
 
     community, server_id, _ = _ids()
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
     )
-    registry.register(make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW)
+    )
     cp = _registry_backed_control_plane(registry)
 
     class _FailingCommitUnitOfWork(FakeUnitOfWork):
@@ -2926,14 +2932,16 @@ async def test_start_release_reservation_when_cancelled() -> None:
     # fix must catch it explicitly to release the reservation before re-raising (#778).
     from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
     from tests.fleet.fakes import FakeClock as FleetFakeClock
-    from tests.fleet.fakes import make_worker
+    from tests.fleet.fakes import make_worker, register_rebuilt
 
     community, server_id, _ = _ids()
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
     )
-    registry.register(make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW)
+    )
     cp = _registry_backed_control_plane(registry)
 
     class _CancelOnCommitUnitOfWork(FakeUnitOfWork):
@@ -2970,15 +2978,15 @@ async def test_start_confirms_reservation_when_cancelled_after_commit() -> None:
     # (#840). It must NOT be released either — the committed row is real.
     from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
     from tests.fleet.fakes import FakeClock as FleetFakeClock
-    from tests.fleet.fakes import make_worker
+    from tests.fleet.fakes import make_worker, register_rebuilt
 
     community, server_id, _ = _ids()
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(
         clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
     )
-    session = registry.register(
-        make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW)
+    session = register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=1, at=_NOW)
     )
     cp = _registry_backed_control_plane(registry)
 
@@ -6246,11 +6254,10 @@ async def test_start_sends_the_new_server_seed_for_the_row_port(
 async def test_place_and_start_always_hydrates_even_if_worker_holds_working_set() -> (
     None
 ):
-    # The skip-hydrate gate is for same-worker restart ONLY (redispatch_start).
-    # A fresh placement ALWAYS hydrates, even when the chosen Worker reports holding
-    # the working set: a server that moved A->B->A returns via place_and_start, and
-    # A's leftover scratch is STALE (B advanced + snapshotted it). Starting on stale
-    # leftover scratch is the opposite regression the fix must avoid (issue #696).
+    # A start (__call__) and redispatch_start apply the skip-hydrate gate to the
+    # Worker they launch on (#1007). Only the reconciler's placement of an
+    # unassigned server (place_and_start) ALWAYS hydrates, even when the chosen
+    # Worker reports holding the working set (CONTROL_PLANE.md Section 5.1).
     community, server_id, worker = _ids()
     uow = FakeUnitOfWork()
     uow.servers.seed(
