@@ -1256,8 +1256,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.6 Server detail — Files
 - Two-pane: directory tree / listing (with `truncated` notice) + viewer.
 - Text files open in an editor (save = versioned write); binary → download
-  only. Path breadcrumbs; upload (w/ "extract ZIP" toggle), mkdir, rename,
-  delete; search box (`files/search`).
+  only. Path breadcrumbs; upload, mkdir, rename, delete; search box
+  (`files/search`). An upload is never extracted: the context menu of a file
+  whose name ends in `.zip` has an "Extract here" item, which extracts it into
+  the current folder (`…/files/upload?extract=true`).
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
