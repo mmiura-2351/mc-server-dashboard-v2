@@ -414,8 +414,8 @@ async def test_install_from_catalog_parses_manifest() -> None:
     assert plugin.mod_identifier == "fabric-api"
     assert plugin.provides == ["fabric-api-base"]
     assert plugin.provided_versions == {
-        "fabric-api": "0.92.0",
-        "fabric-api-base": "0.92.0",
+        "fabric-api": ["0.92.0"],
+        "fabric-api-base": ["0.92.0"],
     }
     assert plugin.mc_versions == ["1.20.4"]
 
@@ -1823,7 +1823,7 @@ async def test_update_plugin_reparses_manifest() -> None:
     deps = {d["mod_identifier"]: d for d in result.dependencies}
     assert "newdep" in deps
     # The new jar's own version, which ranges are compared with (issue #4743).
-    assert result.provided_versions == {"fabric-api": "0.93.0"}
+    assert result.provided_versions == {"fabric-api": ["0.93.0"]}
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["downloaded", "cached"])

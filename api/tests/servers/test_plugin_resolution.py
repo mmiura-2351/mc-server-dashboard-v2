@@ -143,7 +143,7 @@ def _plugin(
         provides=provides or [],
         # The jar's declared version, for its own id and each alias (#4743).
         provided_versions=(
-            dict.fromkeys([mod_identifier, *(provides or [])], version)
+            {pid: [version] for pid in [mod_identifier, *(provides or [])]}
             if mod_identifier
             else {}
         ),

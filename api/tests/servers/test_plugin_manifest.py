@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import random
 import struct
 import zipfile
 from typing import NoReturn
@@ -24,6 +25,7 @@ import pytest
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     ParsedManifest,
     parse_manifest,
+    parse_manifest_at_ingest,
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidModJarError
 
@@ -464,7 +466,7 @@ class TestProvidedVersions:
                         }
                     )
                 },
-                {"luckperms": "5.4.113", "luckperms-api": "5.4.113"},
+                {"luckperms": ["5.4.113"], "luckperms-api": ["5.4.113"]},
                 id="fabric",
             ),
             pytest.param(
@@ -474,7 +476,7 @@ class TestProvidedVersions:
                         {"quilt_loader": {"id": "examplemod", "version": "2.0.0"}}
                     )
                 },
-                {"examplemod": "2.0.0"},
+                {"examplemod": ["2.0.0"]},
                 id="quilt",
             ),
             pytest.param(
@@ -487,7 +489,7 @@ class TestProvidedVersions:
                         "\r\n"
                     ),
                 },
-                {"mousetweaks": "2.25.1"},
+                {"mousetweaks": ["2.25.1"]},
                 id="forge-jar-version",
             ),
             # Without an Implementation-Version the version is unknown, not the
@@ -506,6 +508,91 @@ class TestProvidedVersions:
         meta = parse_manifest(_make_jar(entries), server_type=server_type)
 
         assert meta.provided_versions == expected
+
+
+class TestNestedJars:
+    """The mods nested in a Fabric jar (issue #4745)."""
+
+    def test_a_nested_jar_over_the_cap_is_skipped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mc_server_dashboard_api.servers.application import plugin_manifest
+
+        monkeypatch.setattr(plugin_manifest, "_MAX_NESTED_JAR_BYTES", 4096)
+        big = _make_jar(
+            {
+                "fabric.mod.json": json.dumps({"id": "big-lib", "version": "1.0.0"}),
+                # Random bytes do not compress, so the nested jar passes the cap.
+                "Blob.class": random.Random(0).randbytes(8192),
+            }
+        )
+        small = _make_jar(
+            {"fabric.mod.json": json.dumps({"id": "small-lib", "version": "2.0.0"})}
+        )
+        jar = _make_jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {
+                        "id": "examplemod",
+                        "version": "3.0.0",
+                        "jars": [
+                            {"file": "META-INF/jars/big-lib.jar"},
+                            {"file": "META-INF/jars/small-lib.jar"},
+                        ],
+                    }
+                ),
+                "META-INF/jars/big-lib.jar": big,
+                "META-INF/jars/small-lib.jar": small,
+            }
+        )
+
+        meta = parse_manifest(jar, server_type="fabric")
+
+        assert meta.mod_identifier == "examplemod"
+        assert meta.provides == ["small-lib"]
+        assert meta.provided_versions == {
+            "examplemod": ["3.0.0"],
+            "small-lib": ["2.0.0"],
+        }
+
+    @pytest.mark.parametrize(
+        ("long_version", "listed"),
+        [
+            # The review of #4888: a copy at a 20,001-character version beside
+            # a copy listed 511 times took a second to parse, and a minute with
+            # aliases.
+            pytest.param("1" + ".1" * 10_000, 511, id="listed-511-times"),
+            # int() refuses a component of more than 4,300 digits.
+            pytest.param("1." + "9" * 5000, 1, id="5000-digits"),
+        ],
+    )
+    def test_a_version_too_long_to_compare_is_unknown(
+        self, long_version: str, listed: int
+    ) -> None:
+        def lib(version: str) -> bytes:
+            return _make_jar(
+                {"fabric.mod.json": json.dumps({"id": "lib", "version": version})}
+            )
+
+        jar = _make_jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {
+                        "id": "bundle",
+                        "version": "1.0.0",
+                        "jars": [{"file": "META-INF/jars/long.jar"}]
+                        + [{"file": "META-INF/jars/short.jar"}] * listed,
+                    }
+                ),
+                "META-INF/jars/long.jar": lib(long_version),
+                "META-INF/jars/short.jar": lib("1"),
+            }
+        )
+
+        meta = parse_manifest_at_ingest(jar, loader="fabric")
+
+        assert meta.provides == ["lib"]
+        assert meta.provided_versions == {"bundle": ["1.0.0"]}
 
 
 class TestPaper:
