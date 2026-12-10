@@ -22,6 +22,7 @@
 #   I: migrations-check                 (api/migrations/)
 #   J: test-client-check                (api/tests/, issue #1980)
 #   K: image-pins-check                 (compose.yaml vs CI pins, issue #2905)
+#   L: workflow-paths-check             (workflow paths vs test reads, #4795)
 #
 # Phase 2 — drift checks (serial; generators write files read by Phase 1):
 #   proto-check  (proto-gen + git diff; writes api/worker/relay stubs)
@@ -29,9 +30,9 @@
 #   Skipped entirely if Phase 1 already failed (no point running generators
 #   on a known-broken tree).
 #
-# Bounded parallelism: 11 background chains on a 4-core host, plus the argon2
-# canary below at nice 19, 12 jobs in all. The heavy chains (A, B) are
-# CPU-bound; the lighter ones (C-K) finish quickly and free cores.
+# Bounded parallelism: 12 background chains on a 4-core host, plus the argon2
+# canary below at nice 19, 13 jobs in all. The heavy chains (A, B) are
+# CPU-bound; the lighter ones (C-L) finish quickly and free cores.
 # golangci-lint is capped at --concurrency=2 by the Makefile, and pytest-xdist
 # uses -n auto (4 workers). Oversubscription is transient and tolerable.
 #
@@ -314,6 +315,9 @@ pids[9]=$!; names[9]=test-client
 
 run_chain image-pins image-pins-check &
 pids[10]=$!; names[10]=image-pins
+
+run_chain workflow-paths workflow-paths-check &
+pids[11]=$!; names[11]=workflow-paths
 
 # Wait for all Phase 1 chains; collect failures.
 for i in "${!pids[@]}"; do
