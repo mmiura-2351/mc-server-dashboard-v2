@@ -8,6 +8,7 @@ import { ToastProvider } from "../components/Toast.tsx";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { installMockWebSocket } from "../test/mockWebSocket.ts";
+import { CommunitySettingsPage } from "./CommunitySettingsPage.tsx";
 import { ServerDetailPage } from "./ServerDetailPage.tsx";
 
 const CID = "c1";
@@ -71,7 +72,9 @@ function group(over: Record<string, unknown> = {}) {
 }
 
 // Route `api.get` by path: the detail page reads the server object, the Players
-// tab reads the two group lists, and optionally the sessions list.
+// tab reads the two group lists, and optionally the sessions list. The
+// community-settings page behind the Players tab's link reads the community and,
+// on its Groups tab, the community's servers.
 function routeGet(opts: {
   attached?: unknown[];
   community?: unknown[];
@@ -91,6 +94,12 @@ function routeGet(opts: {
     if (path === `/api/communities/${CID}/groups`) {
       return Promise.resolve(opts.community ?? []);
     }
+    if (path === `/api/communities/${CID}`) {
+      return Promise.resolve({ id: CID, name: "Sakura" });
+    }
+    if (path === `/api/communities/${CID}/servers`) {
+      return Promise.resolve([]);
+    }
     // Bare server detail fetch.
     return Promise.resolve(serverResponse());
   });
@@ -108,6 +117,10 @@ function renderTab() {
             <Route
               path="/communities/:cid/servers/:sid"
               element={<ServerDetailPage />}
+            />
+            <Route
+              path="/communities/:cid/settings"
+              element={<CommunitySettingsPage />}
             />
           </Routes>
         </ToastProvider>
@@ -346,6 +359,21 @@ describe("ServerPlayersTab", () => {
         t("permissions.deniedNamed", { permission: "group:manage" }),
       ),
     ).toBeInTheDocument();
+  });
+
+  it("links to the community settings' Groups tab (#4777)", async () => {
+    routeGet({ attached: [], community: [] });
+    renderTab();
+    await openPlayers();
+
+    fireEvent.click(
+      await screen.findByRole("link", { name: t("players.manageLink") }),
+    );
+    expect(
+      await screen.findByRole("tab", {
+        name: t("communitySettings.tab.groups"),
+      }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 });
 
