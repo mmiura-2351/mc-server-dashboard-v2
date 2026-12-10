@@ -509,6 +509,26 @@ class TestProvidedVersions:
 
         assert meta.provided_versions == expected
 
+    def test_provided_versions_stay_within_the_budget(self) -> None:
+        # The jar's version is listed for each id it provides, so a crafted
+        # 0.68 MB jar stored 83 MB (issue #4901).
+        version = "1" + ".1" * 63
+        ids = [f"alias-{i}" for i in range(1000)]
+        jar = _make_jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {"id": "bundle", "version": version, "provides": ids}
+                )
+            }
+        )
+
+        meta = parse_manifest_at_ingest(jar, loader="fabric")
+
+        assert len(json.dumps(meta.provided_versions)) <= 64 * 1024
+        assert meta.provided_versions["bundle"] == [version]
+        # The ids past the budget have an unknown version: still provided.
+        assert meta.provides == ids
+
 
 class TestNestedJars:
     """The mods nested in a Fabric jar (issue #4745)."""
