@@ -316,9 +316,10 @@ requirements.
 **Decision.** Container is the only backend (FR-EXE-2) and it is **fixed for a
 server's lifetime** (FR-EXE-3). The backend is not a per-server attribute: it is
 not a create parameter (FR-SRV-1) and is not recorded on the `Server` entity
-(REQUIREMENTS.md Appendix B). The API supplies the container driver as a constant when it places
-and commands a server. Changing backend means deleting and recreating the server
-(its world data can be carried over via backup/restore through `Storage`).
+(REQUIREMENTS.md Appendix B). The API supplies the container driver as a
+constant when it places and commands a server. Changing backend means deleting
+and recreating the server (its world data can be carried over via backup/restore
+through `Storage`).
 
 **Alternatives considered.**
 1. *Mutable backend via a config edit* — allow switching on a stopped server.
