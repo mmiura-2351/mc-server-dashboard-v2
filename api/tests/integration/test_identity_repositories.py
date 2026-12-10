@@ -109,6 +109,30 @@ async def test_lookup_user_by_username_is_case_insensitive(
     assert loaded.id == user.id
 
 
+# PostgreSQL lower-cases U+0130 to a bare "i" and a word-final capital sigma to
+# a medial one; Python's str.lower() does neither (#4759).
+@pytest.mark.parametrize(
+    "username",
+    ["İnan", "ΝΙΚΟΣ"],
+    ids=["dotted-capital-i", "final-capital-sigma"],
+)
+async def test_lookup_user_by_username_finds_the_registered_spelling(
+    engine: AsyncEngine, username: str
+) -> None:
+    factory = create_session_factory(engine)
+    user = _user(username=username)
+
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.users.add(user)
+        await uow.commit()
+
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        loaded = await uow.users.get_by_username(Username(username))
+
+    assert loaded is not None
+    assert loaded.id == user.id
+
+
 async def test_lookup_user_by_email(engine: AsyncEngine) -> None:
     factory = create_session_factory(engine)
     user = _user()

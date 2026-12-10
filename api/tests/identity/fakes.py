@@ -564,6 +564,10 @@ class FakeLoginAttemptStore(LoginAttemptStore):
     def attempts(self) -> list[tuple[str, str | None, bool, str | None, dt.datetime]]:
         return list(self.rows.values())
 
+    async def username_key(self, username: Username) -> str:
+        # The fold the fake user repository's lookup compares by.
+        return username.value.casefold()
+
     @asynccontextmanager
     async def serialized(
         self, *, username: str | None, ip: str | None

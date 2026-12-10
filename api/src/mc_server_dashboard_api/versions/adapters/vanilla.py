@@ -50,24 +50,20 @@ class VanillaCatalog(VersionCatalog):
         _require_vanilla(server_type)
         try:
             manifest = await self.fetcher.get_json_cached(
-                _MANIFEST_URL, validate=_versions
+                _MANIFEST_URL, validate=_release_ids
             )
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
-            VersionRef(server_type=ServerType.VANILLA, version=entry["id"])
-            for entry in _versions(manifest)
-            if entry.get("type") == "release"
-            and isinstance(entry.get("id"), str)
-            and entry["id"]
-            and entry["id"] not in _NO_SERVER_DOWNLOAD
+            VersionRef(server_type=ServerType.VANILLA, version=version_id)
+            for version_id in _release_ids(manifest)
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         _require_vanilla(server_type)
         try:
-            manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_versions)
+            manifest = await self.fetcher.get_json(_MANIFEST_URL, validate=_release_ids)
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4378).
             raise CatalogUnavailableError(str(exc)) from exc
@@ -104,11 +100,28 @@ def _versions(manifest: object) -> list[dict[str, Any]]:
     versions = manifest.get("versions", [])
     if not isinstance(versions, list):
         raise UnknownVersionError("malformed vanilla manifest")
-    entries = [v for v in versions if isinstance(v, dict)]
-    if not entries:
-        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
-        raise UnknownVersionError("empty vanilla manifest")
-    return entries
+    return [v for v in versions if isinstance(v, dict)]
+
+
+def _release_ids(manifest: object) -> list[str]:
+    """The ids of the releases the manifest lists, which are never none.
+
+    No source ever lists nothing: a manifest with no listed release, empty or
+    with every entry filtered out, is refused, so it keeps the cache (#4392,
+    #4864).
+    """
+
+    ids = [
+        entry["id"]
+        for entry in _versions(manifest)
+        if entry.get("type") == "release"
+        and isinstance(entry.get("id"), str)
+        and entry["id"]
+        and entry["id"] not in _NO_SERVER_DOWNLOAD
+    ]
+    if not ids:
+        raise UnknownVersionError("vanilla manifest lists no release")
+    return ids
 
 
 def _server_download(detail: object) -> dict[str, Any] | None:
