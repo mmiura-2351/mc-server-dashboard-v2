@@ -849,6 +849,42 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
+  // Upload and New folder live only in the Files menu. An empty folder has no
+  // row to focus, so its message is a button that opens the empty-space menu:
+  // Enter and Space click it, and Shift+F10 or the ContextMenu key fires
+  // `contextmenu` at it (#4784).
+  it("opens the Files menu from the message button of an empty folder (#4784)", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    renderPage();
+    await openFiles();
+    const trigger = await screen.findByRole("button", {
+      name: `${t("files.empty")} ${t("files.emptyMenuHint")}`,
+    });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    const expectFilesMenu = () => {
+      expect(
+        screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", {
+          name: t("files.contextMenu.newFolder"),
+        }),
+      ).toBeInTheDocument();
+    };
+
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+    fireEvent.contextMenu(trigger);
+    expectFilesMenu();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    // Enter or Space on a native button: happy-dom does not turn the key into
+    // the click a browser fires.
+    fireEvent.click(trigger);
+    expectFilesMenu();
+  });
+
   // The gate reads the cached state, so a start can race past it. The 409
   // names the stop with the tab's neutral reason, as every operation's does
   // (#4183).
