@@ -119,10 +119,11 @@ done
 
 ## 3. Configure `.env`
 
-Copy the template and fill every value:
+Copy the template, readable by its owner only because it will hold every
+deployment secret, and fill every value:
 
 ```sh
-cp .env.example .env
+install -m 600 .env.example .env
 ```
 
 | Variable | What it is | How to get it |
