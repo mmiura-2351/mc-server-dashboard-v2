@@ -9,6 +9,7 @@ each context's ORM models so their tables register on the shared ``Base.metadata
 from __future__ import annotations
 
 import asyncio
+import sys
 
 from alembic import context
 
@@ -19,7 +20,7 @@ from model_registry import target_metadata
 from sqlalchemy.engine import Connection
 
 from mc_server_dashboard_api.app import _resolve_config_file
-from mc_server_dashboard_api.config import load_settings
+from mc_server_dashboard_api.config import describe_settings_error, load_settings
 from mc_server_dashboard_api.core.adapters.database import create_engine
 
 
@@ -29,7 +30,13 @@ def _database_url() -> str:
     # same way). Reading the variable here instead would let the two readers
     # drift, which is the #2953 defect: with the file channel ignored, Alembic
     # ran against a different database than the API -- or against none at all.
-    return load_settings(_resolve_config_file()).database.url
+    try:
+        settings = load_settings(_resolve_config_file())
+    except (ValueError, OSError) as exc:
+        # One line, as ``serve`` writes it: pydantic's own message echoes a failed
+        # section check's input, the database URL included (issue #4763).
+        sys.exit(f"invalid configuration: {describe_settings_error(exc)}")
+    return settings.database.url
 
 
 def run_migrations_offline() -> None:
