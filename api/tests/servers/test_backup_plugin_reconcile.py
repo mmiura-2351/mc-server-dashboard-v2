@@ -783,7 +783,7 @@ async def test_a_restored_jar_records_its_version(tracked: bool) -> None:
 
     [row] = await plugins.list_for_server(server.id)
     assert row.mod_identifier == "mod-a"
-    assert row.provided_versions == {"mod-a": "1.0.0"}
+    assert row.provided_versions == {"mod-a": ["1.0.0"]}
 
 
 class _UnstorableCache(FakePluginCacheStore):

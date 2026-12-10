@@ -54,7 +54,10 @@ import zlib
 from dataclasses import dataclass, field, replace
 from typing import BinaryIO
 
-from mc_server_dashboard_api.servers.application.version_range import newest_version
+from mc_server_dashboard_api.servers.application.catalog_deps import (
+    MAX_VERSION_CHARS,
+    add_copy,
+)
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
     has_more_entries_than,
@@ -73,7 +76,8 @@ _CHUNK_SIZE = 64 * 1024  # 64 KiB
 # Polymer nests four levels deep; the largest nested jar seen, 4.1 MB, is in
 # Create. The count and the bytes are one budget for the whole tree, and all
 # its nested manifests together take at most ``_MAX_MANIFEST_BYTES``, so a jar
-# records no more nested metadata than one manifest may hold. A nested jar past
+# records no more nested ids than one manifest may hold, and no version is
+# compared while they are collected (``_with_nested``). A nested jar past
 # any of them is skipped, and so is one that does not read back: it costs the
 # jar only that nested mod, never the install or the jar's own metadata.
 _MAX_NESTED_DEPTH = 8
@@ -156,19 +160,20 @@ class ParsedManifest:
     id and the aliases of each mod nested in a Fabric jar (issue #4745).
 
     ``provided_versions`` (issue #4743) maps the jar's own id and each id in
-    ``provides`` to the version declared for it: Fabric ``version``, Quilt
+    ``provides`` to the versions declared for it: Fabric ``version``, Quilt
     ``quilt_loader.version``, Forge/NeoForge ``mods[0].version``, whose
     ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. A
-    nested mod's ids take the version that mod declares, and an id several
-    nested mods provide takes the newest. An id that is not in it has an
-    unknown version: the jar declared none, or left it to a manifest attribute
-    the jar does not carry. A Paper plugin's dependencies carry no range, so its
-    version is not read.
+    nested mod's ids take the version that mod declares, and an id that the jar
+    and its nested mods provide more than once lists each copy's version once
+    (issue #4745). An id that is not in it has an unknown version: a copy
+    declared none, or left it to a manifest attribute the jar does not carry, or
+    declared one past the bounds :func:`add_copy` keeps. A Paper plugin's
+    dependencies carry no range, so its version is not read.
     """
 
     mod_identifier: str
     provides: list[str] = field(default_factory=list)
-    provided_versions: dict[str, str] = field(default_factory=dict)
+    provided_versions: dict[str, list[str]] = field(default_factory=dict)
     mc_versions: list[str] = field(default_factory=list)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     side: PluginSide = "both"
@@ -319,12 +324,11 @@ def _with_jar_version(
     """
 
     mod_id = manifest.mod_identifier
-    if manifest.provided_versions.get(mod_id) != _FORGE_JAR_VERSION:
+    if manifest.provided_versions.get(mod_id) != [_FORGE_JAR_VERSION]:
         return manifest
-    jar_version = _implementation_version(jar_manifest)
     return replace(
         manifest,
-        provided_versions={mod_id: jar_version} if jar_version is not None else {},
+        provided_versions=_versions(_implementation_version(jar_manifest), mod_id, []),
     )
 
 
@@ -459,27 +463,26 @@ def _with_nested(
     """``manifest`` with the ids its nested mods provide added to ``provides``.
 
     A nested mod provides its own id and its ``provides``, each at the version
-    that mod declares, never at the jar's. The jar's own ids keep their
-    versions. An id more than one nested mod provides is recorded at the newest
-    of their versions (:func:`newest_version`).
+    that mod declares, never at the jar's. The jar and each nested mod are a
+    copy of the ids they provide, and every copy's version is kept
+    (:func:`add_copy`): Fabric Loader loads one copy of an id, any one the
+    requirements on it accept. No version is compared here.
     """
 
-    own = {manifest.mod_identifier, *manifest.provides}
-    versions: dict[str, str | None] = {}
-    for mod in nested:
+    provides = list(manifest.provides)
+    listed = {manifest.mod_identifier, *provides}
+    versions: dict[str, dict[str, None] | None] = {}
+    for mod in (manifest, *nested):
         for pid in (mod.mod_identifier, *mod.provides):
-            if pid in own:
-                continue
-            version = mod.provided_versions.get(pid)
-            versions[pid] = (
-                newest_version(versions[pid], version) if pid in versions else version
-            )
+            if pid not in listed:
+                listed.add(pid)
+                provides.append(pid)
+            add_copy(versions, pid, mod.provided_versions.get(pid))
     return replace(
         manifest,
-        provides=[*manifest.provides, *versions],
+        provides=provides,
         provided_versions={
-            **manifest.provided_versions,
-            **{pid: v for pid, v in versions.items() if v is not None},
+            pid: list(known) for pid, known in versions.items() if known is not None
         },
     )
 
@@ -780,14 +783,17 @@ def _dep(
     }
 
 
-def _versions(version: object, mod_id: str, provides: list[str]) -> dict[str, str]:
+def _versions(
+    version: object, mod_id: str, provides: list[str]
+) -> dict[str, list[str]]:
     """``mod_id`` and each id in ``provides`` at the jar's declared ``version``.
 
-    Empty when the jar declares no version as a non-empty string.
+    Empty when the jar declares no version as a non-empty string, or one longer
+    than ``MAX_VERSION_CHARS``, which is unknown (:func:`add_copy`).
     """
-    if not isinstance(version, str) or not version:
+    if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
-    return dict.fromkeys([mod_id, *provides], version)
+    return {pid: [version] for pid in [mod_id, *provides]}
 
 
 def _fabric_side(environment: object) -> PluginSide:

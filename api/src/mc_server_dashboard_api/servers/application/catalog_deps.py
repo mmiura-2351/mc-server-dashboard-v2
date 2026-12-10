@@ -24,10 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.application.version_range import (
-    newest_version,
-    version_satisfies,
-)
+from mc_server_dashboard_api.servers.application.version_range import version_satisfies
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -86,34 +83,90 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
     return _catalog_deps(plugin, flag="incompatible")
 
 
+# Bounds on the versions compared for one id (issue #4745). A version longer than
+# ``MAX_VERSION_CHARS`` is unknown: a compare splits it, so its length bounds a
+# compare's cost, and real versions run to about 30 characters. An id with more
+# than ``MAX_VERSIONS_PER_ID`` distinct versions is unknown too: each range on the
+# id is checked against each of them, so the count bounds the checks per range.
+# It counts every copy on the server. The most measured is 4, for ten real jars
+# together (MixinExtras, which many mods nest); Create alone nests 3 versions of
+# MixinExtras and of ``porting_lib_core``.
+MAX_VERSION_CHARS = 128
+MAX_VERSIONS_PER_ID = 8
+
+
+def add_copy(
+    versions: dict[str, dict[str, None] | None], mod_id: str, copy: list[str] | None
+) -> None:
+    """Add a copy of ``mod_id`` provided at the versions ``copy`` lists.
+
+    ``versions`` maps each id to its distinct versions, or to ``None`` once one
+    copy's version is unknown: ``copy`` is ``None`` or empty, or a version in it
+    is longer than ``MAX_VERSION_CHARS``. An id past ``MAX_VERSIONS_PER_ID``
+    versions is unknown as well. Nothing is compared, so the cost is one hash per
+    version.
+    """
+
+    if mod_id in versions and versions[mod_id] is None:
+        return
+    if not copy or any(len(version) > MAX_VERSION_CHARS for version in copy):
+        versions[mod_id] = None
+        return
+    known = versions.get(mod_id) or {}
+    known.update(dict.fromkeys(copy))
+    versions[mod_id] = known if len(known) <= MAX_VERSIONS_PER_ID else None
+
+
 @dataclass(frozen=True)
 class ProvidedSet:
     """What a server's installed plugins provide, in both dependency namespaces."""
 
-    versions: dict[str, str | None]
-    """Every manifest id a plugin provides, mapped to the version it is provided at.
+    versions: dict[str, tuple[str, ...] | None]
+    """Every manifest id a plugin provides, mapped to the versions it is provided at.
 
     A plugin provides its own ``mod_identifier`` and each id in its ``provides``
-    list, each at the version the jar declares for it, its ``provided_versions``
-    entry (issue #4743), and ``None`` when that version is unknown. An id more
-    than one plugin provides, as a library nested in several jars is, maps to
-    the newest of their versions (:func:`newest_version`, issue #4745). A plugin
-    with no parsed ``mod_identifier`` (no recognized manifest) provides nothing."""
+    list, at the versions its ``provided_versions`` entry lists (issue #4743).
+    An id several copies provide, a library nested in several jars say, keeps
+    every copy's version (issue #4745). It maps to ``None`` when its version is
+    unknown (:func:`add_copy`). A plugin with no parsed ``mod_identifier`` (no
+    recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
 
     def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
-        """Whether the set provides ``mod_id`` at a version in ``version_range``.
+        """Whether some copy of ``mod_id`` the set provides is in ``version_range``.
 
-        ``loader`` is the range dialect (:func:`version_satisfies`). An unknown
-        version satisfies any range (issue #4743): it cannot be evaluated, and
-        "I can't evaluate this" errs toward not-a-finding.
+        ``loader`` is the range dialect (:func:`version_satisfies`). Fabric Loader
+        loads one copy of an id, any one the requirements on it accept (issue
+        #4745). An unknown version satisfies any range (issue #4743): it cannot be
+        evaluated, and "I can't evaluate this" errs toward not-a-finding.
         """
 
         if mod_id not in self.versions:
             return False
-        version = self.versions[mod_id]
-        return version is None or version_satisfies(version, version_range, loader)
+        versions = self.versions[mod_id]
+        return versions is None or any(
+            version_satisfies(version, version_range, loader) for version in versions
+        )
+
+    def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:
+        """Whether a ``breaks`` on ``mod_id`` over ``break_range`` is a conflict.
+
+        It is when every copy of ``mod_id`` the set provides is in the range:
+        Fabric Loader refuses only the copies a ``breaks`` names, and loads
+        another if there is one (issue #4745). An unknown version cannot be placed
+        inside a range, so then only a break on every version (an empty or ``*``
+        range) is a conflict (issue #4743).
+        """
+
+        if mod_id not in self.versions:
+            return False
+        versions = self.versions[mod_id]
+        if versions is None:
+            return break_range.strip() in ("", "*")
+        return all(
+            version_satisfies(version, break_range, loader) for version in versions
+        )
 
     def has_project(self, project_id: str, slug: str | None) -> bool:
         """Whether a catalog dependency on ``project_id`` (``slug``) is present.
@@ -131,17 +184,17 @@ class ProvidedSet:
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
-    versions: dict[str, str | None] = {}
+    versions: dict[str, dict[str, None] | None] = {}
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
-            version = plugin.provided_versions.get(pid)
-            versions[pid] = (
-                newest_version(versions[pid], version) if pid in versions else version
-            )
+            add_copy(versions, pid, plugin.provided_versions.get(pid))
     return ProvidedSet(
-        versions=versions,
+        versions={
+            pid: None if known is None else tuple(known)
+            for pid, known in versions.items()
+        },
         project_ids=frozenset(
             p.source_project_id for p in plugins if p.source_project_id is not None
         ),

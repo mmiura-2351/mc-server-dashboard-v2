@@ -118,22 +118,6 @@ def compare_versions(a: str, b: str) -> int:
     return _compare(a, b)
 
 
-def newest_version(a: str | None, b: str | None) -> str | None:
-    """The version to compare for an id two copies provide, ``None`` if unknown.
-
-    Fabric Loader loads one copy of an id that several jars carry, and picks a
-    copy the requirements on the id accept (issue #4745). The newer of ``a`` and
-    ``b`` is the copy a minimum-version requirement accepts and a ``breaks``
-    below a version spares, the shapes real mods declare. An unknown version
-    cannot be ordered, so it is the answer when either is unknown, and a range
-    on it is never a finding (issue #4743).
-    """
-
-    if a is None or b is None:
-        return None
-    return a if _compare(a, b) >= 0 else b
-
-
 def _compare(a: str, b: str) -> int:
     """Three-way compare two versions component-wise (missing component == 0).
 
