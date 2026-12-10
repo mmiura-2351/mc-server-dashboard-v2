@@ -1002,7 +1002,10 @@ for `provided_versions`) to a JSON column for metadata it did not produce; a
 JSON column holds NULL only on a row written before it was added (`0021`,
 `0023`, `0057`), until it is re-ingested (a re-install, an update, or a restore
 that finds the jar changed picks the metadata up). The repository maps a NULL
-JSON column to an empty list or object.
+JSON column to an empty list or object. An ingest stores at most 64 KiB of
+`provided_versions`, measured as JSON (#4901): it keeps the ids in order,
+`mod_identifier` first, and leaves out the first id past the budget and every
+id after it. Those ids stay in `provides`, and their version is unknown.
 
 **The row and the jar's file change in one order** (issue #4001). Install,
 catalog install, update, enable, disable and side change each commit the row

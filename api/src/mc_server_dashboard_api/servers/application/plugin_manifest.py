@@ -41,6 +41,8 @@ Robustness contract:
 * A nested jar that does not read back, or that a cap on nested jars skips
   (``_MAX_NESTED_DEPTH`` and the limits beside it), costs the jar only the mods
   in it: it never raises.
+* ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
+  #4901). The ids past it have an unknown version, and stay in ``provides``.
 """
 
 from __future__ import annotations
@@ -84,6 +86,16 @@ _MAX_NESTED_DEPTH = 8
 _MAX_NESTED_JARS = 512
 _MAX_NESTED_JAR_BYTES = 16 * 1024 * 1024
 _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
+
+# The most ``provided_versions`` may take, measured as ``json.dumps`` writes it
+# (issue #4901). It lists a version for each id a jar provides, so within the
+# caps above a crafted 0.4 MB jar listed 27 MB. ``json.dumps`` escapes every
+# character past ASCII, so the bytes the stored JSON takes in UTF-8 are no more.
+# The most measured on real jars (2026-12) is 2.6 KB, for Fabric API's 52 ids;
+# Create's 42 ids at 68 versions take 2.2 KB. 64 KiB leaves 128 bytes for each of
+# ``_MAX_NESTED_JARS`` nested mods: an id and one version of 118 characters
+# together. The ids past it are left out whole (``_within_budget``).
+_MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -240,10 +252,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         result = _PARSERS[manifest_name](raw)
         if result is not None:
             if server_type == "forge":
-                return _with_jar_version(result, jar_manifest)
-            if manifest_name == _FABRIC_MANIFEST:
-                return _with_nested(result, nested)
-            return result
+                result = _with_jar_version(result, jar_manifest)
+            elif manifest_name == _FABRIC_MANIFEST:
+                result = _with_nested(result, nested)
+            return _within_budget(result)
     return ParsedManifest.empty()
 
 
@@ -794,6 +806,29 @@ def _versions(
     if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
     return {pid: [version] for pid in [mod_id, *provides]}
+
+
+def _within_budget(manifest: ParsedManifest) -> ParsedManifest:
+    """``manifest`` with ``provided_versions`` cut to its budget (issue #4901).
+
+    Its ids are kept in order, the jar's own first, while their entries together
+    take at most ``_MAX_PROVIDED_VERSIONS_BYTES``. The first id past it and every
+    id after it are left out whole, so their version is unknown, which is never a
+    finding. They stay in ``provides``, so each is still provided. An id's list
+    is never cut short: a range or a ``breaks`` matched against only some of its
+    copies could be a false finding.
+    """
+
+    kept: dict[str, list[str]] = {}
+    size = 0
+    for pid, versions in manifest.provided_versions.items():
+        # An entry dumped alone, braces included, is as long as it is in the
+        # whole object with the ", " after it.
+        size += len(json.dumps({pid: versions}))
+        if size > _MAX_PROVIDED_VERSIONS_BYTES:
+            return replace(manifest, provided_versions=kept)
+        kept[pid] = versions
+    return manifest
 
 
 def _fabric_side(environment: object) -> PluginSide:
