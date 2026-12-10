@@ -1621,7 +1621,9 @@ numbers): the UI for the general scheduler.
 - Create/edit dialog: name; action select (create only — the action is
   immutable; the edit dialog disables it and points at delete + recreate);
   cadence = interval (minutes/hours) XOR cron expression; IANA timezone select
-  (`Intl.supportedValuesOf("timeZone")`, default UTC); command-line field only
+  over a fixed list (UTC, Asia/Tokyo, America/New_York, America/Chicago,
+  America/Los_Angeles, Europe/London, Europe/Berlin), UTC on create and the
+  stored zone on edit, a stored zone not in the list put first; command-line field only
   for the `command` action; warning-steps editor (≤5 `{offset_minutes 1–120,
   message}` rows) only for `stop`/`restart`; a "back up only while the server
   is running" checkbox only for `backup` (checked by default; prefilled from
