@@ -739,6 +739,21 @@ class RestoreBackup:
                     )
                     await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
                     raise
+                except BackupNotFoundError as exc:
+                    # The row exists but its archive is gone from the store, the
+                    # sweep's dangling row (issue #4824): nothing to restore,
+                    # override or not. The sweep's verdict and the unreadable
+                    # answer, so the next attempt is refused up front; only a row
+                    # that does not exist is not found.
+                    _LOG.warning(
+                        "restore of backup %s: its archive is missing; marking "
+                        "unreadable",
+                        backup_id.value,
+                    )
+                    await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
+                    raise BackupUnreadableError(
+                        storage_ref, why="the archive is missing"
+                    ) from exc
                 except BackupRestorePartiallyPublishedError as exc:
                     # The store published the backup, then failed before its
                     # restore returned, or cannot tell whether it published (issue
