@@ -245,7 +245,7 @@ class BackupEntry:
 class KeptBackup:
     """The backup archive ``DeleteServer`` kept under a server (issue #4165).
 
-    ``key`` is ``None`` when the server had no backup to keep.
+    ``key`` is ``None`` when the server had no backup archive to keep.
     """
 
     key: BackupKey | None

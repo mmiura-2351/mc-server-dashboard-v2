@@ -995,8 +995,8 @@ def _largest_bodies() -> dict[tuple[str, str], bytes]:
     a surrogate pair (``ensure_ascii``), 12 bytes. Each field is at its cap in
     code points: a registration's username at 64 and email at 254
     (``RegisterUserRequest``; all astral but the one ``@`` its schema and value
-    object require), and every password, and a login's username, at 1024. A
-    refresh token is ``token_urlsafe(32)``: 43 characters.
+    object require), every password at 1024, and a login's username at 512
+    (``LoginRequest``). A refresh token is ``token_urlsafe(32)``: 43 characters.
     """
 
     astral = "\U0001f600"
@@ -1011,7 +1011,7 @@ def _largest_bodies() -> dict[tuple[str, str], bytes]:
             }
         ).encode(),
         ("POST", "/api/auth/login"): json.dumps(
-            {"username": long, "password": long}
+            {"username": astral * 512, "password": long}
         ).encode(),
         ("POST", "/api/auth/refresh"): json.dumps(refresh).encode(),
         ("POST", "/api/auth/logout"): json.dumps(refresh).encode(),
@@ -1047,7 +1047,7 @@ def test_every_route_that_takes_an_anonymous_body_fits_the_limit(
     for route, body in largest.items():
         assert len(body) <= _ANONYMOUS, route
     # The figure the limit's comment (``http_body_limit.py``) is derived from.
-    assert max(len(body) for body in largest.values()) == 24_608
+    assert max(len(body) for body in largest.values()) == 18_464
 
 
 def test_the_web_ui_holds_the_same_anonymous_limit() -> None:
