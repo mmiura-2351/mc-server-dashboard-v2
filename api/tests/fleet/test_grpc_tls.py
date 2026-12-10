@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import socket
 from pathlib import Path
 
 import grpc
@@ -62,6 +63,7 @@ def _register_message() -> pb.WorkerMessage:
 
 def _make_server(
     *,
+    host: str = "127.0.0.1",
     cert_file: str | None = None,
     key_file: str | None = None,
     insecure: bool = False,
@@ -78,7 +80,7 @@ def _make_server(
         state_sink=FakeServerStateSink(),
         real_time_events=RecordingRealTimeEvents(),
         database_ping=FakeDatabasePing(),
-        host="127.0.0.1",
+        host=host,
         port=0,
         cert_file=cert_file,
         key_file=key_file,
@@ -139,3 +141,23 @@ async def test_insecure_listener_logs_warning(
         "WITHOUT TLS" in record.message and record.levelno == logging.WARNING
         for record in caplog.records
     )
+
+
+def _ipv6_any_available() -> bool:
+    """Whether this host can bind the IPv6 wildcard ``::`` at all."""
+
+    try:
+        socket.create_server(("::", 0), family=socket.AF_INET6).close()
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _ipv6_any_available(), reason="host has no IPv6 to bind")
+async def test_listener_binds_an_ipv6_host() -> None:
+    # ``server.host`` accepts an IPv6 literal for the gRPC listener as well as
+    # the HTTP one (CONFIGURATION.md Section 5.1, issue #4764). Unbracketed,
+    # ``::`` became ``:::0``, which grpc refuses to bind.
+    server = _make_server(host="::", insecure=True)
+    await server.start()
+    await server.stop(grace=None)
