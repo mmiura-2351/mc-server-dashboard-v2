@@ -1430,7 +1430,7 @@ export function ServerFilesTab({
         />
       )}
       <div className={`file-layout${openFile !== null ? " two-pane" : ""}`}>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the toolbar button */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: drop zone uses drag events only; keyboard upload is via the Files menu, which Shift+F10 or the ContextMenu key opens on a row's focused control or on an empty folder's message */}
         <div
           className={`card file-tree${dragOver ? " drop-zone-active" : ""}`}
           onDragEnter={onDragEnter}
@@ -2015,7 +2015,17 @@ function Listing({
       >
         {listing.entries.length === 0 && (
           <li>
-            <p className="sub">{t("files.empty")}</p>
+            {/* An empty folder has no row to focus, so its message is the
+                Tab stop where Shift+F10 or the ContextMenu key opens the
+                empty-space menu: Upload file and New folder (#4784). */}
+            <p
+              className="sub"
+              tabIndex={
+                contextMenuHasItems(null, menuCanEdit, running) ? 0 : undefined
+              }
+            >
+              {t("files.empty")}
+            </p>
           </li>
         )}
         {listing.entries.map((entry, idx) => {
