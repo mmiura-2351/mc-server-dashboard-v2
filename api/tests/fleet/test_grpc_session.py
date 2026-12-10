@@ -22,6 +22,7 @@ import datetime as dt
 import json
 import logging
 import types
+import uuid
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -63,10 +64,14 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import EventStream
 from mc_server_dashboard_api.fleet.domain.registry import SessionToken
 from mc_server_dashboard_api.fleet.domain.value_objects import WorkerId
 from mc_server_dashboard_api.servers.adapters.clock import SystemClock
+from mc_server_dashboard_api.servers.adapters.control_plane import (
+    FleetControlPlaneAdapter,
+)
 from mc_server_dashboard_api.servers.adapters.server_state_sink import (
     ServersServerStateSink,
 )
 from mc_server_dashboard_api.servers.application import backups
+from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from mcsd.controlplane.v1.control_plane_pb2_grpc import (
     WorkerServiceStub,
@@ -96,10 +101,11 @@ def _register_message(
     held_servers: dict[str, int] | None = None,
     unheld_scratch_server_ids: list[str] | None = None,
     torn: tuple[str, ...] = (),
+    max_servers: int = 4,
 ) -> pb.WorkerMessage:
     caps = pb.WorkerCapabilities(
         drivers=[pb.EXECUTION_DRIVER_KIND_CONTAINER],
-        max_servers=4,
+        max_servers=max_servers,
         resources=pb.HostResources(cpu_cores=8, memory_bytes=16_000_000_000),
     )
     return pb.WorkerMessage(
@@ -1019,6 +1025,68 @@ async def test_rebuild_keeps_a_confirm_that_lands_during_the_tally_read() -> Non
     # The +1 (and its committed memory) survived the stale-tally rebuild.
     assert registry.list_workers()[0].assigned_count == 1
     assert registry.committed_memory_mb(worker) == 512
+
+
+class _GatedTallySink(FakeServerStateSink):
+    """The second registration's tally read waits on ``gate`` (a slow database)."""
+
+    def __init__(self) -> None:
+        super().__init__(running_ids={_WORKER_ID: {"srv-running"}})
+        self.gate = asyncio.Event()
+        self.entered = asyncio.Event()
+
+    async def running_assignment_ids(self, *, worker_id: str) -> dict[str, int]:
+        tally = await super().running_assignment_ids(worker_id=worker_id)
+        if len(self.counted_for) >= 2:
+            self.entered.set()
+            await self.gate.wait()
+        return tally
+
+
+async def test_a_reregistering_worker_is_no_candidate_until_its_rebuild_lands() -> None:
+    # Issue #4799: the registration resets the Worker's load to zero, and the
+    # rebuild puts it back one database read later. A placement in between must
+    # not find the full Worker with a free slot.
+    sink = _GatedTallySink()
+    registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
+    h = _Harness(registry, FakeClock(_T0), state_sink=sink)
+    adapter = FleetControlPlaneAdapter(
+        registry=registry,
+        control_plane=GrpcControlPlane(
+            ControlPlaneState(), clock=FakeClock(_T0), timeout_seconds=5
+        ),
+    )
+
+    async def place() -> object:
+        return await adapter.place(
+            server_id=ServerId(uuid.uuid4()),
+            memory_limit_mb=None,
+            committed_by_worker={},
+        )
+
+    try:
+        stub = await h.start()
+        first = stub.Session(metadata=_auth(_CREDENTIAL))
+        await first.write(_register_message(max_servers=1))
+        await first.read()  # the ack follows the rebuild
+        assert await place() is None
+
+        # The Worker reconnects under the same id; its tally read is slow.
+        second = (await h.new_stub()).Session(metadata=_auth(_CREDENTIAL))
+        await second.write(_register_message(max_servers=1))
+        await asyncio.wait_for(sink.entered.wait(), timeout=5)
+        assert registry.list_workers()[0].status is WorkerStatus.ONLINE
+        assert await place() is None
+
+        sink.gate.set()
+        await second.read()  # the ack follows the rebuild
+        [candidate] = registry.candidates_for_placement()
+        assert candidate.load == 1
+        assert await place() is None
+        await second.done_writing()
+        first.cancel()
+    finally:
+        await h.stop()
 
 
 async def _drain_until_heartbeat_recorded(harness: _Harness) -> None:
