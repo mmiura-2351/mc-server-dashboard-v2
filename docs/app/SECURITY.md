@@ -385,7 +385,7 @@ Anything mounted on the API's HTTP port is on the internet in this repo's
 recommended topology. The `cloudflared` service (`compose.yaml`) forwards the
 whole public hostname to `api:8000`, path-scoped by nothing, so the loopback
 publish
-(`${API_HTTP_BIND_IP:-127.0.0.1}:${API_HTTP_PORT}:${MCD_API_SERVER__HTTP_PORT:-8000}`)
+(`${API_HTTP_BIND_IP:-127.0.0.1}:${API_HTTP_PORT:-8000}:${MCD_API_SERVER__HTTP_PORT:-8000}`)
 constrains only *host* reachability — not the tunnel, which reaches the API over
 the `mcsd-tunnel` network.
 Any statement of the form "Compose publishes only the API port, so X is not

@@ -246,7 +246,9 @@ def test_compose_derives_the_container_side_port_from_the_setting() -> None:
     api = _compose_api_service()
     container_port = "${MCD_API_SERVER__HTTP_PORT:-8000}"
 
-    publish = f'"${{API_HTTP_BIND_IP:-127.0.0.1}}:${{API_HTTP_PORT}}:{container_port}"'
+    publish = (
+        f'"${{API_HTTP_BIND_IP:-127.0.0.1}}:${{API_HTTP_PORT:-8000}}:{container_port}"'
+    )
     assert publish in api
     assert f"http://localhost:{container_port}/api/healthz" in api
     assert (

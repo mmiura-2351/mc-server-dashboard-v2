@@ -253,7 +253,7 @@ rm -f "$HEALTH_FILE"
 # ── 6. Healthcheck ────────────────────────────────────────────────────────────
 api_port="${API_HTTP_PORT:-8000}"
 if [ -f .env ]; then
-	api_port="$(grep -E '^API_HTTP_PORT=' .env | cut -d= -f2 | tr -d '[:space:]')"
+	api_port="$({ grep -E '^API_HTTP_PORT=' .env || true; } | cut -d= -f2 | tr -d '[:space:]')"
 	api_port="${api_port:-8000}"
 fi
 
