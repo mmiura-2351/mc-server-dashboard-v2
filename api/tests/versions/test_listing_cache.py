@@ -209,10 +209,30 @@ _RESOLVE_PAYLOADS: dict[str, object] = {
     ("server_type", "url", "empty"),
     [
         pytest.param(ServerType.VANILLA, _MANIFEST_URL, {"versions": []}, id="vanilla"),
+        # Entries that the listing drops all count as nothing listed (#4864).
+        pytest.param(
+            ServerType.VANILLA,
+            _MANIFEST_URL,
+            {
+                "versions": [
+                    {"id": "24w14a", "type": "snapshot"},
+                    {"type": "release"},
+                    {"id": "", "type": "release"},
+                    {"id": "1.2.4", "type": "release"},
+                ]
+            },
+            id="vanilla-all-filtered",
+        ),
         pytest.param(
             ServerType.PAPER, f"{_BASE}/versions", {"versions": []}, id="paper"
         ),
         pytest.param(ServerType.FABRIC, _GAME_URL, [], id="fabric-game"),
+        pytest.param(
+            ServerType.FABRIC,
+            _GAME_URL,
+            [{"version": "24w14a", "stable": False}, {"stable": True}],
+            id="fabric-game-all-filtered",
+        ),
         pytest.param(ServerType.FABRIC, _LOADER_URL, [], id="fabric-loader"),
         pytest.param(ServerType.FABRIC, _INSTALLER_URL, [], id="fabric-installer"),
         pytest.param(
