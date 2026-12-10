@@ -172,6 +172,9 @@ async def test_a_kept_start_owes_its_hydrate_across_an_api_restart(
         uow=ServersUnitOfWork(
             create_session_factory(engine), InProcessRealTimeEvents()
         ),
+        make_uow=lambda: ServersUnitOfWork(
+            create_session_factory(engine), InProcessRealTimeEvents()
+        ),
         control_plane=cp,
         clock=clock,
         default_interval_seconds=3600,

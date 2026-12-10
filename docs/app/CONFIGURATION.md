@@ -445,7 +445,10 @@ The API drives snapshot scheduling (REQUIREMENTS.md FR-DATA-7); see Section 8
 for the full cadence model. The scheduler wakes every
 `snapshot.min_interval_seconds` to dispatch the snapshots that are due. Its first
 wake comes after a random delay, uniform between 0 and
-min(`snapshot.min_interval_seconds`, 600) seconds from startup.
+min(`snapshot.min_interval_seconds`, 600) seconds from startup. Within one wake it
+dispatches each Worker's due snapshots one at a time, and different Workers'
+snapshots side by side, so a snapshot on one Worker does not wait for another
+Worker's.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|

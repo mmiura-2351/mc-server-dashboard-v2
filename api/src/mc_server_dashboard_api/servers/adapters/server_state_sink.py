@@ -162,6 +162,11 @@ class ServersServerStateSink(ServerStateSink):
             repo = SqlAlchemyServerRepository(session)
             server = await repo.get_by_id(ServerId(parsed))
             if server is None:
+                # A deleted server is stopped for good, so its live instance
+                # gets the stop an unassigned stopped server's does (issue
+                # #4802).
+                if observed in _LIVE:
+                    self._stop_stray(WorkerId(parsed_worker), ServerId(parsed))
                 return False
             # Ownership guard: only the server's currently assigned worker may
             # write its observed state. A report from any other worker (stale or
@@ -248,14 +253,14 @@ class ServersServerStateSink(ServerStateSink):
 
     def _stop_stray(self, worker_id: WorkerId, server_id: ServerId) -> None:
         """Stop the live instance ``worker_id`` reports of a stopped server it
-        does not own (issue #3740).
+        does not own (issue #3740), or of a deleted server (issue #4802).
 
         Nothing else would: the guard drops its reports, and the reconciler
-        acts only through the assigned Worker. The row is left as it is, with
-        no assignment taken and no final snapshot. The stop runs in a task of
-        its own, since its answer arrives on the stream whose handling awaits
-        this report, and while one is in flight for the Worker and server, a
-        further report sends no other.
+        acts only through the assigned Worker. The row, if any, is left as it
+        is, with no assignment taken and no final snapshot. The stop runs in a
+        task of its own, since its answer arrives on the stream whose handling
+        awaits this report, and while one is in flight for the Worker and
+        server, a further report sends no other.
         """
 
         key = (worker_id, server_id)

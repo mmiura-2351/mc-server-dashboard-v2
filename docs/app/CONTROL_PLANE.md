@@ -347,7 +347,10 @@ another mutating lifecycle command holds in flight, and once shutdown is signall
 stops after the id it is on, leaving the rest untouched. An id it does not reclaim
 keeps its scratch dir, so the next registration lists it in `held_servers` or
 `unheld_scratch_server_ids` again and the API re-derives `unknown_held_server_ids`
-from that listing.
+from that listing. A running id is sent a stop: the Worker re-reports its
+instance after the ack, and the API answers with a `StopServer` (Section 6,
+issue #4802). Once the instance has stopped, its scratch waits for the Worker's
+next registration.
 A Worker that stays connected does not wait for a registration: once a delete commits,
 the API sends `ReclaimDeletedServer` to every connected Worker (Section 5), and one that
 has a scratch dir for the id, or whose driver records a container a failed start of it
@@ -1612,10 +1615,15 @@ A record that outlives its scratch anyway, or a forged registration value
 replays it with a hydrate. The store generation is a per-server counter the
 authoritative Storage bumps on each `commit_snapshot` and stamps onto each hydrate
 / snapshot transfer, so the Worker's reported generation and the store's share one
-number space. A fresh placement always hydrates: a first launch or a relocation
-onto a different Worker must pull the authoritative working set (a server that
-moved A→B→A returns via fresh placement, where A's leftover scratch is stale
-because B advanced and snapshotted it).
+number space. A start, an operator's or a schedule's, places the server and then
+applies the skip condition above to the Worker it placed it on (#1007), as the
+same-worker re-dispatch does. A server that moved A→B→A therefore hydrates on its
+return to A when B published a snapshot, which leaves A's leftover scratch behind
+the store, and boots A's leftover while nothing has moved the store past it, as
+when B ran the server and never published (its final snapshot failed, or B went
+away and the server was released without one).
+Only the reconciler's placement of an unassigned server (`place_and_start`) always
+hydrates, whatever the placed Worker holds.
 
 ### 5.2 Worker-side transfer deadline
 
@@ -1898,7 +1906,10 @@ the Worker runs an instance of it: `STARTING`, `RUNNING` or `STOPPING`. When the
 server's desired state is `stopped`, the API then sends that Worker a
 `StopServer` for it, with the stop's own budget (issue #3740). The server is left
 as it is: the API assigns it no Worker and takes no final snapshot. While that
-stop is in flight, a further report from the Worker sends no other.
+stop is in flight, a further report from the Worker sends no other. A report
+for a server the API has deleted is dropped too, and when it says the Worker
+runs an instance, the API sends that Worker the same stop: a deleted server is
+stopped for good (issue #4802).
 
 Real-time delivery is best-effort end to end: if the control plane is down the
 API's REST endpoints still function and clients simply miss live updates
