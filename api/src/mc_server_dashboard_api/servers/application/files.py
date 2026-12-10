@@ -1826,7 +1826,8 @@ async def _path_is_dir(
 ) -> bool:
     """Resolve whether ``rel_path`` is a directory (vs a file), at rest.
 
-    The root is always a directory; otherwise a successful ``list_dir`` means a
+    The root is always a directory, yet it is still listed, so a store outage
+    raises for it as for any other path; otherwise a successful ``list_dir`` means a
     directory, and a :class:`ServerFileNotFoundError` from it falls back to
     confirming a file (re-raising if that is missing too). Validates the path
     first. :meth:`DownloadFile.is_dir` resolves its file/zip branch through this
@@ -1864,6 +1865,11 @@ async def _path_is_dir(
     """
 
     if rel_path in ("", "."):
+        # Listed only to ask the store: an outage raises here, as it does in the
+        # download's zip (issue #4882).
+        await file_store.list_dir(
+            community_id=community_id, server_id=server_id, rel_path="."
+        )
         return True
     file_store.validate_rel_path(rel_path)
     try:

@@ -3831,11 +3831,17 @@ def test_upload_store_outage_is_503_storage_unavailable() -> None:
     assert resp.json()["reason"] == "storage_unavailable"
 
 
-def test_download_grant_store_outage_is_503_storage_unavailable() -> None:
-    app = _app(member=True, allow=True, download=_FakeDownload(error=_outage()))
-    client = _client(app)
+@pytest.mark.parametrize("path", ["world", "."])
+def test_download_grant_store_outage_is_503_storage_unavailable(path: str) -> None:
+    """The mint answers what the download would. The root included: its
+    pre-flight asks the store too, so the mint does not hand out a URL whose
+    download is a 503 (issue #4882). Through the real DownloadFile."""
 
-    resp = _mint(client, uuid.uuid4(), uuid.uuid4(), "world")
+    community, server = uuid.uuid4(), uuid.uuid4()
+    app, _, faults = _real_download_app(community, server, RecordingAuditRecorder())
+    faults.always()
+
+    resp = _mint(_client(app), community, server, path)
 
     assert resp.status_code == 503
     assert resp.json()["reason"] == "storage_unavailable"
