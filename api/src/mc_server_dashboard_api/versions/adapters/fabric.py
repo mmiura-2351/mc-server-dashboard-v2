@@ -69,16 +69,15 @@ class FabricCatalog(VersionCatalog):
     async def list_versions(self, server_type: ServerType) -> list[VersionRef]:
         _require_fabric(server_type)
         try:
-            games = await self.fetcher.get_json_cached(_GAME_URL, validate=_listing)
+            games = await self.fetcher.get_json_cached(
+                _GAME_URL, validate=_stable_games
+            )
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
-            VersionRef(server_type=ServerType.FABRIC, version=entry["version"])
-            for entry in _listing(games)
-            if entry.get("stable") is True
-            and isinstance(entry.get("version"), str)
-            and entry["version"]
+            VersionRef(server_type=ServerType.FABRIC, version=game)
+            for game in _stable_games(games)
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
@@ -119,8 +118,28 @@ def _entries(payload: object) -> list[dict[str, Any]]:
     return [e for e in payload if isinstance(e, dict)]
 
 
+def _stable_games(payload: object) -> list[str]:
+    """The stable game versions the game listing lists, which are never none.
+
+    No source ever lists nothing: a listing with no stable game version, empty or
+    with every entry filtered out, is refused, so it keeps the cache (#4392,
+    #4864).
+    """
+
+    games = [
+        entry["version"]
+        for entry in _entries(payload)
+        if entry.get("stable") is True
+        and isinstance(entry.get("version"), str)
+        and entry["version"]
+    ]
+    if not games:
+        raise UnknownVersionError("fabric lists no stable game version")
+    return games
+
+
 def _listing(payload: object) -> list[dict[str, Any]]:
-    """The entries of a game, loader or installer listing, which is never empty.
+    """The entries of a loader or installer listing, which is never empty.
 
     No source ever lists nothing: refuse it, so it keeps the cache (#4392). The
     per-game loader list is not one of these: there ``[]`` is an unknown game.
