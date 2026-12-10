@@ -24,7 +24,7 @@ Install these once on your machine. Toolchain versions are pinned per module
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) 0.13.7 | `api/` Python toolchain + dependencies (Python is pinned in `api/.python-version`) | per the uv docs; select the exact version |
 | [Go](https://go.dev/dl/) ≥ 1.27.4 | `worker/` and `relay/` (minimum in each `go.mod`) | per the Go docs |
-| [Node.js](https://nodejs.org/) ≥ 24.15 (+ npm 11) | `webui/` build, lint, and test (pinned in `webui/package.json`) | per the Node.js docs; npm comes bundled |
+| [Node.js](https://nodejs.org/) ≥ 24.15 + npm 11.13.0 exactly | `webui/` build, lint, and test (npm pinned in `engines.npm` in `webui/package.json`; the Node floor comes from dependencies, below) | per the Node.js docs, then `npm install -g npm@<engines.npm>` unless the bundled npm is that version |
 | [buf](https://buf.build) 1.70.0 | `proto/` lint + code generation | see [`../../proto/README.md`](../../proto/README.md) |
 | GNU Make | the root unified commands | usually preinstalled; otherwise your OS package manager |
 
@@ -33,6 +33,12 @@ is raised by transitive dependencies (e.g. `jsdom`'s `^24.15.0` floor on the
 v24 line) and enforced by `engine-strict=true` in `webui/.npmrc`. A stale 24.x
 below 24.15 therefore fails `make bootstrap` hard at `npm ci` rather than
 warning.
+
+The same `engine-strict=true` holds npm to exactly the `engines.npm` version
+in `webui/package.json`: `npm ci` refuses any other npm with `EBADENGINE`. The
+npm bundled with Node is often a different version, so after installing Node
+run `npm install -g npm@<engines.npm>`, as `webui/README.md`, CI and the image
+do.
 
 `golangci-lint` and the protoc plugins are **not** installed by hand — `make
 bootstrap` fetches the pinned versions into the gitignored `worker/.bin/`.
@@ -50,13 +56,16 @@ with that version without re-resolving upgrades.
 From the repo root:
 
 ```sh
-make bootstrap      # uv sync for api/, install pinned golangci-lint into worker/.bin
+npm install -g "npm@$(node -p "require('./webui/package.json').engines.npm")"  # the pinned npm (Section 1)
+make bootstrap      # uv sync for api/, install pinned golangci-lint into worker/.bin, npm ci for webui/
 make hooks-install  # point git at the checked-in hooks (.githooks/)
 ```
 
 `make bootstrap` installs the `api/` toolchain from `api/uv.lock` and the Go
 linter; uv also provisions the toolchain lazily on the first `uv run`, but
-bootstrapping up front fails fast if the environment is wrong.
+bootstrapping up front fails fast if the environment is wrong. The target also
+runs `npm ci` in `webui/`, which fails unless npm is exactly the `engines.npm`
+version (Section 1); the first line above installs that version.
 
 `make hooks-install` sets `core.hooksPath` to `.githooks/`. The hooks then run
 automatically:

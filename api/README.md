@@ -59,19 +59,43 @@ it with `MCD_API_CONFIG_FILE`.
 
 ## Run the dev server
 
+The API needs a PostgreSQL database
+([`tests/integration/README.md`](tests/integration/README.md) shows how to
+start a scratch one in Docker), migrated to head, and a token signing key:
+
 ```sh
 export MCD_API_DATABASE__URL="postgresql+asyncpg://mcsd:mcsd@localhost:5432/mcsd"
+export MCD_API_AUTH__TOKEN__SIGNING_KEY=dev-signing-key-0123456789abcdef0123
+export MCD_API_CONTROL__ENABLED=false
+uv run alembic upgrade head
 uv run uvicorn mc_server_dashboard_api.app:create_app --factory --reload \
   --no-proxy-headers
 ```
+
+The signing key must be at least 32 bytes (CONFIGURATION.md Section 5.3).
+`MCD_API_CONTROL__ENABLED=false` leaves out the control-plane gRPC listener,
+which otherwise needs a Worker credential and a TLS posture. To run a Worker
+against this API ([`../worker/README.md`](../worker/README.md), Running against
+a local API), replace that line with:
+
+```sh
+export MCD_API_CONTROL__WORKER_CREDENTIAL=dev-secret
+export MCD_API_CONTROL__TLS__INSECURE=true
+```
+
+The control plane then listens in plaintext on port 50051, and the API logs a
+`WARN` at startup (CONFIGURATION.md Section 5.1).
 
 `--no-proxy-headers` leaves the client address to `auth.proxy.*`, as the
 image's entry point does (`serve.py`, SECURITY.md Section 4). Without it uvicorn
 takes the address from `X-Forwarded-For` on a request from loopback.
 
-Then `curl http://127.0.0.1:8000/api/healthz` — it returns `{"ok": ...,
-"database_reachable": ...}`; `ok` is `false` (HTTP 200, degraded) when the
-database is unreachable rather than crashing.
+Then `curl http://127.0.0.1:8000/api/healthz` — it returns `{"ok": true,
+"database_reachable": true}`. The database must be reachable at startup:
+without it the startup fails ("Application startup failed. Exiting.") and
+nothing listens. If the database goes away after startup, the API serves on and
+`/api/healthz` answers `{"ok": false, "database_reachable": false}` with HTTP
+200.
 
 ## Migrations (Alembic)
 
