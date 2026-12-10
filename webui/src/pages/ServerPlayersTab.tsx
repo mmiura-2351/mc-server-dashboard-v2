@@ -230,7 +230,7 @@ export function ServerPlayersTab({
 
       <p className="field-hint">
         {t("players.manageHint")}{" "}
-        <Link to={`/communities/${communityId}/settings`}>
+        <Link to={`/communities/${communityId}/settings#groups`}>
           {t("players.manageLink")}
         </Link>
       </p>

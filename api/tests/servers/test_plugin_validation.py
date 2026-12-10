@@ -24,6 +24,8 @@ import pytest
 
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
+    MissingCatalogDependency,
+    MissingDependency,
     PluginValidation,
     validate_plugin_set,
 )
@@ -56,6 +58,7 @@ def _plugin(
     source: PluginSource = PluginSource.LOCAL,
     source_project_id: str | None = None,
     catalog_dependencies: list[dict[str, object]] | None = None,
+    enabled: bool = True,
 ) -> ServerPlugin:
     name = mod_identifier or "plugin"
     return ServerPlugin(
@@ -73,7 +76,7 @@ def _plugin(
         checksum_sha512=None,
         sha256=None,
         size_bytes=10,
-        enabled=True,
+        enabled=enabled,
         installed_by=None,
         created_at=_NOW,
         updated_at=_NOW,
@@ -877,3 +880,56 @@ class TestMissingCatalogDeps:
         )
 
         assert result.missing_catalog_deps == []
+
+
+class TestDisabledProviders:
+    def test_an_enabled_plugins_dependency_only_a_disabled_plugin_provides(
+        self,
+    ) -> None:
+        # A disabled plugin's jar is <name>.jar.disabled, which the loader does
+        # not load (issue #4744): it meets no enabled plugin's requirement, by
+        # mod id or by catalog project. A disabled plugin's own requirement is
+        # judged against every row, as before, so mod-b reads no finding.
+        mod_a = _plugin(
+            mod_identifier="mod-a", dependencies=[_dep("fabric-api", required=True)]
+        )
+        chunky = _plugin(
+            mod_identifier="chunky",
+            source=PluginSource.MODRINTH,
+            source_project_id="fALzjamp",
+            catalog_dependencies=[
+                _catalog_dep("P7dR8mSH", slug="fabric-api", title="Fabric API")
+            ],
+        )
+        mod_b = _plugin(
+            mod_identifier="mod-b",
+            dependencies=[_dep("fabric-api", required=True)],
+            enabled=False,
+        )
+        fabric_api = _plugin(
+            mod_identifier="fabric-api",
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            enabled=False,
+        )
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[mod_a, chunky, mod_b, fabric_api],
+        )
+
+        assert result.missing_deps == [
+            MissingDependency(
+                mod_id="mod-a", depends_on="fabric-api", version_range="", disabled=True
+            )
+        ]
+        assert result.missing_catalog_deps == [
+            MissingCatalogDependency(
+                mod_id="chunky",
+                project_id="P7dR8mSH",
+                slug="fabric-api",
+                title="Fabric API",
+                disabled=True,
+            )
+        ]
+        assert result.version_unsatisfied == []

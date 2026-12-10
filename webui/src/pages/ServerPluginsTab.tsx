@@ -903,7 +903,11 @@ function PluginValidationChecklist({
               key={`dep-${finding.mod_id}-${finding.depends_on}`}
               className="field-error"
             >
-              {t("plugins.validation.missingDep")
+              {t(
+                finding.disabled
+                  ? "plugins.validation.missingDepDisabled"
+                  : "plugins.validation.missingDep",
+              )
                 .replace("{mod}", () => nameOf(finding.mod_id))
                 .replace("{dependency}", () => finding.depends_on)
                 .replace("{range}", () => formatRange(finding.version_range))
@@ -916,7 +920,11 @@ function PluginValidationChecklist({
               key={`catdep-${finding.mod_id}-${finding.project_id}`}
               className="field-error"
             >
-              {t("plugins.validation.missingCatalogDep")
+              {t(
+                finding.disabled
+                  ? "plugins.validation.missingCatalogDepDisabled"
+                  : "plugins.validation.missingCatalogDep",
+              )
                 .replace("{mod}", () => nameOf(finding.mod_id))
                 .replace(
                   "{dependency}",
@@ -1033,6 +1041,15 @@ function PluginResolveModal({
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
+  // Installed, but only on disabled plugins (issue #4744): each line names a
+  // disabled plugin to enable, once, however many deps it provides.
+  const toEnable = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_enable" && !e.blocked)
+        .flatMap((e) => e.disabled_providers),
+    ),
+  ];
   const busy = applyMutation.isPending;
 
   return (
@@ -1043,7 +1060,8 @@ function PluginResolveModal({
         <div className="plugins-resolve">
           {imports.length === 0 &&
             conflicts.length === 0 &&
-            unresolvable.length === 0 && (
+            unresolvable.length === 0 &&
+            toEnable.length === 0 && (
               <p className="field-hint">{t("plugins.resolve.nothing")}</p>
             )}
 
@@ -1097,6 +1115,22 @@ function PluginResolveModal({
                     {t("plugins.resolve.unresolvableItem").replace(
                       "{dependency}",
                       () => e.dep_identifier,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {toEnable.length > 0 && (
+            <section>
+              <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
+              <ul>
+                {toEnable.map((label) => (
+                  <li key={`enable-${label}`} className="field-hint warn">
+                    {t("plugins.resolve.needsEnableItem").replace(
+                      "{plugin}",
+                      () => label,
                     )}
                   </li>
                 ))}
