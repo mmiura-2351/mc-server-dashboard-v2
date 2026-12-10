@@ -582,9 +582,24 @@ expected (a server can be `desired=running, observed=crashed`); reconciliation
 reports observed state). The values (`starting` / `running` / `stopping` /
 `stopped` / `restarting` / `crashed` / `unknown`) mirror the control-plane
 `ServerState` enum ([`CONTROL_PLANE.md`](CONTROL_PLANE.md)) exactly. `unknown` has
-two producers: the API infers it when the owning Worker disconnects, for every
-server of that Worker except a crashed one, which stays `crashed` (issue #3885),
-and a Worker reports it when it cannot currently confirm an instance's fate.
+these producers:
+
+- A Worker reports it when it cannot currently confirm an instance's fate.
+- The API infers it when the owning Worker's session ends, for every server of
+  that Worker except a crashed one, which stays `crashed` (issue #3885). The
+  Worker's next registration and the reconciler repeat that write when it may
+  not have landed (issues #3745, #4130).
+- The API writes it at startup, before the reconciler's first tick, for every
+  assigned server reading `starting`, `running`, `stopping` or `restarting`
+  (issue #224).
+- A start writes it when it keeps the server on its placed Worker, which may run
+  an instance of it: that Worker refused the hydrate `BUSY`, `UNAVAILABLE` or
+  `EXPIRED`, left it unanswered, or was never sent it because an upload of the
+  server from that Worker was still in flight (issues #3890, #3923, #3950).
+- The release of a stop left `stopping` on a disconnected Worker writes it,
+  whether the reconciler or a later stop of the server runs that release
+  (issues #2452, #3491).
+
 `desired=running` with `observed=crashed` or `unknown` is closed by the
 reconciler restarting the server on its assigned Worker while that Worker is
 connected. It skips the server while the Worker is disconnected, and it skips

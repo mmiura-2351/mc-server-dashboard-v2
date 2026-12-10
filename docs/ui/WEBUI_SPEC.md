@@ -515,10 +515,11 @@ with 4404.
 
 Every change of a server's observed state publishes a `status` frame, after
 the write that made it commits: a Worker-reported transition, and equally the
-states the API records on its own — `unknown` for each server of a Worker whose
-session drops (except a crashed one, which keeps its state) and for each
-in-flight server at API startup, and the state a
-lifecycle operation converges from a command's outcome (CONTROL_PLANE.md
+states the API records on its own — `unknown` on each API path DATABASE.md
+Section 7 lists for it, such as for each server of a Worker whose session drops
+(except a crashed one, which keeps its state) and for each in-flight server at
+API startup, and the state a lifecycle operation converges from a command's
+outcome (CONTROL_PLANE.md
 Section 6). Those API-originated frames have an empty `detail` and `reason`. A
 write that leaves the state as it was publishes nothing, except the retry of a
 Worker report held through a database outage: the attempt it retries may have
