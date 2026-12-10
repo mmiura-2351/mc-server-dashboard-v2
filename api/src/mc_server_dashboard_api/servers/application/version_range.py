@@ -40,9 +40,10 @@ errs toward not-a-finding (the human still sees the raw range string).
 
 Versions are compared component-wise: each is split into dot/dash-separated
 parts, numeric parts compared as integers and the rest lexically, with a
-missing component treated as ``0`` so ``1.2`` == ``1.2.0``. This is not a full
-semver pre-release ordering -- it is the pragmatic comparison the loaders'
-real-world ranges need.
+missing component treated as ``0`` so ``1.2`` == ``1.2.0``. The Fabric / Quilt
+dialect first splits off a semver pre-release and ranks it below its release,
+as Fabric Loader does: ``1.0.5-264`` < ``1.0.5`` (issue #4892). The Maven
+dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
 """
 
 from __future__ import annotations
@@ -144,6 +145,54 @@ def _compare(a: str, b: str) -> int:
     return 0
 
 
+# A semver numeric pre-release identifier; any other identifier is alphanumeric.
+_SEMVER_NUMERIC_ID = re.compile(r"0|[1-9][0-9]*")
+
+
+def _semver_compare(a: str, b: str) -> int:
+    """Three-way compare two versions by semver precedence (issue #4892).
+
+    As Fabric Loader's ``SemanticVersionImpl`` does: ``+build`` metadata is
+    dropped first, then the text after the first ``-`` is a pre-release. The
+    cores compare as in :func:`_compare`. A pre-release ranks below its release
+    (``1.0.5-264`` < ``1.0.5``), and two pre-releases compare per semver 11.4.
+    Returns -1/0/1.
+    """
+
+    a_core, a_dash, a_pre = a.split("+", 1)[0].partition("-")
+    b_core, b_dash, b_pre = b.split("+", 1)[0].partition("-")
+    cmp = _compare(a_core, b_core)
+    if cmp != 0:
+        return cmp
+    if a_dash != b_dash:
+        # Only one side is a pre-release, and it ranks below the release.
+        return -1 if a_dash else 1
+    return _compare_prerelease(a_pre, b_pre) if a_dash else 0
+
+
+def _compare_prerelease(a: str, b: str) -> int:
+    """Compare two pre-releases identifier by identifier (semver 11.4).
+
+    Numeric identifiers compare as integers and rank below alphanumeric ones,
+    which compare lexically; when every shared identifier is equal, the longer
+    pre-release ranks higher. Returns -1/0/1.
+    """
+
+    a_ids = a.split(".")
+    b_ids = b.split(".")
+    for x, y in zip(a_ids, b_ids):
+        if x == y:
+            continue
+        x_num = _SEMVER_NUMERIC_ID.fullmatch(x) is not None
+        y_num = _SEMVER_NUMERIC_ID.fullmatch(y) is not None
+        if x_num and y_num:
+            return -1 if int(x) < int(y) else 1
+        if x_num != y_num:
+            return -1 if x_num else 1
+        return -1 if x < y else 1
+    return (len(a_ids) > len(b_ids)) - (len(a_ids) < len(b_ids))
+
+
 # --- Fabric / Quilt semver predicates --------------------------------------
 
 
@@ -165,7 +214,8 @@ def _semver_predicate(version: str, predicate: str) -> bool:
         return True
     for comp in _COMPARATORS:
         if predicate.startswith(comp):
-            return _compare_op(comp, _compare(version, predicate[len(comp) :].strip()))
+            bound = predicate[len(comp) :].strip()
+            return _compare_op(comp, _semver_compare(version, bound))
     if predicate.startswith("~"):
         return _tilde(version, predicate[1:].strip())
     if predicate.startswith("^"):
@@ -173,7 +223,7 @@ def _semver_predicate(version: str, predicate: str) -> bool:
     target = predicate[1:].strip() if predicate.startswith("=") else predicate
     if _is_x_range(target):
         return _x_range(version, target)
-    return _compare(version, target) == 0
+    return _semver_compare(version, target) == 0
 
 
 def _compare_op(comp: str, cmp: int) -> bool:
@@ -213,7 +263,9 @@ def _tilde(version: str, target: str) -> bool:
         upper = f"{parts[0]}.{int(parts[1]) + 1}"
     else:
         upper = f"{int(parts[0]) + 1}"
-    return _compare(version, lower) >= 0 and _compare(version, upper) < 0
+    # The component-wise upper bound keeps ``1.3.0-5`` outside ``~1.2.3``;
+    # semver precedence would rank it below ``1.3``.
+    return _semver_compare(version, lower) >= 0 and _compare(version, upper) < 0
 
 
 def _caret(version: str, target: str) -> bool:
@@ -229,7 +281,9 @@ def _caret(version: str, target: str) -> bool:
             upper_parts[i] += 1
             break
     upper = ".".join(str(p) for p in upper_parts)
-    return _compare(version, target) >= 0 and _compare(version, upper) < 0
+    # The component-wise upper bound keeps ``2.0.0-5`` outside ``^1.2.3``;
+    # semver precedence would rank it below ``2``.
+    return _semver_compare(version, target) >= 0 and _compare(version, upper) < 0
 
 
 # --- Paper api-version floor -------------------------------------------------

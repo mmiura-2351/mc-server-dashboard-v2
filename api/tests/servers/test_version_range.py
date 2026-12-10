@@ -86,6 +86,19 @@ class TestSemver:
             pytest.param(
                 "0.91.0+x", ">=0.92.0", False, id="build-metadata-out-of-range"
             ),
+            # A semver pre-release ranks below its release (issue #4892).
+            pytest.param(
+                "1.0.5", ">=1.0.5-264", True, id="release-above-its-prerelease"
+            ),
+            pytest.param(
+                "1.0.5+1.20.1.build.264",
+                ">=1.0.5-264",
+                True,
+                id="release-with-build-metadata-above-its-prerelease",
+            ),
+            pytest.param(
+                "1.0.5-263", ">=1.0.5-264", False, id="prerelease-numeric-order"
+            ),
         ],
     )
     def test_predicates(self, version: str, spec: str, expected: bool) -> None:
@@ -129,6 +142,8 @@ class TestMavenIntervals:
             ("2.1", "(,2]", False),
             ("1.5", "[1.5]", True),
             ("1.6", "[1.5]", False),
+            # Maven ranks ``-264`` after its release, unlike semver (#4892).
+            ("1.0.5", "[1.0.5-264,)", False),
         ],
     )
     def test_intervals(self, version: str, spec: str, expected: bool) -> None:
