@@ -849,6 +849,27 @@ describe("ServerFilesTab operations", () => {
     );
   });
 
+  // Upload and New folder live only in the Files menu. Shift+F10 or the
+  // ContextMenu key fires `contextmenu` at the focused element, and an empty
+  // folder has no row to focus, so its message is the Tab stop (#4784).
+  it("opens the Files menu from the focused message of an empty folder (#4784)", async () => {
+    routeGet({ detail: server(), list: listing([]) });
+    renderPage();
+    await openFiles();
+    const empty = await screen.findByText(t("files.empty"));
+
+    empty.focus();
+    expect(empty).toHaveFocus();
+    fireEvent.contextMenu(empty);
+
+    expect(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: t("files.contextMenu.newFolder") }),
+    ).toBeInTheDocument();
+  });
+
   // The gate reads the cached state, so a start can race past it. The 409
   // names the stop with the tab's neutral reason, as every operation's does
   // (#4183).
