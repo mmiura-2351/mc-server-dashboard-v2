@@ -651,6 +651,48 @@ async def test_sink_stops_a_live_instance_of_an_unassigned_stopped_server(
     state.fail_worker_pending(fleet_worker, 0, WorkerNotConnectedError(str(worker)))
 
 
+async def test_sink_stops_a_live_instance_of_a_deleted_server(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #4802: a Worker that was away while its server was stopped and
+    # deleted comes back and reports the instance live. The server has no row,
+    # so nothing else would stop that instance: the sink sends that Worker the
+    # stop it sends for an unassigned stopped server's instance (#3740).
+    server_id = uuid.uuid4()
+    worker = uuid.uuid4()
+    fleet_worker = FleetWorkerId(str(worker))
+    factory = create_session_factory(engine)
+    state = ControlPlaneState()
+    outbound = state.open_session(fleet_worker, session=0)
+    sink = ServersServerStateSink(
+        factory,
+        clock=FakeClock(_NOW),
+        real_time_events=InProcessRealTimeEvents(),
+        stop_control_plane=FleetControlPlaneAdapter(
+            registry=InMemoryWorkerRegistry(
+                clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
+            ),
+            control_plane=GrpcControlPlane(
+                state, clock=FleetFakeClock(_NOW), timeout_seconds=5.0
+            ),
+        ),
+    )
+
+    applied = await sink.record_observed_state(
+        server_id=str(server_id),
+        worker_id=str(worker),
+        state="running",
+        observed_at=_NOW,
+    )
+
+    assert applied is False
+    stop = await asyncio.wait_for(outbound.get(), timeout=5.0)
+    assert stop.api_command.WhichOneof("command") == "stop"
+    assert stop.api_command.server_id == str(server_id)
+    # The stop is never answered here; end it as the session's end would.
+    state.fail_worker_pending(fleet_worker, 0, WorkerNotConnectedError(str(worker)))
+
+
 async def test_sink_drops_stale_worker_report_racing_a_reassignment(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
