@@ -939,8 +939,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   trims to nothing, is an inline error before anything is sent (#4517).
 
 ### 6.2 Dashboard (community home)
-- Grid of server cards: name, type/version badge, backend badge, observed
-  state pill (color-coded: running=green, starting/stopping/restarting=amber,
+- Grid of server cards: name, type/version badge, observed state pill
+  (color-coded: running=green, starting/stopping/restarting=amber,
   crashed=red, stopped=gray, unknown=striped), game port, assigned worker.
   Under the name, a server with a `motd` override shows it formatted, its
   first two lines as the Minecraft server list shows them (6.9). The card
@@ -1433,7 +1433,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
-  editor; execution backend displayed read-only (immutable post-create).
+  editor.
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
