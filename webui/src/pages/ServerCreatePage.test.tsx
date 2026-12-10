@@ -1155,10 +1155,11 @@ describe("import tab", () => {
     const cancel = () =>
       screen.queryByRole("button", { name: t("common.cancel") });
 
-    act(() => onProgress(50, 100));
+    // The bar rounds this to 100 %, but the last byte is not sent yet.
+    act(() => onProgress(999, 1000));
     expect(cancel()).toBeInTheDocument();
 
-    act(() => onProgress(100, 100));
+    act(() => onProgress(1000, 1000));
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "100",

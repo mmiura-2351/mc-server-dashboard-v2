@@ -927,7 +927,9 @@ function ImportForm({ communityId }: { communityId: string }) {
           elapsedMs={progress.elapsedMs}
           // Once the whole body is sent the API runs the import to its end,
           // so Cancel could no longer stop it (#4827).
-          onCancel={progress.percent < 100 ? progress.cancel : undefined}
+          onCancel={
+            progress.loaded < progress.total ? progress.cancel : undefined
+          }
         />
       )}
       <div className="wizard-foot">
