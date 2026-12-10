@@ -382,6 +382,28 @@ async def test_two_uploaded_jars_in_range_are_not_flagged(
             },
             id="plugin-yml-provides",
         ),
+        # A mods.toml holds [[mods]] as an array: Simple Voice Chat's jar declares
+        # voicechat and voicechat_api (issue #4889).
+        pytest.param(
+            ServerType.FORGE,
+            {
+                "voicechat-forge-1.20.1-2.6.27.jar": {
+                    "META-INF/mods.toml": (
+                        '[[mods]]\nmodId = "voicechat"\nversion = "1.20.1-2.6.27"\n'
+                        '[[mods]]\nmodId = "voicechat_api"\nversion = "2.6.27"\n'
+                    )
+                },
+                "radio-1.0.0.jar": {
+                    "META-INF/mods.toml": (
+                        '[[mods]]\nmodId = "radio"\nversion = "1.0.0"\n'
+                        "[[dependencies.radio]]\n"
+                        'modId = "voicechat_api"\nmandatory = true\n'
+                        'versionRange = "[2.6,)"\n'
+                    )
+                },
+            },
+            id="forge-further-mod",
+        ),
     ],
 )
 async def test_an_id_a_jar_provides_beyond_its_own_satisfies_a_dependency(
