@@ -126,7 +126,8 @@ class PinnedWorkerState(enum.Enum):
     placed only on its Worker, so each of these refuses the start.
     """
 
-    # Not registered with this API process, or its session is gone.
+    # Not registered with this API process, its registration not yet past the
+    # rebuild of its assignments (issue #4799), or its session gone.
     NOT_CONNECTED = "not_connected"
     # Connected, but drained: it takes no placement.
     DRAINING = "draining"

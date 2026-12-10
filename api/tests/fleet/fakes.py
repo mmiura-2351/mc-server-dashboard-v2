@@ -27,6 +27,10 @@ from mc_server_dashboard_api.fleet.domain.real_time_events import (
     RealTimeEvent,
     RealTimeEvents,
 )
+from mc_server_dashboard_api.fleet.domain.registry import (
+    SessionToken,
+    WorkerRegistry,
+)
 from mc_server_dashboard_api.fleet.domain.server_state_sink import ServerStateSink
 from mc_server_dashboard_api.fleet.domain.value_objects import (
     DriverKind,
@@ -242,3 +246,17 @@ def make_worker(
         registered_at=at,
         last_heartbeat_at=at,
     )
+
+
+def register_rebuilt(registry: WorkerRegistry, worker: Worker) -> SessionToken:
+    """Register ``worker`` and rebuild its assignments from an empty tally.
+
+    What the gRPC session does before it acks a registration: until the rebuild
+    lands, the Worker is no placement candidate (issue #4799).
+    """
+
+    session = registry.register(worker)
+    registry.set_assignment(
+        worker.id, session, {}, registry.assignment_epoch(worker.id)
+    )
+    return session

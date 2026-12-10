@@ -75,7 +75,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     ServerType,
     WorkerId,
 )
-from tests.fleet.fakes import FakeClock, make_worker
+from tests.fleet.fakes import FakeClock, make_worker, register_rebuilt
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _TIMEOUT = dt.timedelta(seconds=30)
@@ -1104,7 +1104,9 @@ def _commit_memory(
 async def test_place_excludes_worker_over_committed_on_memory() -> None:
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0)
+    )
     _commit_memory(registry, worker_uuid, 2048)
     adapter = _registry_adapter(registry)
 
@@ -1121,7 +1123,9 @@ async def test_place_excludes_worker_over_committed_on_memory() -> None:
 async def test_place_admits_worker_with_memory_room() -> None:
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0)
+    )
     _commit_memory(registry, worker_uuid, 512)
     adapter = _registry_adapter(registry)
 
@@ -1138,7 +1142,9 @@ async def test_place_admits_worker_with_memory_room() -> None:
 async def test_place_unset_request_memory_is_not_gated() -> None:
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0)
+    )
     _commit_memory(registry, worker_uuid, 4096)
     adapter = _registry_adapter(registry)
 
@@ -1158,8 +1164,12 @@ async def test_place_cpu_tie_break_still_uses_db_committed() -> None:
     worker_a = uuid.uuid4()
     worker_b = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_a), resources=_4GIB, at=_T0))
-    registry.register(make_worker(worker_id=str(worker_b), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_a), resources=_4GIB, at=_T0)
+    )
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_b), resources=_4GIB, at=_T0)
+    )
     adapter = _registry_adapter(registry)
 
     chosen = await adapter.place(
@@ -1183,7 +1193,9 @@ async def test_place_reserves_so_second_placement_sees_the_last_count_slot() -> 
     # eligible worker — the capacity race cannot oversubscribe max_servers (#778).
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), max_servers=1, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), max_servers=1, at=_T0)
+    )
     adapter = _registry_adapter(registry)
 
     first = await adapter.place(
@@ -1208,7 +1220,9 @@ async def test_place_reservation_folds_memory_into_the_gate() -> None:
     # 1024 for the next request.
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0)
+    )
     adapter = _registry_adapter(registry)
 
     first = await adapter.place(
@@ -1235,7 +1249,9 @@ async def test_place_memory_gate_survives_confirm_between_snapshot_and_place() -
     # section, so A's confirmed 2048 is counted and B is excluded.
     worker_uuid = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0))
+    register_rebuilt(
+        registry, make_worker(worker_id=str(worker_uuid), resources=_4GIB, at=_T0)
+    )
     adapter = _registry_adapter(registry)
 
     # B's stale committed-memory snapshot (taken before A's commit): empty.
@@ -1280,8 +1296,8 @@ async def test_place_reserves_the_pinned_worker_over_the_automatic_choice() -> N
     pinned = uuid.uuid4()
     idle = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(pinned), at=_T0))
-    registry.register(make_worker(worker_id=str(idle), at=_T0))
+    register_rebuilt(registry, make_worker(worker_id=str(pinned), at=_T0))
+    register_rebuilt(registry, make_worker(worker_id=str(idle), at=_T0))
     _commit_memory(registry, pinned, 512)
     adapter = _registry_adapter(registry)
 
@@ -1315,15 +1331,16 @@ async def test_place_refuses_a_pinned_worker_that_cannot_take_the_server(
     pinned = uuid.uuid4()
     other = uuid.uuid4()
     registry = InMemoryWorkerRegistry(clock=FakeClock(_T0), heartbeat_timeout=_TIMEOUT)
-    registry.register(make_worker(worker_id=str(other), at=_T0))
+    register_rebuilt(registry, make_worker(worker_id=str(other), at=_T0))
     if pin_state != "unregistered":
-        session = registry.register(
+        session = register_rebuilt(
+            registry,
             make_worker(
                 worker_id=str(pinned),
                 max_servers=1 if pin_state == "server_cap" else 4,
                 resources=_4GIB,
                 at=_T0,
-            )
+            ),
         )
     if pin_state == "offline":
         registry.mark_disconnected(FleetWorkerId(str(pinned)), session)

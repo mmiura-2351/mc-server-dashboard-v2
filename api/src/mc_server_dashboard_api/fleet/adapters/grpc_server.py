@@ -540,7 +540,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
         try:
             # The registry resets this Worker's load to zero on (re)registration;
             # rebuild it from the authoritative running-server tally so placement is
-            # correct after a reconnect (epic #7 reconciliation obligation).
+            # correct after a reconnect (epic #7 reconciliation obligation). Until
+            # the rebuild lands, the Worker is no placement candidate (#4799).
             deadline = (
                 asyncio.get_running_loop().time()
                 + _REGISTRATION_DATABASE_TIMEOUT_SECONDS
@@ -563,10 +564,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
                             worker_id=worker_id.value, observed_at=previous_end
                         )
                     # Hold each server whose set the Worker reports torn (issue
-                    # #3204) before the ack: once acked, the Worker can be
-                    # placed on, and a start of the server must already find it
-                    # marked. A write that fails refuses the registration, which
-                    # the Worker retries.
+                    # #3204) before the session opens. The Worker is a placement
+                    # candidate from the rebuild above (issue #4799), but no
+                    # command is sent on this session until ``open_session``
+                    # below, so the mark is written before this session can
+                    # carry a start. A write that fails refuses the
+                    # registration, which the Worker retries.
                     if torn_ids:
                         await self._state_sink.mark_torn_working_sets(
                             worker_id=worker_id.value, server_ids=torn_ids

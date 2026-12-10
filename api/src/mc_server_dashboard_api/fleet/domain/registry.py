@@ -83,6 +83,10 @@ class WorkerRegistry(abc.ABC):
         and :meth:`mark_disconnected` so a stale Session cannot write over the
         record of a Worker that has since reconnected.
 
+        The registration resets the Worker's committed assignments, so the Worker
+        is no placement candidate until :meth:`set_assignment` rebuilds them for
+        this Session (issue #4799).
+
         ``held_servers`` maps each server id whose working set the Worker reported
         it already holds in its persistent scratch to the GENERATION that set is at
         (issue #763). It is recorded so the lifecycle layer can skip the destructive
@@ -323,16 +327,20 @@ class WorkerRegistry(abc.ABC):
         superseded Session's tally can return after the newer Session's rebuild,
         and the newer registration reset the confirm and decrement stamps that the
         epoch guards above rely on, so that tally is ignored (issue #3983).
+
+        The current Session's rebuild makes the Worker a placement candidate again
+        (:meth:`candidates_for_placement`, issue #4799).
         """
 
     @abc.abstractmethod
     def candidates_for_placement(self) -> list[PlacementCandidate]:
         """Return the placement-eligible Workers as :class:`PlacementCandidate`.
 
-        Only ONLINE, non-draining Workers are included; each carries its
-        advertised driver set and capacity plus its current load (assigned
-        count). The pure :func:`place` function applies the driver/capacity
-        filter and selection.
+        Only ONLINE, non-draining Workers whose current registration has had its
+        assignments rebuilt (:meth:`set_assignment`, issue #4799) are included;
+        each carries its advertised driver set and capacity plus its current load
+        (assigned count). The pure :func:`place` function applies the
+        driver/capacity filter and selection.
         """
 
     @abc.abstractmethod

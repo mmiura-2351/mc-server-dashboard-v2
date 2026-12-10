@@ -385,6 +385,11 @@ operator-visible signal for a Worker that will not register is the terminal
 status code.
 
 Before it acks, the API rebuilds the Worker's assignments from the database.
+The registration reset them, so until the rebuild lands the Worker is no
+placement candidate: its load and committed memory would read zero, and a
+placement could pass its server cap and the memory gate (issue #4799). A start
+of a server pinned to it answers `409 pinned_worker_unavailable` meanwhile,
+with `worker_state: "not_connected"`, or `"draining"` when it is drained.
 When the Worker's previous session with this process has ended, the API then
 repeats that session's teardown write, which marks the Worker's servers
 `unknown` (Section 4.4), stamped with the session's end (issue #3745). That
