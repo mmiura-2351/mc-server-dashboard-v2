@@ -1037,7 +1037,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Delete — each disabled by state machine (e.g. Start hidden under a running
   intent) and permission. A server crashed under a running intent offers Stop
   only: Start and Restart are hidden, since the API refuses both there. Under a
-  stopped intent Stop is offered exactly while a Worker is still assigned — a
+  stopped intent Stop is offered exactly while a Worker is still assigned and
+  the server reads no transitional state (starting, stopping or restarting) — a
   drained server still running, or a stop left half-done — since the API then
   converges it at once, and refuses it with no Worker assigned. Under a running
   intent with no Worker assigned — a start the reconciler has yet to place —
