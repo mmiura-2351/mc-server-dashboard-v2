@@ -1041,18 +1041,22 @@ function PluginResolveModal({
   const unresolvable = entries.filter(
     (e) => e.status === "unresolvable" && !e.blocked,
   );
-  // Installed, but only on disabled plugins (issue #4744): the user enables one.
-  const needsEnable = entries.filter(
-    (e) => e.status === "needs_enable" && !e.blocked,
-  );
-  // A catalog dep's entry is keyed by its project id; the checklist finding
-  // for it carries the project's title.
-  const enableLabel = (id: string) => {
-    const finding = plan?.validation.missing_catalog_deps.find(
-      (f) => f.project_id === id,
-    );
-    return finding?.title ?? finding?.slug ?? nameOf(id);
-  };
+  // Installed, but only on disabled plugins (issue #4744): each line names a
+  // plugin to enable. A catalog dep's entry is keyed by its project id; its
+  // checklist finding carries the slug, which the plugin's mod id may equal.
+  // A dep required both ways names the same plugin once.
+  const toEnable = [
+    ...new Set(
+      entries
+        .filter((e) => e.status === "needs_enable" && !e.blocked)
+        .map((e) => {
+          const finding = plan?.validation.missing_catalog_deps.find(
+            (f) => f.project_id === e.dep_identifier,
+          );
+          return nameOf(finding?.slug ?? e.dep_identifier);
+        }),
+    ),
+  ];
   const busy = applyMutation.isPending;
 
   return (
@@ -1064,7 +1068,7 @@ function PluginResolveModal({
           {imports.length === 0 &&
             conflicts.length === 0 &&
             unresolvable.length === 0 &&
-            needsEnable.length === 0 && (
+            toEnable.length === 0 && (
               <p className="field-hint">{t("plugins.resolve.nothing")}</p>
             )}
 
@@ -1125,18 +1129,15 @@ function PluginResolveModal({
             </section>
           )}
 
-          {needsEnable.length > 0 && (
+          {toEnable.length > 0 && (
             <section>
               <h4>{t("plugins.resolve.needsEnableHeading")}</h4>
               <ul>
-                {needsEnable.map((e) => (
-                  <li
-                    key={`enable-${e.dep_identifier}`}
-                    className="field-hint warn"
-                  >
+                {toEnable.map((label) => (
+                  <li key={`enable-${label}`} className="field-hint warn">
                     {t("plugins.resolve.needsEnableItem").replace(
                       "{dependency}",
-                      () => enableLabel(e.dep_identifier),
+                      () => label,
                     )}
                   </li>
                 ))}

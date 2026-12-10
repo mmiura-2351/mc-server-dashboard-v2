@@ -794,34 +794,49 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   });
 
   it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
+    // The plan the API gives when Sodium requires Fabric API by mod id and by
+    // catalog project, and the only Fabric API jar, uploaded by hand, is
+    // disabled: one entry per namespace, for the one plugin to enable.
     mockGets({
       plugins: [
         plugin(),
         plugin({
           id: "p2",
-          display_name: "Fabric API",
+          display_name: "fabric-api-0.92.2+1.20.4",
           mod_identifier: "fabric-api",
           enabled: false,
-          rel_path: "mods/fabric-api.jar.disabled",
+          rel_path: "mods/fabric-api-0.92.2+1.20.4.jar.disabled",
         }),
       ],
       validation: EMPTY_VALIDATION,
     });
+    const needsEnable = {
+      required_range: "",
+      status: "needs_enable",
+      will_import: null,
+      depth: 0,
+      required_by: null,
+      blocked: false,
+    };
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/resolve")) {
         return Promise.resolve({
           entries: [
-            {
-              dep_identifier: "fabric-api",
-              required_range: "",
-              status: "needs_enable",
-              will_import: null,
-              depth: 0,
-              required_by: null,
-              blocked: false,
-            },
+            { ...needsEnable, dep_identifier: "fabric-api" },
+            { ...needsEnable, dep_identifier: "P7dR8mSH" },
           ],
-          validation: EMPTY_VALIDATION,
+          validation: {
+            ...EMPTY_VALIDATION,
+            missing_catalog_deps: [
+              {
+                mod_id: "sodium",
+                project_id: "P7dR8mSH",
+                slug: "fabric-api",
+                title: "Fabric API",
+                disabled: true,
+              },
+            ],
+          },
         });
       }
       return Promise.resolve({});
@@ -834,8 +849,9 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       await screen.findByText("Installed but disabled"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/^Fabric API — enable it in the list\.$/),
-    ).toBeInTheDocument();
+      screen.getAllByText("fabric-api-0.92.2+1.20.4 — enable it in the list."),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/P7dR8mSH/)).not.toBeInTheDocument();
     expect(
       screen.queryByText(t("plugins.resolve.nothing")),
     ).not.toBeInTheDocument();
