@@ -605,7 +605,10 @@ def test_restore_and_server_delete_factories_inject_the_shared_lifecycle_lock() 
         app=SimpleNamespace(
             state=SimpleNamespace(
                 engine=engine,
-                settings=SimpleNamespace(server=SimpleNamespace(public_base_url=None)),
+                settings=SimpleNamespace(
+                    server=SimpleNamespace(public_base_url=None),
+                    relay=SimpleNamespace(enabled=False, bedrock_enabled=False),
+                ),
                 worker_registry=None,
                 control_plane=None,
                 real_time_events=InProcessRealTimeEvents(),
