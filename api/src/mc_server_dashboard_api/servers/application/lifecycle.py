@@ -1902,8 +1902,14 @@ class StartServer:
         # only. A stop may have released the row meanwhile and a newer start
         # placed it on this same Worker, whose hydrate has not landed (r2 review).
         # So the clear runs only once the re-read passes the compare, and its write
-        # also asserts the row's ``updated_at`` as that read saw it. The compare
-        # runs again after the unit of work closes, for the enqueue (above).
+        # also asserts the row's ``updated_at`` as that read saw it. A settings
+        # edit or a restart moves that stamp too, and one that committed between
+        # the read and the write made the clear miss, so the start's own instance
+        # was later recorded as an adoption (issue #4800). So the re-read takes
+        # the row's lock first and holds it to the commit: such a write waits for
+        # this commit, or this read sees it. Only the re-read, the writes below and
+        # the commit run under the lock. The compare runs again after the unit of
+        # work closes, for the enqueue (above).
         #
         # A hydrate that landed also records the JAR it delivered (issue #3891):
         # the data plane injected the key the row records, so the Worker now
@@ -1922,6 +1928,7 @@ class StartServer:
         # store has not moved past the generation recorded above.
         # ``redispatch_start`` reverts nothing, as on any failure.
         async with self.uow:
+            await self.uow.servers.lock(server_id)
             current = await self.uow.servers.get_by_id(server_id)
             if current is not None and self._still_owns(
                 current, worker_id, stop_intent_count
