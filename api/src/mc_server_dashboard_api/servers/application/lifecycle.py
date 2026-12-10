@@ -212,10 +212,10 @@ from mc_server_dashboard_api.servers.domain.errors import (
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
     ServerCreationIncompleteError,
-    ServerDeletionIncompleteError,
     ServerFileNotFoundError,
     ServerNotFoundError,
     ServerNotRunningError,
+    ServerPartlyDeletedError,
     SnapshotUploadInFlightError,
     WorkerNotYetReconnectedError,
     WorkingSetTornError,
@@ -884,7 +884,7 @@ class StartServer:
                 # A delete got past its prune and the row stayed (issue #4813):
                 # the working set is only the kept final.tar.gz, and a launch
                 # would make a new one that the retried delete packs over it.
-                raise ServerDeletionIncompleteError(str(server_id.value))
+                raise ServerPartlyDeletedError(str(server_id.value))
             if server.working_set_torn_worker_id is not None:
                 # A Worker holds the working set torn (issue #3204): it would
                 # refuse the launch, and another Worker would boot the store's

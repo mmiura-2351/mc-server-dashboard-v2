@@ -330,7 +330,7 @@ class ServerCreationIncompleteError(ServerError):
     """
 
 
-class ServerDeletionIncompleteError(ServerError):
+class ServerPartlyDeletedError(ServerError):
     """The server's delete got past its working-set prune, and the row stayed.
 
     The delete packed the working set into ``final.tar.gz`` and began to remove

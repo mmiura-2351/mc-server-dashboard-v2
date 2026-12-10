@@ -15,8 +15,8 @@ from typing import Any
 
 from mc_server_dashboard_api.servers.domain.errors import (
     ServerAssignedError,
-    ServerDeletionIncompleteError,
     ServerError,
+    ServerPartlyDeletedError,
 )
 from mc_server_dashboard_api.servers.domain.value_objects import (
     NOT_RESTARTED_CRASH_REASONS,
@@ -239,7 +239,7 @@ class Server:
     def not_quiescent_error(self, not_at_rest: type[ServerError]) -> ServerError:
         """The error a write door refuses a server that is not quiescent with.
 
-        :class:`ServerDeletionIncompleteError` for a server past a failed
+        :class:`ServerPartlyDeletedError` for a server past a failed
         delete's prune (issue #4813): only the delete's retry is left. Otherwise
         the door's own ``not_at_rest`` error while the server is not at rest, so
         each door keeps the reason it has always answered; otherwise the server is
@@ -248,7 +248,7 @@ class Server:
         """
 
         if self.deletion_incomplete:
-            return ServerDeletionIncompleteError(str(self.id.value))
+            return ServerPartlyDeletedError(str(self.id.value))
         if not self.is_at_rest():
             return not_at_rest(str(self.id.value))
         return ServerAssignedError(str(self.id.value))

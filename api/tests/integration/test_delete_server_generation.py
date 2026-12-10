@@ -57,7 +57,7 @@ from mc_server_dashboard_api.servers.application.manage_server import (
 from mc_server_dashboard_api.servers.domain.entities import Server
 from mc_server_dashboard_api.servers.domain.errors import (
     ServerDeleteIncompleteError,
-    ServerDeletionIncompleteError,
+    ServerPartlyDeletedError,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import CommunityId, ServerId
@@ -263,7 +263,7 @@ async def test_a_row_left_by_a_failed_delete_refuses_writes_and_its_pack_is_kept
 
     # A write would make a new working set for the retry to pack, and so would a
     # start's launch.
-    with pytest.raises(ServerDeletionIncompleteError):
+    with pytest.raises(ServerPartlyDeletedError):
         await WriteFile(
             uow=_uow(), control_plane=FakeControlPlane(), file_store=file_store
         )(
@@ -272,7 +272,7 @@ async def test_a_row_left_by_a_failed_delete_refuses_writes_and_its_pack_is_kept
             rel_path="notes.txt",
             content=b"written after the failed delete",
         )
-    with pytest.raises(ServerDeletionIncompleteError):
+    with pytest.raises(ServerPartlyDeletedError):
         await StartServer(
             uow=_uow(),
             control_plane=FakeControlPlane(),

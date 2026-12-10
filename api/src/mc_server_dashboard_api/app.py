@@ -275,7 +275,7 @@ from mc_server_dashboard_api.servers.application.warn_missing_ports import (
 )
 from mc_server_dashboard_api.servers.domain.errors import (
     LifecycleLockLostError,
-    ServerDeletionIncompleteError,
+    ServerPartlyDeletedError,
 )
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
@@ -1831,7 +1831,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The OpenAPI document declares that one shape (issue #2883).
     install_problem_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
-    app.add_exception_handler(ServerDeletionIncompleteError, _deletion_incomplete)
+    app.add_exception_handler(ServerPartlyDeletedError, _deletion_incomplete)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).
     # Registered before everything below so it sits inside all of it, next to
