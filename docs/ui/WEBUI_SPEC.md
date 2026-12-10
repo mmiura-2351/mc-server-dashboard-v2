@@ -1363,7 +1363,11 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   to retry. A restore answering 500 `working_set_corrupt` (the backup's world
   is damaged; the API marked it `quarantined`) says the backup was not
   restored because it is damaged, reads the list again, and turns the open
-  dialog to the force-acknowledge `?force=true` restore (#4547).
+  dialog to the force-acknowledge `?force=true` restore (#4547). A restore
+  answering 409 `backup_unreadable` (the archive could not be read back or is
+  missing, and the API marked the backup `unreadable`, #3230, #4824) says the
+  backup cannot be restored, closes the dialog, and reads the list again, so
+  the row shows `unreadable` and its restore action disabled (#4899).
 - A download, delete or restore answering 404 `not_found` (the backup is
   gone, such as one a keep-last prune deleted after the list was read) says
   the backup no longer exists, closes the restore dialog, and reads the list
