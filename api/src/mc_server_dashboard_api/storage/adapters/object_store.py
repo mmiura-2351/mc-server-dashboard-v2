@@ -118,7 +118,6 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     SnapshotHandleError,
     StaleGenerationError,
-    StorageUnavailableError,
 )
 from mc_server_dashboard_api.storage.domain.port import (
     API_EDIT_PUBLISHER,
@@ -1569,7 +1568,8 @@ class ObjectStorage(Storage):
         is left for the next sweep to reclaim once the reader releases.
 
         Best-effort (issue #3269): the flip already published ``new_prefix``, so a
-        store outage here cannot undo or fail that publish. It is logged and the
+        failure here, a store outage or a refusal the object client lets through
+        (issue #4817), cannot undo or fail that publish. It is logged and the
         leftovers stay for :meth:`sweep`, which reclaims every ``incoming/`` object
         and every snapshot prefix the pointer does not name. Raising instead
         reported a published restore as failed, losing what it had published.
@@ -1583,7 +1583,7 @@ class ObjectStorage(Storage):
                 and not self._is_leased(old_prefix)
             ):
                 await _delete_prefix(client, old_prefix)
-        except StorageUnavailableError:
+        except Exception:
             _LOG.warning(
                 "post-publish cleanup of %s failed; the sweep reclaims it",
                 staged_prefix,
@@ -2695,15 +2695,15 @@ class ObjectStorage(Storage):
         Not inside the capture: an edit that fails before it lands must evict no
         version, since the oldest may be the one a rollback restores, and the
         repeat must still find it. Best-effort, as the post-publish cleanup is
-        (issue #3269): the edit is already published, so an outage here is
-        logged rather than raised over it, and the ring stays over its size until a
-        later edit of the file prunes it.
+        (issue #3269): the edit is already published, so a failure here, an outage
+        or a refusal (issue #4817), is logged rather than raised over it, and the
+        ring stays over its size until a later edit of the file prunes it.
         """
 
         versions = self._versions_prefix(community_id, server_id, rel_path)
         try:
             await self._prune_versions(client, versions)
-        except StorageUnavailableError:
+        except Exception:
             _LOG.warning(
                 "pruning the versions under %s failed; a later edit of the file "
                 "prunes them",

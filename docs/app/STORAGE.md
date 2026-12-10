@@ -1151,10 +1151,11 @@ when no publish can be in flight.
 
 The post-flip reclaim is best-effort on every backend (#3269). On fs, a fault
 reclaiming the prior snapshot is logged and the tree is left to the sweep. On
-the object backend, a store outage while deleting the staging or prior prefix is
-handled the same way. The object restore's local archive spool is removed last,
-and a failure to remove it is logged too. Either way the publish or restore
-still returns its result, because its content is already live.
+the object backend, a failure deleting the staging or prior prefix, a store
+outage or a refusal such as a 403, is handled the same way (#4817). The object
+restore's local archive spool is removed last, and a failure to remove it is
+logged too. Either way the publish or restore still returns its result, because
+its content is already live.
 
 For the fs / remote-fs backends, the staged tree's file data is fsynced
 (`_fsync_tree`) before the flip and the prior snapshot is reclaimed only
@@ -2251,10 +2252,10 @@ An edit that fails before then has captured a version and evicted none. The
 oldest version, which may be the one a rollback restores, is still there, so
 the repeat converges. So the ring may be one over its size after a failed edit,
 and each further failed edit can add one more. When the prune after a landed
-edit meets a store outage (on fs, any I/O error), it is logged rather than
-reported, as the post-publish cleanup is (issue #3269): the edit is published,
-and failing it would invite a repeat that captures one more version or, for a
-delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
+edit fails (on fs, any I/O error; on object, an outage or a refusal), it is
+logged rather than reported, as the post-publish cleanup is (issue #3269): the
+edit is published, and failing it would invite a repeat that captures one more
+version or, for a delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
 prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
 
@@ -2938,10 +2939,10 @@ Supporting this, `_iter_body` translates **any** exception raised while reading 
 response body to `ObjectStoreUnavailableError`, so a teardown is a typed storage
 outcome rather than a raw third-party type crossing the Port. The breadth is
 deliberate: the shapes a short body produces are spread across three libraries and
-none is in the upload-failure tuple — aiohttp's `ClientPayloadError` (what a
-short body raises) is a *sibling* of `ClientConnectionError`, which is all
-aiobotocore's `StreamingBody.read` maps, and botocore's `IncompleteReadError` is a
-bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
+none is among the transport failures the other paths translate — aiohttp's
+`ClientPayloadError` (what a short body raises) is a *sibling* of
+`ClientConnectionError`, which is all aiobotocore's `StreamingBody.read` maps,
+and botocore's `IncompleteReadError` is a bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
 miss does not degrade the probe, it disables it. `BaseException` is not caught, so
 `GeneratorExit` and `CancelledError` still pass through.
 
