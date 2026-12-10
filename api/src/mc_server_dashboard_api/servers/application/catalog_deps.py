@@ -13,9 +13,10 @@ ids, each also as the subset an enabled plugin provides (issue #4744). The
 validator, the resolver and the Dependencies expander all read it.
 
 A required catalog dep is satisfied when some installed plugin has a matching
-``source_project_id``, or when the dep project's slug equals a manifest id some
-installed plugin provides (issue #4742): a jar uploaded by hand records no
-project id, and a mod id often equals its project's slug. An incompatible
+``source_project_id``, or when the dep project's slug, as any installed plugin
+stored it (:func:`catalog_dep_slugs`), equals a manifest id some installed
+plugin provides (issue #4742): a jar uploaded by hand records no project id,
+and a mod id often equals its project's slug. An incompatible
 catalog dep is a conflict iff some installed/imported plugin has that
 ``source_project_id`` (issue #1318). Only a Modrinth-sourced plugin's catalog
 deps are evaluated; a local upload has none.
@@ -256,4 +257,33 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         disabled_by_project={
             key: tuple(names) for key, names in disabled_by_project.items()
         },
+    )
+
+
+def catalog_dep_slugs(plugins: list[ServerPlugin]) -> dict[str, tuple[str, ...]]:
+    """Every slug the plugins' required catalog deps store, per project id.
+
+    A dep's slug is captured at ingest, and is ``None`` when the lookup failed
+    then, so one plugin may store a project's slug where another stored none.
+    The validator and the resolver match a project by all of them
+    (:func:`has_catalog_project`), so they agree whichever plugin stored it
+    (issue #4915).
+    """
+
+    slugs: dict[str, set[str]] = {}
+    for plugin in plugins:
+        for dep in required_catalog_deps(plugin):
+            if dep.slug is not None:
+                slugs.setdefault(dep.project_id, set()).add(dep.slug)
+    return {project_id: tuple(sorted(found)) for project_id, found in slugs.items()}
+
+
+def has_catalog_project(
+    provided: ProvidedSet, project_id: str, slugs: tuple[str, ...], *, enabled: bool
+) -> bool:
+    """:meth:`ProvidedSet.has_project`, by the project id or by any of ``slugs``."""
+
+    return any(
+        provided.has_project(project_id, slug, enabled=enabled)
+        for slug in (None, *slugs)
     )
