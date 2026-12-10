@@ -2869,6 +2869,7 @@ async def _due_tick_sends_nothing_new(world: _World) -> None:
     clock = FakeClock(_NOW)
     scheduler = RunSnapshotCadenceTick(
         uow=FakeUnitOfWork(servers=world.repo),
+        make_uow=lambda: FakeUnitOfWork(servers=world.repo),
         control_plane=world.cp,
         clock=clock,
         default_interval_seconds=300,
