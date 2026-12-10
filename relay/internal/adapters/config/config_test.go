@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -243,6 +244,22 @@ func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
 	}
 	if cfg.API.Credential != " secret " {
 		t.Errorf("credential = %q, want %q verbatim", cfg.API.Credential, " secret ")
+	}
+}
+
+// An unquoted credential is a TOML syntax error, and the parser's message
+// quotes the token it stopped at (issue #4895). The error names the file and
+// the position, and carries no text from the file.
+func TestLoadParseErrorQuotesNothingFromTheFile(t *testing.T) {
+	path := writeTOML(t, "[api]\ncredential = SuperSecretCred\n")
+
+	_, err := Load(path, noEnv)
+	if err == nil {
+		t.Fatal("Load with an unquoted credential: want error, got nil")
+	}
+	want := fmt.Sprintf("config: parse file %q: line 2, column 14: invalid TOML syntax or value", path)
+	if err.Error() != want {
+		t.Errorf("Load error = %q, want %q", err.Error(), want)
 	}
 }
 
