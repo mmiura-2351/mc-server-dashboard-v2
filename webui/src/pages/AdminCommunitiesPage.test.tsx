@@ -594,6 +594,78 @@ describe("admin communities server cleanup (#3275)", () => {
     );
   });
 
+  // A refused stop names its server, and the same refusal of another server
+  // is a toast of its own, as on the member pages (WEBUI_SPEC.md 7.4, #4779).
+  it("names each server in its refused stop's toast, one toast per server", async () => {
+    const stops: string[] = [];
+    fetchMock.mockImplementation(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/stop") && method(input, init) === "POST") {
+          stops.push(url);
+          return Promise.resolve(problemResponse("worker_unavailable", 503));
+        }
+        if (url === "/api/admin/communities/c1/servers")
+          return Promise.resolve(
+            jsonResponse([
+              C1_SERVERS[0],
+              {
+                ...C1_SERVERS[1],
+                desired_state: "running",
+                observed_state: "running",
+                worker_assigned: true,
+              },
+            ]),
+          );
+        if (url.startsWith("/api/admin/communities"))
+          return Promise.resolve(jsonResponse(ADMIN_COMMUNITIES));
+        return Promise.resolve(baseRoute(url) ?? tokenResponse());
+      },
+    );
+
+    renderApp({ path: "/admin/communities" });
+
+    const table = await screen.findByRole("table");
+    fireEvent.click(
+      within(rowOf(table, "Sakura SMP")).getByRole("button", {
+        name: t("admin.communities.servers"),
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: t("admin.communities.serversTitle", { name: "Sakura SMP" }),
+    });
+    await within(dialog).findByText("survival");
+    for (const name of ["survival", "creative"]) {
+      fireEvent.click(
+        within(rowOf(dialog, name)).getByRole("button", {
+          name: t("dashboard.stop"),
+        }),
+      );
+    }
+
+    await waitFor(() => {
+      expect(stops).toEqual([
+        "/api/admin/communities/c1/servers/s1/stop",
+        "/api/admin/communities/c1/servers/s2/stop",
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert")).toHaveLength(2);
+    });
+    const message = t("dashboard.lifecycle.stopUnconfirmed");
+    expect(
+      screen.getAllByRole("alert").map((toast) => toast.textContent),
+    ).toEqual(
+      expect.arrayContaining(
+        ["survival", "creative"].map((server) =>
+          expect.stringContaining(
+            t("common.toastAboutServer", { server, message }),
+          ),
+        ),
+      ),
+    );
+  });
+
   // A running intent no Worker has taken yet, as when its Worker is offline:
   // the API refuses the delete (409 server_not_stopped), so Delete is held
   // with the reason, as in the server's danger zone (#4428).
