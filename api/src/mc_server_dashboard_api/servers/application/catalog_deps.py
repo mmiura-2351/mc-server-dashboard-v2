@@ -96,6 +96,13 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
 MAX_VERSION_CHARS = 128
 MAX_VERSIONS_PER_ID = 8
 
+# A dependency range longer than ``MAX_RANGE_CHARS`` is unknown too (issue
+# #4902): a check parses the whole range once for each version of its id, so
+# its length bounds the check's cost. The longest of 778 ranges in fourteen real
+# Fabric jars, nested jars included, is 31 characters. The cap holds a two-sided
+# interval at ``MAX_VERSION_CHARS``, or eight Maven intervals of real versions.
+MAX_RANGE_CHARS = 512
+
 
 def add_copy(
     versions: dict[str, dict[str, None] | None], mod_id: str, copy: list[str] | None
@@ -152,15 +159,22 @@ class ProvidedSet:
 
         ``loader`` is the range dialect (:func:`version_satisfies`). Fabric Loader
         loads one copy of an id, any one the requirements on it accept (issue
-        #4745). An unknown version satisfies any range (issue #4743): it cannot be
-        evaluated, and "I can't evaluate this" errs toward not-a-finding.
+        #4745). An unknown version satisfies any range (issue #4743), and any
+        version satisfies a range longer than ``MAX_RANGE_CHARS`` (issue #4902):
+        neither can be evaluated, and "I can't evaluate this" errs toward
+        not-a-finding.
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
-        return versions is None or any(
-            version_satisfies(version, version_range, loader) for version in versions
+        return (
+            versions is None
+            or len(version_range) > MAX_RANGE_CHARS
+            or any(
+                version_satisfies(version, version_range, loader)
+                for version in versions
+            )
         )
 
     def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:
@@ -169,14 +183,15 @@ class ProvidedSet:
         It is when every copy of ``mod_id`` the set provides is in the range:
         Fabric Loader refuses only the copies a ``breaks`` names, and loads
         another if there is one (issue #4745). An unknown version cannot be placed
-        inside a range, so then only a break on every version (an empty or ``*``
-        range) is a conflict (issue #4743).
+        inside a range, nor any version inside a range longer than
+        ``MAX_RANGE_CHARS`` (issue #4902), so then only a break on every version
+        (an empty or ``*`` range) is a conflict (issue #4743).
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
-        if versions is None:
+        if versions is None or len(break_range) > MAX_RANGE_CHARS:
             return break_range.strip() in ("", "*")
         return all(
             version_satisfies(version, break_range, loader) for version in versions

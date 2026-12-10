@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 
 import pytest
 
+from mc_server_dashboard_api.servers.application.catalog_deps import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     MissingCatalogDependency,
@@ -486,6 +487,25 @@ class TestCopiesOfOneId:
         )
 
         assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
+
+    def test_a_range_too_long_to_compare_is_not_a_finding(self) -> None:
+        # Each range parses and decides 1.0.0, but is longer than the cap, so
+        # it is unknown and not compared (issue #4902).
+        pad = " >=0.0.0" * (MAX_RANGE_CHARS // 8)
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        dependant = _plugin(
+            mod_identifier="needs",
+            dependencies=[
+                _needs("lib", ">=2.0.0" + pad),
+                _breaks("lib", "<2.0.0" + pad),
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[dependant, lib]
+        )
+
         assert result.version_unsatisfied == []
         assert result.conflicts == []
 
