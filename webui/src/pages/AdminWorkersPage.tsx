@@ -18,7 +18,9 @@ import { classifyQueryResult } from "../queryState.ts";
 // Platform admin Workers page (WEBUI_SPEC.md 6.12): the full fleet table with a
 // per-worker drain/undrain toggle. Drain is `PUT /workers/{id}/drain` (200 with
 // a `DrainResponse` body) and undrain is `DELETE /workers/{id}/drain` (204, the
-// worker:manage axis).
+// worker:manage axis). The toggle follows the `drained` flag, not `status`:
+// liveness wins in `status`, so a drained Worker that went offline reads
+// `offline` and still needs Undrain (#4804).
 // The status pill and heartbeat-age helpers are shared with the Overview page
 // rather than duplicated (#477).
 
@@ -68,7 +70,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
   const { showToast } = useToast();
   const onForbidden = useOnForbidden();
   const queryClient = useQueryClient();
-  // The worker pending confirmation; `draining` distinguishes the action so the
+  // The worker pending confirmation; `drained` distinguishes the action so the
   // one dialog serves both directions of the toggle.
   const [confirming, setConfirming] = useState<WorkerResponse | null>(null);
 
@@ -114,7 +116,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
     onSettled: () => setConfirming(null),
   });
 
-  const isDraining = confirming?.status === "draining";
+  const isDraining = confirming?.drained === true;
 
   return (
     <>
@@ -145,6 +147,14 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
                     <span className={`pill ${statusPill(w.status)}`}>
                       {w.status}
                     </span>
+                    {w.drained && w.status !== "draining" && (
+                      <>
+                        {" "}
+                        <span className="badge">
+                          {t("admin.workers.drainedTag")}
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td className="num">{w.version}</td>
                   <td>
@@ -169,7 +179,7 @@ function Loaded({ workers }: { workers: WorkerResponse[] }) {
                       className="btn sm"
                       onClick={() => setConfirming(w)}
                     >
-                      {w.status === "draining"
+                      {w.drained
                         ? t("admin.workers.undrain")
                         : t("admin.workers.drain")}
                     </button>

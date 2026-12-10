@@ -1924,6 +1924,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "ドレイン",
   "admin.workers.undrain": "ドレイン解除",
+  "admin.workers.drainedTag": "ドレイン済み",
   "admin.workers.drainDialogTitle": "Workerをドレイン",
   "admin.workers.drainDialogBody":
     "ドレインすると、このWorkerへの新規配置を停止し、稼働中のサーバーを最終スナップショットとともに停止して、別の場所で再起動できるようにします。",

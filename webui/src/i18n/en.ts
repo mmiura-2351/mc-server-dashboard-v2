@@ -2159,6 +2159,8 @@ export const en = {
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "Drain",
   "admin.workers.undrain": "Undrain",
+  // Beside the status of a drained Worker that is offline (#4804).
+  "admin.workers.drainedTag": "drained",
   "admin.workers.drainDialogTitle": "Drain worker",
   "admin.workers.drainDialogBody":
     "Draining stops new placements on this worker and stops its running servers with a final snapshot so they can be restarted elsewhere.",
