@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ipaddress import ip_network
+
 from mc_server_dashboard_api.identity.adapters.client_ip import resolve_client_ip
 
 _PEER = "10.0.0.5"
@@ -19,7 +21,7 @@ def _resolve(
         peer_ip=peer_ip,
         forwarded_for=forwarded_for,
         trust_forwarded_headers=trust,
-        trusted_proxies=trusted,
+        trusted_proxies=tuple(ip_network(entry) for entry in trusted),
     )
 
 
@@ -69,8 +71,3 @@ def test_unknown_peer_returns_none() -> None:
 
 def test_blank_forwarded_falls_back_to_peer() -> None:
     assert _resolve(forwarded_for="  ") == _PEER
-
-
-def test_malformed_trusted_entry_is_skipped() -> None:
-    # A bad CIDR in the list is ignored, not fatal; peer stays untrusted here.
-    assert _resolve(peer_ip="192.0.2.1", trusted=("not-a-cidr",)) == "192.0.2.1"
