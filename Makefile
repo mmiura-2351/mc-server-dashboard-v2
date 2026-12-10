@@ -680,9 +680,8 @@ restart:
 status:
 	@sg docker -c "docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'"
 	@echo ""
-	@api_port="$$(grep -E '^API_HTTP_PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"; \
-	api_port="$${api_port:-8000}"; \
-	if curl -sf "http://localhost:$${api_port}/api/healthz" > /dev/null 2>&1; then \
+	@if api_url="$$(scripts/api_url.sh 2>/dev/null)" && \
+		curl -sf "$${api_url}/api/healthz" > /dev/null 2>&1; then \
 		echo "API healthcheck: OK"; \
 	else \
 		echo "API healthcheck: FAIL"; \
