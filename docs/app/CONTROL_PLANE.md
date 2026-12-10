@@ -67,8 +67,9 @@ The same gRPC listener also serves `RelayService`
 credential (`relay.credential`) and its own `.proto` contract
 (`proto/mcsd/relay/v1/relay.proto`); see RELAY.md Section 6 for details.
 
-The channel is authenticated and encrypted (REQUIREMENTS.md NFR-SEC-1).
-**Authentication** is the shared Worker credential carried in call metadata
+The channel is authenticated, and encrypted except in the private-network
+posture below (REQUIREMENTS.md NFR-SEC-1). **Authentication** is the shared
+Worker credential carried in call metadata
 (`authorization: Bearer <credential>`); **encryption** is server-side TLS on the
 gRPC listener. The TLS material and the Worker credential are configuration
 (CONFIGURATION.md Sections 5.1 and 6.1). Transport security sits below this
@@ -96,8 +97,25 @@ Two ways to satisfy the encryption requirement:
    the certificate the Worker verifies; the API-to-proxy hop must stay on a
    private link. Use this when TLS material is managed centrally at the edge.
 
-Plaintext without a fronting proxy (`control.tls.insecure=true` exposed directly)
-is local/dev only and logs a `WARN` at startup.
+**Plaintext on a private first-party network.** The shipped compose stack uses
+neither of these. It runs the control plane in plaintext on the private `mcsd`
+network: the API sets `control.tls.insecure=true`, and the Worker and the relay
+set `api.tls.insecure=true`. TLS on this plane is deferred by owner decision on
+issue #2600 ([`SECURITY.md`](SECURITY.md) Section 6). The posture rests on two
+conditions, both of which have to keep holding: the gRPC control listener is
+not published to the host, and the traffic stays on `mcsd`, whose only members
+are first-party services. The Minecraft containers, the one place third-party
+code runs, are on `mcsd-servers` and cannot reach `mcsd`. Attaching anything
+that runs untrusted code to `mcsd`, or moving the Minecraft containers onto it,
+invalidates the posture: the Worker credential rides this channel in the clear
+([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 8).
+
+A Worker on another host must not use this posture, and a plaintext listener
+must never be reachable off-host: put way 1 or way 2 in place before the gRPC
+port is published or routed to such a Worker (DEPLOYMENT.md Section 8 gives the
+steps for way 1). Any other plaintext use is for local development only. The API
+logs a `WARN` at startup whenever the listener binds plaintext, this posture
+included.
 
 ---
 
