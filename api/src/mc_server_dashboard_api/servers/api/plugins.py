@@ -290,6 +290,7 @@ class MissingDependencyResponse(BaseModel):
     mod_id: str
     depends_on: str
     version_range: str
+    disabled: bool
 
 
 class MissingCatalogDependencyResponse(BaseModel):
@@ -299,6 +300,7 @@ class MissingCatalogDependencyResponse(BaseModel):
     project_id: str
     slug: str | None
     title: str | None
+    disabled: bool
 
 
 class VersionUnsatisfiedResponse(BaseModel):
@@ -336,6 +338,7 @@ class PluginValidationResponse(BaseModel):
                     mod_id=f.mod_id,
                     depends_on=f.depends_on,
                     version_range=f.version_range,
+                    disabled=f.disabled,
                 )
                 for f in v.missing_deps
             ],
@@ -345,6 +348,7 @@ class PluginValidationResponse(BaseModel):
                     project_id=f.project_id,
                     slug=f.slug,
                     title=f.title,
+                    disabled=f.disabled,
                 )
                 for f in v.missing_catalog_deps
             ],
@@ -394,6 +398,7 @@ class ResolutionEntryResponse(BaseModel):
     depth: int
     required_by: str | None
     blocked: bool
+    disabled_providers: list[str]
 
 
 class ResolutionPlanResponse(BaseModel):
@@ -423,6 +428,7 @@ class ResolutionPlanResponse(BaseModel):
                     depth=e.depth,
                     required_by=e.required_by,
                     blocked=e.blocked,
+                    disabled_providers=list(e.disabled_providers),
                 )
                 for e in plan.entries
             ],
