@@ -48,6 +48,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 from mc_server_dashboard_api.storage.adapters.fs import FsStorage
 from mc_server_dashboard_api.storage.adapters.object_store import ObjectStorage
 from mc_server_dashboard_api.storage.domain.port import Storage
+from mc_server_dashboard_api.storage.domain.value_objects import BackupKey
 from mc_server_dashboard_api.storage.domain.value_objects import (
     CommunityId as StorageCommunityId,
 )
@@ -208,6 +209,49 @@ def test_restore_of_an_unrestorable_archive_is_409_and_keeps_the_snapshot(
     assert [e.outcome for e in recorder.events] == [Outcome.DENIED]
     published = asyncio.run(drain(storage.open_hydrate_source(community, scope)))
     assert read_tar(published) == {"keep.txt": b"prior"}
+    assert backups.by_id[backup.id].health is BackupHealth.UNREADABLE
+
+
+def test_restore_of_a_missing_archive_is_409_and_records_unreadable(
+    storage: Storage,
+) -> None:
+    # A row whose archive is gone from the store is the sweep's dangling row
+    # (issue #4824): the restore records the same verdict and answers as for an
+    # unreadable archive, not the 404 of a row that does not exist.
+    server = _at_rest_server()
+    community, scope = _scope(server)
+
+    async def _arrange() -> str:
+        ref = await _put(storage, server, gzip.compress(tar_bytes({"a": b"1"})))
+        await storage.delete_backup(community, scope, BackupKey(ref))
+        return ref
+
+    servers = FakeServerRepository()
+    servers.seed(server)
+    backups = FakeBackupRepository()
+    backup = _backup(server, asyncio.run(_arrange()), created_at=_NOW)
+    backups.seed(backup)
+    use_case = RestoreBackup(
+        uow=FakeUnitOfWork(servers=servers, backups=backups),
+        backup_store=StorageBackupStoreAdapter(storage=storage),
+    )
+    recorder = RecordingAuditRecorder()
+    app = endpoints._app(
+        member=True,
+        allow=True,
+        restore=cast(endpoints._FakeUseCase, use_case),
+        recorder=recorder,
+    )
+
+    resp = endpoints._client(app).post(
+        endpoints._url(
+            server.community_id.value, server.id.value, f"/{backup.id.value}/restore"
+        )
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["reason"] == "backup_unreadable"
+    assert [e.outcome for e in recorder.events] == [Outcome.DENIED]
     assert backups.by_id[backup.id].health is BackupHealth.UNREADABLE
 
 

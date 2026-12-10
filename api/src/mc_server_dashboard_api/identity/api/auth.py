@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 
 from mc_server_dashboard_api.audit.domain import operations as ops
@@ -215,7 +215,8 @@ async def login(
 
 @router.post("/auth/refresh")
 async def refresh(
-    body: RefreshRequest,
+    # A request with no body reads as ``{}`` (issue #4761).
+    body: Annotated[RefreshRequest, Body(default_factory=RefreshRequest)],
     request: Request,
     response: Response,
     use_case: Annotated[RefreshSession, Depends(get_refresh_session)],
@@ -314,7 +315,8 @@ async def session(
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    body: LogoutRequest,
+    # A request with no body reads as ``{}`` (issue #4761).
+    body: Annotated[LogoutRequest, Body(default_factory=LogoutRequest)],
     request: Request,
     use_case: Annotated[Logout, Depends(get_logout)],
     recorder: Annotated[AuditRecorder, Depends(get_audit_recorder)],

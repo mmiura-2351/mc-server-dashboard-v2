@@ -1183,7 +1183,9 @@ export interface paths {
          *     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
          *     archive could not be read back, so there is nothing to restore. So is one
          *     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-         *     which no object key holds, before anything is published.
+         *     which no object key holds, before anything is published. So is one whose
+         *     archive is missing from the store (#4824), which the restore marks
+         *     ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
          *
          *     Two steps follow the publish, and a failure in either is a 503 over a working
          *     set that IS restored — retrying the restore heals both: ``seed_failed`` when
@@ -5947,7 +5949,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["LogoutRequest"];
             };
@@ -5987,7 +5989,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["RefreshRequest"];
             };
