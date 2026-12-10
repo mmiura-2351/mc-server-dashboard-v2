@@ -28,12 +28,6 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
-      # The other workflows and their tests, read by tooling/test_workflow_paths.py.
-      - ".github/workflows/webui.yml"
-      - ".github/workflows/worker.yml"
-      - "webui/src/**/*.test.ts"
-      - "webui/src/**/*.test.tsx"
-      - "worker/**/*_test.go"
   push:
     branches: [main]
     paths:
@@ -62,12 +56,6 @@ on:
       - "compose.yaml"
       # Run by tooling/test_argon2_canary.py.
       - "scripts/argon2_canary.py"
-      # The other workflows and their tests, read by tooling/test_workflow_paths.py.
-      - ".github/workflows/webui.yml"
-      - ".github/workflows/worker.yml"
-      - "webui/src/**/*.test.ts"
-      - "webui/src/**/*.test.tsx"
-      - "worker/**/*_test.go"
 
 permissions:
   contents: read
