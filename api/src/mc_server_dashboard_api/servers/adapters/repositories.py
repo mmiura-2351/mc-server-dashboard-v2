@@ -45,6 +45,7 @@ from mc_server_dashboard_api.servers.domain.memory_limit import memory_limit_fro
 from mc_server_dashboard_api.servers.domain.repositories import ServerRepository
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
+    SYSTEM_JAR_CONFIG_FIELDS,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -375,7 +376,29 @@ class SqlAlchemyServerRepository(ServerRepository):
             .where(ServerModel.id == server.id.value)
             .values(
                 name=server.name.value,
-                config=server.config,
+                # The system JAR keys are left as the row holds them when this
+                # runs (issue #4801): a start records its delivered JAR outside
+                # the edit's lock, between its read and this write. A key the row
+                # lacks reads SQL NULL, which ``jsonb_strip_nulls`` drops; the
+                # keys hold strings only, so it drops nothing else.
+                config=literal(
+                    {
+                        key: value
+                        for key, value in server.config.items()
+                        if key not in SYSTEM_JAR_CONFIG_FIELDS
+                    },
+                    JSONB,
+                ).op("||")(
+                    func.jsonb_strip_nulls(
+                        func.jsonb_build_object(
+                            *(
+                                part
+                                for key in sorted(SYSTEM_JAR_CONFIG_FIELDS)
+                                for part in (key, ServerModel.config.op("->")(key))
+                            )
+                        )
+                    )
+                ),
                 # Persist the (possibly changed) game port (issue #311); a no-op
                 # write for name/config-only edits that leave it unchanged. The
                 # deployment-wide UNIQUE(game_port) backstops a concurrent racer.
