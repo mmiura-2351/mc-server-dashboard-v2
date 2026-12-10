@@ -21,6 +21,7 @@ set -uo pipefail
 unset "${!GIT_@}"
 
 SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
+MAKEFILE="$(cd "$SCRIPTS_DIR/.." && pwd)/Makefile"
 UPDATE_SCRIPT="$SCRIPTS_DIR/update.sh"
 DEPLOY_SCRIPT="$SCRIPTS_DIR/deploy.sh"
 for s in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
@@ -48,6 +49,10 @@ fail_test() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 #   MOCK_BUILD_STATUS  exit status of `docker build`      (default 0)
 #   MOCK_UP_STATUS     exit status of `docker compose up` (default 0)
 #   MOCK_HEALTH_STATUS exit status of the healthcheck curl (default 0)
+#   MOCK_API_PUBLISHED what `docker compose port api 8000` prints: where the
+#                      API is published (default 127.0.0.1:8000)
+#   MOCK_HEALTHZ_URL   a glob: curl answers only a URL that matches it, and
+#                      fails as on a closed port otherwise (default: any URL)
 # and every docker invocation is appended to $MOCK_LOG. The real
 # scripts/compose_project.sh, copied in, reads the image tags from the project
 # `docker compose -f - config` resolves for the file on stdin: the stub answers
@@ -67,7 +72,7 @@ make_fixture() {
 	git -C "$dir" config user.name "Test"
 	printf '#!/bin/sh\nexit 0\n' > "$dir/scripts/deploy_preflight.sh"
 	chmod +x "$dir/scripts/deploy_preflight.sh"
-	cp "$SCRIPTS_DIR/compose_project.sh" "$dir/scripts/"
+	cp "$SCRIPTS_DIR/compose_project.sh" "$SCRIPTS_DIR/api_url.sh" "$dir/scripts/"
 	printf 'name: mcsd\nservices: {}\n' > "$dir/compose.yaml"
 	printf 'API_HTTP_PORT=8000\n' > "$dir/.env"
 	echo v1 > "$dir/api/main.py"
@@ -98,12 +103,23 @@ case "$1 $2" in
 			exit 1
 		fi
 		echo "COMPOSE_PROJECT_NAME=mcsd"; exit 0 ;;
+	"compose port")
+		[ "$3 $4" = "api 8000" ] || exit 1
+		echo "${MOCK_API_PUBLISHED:-127.0.0.1:8000}"; exit 0 ;;
 	compose*)         exit "${MOCK_UP_STATUS:-0}" ;;
 esac
 exit 0
 DOCKEREOF
 
-	printf '#!/bin/sh\nexit "${MOCK_HEALTH_STATUS:-0}"\n' > "$bin/curl"
+	# The URL is the last argument. Exit 7 is curl's "failed to connect".
+	cat > "$bin/curl" << 'CURLEOF'
+#!/bin/sh
+for url; do :; done
+case "$url" in
+	${MOCK_HEALTHZ_URL:-*}) exit "${MOCK_HEALTH_STATUS:-0}" ;;
+esac
+exit 7
+CURLEOF
 	# The healthcheck polls 30 times with `sleep 2`; a failing case would
 	# otherwise cost a real minute per test.
 	printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
@@ -501,27 +517,68 @@ echo "=== compose project name (scripts/compose_project.sh) ==="
 
 # ---------------------------------------------------------------------------
 echo
-echo "=== healthcheck port (update.sh / deploy.sh) ==="
+echo "=== healthcheck address (update.sh / deploy.sh / make status) ==="
 
-# --- 14. An .env without API_HTTP_PORT polls the default port 8000 -----------
-# The variable is optional (DEPLOYMENT.md, default 8000). A lookup that let
-# grep's no-match status end the script under `set -euo pipefail` left the
-# stack started, the healthcheck never run, and exit 1 with no message
-# (issue #4793).
+# --- 14. The healthcheck polls the port Compose publishes, whatever .env says -
+# Compose resolves API_HTTP_PORT itself: the last of duplicate lines wins, and
+# quotes are stripped. A grep of .env read `"9100"` and `90009100` there, and
+# polled a port the API was not published on (issue #4933). With no
+# API_HTTP_PORT line at all, the grep's no-match status ended the script under
+# `set -euo pipefail` (issue #4793). Only the port Compose reports answers.
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	for form in absent quoted duplicated; do
+		base="$(make_fixture)"
+		port=9100
+		case "$form" in
+			absent)     printf 'POSTGRES_USER=mcsd\n' > "$base/repo/.env"; port=8000 ;;
+			quoted)     printf 'API_HTTP_PORT="9100"\n' > "$base/repo/.env" ;;
+			duplicated) printf 'API_HTTP_PORT=9000\nAPI_HTTP_PORT=9100\n' > "$base/repo/.env" ;;
+		esac
+		run_script "$base" "$script" MOCK_API_PUBLISHED="127.0.0.1:${port}" \
+			MOCK_HEALTHZ_URL="http://*:${port}/api/healthz"
+
+		if [ "$exit_code" -eq 0 ]; then
+			ok "$name, API_HTTP_PORT $form in .env: passes on port $port, where Compose publishes"
+		else
+			fail_test "$name, API_HTTP_PORT $form in .env: expected exit 0, got $exit_code -- $output"
+		fi
+		rm -rf "$base"
+	done
+done
+
+# --- 15. A publish on one host address is polled on that address -------------
+# A Worker on another host needs the API on an address it can reach, and
+# DEPLOYMENT.md Section 8 binds it to one (API_HTTP_BIND_IP=10.0.0.5). Nothing
+# answers on loopback then, so a healthcheck of localhost failed every update
+# and deploy of a healthy stack, and `make status` read FAIL (issue #4794).
 for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
 	name="$(basename "$script")"
 	base="$(make_fixture)"
-	printf 'POSTGRES_USER=mcsd\n' > "$base/repo/.env"
-	run_script "$base" "$script"
+	printf 'API_HTTP_PORT=8000\nAPI_HTTP_BIND_IP=10.0.0.5\n' > "$base/repo/.env"
+	run_script "$base" "$script" MOCK_API_PUBLISHED=10.0.0.5:8000 \
+		MOCK_HEALTHZ_URL=http://10.0.0.5:8000/api/healthz
 
-	if [ "$exit_code" -eq 0 ]; then
-		ok "$name, no API_HTTP_PORT in .env: exit 0"
+	if [ "$exit_code" -eq 0 ] && [ "$(health_of "$base")" = "ok" ]; then
+		ok "$name, API bound to 10.0.0.5: the healthcheck passes there"
 	else
-		fail_test "$name, no API_HTTP_PORT in .env: expected exit 0, got $exit_code -- $output"
+		fail_test "$name, API bound to 10.0.0.5: expected exit 0 and 'ok', got $exit_code and '$(health_of "$base")' -- $output"
 	fi
-	assert_output_contains "$name, no API_HTTP_PORT in .env: polls port 8000" "(port 8000)"
 	rm -rf "$base"
 done
+{
+	base="$(make_fixture)"
+	printf 'API_HTTP_PORT=8000\nAPI_HTTP_BIND_IP=10.0.0.5\n' > "$base/repo/.env"
+	# Without the enclosing gate's make flags, so this make is not its sub-make.
+	output="$(
+		cd "$base/repo" || exit 99
+		env -u MAKEFLAGS -u MAKELEVEL PATH="$base/bin:$PATH" MOCK_LOG="$base/docker.log" \
+			MOCK_API_PUBLISHED=10.0.0.5:8000 MOCK_HEALTHZ_URL=http://10.0.0.5:8000/api/healthz \
+			make -f "$MAKEFILE" status 2>&1
+	)"
+	assert_output_contains "make status, API bound to 10.0.0.5: reads OK" "API healthcheck: OK"
+	rm -rf "$base"
+}
 
 # ---------------------------------------------------------------------------
 echo
