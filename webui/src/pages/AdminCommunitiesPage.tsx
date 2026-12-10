@@ -18,6 +18,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ResizableTable } from "../components/ResizableColumns.tsx";
 import { useToast } from "../components/Toast.tsx";
+import { useServerToast } from "../components/useServerToast.ts";
 import { type TranslationKey, t } from "../i18n/index.ts";
 import { classifyQueryResult } from "../queryState.ts";
 import { lifecycleErrorMessage } from "./lifecycleErrors.ts";
@@ -453,6 +454,7 @@ function AdminServerRow({
 }) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
+  const showServerToast = useServerToast();
   const deleteHeldReasonId = useId();
 
   // One stop per server, as the member route runs it; it can take minutes, so
@@ -466,7 +468,8 @@ function AdminServerRow({
         ),
       ),
     onError: (error) =>
-      showToast(
+      showServerToast(
+        server,
         t(
           adminStopErrorMessage(
             error,
