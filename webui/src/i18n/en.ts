@@ -751,6 +751,11 @@ export const en = {
   "serverDetail.delete.prompt": "Type the server name to enable deletion",
   // Outcomes (toasts). 409/422 reasons surfaced specifically; otherwise generic.
   "serverDetail.exportStarted": "Export download started.",
+  // 503 storage_unavailable on the header Export's grant mint (#4758): the
+  // mint lists the server's files, so a store outage refuses the export
+  // before any download starts. Not the start's wording (#4885).
+  "serverDetail.exportStorageUnavailable":
+    "Could not prepare the export: the storage that holds the server's files is unavailable right now. Try again shortly. If it keeps failing, ask a platform administrator to check the storage.",
   "serverDetail.deleted": "Server deleted.",
   "serverDetail.error.notStopped": "Stop the server before making this change.",
   // The at-rest precondition (409 server_unsettled). Shared by the danger-zone

@@ -2318,7 +2318,10 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   raises both before the start commits anything, so each message says nothing
   was started, to try again shortly, and to ask a platform administrator to
   check the storage if it keeps failing. Only a start answers either, so
-  neither has a verb-specific form.
+  neither has a verb-specific form. The header Export's grant mint answers
+  `storage_unavailable` too (#4758): its message names the export instead,
+  saying the storage is unavailable so the export could not be prepared
+  (#4885).
 - **A start refused by the server's pinned Worker** (#4096), a
   `409 pinned_worker_unavailable`, gets one message per `worker_state`
   instead of the state-changed toast: `not_connected`, `draining` or `full`.
