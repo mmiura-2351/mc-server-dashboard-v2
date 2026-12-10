@@ -492,7 +492,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
 | `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
-| `observed_state` | text | last state reported by the Worker: `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
+| `observed_state` | text | the instance state as last reported by the Worker or inferred by the API ("Desired / observed split" below): `starting` / `running` / `stopping` / `stopped` / `restarting` / `crashed` / `unknown` (CHECK enum) |
 | `observed_at` | timestamptz nullable | when `observed_state` was last updated; for a Worker's report, when it reached the API ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 4.2) |
 | `assigned_worker_id` | uuid nullable | the assigned Worker (FR-WRK-3); **no FK** — there is no `worker` table (Section 7). A soft reference to the in-memory fleet registry; kept when the Worker disconnects, and cleared when a stop releases the server or a failed start is undone (FR-WRK-4) |
 | `pinned_worker_id` | uuid nullable | the Worker a platform admin pinned the server to (issue #4096); `NULL` is automatic placement. A pinned server is placed only on that Worker: a start it cannot take answers `409 pinned_worker_unavailable` ([`AUTH_API.md`](AUTH_API.md) Section 2) and leaves the row stopped and unassigned, and the reconciler's placement of a pinned server with no Worker counts as a failed attempt. Written only by `PUT …/servers/{sid}/worker`, in a single-column write that publishes no status frame, and only while the server is stopped and released, so a server that runs runs on its pin. Any well-formed id is accepted: the fleet registry is in memory, so the id need not be a Worker the running API knows. Not on the server read, which every `server:read` holder gets; only `GET …/servers/{sid}/worker` reads it, behind `worker:manage`. **No FK**, as `assigned_worker_id`. Existing rows read `NULL` |
@@ -573,9 +573,15 @@ system-written `resolved_jar_sha256`, `resolved_jar_source` and
 
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated
-only by API operations (start/stop). `observed_state` + `observed_at` are written
-**only** by the control-plane event handler from Worker reports (FR-SRV-4); they
-are a cache of reality, never an authority. Divergence between them is normal and
+only by API operations (start/stop). `observed_state` + `observed_at` are a cache
+of reality, never an authority. A new row starts `stopped`, with `observed_at`
+NULL. After that, the control-plane event handler writes them from Worker
+reports (FR-SRV-4), and the API writes them in these cases: `running` when a
+start or hydrate is answered `INVALID_STATE` because the instance already runs
+on that Worker (issue #213); `stopped` when the Worker confirms a stop, or
+answers it `SERVER_NOT_FOUND`, where a `crashed` row keeps its state (issue
+#2448); and `unknown` on the API's paths listed below, the startup reset among
+them. Divergence between the desired and observed state is normal and
 expected (a server can be `desired=running, observed=crashed`); reconciliation
 (re-issuing commands, marking servers on a dead Worker) reads both. This mirrors
 [`ARCHITECTURE.md`](ARCHITECTURE.md) Section 3.3 (API holds desired state, Worker
