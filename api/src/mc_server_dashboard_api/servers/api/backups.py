@@ -674,7 +674,9 @@ async def restore_backup(
     (#2374) is refused with 409 ``backup_unreadable`` whatever ``force`` says: its
     archive could not be read back, so there is nothing to restore. So is one
     holding a member whose path is past the member-name rule's 847 bytes (#4278),
-    which no object key holds, before anything is published.
+    which no object key holds, before anything is published. So is one whose
+    archive is missing from the store (#4824), which the restore marks
+    ``unreadable``; 404 ``not_found`` is for a backup that does not exist.
 
     Two steps follow the publish, and a failure in either is a 503 over a working
     set that IS restored — retrying the restore heals both: ``seed_failed`` when
@@ -727,11 +729,11 @@ async def restore_backup(
         raise server_assigned() from exc
     except BackupUnreadableError as exc:
         # The backup's recorded verdict is UNREADABLE (issue #2374), or this
-        # restore just found its archive unreadable and recorded that (issue
-        # #3230): its archive could not be read back, so no override can restore
-        # it. A conflict with the backup's state, not a fault of this request — and
-        # not retryable unchanged: only a sweep that reads the archive back
-        # revises the verdict.
+        # restore just found its archive unreadable or missing and recorded that
+        # (issues #3230, #4824): its archive could not be read back, so no
+        # override can restore it. A conflict with the backup's state, not a fault
+        # of this request — and not retryable unchanged: only a sweep that reads
+        # the archive back revises the verdict.
         await _record_failure(
             recorder,
             ops.BACKUP_RESTORE,

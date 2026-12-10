@@ -18,14 +18,22 @@ Run as ``python -m mc_server_dashboard_api.serve`` (the image's ``CMD``).
 
 from __future__ import annotations
 
+import sys
+
 import uvicorn
 
 from mc_server_dashboard_api.app import _resolve_config_file, create_app
-from mc_server_dashboard_api.config import load_settings
+from mc_server_dashboard_api.config import describe_settings_error, load_settings
 
 
 def main() -> None:
-    settings = load_settings(_resolve_config_file())
+    try:
+        settings = load_settings(_resolve_config_file())
+    except (ValueError, OSError) as exc:
+        # One line naming the key and the rule, as the operator commands write it
+        # (issue #3942). pydantic's own message echoes a failed section check's
+        # input, the section's secrets included (issue #4763).
+        sys.exit(f"invalid configuration: {describe_settings_error(exc)}")
     # Passed as a *factory*, not as a built app: uvicorn configures logging in
     # ``Config.__init__`` and calls the factory later (``Config.load``), so
     # ``create_app``'s own ``configure_logging`` still runs last — the ordering

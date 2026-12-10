@@ -14,6 +14,9 @@ restating ``8000``.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +91,44 @@ def test_main_defaults_to_the_image_bind(monkeypatch: pytest.MonkeyPatch) -> Non
 
     assert captured["host"] == "0.0.0.0"
     assert captured["port"] == 8000
+
+
+def test_a_settings_error_at_startup_prints_no_part_of_a_secret() -> None:
+    """A section-level check names the key and the rule, not the input (#4763).
+
+    pydantic prints a failed section check with ``input_value=`` set to the whole
+    section, cut to its first 25 and last 24 characters, so the tail of a
+    database password at the end of ``database`` reached the container log. The
+    entry point runs as its own process, as the image runs it, with the URL set
+    last: the order of the variables is the order of the section.
+    """
+
+    password = "Zx9QvLmT4rWb7KpN"
+    env = {
+        "PATH": os.environ["PATH"],
+        "MCD_API_DATABASE__POOL_SIZE": "1",
+        "MCD_API_DATABASE__MAX_OVERFLOW": "0",
+        "MCD_API_DATABASE__URL": f"postgresql+asyncpg://mcsd:{password}@db:5432/mcsd",
+    }
+
+    result = subprocess.run(
+        [sys.executable, "-m", "mc_server_dashboard_api.serve"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "database.pool_size + database.max_overflow must be >= 2" in output
+    assert "input_value" not in output
+    assert not [
+        password[i : i + 4]
+        for i in range(len(password) - 3)
+        if password[i : i + 4] in output
+    ], output
 
 
 def test_image_entry_command_carries_no_bind_arguments() -> None:
