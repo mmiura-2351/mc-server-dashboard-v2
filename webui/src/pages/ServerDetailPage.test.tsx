@@ -2776,6 +2776,41 @@ describe("ServerDetailPage settings", () => {
     },
   );
 
+  // A seed is a 64-bit integer: parsed as a JavaScript number, one beyond
+  // 2^53 would be rounded to another seed, so it is stored as written (#4918).
+  it.each(["1234567890123456789", "-4172144997902289642"])(
+    "saves the level-seed %s as the exact digits typed (#4918)",
+    async (seed) => {
+      routeGet({ srv: { observed_state: "stopped", config: {} } });
+      mockApi.patch.mockResolvedValue(server());
+      renderPage();
+
+      await screen.findByText("survival");
+      openSettings();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: t("serverDetail.settings.configAdd"),
+        }),
+      );
+      fireEvent.change(
+        screen.getByLabelText(t("serverDetail.settings.configKey")),
+        { target: { value: "level-seed" } },
+      );
+      fireEvent.change(
+        screen.getByLabelText(t("serverDetail.settings.configValue")),
+        { target: { value: seed } },
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+      );
+
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
+        config: { "level-seed": seed },
+      });
+    },
+  );
+
   it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
     // A port in the body makes the edit one that needs the server at rest, so
     // an unchanged port is left out, as an unchanged name is: a safe-keys-only
