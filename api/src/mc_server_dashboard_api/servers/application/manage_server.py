@@ -1152,12 +1152,14 @@ class DeleteServer:
     neither with a DB row (rows cascade with the server delete):
 
     1. **The latest backup archive, if any** — the newest backup by ``created_at``
-       is retained; all older archives are deleted (archive-first per the
-       DeleteBackup convention, so an archive is never orphaned with a live row).
-       Selection is the literal latest-by-``created_at`` regardless of ``health``
-       (owner ruling on #777: "latest existing"): a QUARANTINED newest archive is
-       still the one kept. The mandatory working-set tar.gz below is the safety net
-       — it is strictly newer and always healthy enough to re-import.
+       whose archive the store lists is retained; every other archive is deleted
+       (archive-first per the DeleteBackup convention, so an archive is never
+       orphaned with a live row). A newer row whose archive is gone (a dangling
+       row) is passed over (issue #4815). Selection is otherwise the literal
+       latest-by-``created_at`` regardless of ``health`` (owner ruling on #777:
+       "latest existing"): a QUARANTINED newest archive is still the one kept.
+       The mandatory working-set tar.gz below is the safety net — it is strictly
+       newer and always healthy enough to re-import.
     2. **The current working set, packed as a final tar.gz** — mandatory and
        fail-closed: the pack runs through the backup seam BEFORE the row delete, so
        a pack failure aborts the whole delete and the working set is never silently
@@ -1269,12 +1271,16 @@ class DeleteServer:
                     # ref that physically exists on storage, regardless of whether a
                     # metadata row tracks it. This catches both row-tracked archives
                     # and orphans (archives written before their row committed, or
-                    # whose row commit failed). The newest DB row's ref is the
-                    # retained head; every other physical archive is deleted.
+                    # whose row commit failed). The newest DB row whose archive is
+                    # listed is the retained head (a newer row may be dangling,
+                    # issue #4815); every other physical archive is deleted.
                     backups = await self.uow.backups.list_for_server(server_id)
-                    head_ref = backups[0].storage_ref if backups else None
                     all_refs = await self.backup_store.list_archive_refs(
                         community_id=community_id, server_id=server_id
+                    )
+                    head_ref = next(
+                        (b.storage_ref for b in backups if b.storage_ref in all_refs),
+                        None,
                     )
                     # Each archive delete, and the record and the row delete below,
                     # rely on the lock (issue #3927).

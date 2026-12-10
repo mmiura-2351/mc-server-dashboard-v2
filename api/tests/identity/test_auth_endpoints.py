@@ -579,30 +579,44 @@ def test_me_with_invalid_token_returns_401() -> None:
 
 # --- Request-size caps on login (issue #3689) ---------------------------------
 #
-# A DoS bound only: 1024, not the 64-character username write cap, so a username
-# stored before that cap can still sign in.
+# The username's is 512, not the 64-character write cap, so a username stored
+# before that cap can still sign in, and a name the attempt store's index always
+# takes (issue #4760). The password's is a DoS bound of 1024.
 
 
-@pytest.mark.parametrize("field", ["username", "password"])
-def test_login_accepts_a_field_at_the_cap(field: str) -> None:
+@pytest.mark.parametrize(("field", "cap"), [("username", 512), ("password", 1024)])
+def test_login_accepts_a_field_at_the_cap(field: str, cap: int) -> None:
     fake = _Fake(error=InvalidCredentialsError())
     client = _client(login=fake)
     resp = client.post(
         "/api/auth/login",
-        json={"username": "alice", "password": "pw", field: "x" * 1024},
+        json={"username": "alice", "password": "pw", field: "x" * cap},
     )
     assert resp.status_code == 401
-    assert fake.calls[0][field] == "x" * 1024
+    assert fake.calls[0][field] == "x" * cap
 
 
-@pytest.mark.parametrize("field", ["username", "password"])
-def test_login_rejects_a_field_past_the_cap(field: str) -> None:
+@pytest.mark.parametrize(("field", "cap"), [("username", 512), ("password", 1024)])
+def test_login_rejects_a_field_past_the_cap(field: str, cap: int) -> None:
     fake = _Fake(error=InvalidCredentialsError())
     client = _client(login=fake)
     resp = client.post(
         "/api/auth/login",
-        json={"username": "alice", "password": "pw", field: "x" * 1025},
+        json={"username": "alice", "password": "pw", field: "x" * (cap + 1)},
     )
+    assert resp.status_code == 422
+    assert resp.json()["reason"] == "validation_error"
+    assert fake.calls == []
+
+
+# U+001C is whitespace to str.strip(), which the account lookup trims with.
+@pytest.mark.parametrize("username", ["   ", "\t\n", "\x1c"])
+def test_login_rejects_a_whitespace_only_username(username: str) -> None:
+    # The lookup trims the name to nothing: a malformed body, not a refused
+    # login (issue #4760).
+    fake = _Fake(error=InvalidCredentialsError())
+    client = _client(login=fake)
+    resp = client.post("/api/auth/login", json={"username": username, "password": "pw"})
     assert resp.status_code == 422
     assert resp.json()["reason"] == "validation_error"
     assert fake.calls == []

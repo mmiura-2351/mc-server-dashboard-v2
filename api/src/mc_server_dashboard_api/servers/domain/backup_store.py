@@ -65,7 +65,7 @@ class StoredArchive:
 class KeptArchive:
     """The archive ``DeleteServer`` kept under a server (issue #4165).
 
-    ``storage_ref`` is ``None`` when the server had no backup to keep.
+    ``storage_ref`` is ``None`` when the server had no backup archive to keep.
     """
 
     storage_ref: str | None
