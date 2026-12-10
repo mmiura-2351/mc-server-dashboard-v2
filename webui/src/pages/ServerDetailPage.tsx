@@ -1710,7 +1710,8 @@ interface ConfigRow {
   // from its display string. `undefined` for rows the user added.
   original?: unknown;
   // Set once the user edits this row's value (or key), so a save reparses the
-  // string instead of reusing `original`.
+  // string (or, for the MOTD, sends it as written) instead of reusing
+  // `original`.
   edited?: boolean;
 }
 
@@ -1783,11 +1784,14 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
       continue;
     }
     // An untouched loaded row keeps its original typed value; an edited or new
-    // row is parsed from its display string.
+    // row is parsed from its display string, except the MOTD, whose editor's
+    // text is stored as written (#4782).
     out[trimmed] =
       row.edited !== true && "original" in row
         ? row.original
-        : parseConfigValue(row.value);
+        : trimmed === MOTD_KEY
+          ? row.value
+          : parseConfigValue(row.value);
   }
   return out;
 }

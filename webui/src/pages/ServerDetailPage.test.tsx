@@ -2750,6 +2750,32 @@ describe("ServerDetailPage settings", () => {
     });
   });
 
+  // A MOTD that is wholly a JSON literal is still text: it is stored as
+  // written, not parsed as the generic override row's value is (#4782).
+  it.each(['"Welcome to Sakura"', "1.50", "null"])(
+    "saves the MOTD %s as the exact string typed (#4782)",
+    async (motd) => {
+      routeGet({ srv: { observed_state: "stopped" } });
+      mockApi.patch.mockResolvedValue(server());
+      renderPage();
+
+      await screen.findByText("survival");
+      openSettings();
+      fireEvent.click(screen.getByRole("button", { name: t("motd.add") }));
+      fireEvent.change(screen.getByRole("textbox", { name: t("motd.label") }), {
+        target: { value: motd },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("serverDetail.settings.save") }),
+      );
+
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+      expect(JSON.parse(mockApi.patch.mock.calls[0][1].body)).toEqual({
+        config: { motd },
+      });
+    },
+  );
+
   it("omits an unchanged game_port from the PATCH body (#4002)", async () => {
     // A port in the body makes the edit one that needs the server at rest, so
     // an unchanged port is left out, as an unchanged name is: a safe-keys-only
