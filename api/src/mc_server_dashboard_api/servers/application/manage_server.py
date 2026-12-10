@@ -99,6 +99,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
     JAR_KEY_CONFIG_FIELD,
     JAR_SOURCE_CONFIG_FIELD,
+    SYSTEM_JAR_CONFIG_FIELDS,
     CommunityId,
     DesiredState,
     ObservedState,
@@ -178,26 +179,22 @@ _RESERVED_CONFIG_KEYS = (
     | PLATFORM_MANAGED_KEYS
 )
 
-# System-managed JAR keys written by the start path (issue #1965). A subset of
-# ``_RESERVED_CONFIG_KEYS`` that is additionally stripped from client input
-# (the other reserved keys are user-settable platform knobs or validated
-# independently). A client-supplied value could pin an arbitrary pooled JAR,
-# bypassing version validation; silently stripped following the
-# Kubernetes/Stripe round-trip convention.
-_SYSTEM_MANAGED_JAR_KEYS = frozenset(
-    {JAR_KEY_CONFIG_FIELD, JAR_SOURCE_CONFIG_FIELD, JAR_DELIVERED_CONFIG_FIELD}
-)
-
 # The permission code the update gate evaluates. Kept as a bare string so this
 # application module stays free of community-context value objects; the edge maps
 # a denial to the 403 ``permission`` member.
 _SERVER_UPDATE_PERMISSION = "server:update"
 
 
+# The system-managed JAR keys written by the start path (issue #1965) are a subset
+# of ``_RESERVED_CONFIG_KEYS`` that is additionally stripped from client input
+# (the other reserved keys are user-settable platform knobs or validated
+# independently). A client-supplied value could pin an arbitrary pooled JAR,
+# bypassing version validation; silently stripped following the
+# Kubernetes/Stripe round-trip convention.
 def _strip_system_jar_keys(config: dict[str, Any]) -> None:
     """Remove system-managed JAR keys from client-supplied config in place (#1965)."""
 
-    for key in _SYSTEM_MANAGED_JAR_KEYS:
+    for key in SYSTEM_JAR_CONFIG_FIELDS:
         config.pop(key, None)
 
 
@@ -901,9 +898,11 @@ class UpdateServer:
                     raise ServerNotFoundError(str(server_id.value))
                 # Restore system-managed JAR keys from the existing config
                 # into the (already-stripped) client config before the diff,
-                # so they do not appear as "changed" (#1965).
+                # so they do not appear as "changed" (#1965). The write leaves
+                # them as the row holds them then, so a start that records its
+                # delivered JAR after this read keeps it (#4801).
                 if config is not None:
-                    for jar_key in _SYSTEM_MANAGED_JAR_KEYS:
+                    for jar_key in SYSTEM_JAR_CONFIG_FIELDS:
                         if jar_key in server.config:
                             config[jar_key] = server.config[jar_key]
                 # The config diff drives the at-rest gate (issue #115): it applies
