@@ -272,9 +272,19 @@ rows in the shared table are not pruned before their wider window elapses:
   The loop drives only the database, so it runs on every API process regardless of
   the control plane.
 
-`account_lockout` is bounded (one row per user) and needs no TTL; expired
-lockouts are recognised by `locked_until` in the past and need not be deleted
-eagerly.
+`account_lockout` has no TTL and no prune, and its size follows the names
+attempted, not the accounts. A name gets a row, keyed on the name folded with
+PostgreSQL `lower()` as the account lookup folds it, once its failures within
+`username_window_seconds` reach `username_threshold`, whether or not an account
+has that name: an unknown name locks like a known one (Section 2). Refused
+attempts are recorded as failures too, so the per-IP throttle does not stop a
+client from adding rows. A row stays until a successful login for its name
+deletes it; the only other delete is a login answered `503` taking back a row it
+wrote when no row stood before it (Section 2). A row whose `locked_until` has
+passed is kept on purpose: the lockout count it holds never expires and sets the
+length of the name's next lockout (Section 2 step 4), so deleting it would reset
+that name's back-off. The table therefore grows by one row for each distinct
+name failed `username_threshold` times.
 
 **Alternatives considered.**
 
