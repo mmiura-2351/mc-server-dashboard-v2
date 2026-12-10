@@ -417,6 +417,28 @@ async def test_create_rejects_invalid_cpu_allocation() -> None:
     assert uow.commits == 0
 
 
+async def test_create_rejects_snapshot_interval_override_above_maximum() -> None:
+    # Issue #4940: create validates the override as update does, so a server is
+    # never created with an interval the scheduler's due-time math overflows on.
+    uow = FakeUnitOfWork()
+    with pytest.raises(InvalidSnapshotIntervalError):
+        await CreateServer(
+            uow=uow,
+            clock=FakeClock(_NOW),
+            version_validator=FakeVersionValidator(),
+            file_store=FakeFileStore(),
+            port_range=_PORTS,
+        )(
+            community_id=CommunityId(uuid.uuid4()),
+            name="survival",
+            mc_edition="java",
+            mc_version="1.21.1",
+            server_type="vanilla",
+            config={"snapshot_interval_seconds": 31_536_001},
+        )
+    assert uow.commits == 0
+
+
 async def test_create_without_cpu_allocation_writes_no_key() -> None:
     # Default-unset: no cpu_millis key is written, behavior unchanged (#722).
     uow = FakeUnitOfWork()

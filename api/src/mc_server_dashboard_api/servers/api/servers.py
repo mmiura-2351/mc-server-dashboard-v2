@@ -647,6 +647,10 @@ async def create_server(
         # The request carried a retired platform key (``backup_interval_hours``,
         # #1840): the backup cadence moved to the general scheduler.
         raise _unprocessable("retired_config_key") from exc
+    except InvalidSnapshotIntervalError as exc:
+        # A snapshot-interval override outside the floor/maximum or not an
+        # integer, refused as on update (issue #4940).
+        raise _unprocessable("invalid_snapshot_interval") from exc
     except InvalidMemoryLimitError as exc:
         # A per-server memory limit outside the accepted shape/range (#705).
         raise _unprocessable("invalid_memory_limit") from exc

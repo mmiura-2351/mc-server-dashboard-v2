@@ -1887,6 +1887,9 @@ def get_create_server(
         port_range=_port_range(request),
         default_memory_limit_mb=mem_cfg.default_mb,
         max_memory_limit_mb=mem_cfg.max_mb,
+        # A snapshot-interval override on config is validated against the
+        # configured floor, as on update (issue #4940).
+        min_interval_seconds=get_settings(request).snapshot.min_interval_seconds,
         lifecycle_lock=get_lifecycle_lock(request),
     )
 
