@@ -4,7 +4,9 @@ A minimal operability surface guarded by the platform-admin axis (FR-AUTHZ-5)
 since the fleet is cross-community infrastructure, not community-scoped:
 
 - ``GET /workers`` lists the registered Workers with their advertised
-  capabilities, current liveness, and load (FR-WRK-2).
+  capabilities, current liveness, drain flag, and load (FR-WRK-2). The drain
+  flag stays set while a drained Worker is offline, where ``status`` reads
+  ``offline`` (issue #4804).
 - ``PUT``/``DELETE /workers/{worker_id}/drain`` set or clear a Worker's drain
   flag (FR-WRK-5, worker:manage); a draining Worker is excluded from placement
   AND its assigned servers are marked ``desired=stopped``. The reconciler then
@@ -75,6 +77,7 @@ class WorkerResponse(BaseModel):
     id: str
     version: str
     status: str
+    drained: bool
     assigned_count: int
     registered_at: UtcDatetime
     last_heartbeat_at: UtcDatetime
@@ -103,6 +106,7 @@ def _to_response(snapshot: WorkerSnapshot) -> WorkerResponse:
         id=snapshot.id.value,
         version=snapshot.version,
         status=snapshot.status.value,
+        drained=snapshot.drained,
         assigned_count=snapshot.assigned_count,
         registered_at=snapshot.registered_at,
         last_heartbeat_at=snapshot.last_heartbeat_at,

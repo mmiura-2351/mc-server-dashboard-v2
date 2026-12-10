@@ -149,6 +149,24 @@ def test_set_drain_marks_worker_draining_in_listing() -> None:
     assert worker["status"] == "draining"
 
 
+def test_listing_reports_drain_of_offline_worker() -> None:
+    # Issue #4804: liveness wins in `status`, so a drained Worker that has
+    # disconnected reads offline; the drain flag beside it still says drained,
+    # which is what lets the Workers page offer Undrain for it.
+    app, registry = _app(platform_admin=True, seed=False)
+    session = registry.register(make_worker(worker_id=_WORKER_UUID, at=_T0))
+    use_case = _drain_use_case(registry)
+    _shared_app.dependency_overrides[get_set_worker_drain] = lambda: use_case
+    client = _client(app)
+
+    assert client.put(f"/api/workers/{_WORKER_UUID}/drain").status_code == 200
+    registry.mark_disconnected(WorkerId(_WORKER_UUID), session)
+
+    worker = client.get("/api/workers").json()["workers"][0]
+    assert worker["status"] == "offline"
+    assert worker["drained"] is True
+
+
 def test_clear_drain_returns_worker_to_online() -> None:
     app, registry = _app(platform_admin=True, seed=False)
     registry.register(make_worker(worker_id=_WORKER_UUID, at=_T0))
