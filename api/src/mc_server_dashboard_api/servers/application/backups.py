@@ -185,6 +185,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
+from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     new_rcon_password,
@@ -665,6 +666,11 @@ class RestoreBackup:
     file_store: FileStore | None = None
     cache: PluginCacheStore | None = None
     clock: Clock | None = None
+    # The deployment's assignable Bedrock UDP window, or ``None`` when the Bedrock
+    # deployment gate is off (issue #1541), as InstallPlugin and ImportServer
+    # take it: a Geyser the plugin reconcile finds allocates the server's
+    # ``bedrock_port`` from it (issue #4823).
+    bedrock_port_range: PortRange | None = None
     # The deployment's public base URL, which the restored ``resource-pack`` line
     # points at (the same value :class:`AssignResourcePack` writes).
     public_base_url: str = ""

@@ -59,6 +59,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     PluginSource,
     ServerPlugin,
 )
+from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.value_objects import (
     CommunityId,
     DesiredState,
@@ -1208,6 +1209,50 @@ async def test_refused_corrupt_restore_leaves_plugin_rows_unchanged() -> None:
         )
 
     assert await plugins.list_for_server(server.id) == [tracked]
+
+
+# --- the Bedrock port follows Geyser (issue #4823) --------------------------
+
+
+@pytest.mark.parametrize(
+    ("geyser_in_backup", "port_before", "port_after"),
+    [
+        pytest.param(True, None, 19132, id="backup-adds-geyser"),
+        pytest.param(False, 19132, None, id="backup-removes-geyser"),
+    ],
+)
+async def test_a_restore_moves_the_bedrock_port_with_geyser(
+    geyser_in_backup: bool, port_before: int | None, port_after: int | None
+) -> None:
+    # A restore that brings Geyser back allocates the server's Bedrock port, as
+    # an install or an import does, and one that takes Geyser away frees the
+    # port, as an uninstall does (issues #1541, #4823).
+    server = _server()
+    server.bedrock_port = port_before
+    repo, backups, backup, archive = _seed_restore_fixture(server)
+    plugins = FakePluginRepository()
+    file_store = FakeFileStore()
+    if geyser_in_backup:
+        # The fake archive store publishes nothing, so the jar is put here.
+        file_store.files["mods/geyser.jar"] = _fabric_jar("geyser-fabric")
+    else:
+        geyser = _plugin(
+            server_id=server.id, rel_path="mods/geyser.jar", filename="geyser.jar"
+        )
+        geyser.mod_identifier = "geyser-fabric"
+        plugins.seed(geyser)
+    uow = FakeUnitOfWork(servers=repo, backups=backups, plugins=plugins)
+
+    await RestoreBackup(
+        uow=uow,
+        backup_store=archive,
+        file_store=file_store,
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+        bedrock_port_range=PortRange(start=19132, end=19141),
+    )(community_id=_COMMUNITY, server_id=server.id, backup_id=backup.id)
+
+    assert repo.by_id[server.id].bedrock_port == port_after
 
 
 # --- helpers ----------------------------------------------------------------
