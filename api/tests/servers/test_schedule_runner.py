@@ -3925,6 +3925,28 @@ async def test_a_start_its_pinned_worker_refuses_failed_and_names_why() -> None:
     assert _run_details(env, schedule) == ["pinned worker unavailable"]
 
 
+async def test_a_start_of_a_server_held_torn_failed_and_names_why() -> None:
+    # Issue #4811: a Worker holds the server's working set torn (#3204), so the
+    # start is refused before anything is written. The run names the hold as
+    # the HTTP start and the Worker's own refusal do.
+    env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
+    server = _stopped_server()
+    server.working_set_torn_worker_id = _WORKER
+    schedule = _schedule(
+        server,
+        action=ScheduleAction.START,
+        next_run_at=_NOW - dt.timedelta(seconds=10),
+    )
+    env.uow.servers.seed(server)
+    env.uow.schedules.seed(schedule)
+
+    await env.runner.tick()
+
+    assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
+    assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
+    assert _run_details(env, schedule) == ["working_set_torn"]
+
+
 async def test_a_start_the_worker_refused_failed() -> None:
     # A refusal StartServer compensates reverts the intent: the start definitely
     # did not happen and will not.
