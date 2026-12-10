@@ -2016,6 +2016,16 @@ table.data.schedules-runs td {
   margin: 0;
   padding: 0;
 }
+/* An empty folder's message is the button that opens its menu (#4784); it
+ * still reads as the message, with the keyboard focus ring. */
+button.file-empty-menu {
+  all: unset;
+}
+button.file-empty-menu:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
 .file-row {
   display: flex;
   align-items: center;

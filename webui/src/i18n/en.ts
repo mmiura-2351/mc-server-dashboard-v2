@@ -1145,6 +1145,7 @@ export const en = {
   "files.listError": "Could not list this directory. Try refreshing.",
   "files.openError": "Could not open this file.",
   "files.empty": "This directory is empty.",
+  "files.emptyMenuHint": "Folder actions: upload a file or create a folder",
   "files.noSelection": "Select a file to view or edit.",
   "files.truncated": "Listing truncated — too many entries to show them all.",
   "files.kind.symlink": "symlink",
@@ -2428,6 +2429,7 @@ export const en = {
     "{dependency} — no compatible Modrinth version found.",
   "plugins.resolve.apply": "Install dependencies",
   "plugins.resolve.cancel": "Cancel",
+  "plugins.resolve.retry": "Retry",
   "plugins.resolve.applied": "Dependencies installed.",
   "plugins.resolve.appliedWithFailures":
     "Some dependencies could not be installed.",
