@@ -56,11 +56,12 @@ class VanillaCatalog(VersionCatalog):
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
-            VersionRef(server_type=ServerType.VANILLA, version=str(entry["id"]))
+            VersionRef(server_type=ServerType.VANILLA, version=entry["id"])
             for entry in _versions(manifest)
             if entry.get("type") == "release"
-            and "id" in entry
-            and str(entry["id"]) not in _NO_SERVER_DOWNLOAD
+            and isinstance(entry.get("id"), str)
+            and entry["id"]
+            and entry["id"] not in _NO_SERVER_DOWNLOAD
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:

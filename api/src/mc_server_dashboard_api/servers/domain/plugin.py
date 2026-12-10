@@ -141,6 +141,15 @@ class ServerPlugin:
     compatible Minecraft versions. The phase-B validator reads these to surface
     missing required deps, conflicts, and MC-version mismatch.
 
+    ``provided_versions`` (issue #4743) maps ``mod_identifier`` and each id in
+    ``provides`` to the version the jar declares for it, parsed at ingest. A
+    dependency's version range is compared with it. ``version_number`` is the
+    catalog's label for the version and is not compared: it can differ from the
+    jar's own (``v5.4.113-fabric`` for ``5.4.113``), and a local upload has
+    none. An id with no entry has an unknown version (the jar declared none, or
+    the row was written before the field), and an unknown version is never a
+    finding.
+
     ``side`` (issue #1308) is where the content is needed -- ``server``,
     ``client``, or ``both`` -- auto-detected at ingest and manually overridable.
     It governs working-set presence: only a jar with side in {``server``,
@@ -178,6 +187,7 @@ class ServerPlugin:
     updated_at: dt.datetime
     mod_identifier: str | None = None
     provides: list[str] = field(default_factory=list)
+    provided_versions: dict[str, str] = field(default_factory=dict)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
     side: PluginSide = "both"

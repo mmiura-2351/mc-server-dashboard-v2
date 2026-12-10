@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mc_server_dashboard_api.servers.application.version_range import version_satisfies
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -86,14 +87,28 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
 class ProvidedSet:
     """What a server's installed plugins provide, in both dependency namespaces."""
 
-    versions: dict[str, str]
-    """Every manifest id a plugin provides, mapped to that plugin's version.
+    versions: dict[str, str | None]
+    """Every manifest id a plugin provides, mapped to the version it is provided at.
 
     A plugin provides its own ``mod_identifier`` and each id in its ``provides``
-    list, all at its ``version_number`` (``""`` when it has none). A plugin with
+    list, each at the version the jar declares for it, its ``provided_versions``
+    entry (issue #4743), and ``None`` when that version is unknown. A plugin with
     no parsed ``mod_identifier`` (no recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
+
+    def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
+        """Whether the set provides ``mod_id`` at a version in ``version_range``.
+
+        ``loader`` is the range dialect (:func:`version_satisfies`). An unknown
+        version satisfies any range (issue #4743): it cannot be evaluated, and
+        "I can't evaluate this" errs toward not-a-finding.
+        """
+
+        if mod_id not in self.versions:
+            return False
+        version = self.versions[mod_id]
+        return version is None or version_satisfies(version, version_range, loader)
 
     def has_project(self, project_id: str, slug: str | None) -> bool:
         """Whether a catalog dependency on ``project_id`` (``slug``) is present.
@@ -111,14 +126,12 @@ class ProvidedSet:
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
-    versions: dict[str, str] = {}
+    versions: dict[str, str | None] = {}
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
-        version = plugin.version_number or ""
-        versions[plugin.mod_identifier] = version
-        for pid in plugin.provides:
-            versions[pid] = version
+        for pid in (plugin.mod_identifier, *plugin.provides):
+            versions[pid] = plugin.provided_versions.get(pid)
     return ProvidedSet(
         versions=versions,
         project_ids=frozenset(

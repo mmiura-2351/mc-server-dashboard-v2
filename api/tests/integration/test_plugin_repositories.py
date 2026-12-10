@@ -12,10 +12,10 @@ catch (issue #1329):
 * ``get_by_rel_path`` and its ``.disabled``-suffix normalization (issue #1316) --
   a clean path and its disabled variant share one per-server slot, with an
   exact-path match preferred over its suffix sibling.
-* a full round-trip of the columns added across #1306/#1307/#1308/#1321
-  (``sha256``, ``mod_identifier``, ``provides``, ``dependencies``,
-  ``mc_versions``, ``side``, ``catalog_dependencies``), so the SQL adapter cannot
-  drift from the fake without a test catching it.
+* a full round-trip of the columns added across #1306/#1307/#1308/#1321/#4743
+  (``sha256``, ``mod_identifier``, ``provides``, ``provided_versions``,
+  ``dependencies``, ``mc_versions``, ``side``, ``catalog_dependencies``), so the
+  SQL adapter cannot drift from the fake without a test catching it.
 """
 
 from __future__ import annotations
@@ -272,6 +272,7 @@ async def test_round_trip_persists_all_columns(engine: AsyncEngine) -> None:
         updated_at=_NOW,
         mod_identifier="fabric-api",
         provides=["fabric"],
+        provided_versions={"fabric-api": "0.100.0+1.21", "fabric": "0.100.0+1.21"},
         dependencies=[
             {
                 "mod_identifier": "fabricloader",
@@ -439,6 +440,7 @@ async def test_update_rewrites_columns(engine: AsyncEngine) -> None:
         sha256="newhash",
         mod_identifier="foo",
         provides=["foo-alias"],
+        provided_versions={"foo": "2.0.0", "foo-alias": "2.0.0"},
         dependencies=[{"mod_identifier": "bar", "required": False, "conflict": True}],
         mc_versions=["1.21.1"],
         side="both",

@@ -1131,6 +1131,7 @@ async def _reconcile_plugins(
                 )
                 plugin.mod_identifier = manifest.mod_identifier or None
                 plugin.provides = manifest.provides
+                plugin.provided_versions = manifest.provided_versions
                 plugin.dependencies = manifest.dependencies
                 plugin.mc_versions = manifest.mc_versions
                 plugin.side = manifest.side
@@ -1315,6 +1316,7 @@ async def _ingest_ghost(
         updated_at=ts,
         mod_identifier=manifest.mod_identifier or None,
         provides=manifest.provides,
+        provided_versions=manifest.provided_versions,
         dependencies=manifest.dependencies,
         mc_versions=manifest.mc_versions,
         side=manifest.side,
@@ -1893,27 +1895,6 @@ def download_grant_resource(
     """
 
     return f"backup-download:{community_id}:{server_id}:{backup_id}"
-
-
-@dataclass(frozen=True)
-class ResolveBackup:
-    """Load one community-scoped backup's metadata (issue #2313).
-
-    Exists so the download-grant mint endpoint can 404 an unknown or cross-server
-    backup id through the exact same lookup the download itself uses — a grant is
-    never minted for a backup the caller could not have downloaded.
-    """
-
-    uow: UnitOfWork
-
-    async def __call__(
-        self,
-        *,
-        community_id: CommunityId,
-        server_id: ServerId,
-        backup_id: BackupId,
-    ) -> Backup:
-        return await _load_backup(self.uow, community_id, server_id, backup_id)
 
 
 @dataclass(frozen=True)

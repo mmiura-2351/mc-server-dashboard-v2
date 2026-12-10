@@ -1141,8 +1141,15 @@ export interface paths {
          *     download re-runs the full ``backup:read`` gate on redemption.
          *
          *     The URL is relative because the Web UI is same-origin by design
-         *     (WEBUI_SPEC.md Section 7.7). An unknown / cross-server backup is 404, through
-         *     the same lookup the download uses (no existence signal).
+         *     (WEBUI_SPEC.md Section 7.7).
+         *
+         *     The pre-flight is the download's own: the row lookup, then the archive's size
+         *     from the store, the stat or HEAD the download's ``HEAD`` probe makes (issue
+         *     #4758). So an unknown / cross-server backup is 404 (no existence signal), as is
+         *     a row whose archive is missing, and a store outage is 503
+         *     ``storage_unavailable``; none of them gets a grant. The Web UI mints first, so
+         *     a grant for a download that cannot succeed would have the browser save the
+         *     download's ``problem+json`` under the archive's filename.
          *
          *     Nothing is audited here: bytes leave the system at redemption, which records
          *     ``backup:download`` with this same subject as actor.
@@ -1474,7 +1481,9 @@ export interface paths {
          *     same 404 / 409 the download returns is returned here instead, and the 409
          *     records the DENIED ``server:export`` row the download would have recorded —
          *     once the Web UI mints first the download is never reached, and the denial
-         *     would otherwise vanish from the audit log.
+         *     would otherwise vanish from the audit log. The pre-flight also lists the
+         *     working-set root, the zip's first store call, so a store outage is the
+         *     download's 503 ``storage_unavailable`` (issue #4758).
          *
          *     Nothing is audited on success: bytes leave the system at redemption, which
          *     records ``server:export`` with this same subject as actor.

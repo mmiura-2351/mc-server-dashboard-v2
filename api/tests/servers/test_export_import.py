@@ -267,7 +267,7 @@ async def test_export_refuses_a_server_a_worker_still_holds(
                 community_id=CommunityId(community), server_id=ServerId(server_id)
             )
         else:
-            await ResolveServerExport(uow=uow)(
+            await ResolveServerExport(uow=uow, file_store=store)(
                 community_id=CommunityId(community), server_id=ServerId(server_id)
             )
 
@@ -1239,6 +1239,7 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=["fabric-api-base"],
+        provided_versions={mod_identifier: "1.0.0", "fabric-api-base": "1.0.0"},
         dependencies=[
             {
                 "mod_identifier": "minecraft",
@@ -1352,6 +1353,7 @@ async def test_import_recreates_plugin_records_from_metadata() -> None:
     assert p.source is PluginSource.MODRINTH
     assert p.source_project_id == "proj-1"
     assert p.provides == ["fabric-api-base"]
+    assert p.provided_versions == {"fabric-api": "1.0.0", "fabric-api-base": "1.0.0"}
     assert p.side == "both"
     assert p.catalog_dependencies == plugin.catalog_dependencies
     assert p.dependencies == plugin.dependencies
@@ -1662,6 +1664,11 @@ def _nested(levels: int) -> object:
         pytest.param(_plugin_entry(mc_versions=[5]), id="mc-versions-of-numbers"),
         pytest.param(
             _plugin_entry(catalog_dependencies=5), id="catalog-dependencies-a-number"
+        ),
+        # ...and provided_versions an object of the versions it compares (#4743).
+        pytest.param(_plugin_entry(provided_versions=["a"]), id="versions-a-list"),
+        pytest.param(
+            _plugin_entry(provided_versions={"a": 1}), id="versions-of-numbers"
         ),
         # A display name is fitted from the file's name when the entry's shows
         # nothing, so a file's name that shows nothing either refuses the entry.

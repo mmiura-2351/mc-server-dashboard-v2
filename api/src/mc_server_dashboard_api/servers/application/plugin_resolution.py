@@ -16,7 +16,8 @@ via :class:`InstallFromCatalog`).
 Classification of each required dependency:
 
 * ``already_satisfied`` -- the installed set already provides the id at a version
-  in range (the dep is not a finding). A catalog dependency, keyed by project
+  in range, or at a version the jar did not record (issue #4743) (the dep is
+  not a finding). A catalog dependency, keyed by project
   id, is satisfied by an installed plugin with that ``source_project_id``, or by
   one whose manifest id is the project's slug, as a jar uploaded by hand has
   (issue #4742). Re-running after apply yields this, so apply is idempotent.
@@ -246,13 +247,10 @@ def resolve_dependencies(
     """
 
     loader = _loader_dialect(server_type)
-    provided = provided_set(plugins).versions
+    provided = provided_set(plugins)
     entries: list[ResolutionEntry] = []
     for dep in _required_deps(plugins):
-        present = provided.get(dep.identifier)
-        if present is not None and version_satisfies(
-            present, dep.version_range, loader
-        ):
+        if provided.satisfies(dep.identifier, dep.version_range, loader):
             entries.append(
                 ResolutionEntry(dep.identifier, dep.version_range, "already_satisfied")
             )
@@ -285,6 +283,11 @@ def _select_import_version(
     re-checked here, in the depending plugin's loader dialect. The newest
     ``version_number`` wins; the ``version_id`` breaks ties for determinism.
     ``None`` when no version qualifies.
+
+    The range is checked against the catalog's ``version_number`` label, not the
+    version the jar declares, which an installed plugin is compared by (issue
+    #4743): a candidate's jar is not downloaded until it is installed. A label
+    such as ``v5.4.113-fabric`` can therefore miss a range its jar meets.
     """
 
     candidates = [
@@ -630,11 +633,10 @@ async def resolve_closure(
                 continue
             visited.add(dep.identifier)
 
-            present = provided.versions.get(dep.identifier)
             if (
-                present is not None
-                and version_satisfies(present, dep.version_range, range_loader)
-            ) or dep.identifier in provided.project_ids:
+                provided.satisfies(dep.identifier, dep.version_range, range_loader)
+                or dep.identifier in provided.project_ids
+            ):
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,

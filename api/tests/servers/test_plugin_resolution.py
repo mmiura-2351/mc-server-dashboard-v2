@@ -113,7 +113,7 @@ def _plugin(
     server_id: ServerId,
     mod_identifier: str | None = "mod-a",
     provides: list[str] | None = None,
-    version_number: str = "1.0.0",
+    version: str = "1.0.0",
     dependencies: list[dict[str, object]] | None = None,
     mc_versions: list[str] | None = None,
     source: PluginSource = PluginSource.LOCAL,
@@ -131,7 +131,7 @@ def _plugin(
         source=source,
         source_project_id=source_project_id,
         source_version_id=None,
-        version_number=version_number,
+        version_number=None,
         checksum_sha512=None,
         sha256=None,
         size_bytes=10,
@@ -141,6 +141,12 @@ def _plugin(
         updated_at=_NOW,
         mod_identifier=mod_identifier,
         provides=provides or [],
+        # The jar's declared version, for its own id and each alias (#4743).
+        provided_versions=(
+            dict.fromkeys([mod_identifier, *(provides or [])], version)
+            if mod_identifier
+            else {}
+        ),
         dependencies=dependencies or [],
         mc_versions=mc_versions if mc_versions is not None else ["1.20.4"],
         catalog_dependencies=catalog_dependencies or [],
@@ -264,9 +270,7 @@ class TestResolveDependencies:
             mod_identifier="mod-a",
             dependencies=[_dep("fabric-api", version_range=">=0.90.0")],
         )
-        fabric = _plugin(
-            server_id=sid, mod_identifier="fabric-api", version_number="0.92.0"
-        )
+        fabric = _plugin(server_id=sid, mod_identifier="fabric-api", version="0.92.0")
         plan = resolve_dependencies(
             server_type="fabric", mc_version="1.20.4", plugins=[a, fabric]
         )
@@ -307,9 +311,7 @@ class TestResolveDependencies:
             mod_identifier="mod-a",
             dependencies=[_dep("fabric-api", version_range=">=0.95.0")],
         )
-        fabric = _plugin(
-            server_id=sid, mod_identifier="fabric-api", version_number="0.92.0"
-        )
+        fabric = _plugin(server_id=sid, mod_identifier="fabric-api", version="0.92.0")
         plan = resolve_dependencies(
             server_type="fabric", mc_version="1.20.4", plugins=[a, fabric]
         )
@@ -566,7 +568,7 @@ class TestResolvePluginDependencies:
         fabric = _plugin(
             server_id=server.id,
             mod_identifier="fabric-api",
-            version_number="0.92.0",
+            version="0.92.0",
         )
         _seed(uow, server, a, fabric)
         catalog = FakeCatalogProvider()
@@ -1396,7 +1398,7 @@ class TestApplyPluginResolution:
         fabric = _plugin(
             server_id=server.id,
             mod_identifier="fabric-api",
-            version_number="0.92.0",
+            version="0.92.0",
         )
         _seed(uow, server, a, fabric)
         catalog = FakeCatalogProvider()

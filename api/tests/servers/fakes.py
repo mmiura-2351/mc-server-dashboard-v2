@@ -1842,15 +1842,16 @@ class FakePluginRepository(PluginRepository):
         # values, and a reader's SELECT materializes a fresh entity, so no
         # in-memory edit may cross this boundary either way.
         #
-        # Copy depth: a new entity plus the four jsonb list columns copied all
-        # the way down. Those are the entity's only mutable fields (everything
-        # else is a scalar, an enum, or a frozen id). ``dependencies`` and
+        # Copy depth: a new entity plus the five jsonb columns copied all the
+        # way down. Those are the entity's only mutable fields (everything else
+        # is a scalar, an enum, or a frozen id). ``dependencies`` and
         # ``catalog_dependencies`` hold dicts, so a one-level copy would still
         # let an in-place edit of an element reach an already-written row; the
         # adapter serializes each column whole, so it cannot.
         return replace(
             plugin,
             provides=deepcopy(plugin.provides),
+            provided_versions=deepcopy(plugin.provided_versions),
             dependencies=deepcopy(plugin.dependencies),
             mc_versions=deepcopy(plugin.mc_versions),
             catalog_dependencies=deepcopy(plugin.catalog_dependencies),

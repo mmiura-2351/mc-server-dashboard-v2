@@ -24,6 +24,9 @@ from mc_server_dashboard_api.servers.application.catalog import (
     side_from_modrinth,
 )
 from mc_server_dashboard_api.servers.application.plugin_manifest import ParsedManifest
+from mc_server_dashboard_api.servers.application.plugin_validation import (
+    validate_plugin_set,
+)
 from mc_server_dashboard_api.servers.domain.catalog_provider import (
     CatalogDependency,
     CatalogFile,
@@ -410,7 +413,84 @@ async def test_install_from_catalog_parses_manifest() -> None:
     )
     assert plugin.mod_identifier == "fabric-api"
     assert plugin.provides == ["fabric-api-base"]
+    assert plugin.provided_versions == {
+        "fabric-api": "0.92.0",
+        "fabric-api-base": "0.92.0",
+    }
     assert plugin.mc_versions == ["1.20.4"]
+
+
+async def test_a_catalog_install_is_compared_by_the_jar_version() -> None:
+    # Modrinth labels this LuckPerms version ``v5.4.113-fabric``; its jar
+    # declares ``5.4.113``, which is what a dependency range refers to (issue
+    # #4743).
+    import io
+    import json
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "fabric.mod.json", json.dumps({"id": "luckperms", "version": "5.4.113"})
+        )
+    jar = buf.getvalue()
+
+    uow = FakeUnitOfWork()
+    server = _server()
+    uow.servers.seed(server)
+    dependant = replace(
+        _plugin(
+            server_id=server.id,
+            source=PluginSource.LOCAL,
+            source_project_id=None,
+            source_version_id=None,
+            version_number=None,
+            rel_path="mods/mod-a.jar",
+            filename="mod-a.jar",
+            display_name="Mod A",
+        ),
+        mod_identifier="mod-a",
+        dependencies=[
+            {
+                "mod_identifier": "luckperms",
+                "version_range": ">=5.4.0",
+                "required": True,
+                "conflict": False,
+            }
+        ],
+    )
+    uow.plugins.seed(dependant)
+
+    project = _project(project_id="Vebnzrzj", slug="luckperms", title="LuckPerms")
+    version, _ = _version(
+        version_number="v5.4.113-fabric",
+        filename="LuckPerms-Fabric-5.4.113.jar",
+        file_content=jar,
+    )
+    catalog = FakeCatalogProvider()
+    catalog.seed_project(project, [version])
+    catalog.seed_file(version.files[0].url, jar)
+
+    await InstallFromCatalog(
+        uow=uow,
+        catalog=catalog,
+        file_store=FakeFileStore(),
+        cache=FakePluginCacheStore(),
+        clock=FakeClock(_NOW),
+    )(
+        community_id=_COMMUNITY,
+        server_id=server.id,
+        project_id="Vebnzrzj",
+        version_id="ver-1",
+    )
+
+    result = validate_plugin_set(
+        server_type="fabric",
+        mc_version="1.20.4",
+        plugins=await uow.plugins.list_for_server(server.id),
+    )
+    assert result.missing_deps == []
+    assert result.version_unsatisfied == []
 
 
 async def test_install_from_catalog_captures_required_catalog_deps() -> None:
@@ -1742,6 +1822,8 @@ async def test_update_plugin_reparses_manifest() -> None:
     assert result.mod_identifier == "fabric-api"
     deps = {d["mod_identifier"]: d for d in result.dependencies}
     assert "newdep" in deps
+    # The new jar's own version, which ranges are compared with (issue #4743).
+    assert result.provided_versions == {"fabric-api": "0.93.0"}
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["downloaded", "cached"])
