@@ -131,7 +131,8 @@ done
 
 echo "==> booting the API on $API_URL"
 setsid bash -c "cd api && exec uv run uvicorn mc_server_dashboard_api.app:create_app \
-  --factory --host 127.0.0.1 --port '$API_PORT'" >"$UVICORN_LOG" 2>&1 &
+  --factory --host 127.0.0.1 --port '$API_PORT' --no-proxy-headers" \
+  >"$UVICORN_LOG" 2>&1 &
 uvicorn_pid=$!
 
 echo "==> waiting for the API to be ready"

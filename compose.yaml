@@ -390,8 +390,8 @@ services:
     # NO stop_grace_period, and this is the one service where that is the answer
     # (issue #2934, owner decision 2026-09-23). The worker and the relay each got
     # a value because each has a FINITE code-level bound to cover — 550 s and
-    # ~40 s. The api has none to match: uvicorn keeps its defaults (serve.py
-    # passes only the bind), so its graceful shutdown waits on in-flight requests
+    # ~40 s. The api has none to match: serve.py gives uvicorn no shutdown
+    # timeout, so its graceful shutdown waits on in-flight requests
     # indefinitely, and a data-plane snapshot upload outlives any value worth
     # setting. There is no number that is "the bound" here, only an arbitrary one.
     # Nothing durable rides on it either: killing an upload is a failed upload the

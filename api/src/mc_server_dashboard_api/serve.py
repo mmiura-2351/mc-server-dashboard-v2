@@ -42,14 +42,22 @@ def main() -> None:
     # and handing over the instance would let uvicorn's ``dictConfig`` land on
     # top of the configured handler instead.
     #
-    # Everything except host/port stays at uvicorn's defaults, matching the CLI
-    # invocation this replaces — notably ``ws="auto"``, which is what lets the
-    # installed ``websockets`` back the ``/events`` sockets (issue #507).
+    # Everything except host/port and proxy_headers stays at uvicorn's defaults,
+    # matching the CLI invocation this replaces — notably ``ws="auto"``, which is
+    # what lets the installed ``websockets`` back the ``/events`` sockets (issue
+    # #507).
+    #
+    # ``proxy_headers=False``: uvicorn's default replaces a loopback peer's
+    # address with its ``X-Forwarded-For`` hop (``FORWARDED_ALLOW_IPS``) before
+    # the app sees it, a trust list ``auth.proxy.*`` neither names nor controls.
+    # Off, the app gets the real peer and ``auth.proxy.*`` is the only trust list
+    # (SECURITY.md Section 4, issue #4767).
     uvicorn.run(
         lambda: create_app(settings),
         factory=True,
         host=settings.server.host,
         port=settings.server.http_port,
+        proxy_headers=False,
     )
 
 

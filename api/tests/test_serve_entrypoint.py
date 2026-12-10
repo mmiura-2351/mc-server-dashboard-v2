@@ -15,16 +15,21 @@ restating ``8000``.
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from mc_server_dashboard_api import serve
+from mc_server_dashboard_api.dependencies import get_client_ip
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCKERFILE = _REPO_ROOT / "api" / "Dockerfile"
@@ -91,6 +96,58 @@ def test_main_defaults_to_the_image_bind(monkeypatch: pytest.MonkeyPatch) -> Non
 
     assert captured["host"] == "0.0.0.0"
     assert captured["port"] == 8000
+
+
+def test_a_loopback_peer_cannot_name_its_client_ip_in_x_forwarded_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``auth.proxy.*`` is the only list of trusted proxies (issue #4767).
+
+    uvicorn keeps a trust list of its own: unless told otherwise, it replaces
+    the peer address with the ``X-Forwarded-For`` hop when the peer is
+    ``127.0.0.1`` or ``::1``, before the app sees the request. Under the default
+    ``auth.proxy`` the per-IP login throttle then counted whatever address a
+    loopback caller wrote in the header (SECURITY.md Section 4). Served by a
+    real uvicorn with the options ``serve.main`` passes.
+    """
+
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    captured = _capture_uvicorn_run(monkeypatch)
+    options = {k: v for k, v in captured.items() if k not in ("app", "host", "port")}
+    resolved: list[str | None] = []
+
+    def factory() -> FastAPI:
+        app: FastAPI = captured["app"]()
+
+        def probe(client_ip: str | None = Depends(get_client_ip)) -> None:
+            resolved.append(client_ip)
+
+        app.add_api_route("/probe", probe)
+        return app
+
+    sock = socket.create_server(("127.0.0.1", 0))
+    # log_config=None: uvicorn's own dictConfig would outlive this test.
+    server = uvicorn.Server(uvicorn.Config(factory, **options, log_config=None))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started:
+            assert thread.is_alive(), "the API server did not start"
+            assert time.monotonic() < deadline, "the API server did not start"
+            time.sleep(0.01)
+        httpx2.get(
+            f"http://127.0.0.1:{sock.getsockname()[1]}/probe",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+            timeout=10.0,
+        )
+    finally:
+        server.should_exit = True
+        thread.join(timeout=30)
+        sock.close()
+    assert not thread.is_alive(), "the API server did not stop"
+
+    assert resolved == ["127.0.0.1"]
 
 
 def test_a_settings_error_at_startup_prints_no_part_of_a_secret() -> None:
