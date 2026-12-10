@@ -8,6 +8,8 @@ on:
       - "proto/mcsd/**"
       - "Makefile"
       - ".github/workflows/worker.yml"
+      # The worker's stop_grace_period, pinned by cmd/worker/stopgrace_test.go.
+      - "compose.yaml"
   push:
     branches: [main]
     paths:
@@ -16,6 +18,8 @@ on:
       - "proto/mcsd/**"
       - "Makefile"
       - ".github/workflows/worker.yml"
+      # The worker's stop_grace_period, pinned by cmd/worker/stopgrace_test.go.
+      - "compose.yaml"
 
 permissions:
   contents: read
