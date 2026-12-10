@@ -21,6 +21,11 @@ Classification of each required dependency:
   id, is satisfied by an installed plugin with that ``source_project_id``, or by
   one whose manifest id is the project's slug, as a jar uploaded by hand has
   (issue #4742). Re-running after apply yields this, so apply is idempotent.
+* ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
+  only disabled plugins provide it (issue #4744). A disabled jar is
+  ``<name>.jar.disabled``, which the loader does not load. The user enables
+  one; apply never imports the dep. A disabled plugin's own requirements are
+  met by any plugin, enabled or not, as the validator judges them.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range. The concrete ``will_import``
@@ -111,6 +116,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ResolutionStatus = Literal[
     "already_satisfied",
+    "needs_enable",
     "needs_import",
     "unresolvable",
     "depth_exceeded",
@@ -454,6 +460,8 @@ class _FrontierDep:
     depth: int
     required_by: str | None
     """The id whose resolution surfaced this edge (``None`` at depth 0)."""
+    slug: str | None = None
+    """The project's slug an installed plugin's catalog dep stores, if any."""
 
     @property
     def is_catalog_edge(self) -> bool:
@@ -507,7 +515,10 @@ def _catalog_frontier(
     project is already installed (by ``source_project_id``, or by a manifest id
     equal to its stored slug, issue #4742) or already queued by a manifest dep
     that captured the same ``project_id`` is skipped, so a project needed via
-    both a manifest dep and a catalog dep is planned/imported once.
+    both a manifest dep and a catalog dep is planned/imported once. For an
+    enabled plugin's dep, only an enabled plugin counts as installed (issue
+    #4744): one only disabled plugins have is queued, and the walk classifies it
+    ``needs_enable`` by the slug it carries.
     """
 
     manifest_project_ids = {f.project_id for f in manifest_frontier if f.project_id}
@@ -516,7 +527,7 @@ def _catalog_frontier(
     for plugin in plugins:
         for dep in required_catalog_deps(plugin):
             if (
-                provided.has_project(dep.project_id, dep.slug)
+                provided.has_project(dep.project_id, dep.slug, enabled=plugin.enabled)
                 or dep.project_id in manifest_project_ids
                 or dep.project_id in seen
             ):
@@ -529,9 +540,41 @@ def _catalog_frontier(
                     project_id=dep.project_id,
                     depth=0,
                     required_by=None,
+                    slug=dep.slug,
                 )
             )
     return frontier
+
+
+def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
+    """The dep ids an enabled plugin requires, in both namespaces (issue #4744).
+
+    Manifest deps by mod id, catalog deps by project id: the keys the walk
+    classifies them by.
+    """
+
+    ids: set[str] = set()
+    for plugin in plugins:
+        if not plugin.enabled:
+            continue
+        ids.update(
+            dep.identifier
+            for dep in _frontier_from_plugin(plugin, depth=0, required_by=None)
+        )
+        ids.update(dep.project_id for dep in required_catalog_deps(plugin))
+    return ids
+
+
+def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
+    """Whether ``dep`` is installed, but only on disabled plugins (issue #4744)."""
+
+    installed = dep.identifier in provided.versions or provided.has_project(
+        dep.identifier, dep.slug
+    )
+    loaded = dep.identifier in provided.enabled_ids or provided.has_project(
+        dep.identifier, dep.slug, enabled=True
+    )
+    return installed and not loaded
 
 
 def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str]]:
@@ -619,6 +662,11 @@ async def resolve_closure(
     # the project's slug, known once the lookup below has fetched the project,
     # is a manifest id the set provides (issue #4742).
     provided = provided_set(plugins)
+    # A dep an enabled plugin requires, or an import (enabled once installed),
+    # needs a loaded copy: only an enabled plugin's jar is loaded (issue #4744).
+    # Decided per id before the walk, since the walk classifies an id once,
+    # whichever requirer it meets first.
+    enabled_required = _enabled_requirements(plugins)
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
@@ -632,6 +680,19 @@ async def resolve_closure(
             if dep.identifier in visited:
                 continue
             visited.add(dep.identifier)
+
+            loaded = dep.depth > 0 or dep.identifier in enabled_required
+            if loaded and _only_disabled_provide(provided, dep):
+                entries.append(
+                    ResolutionEntry(
+                        dep.identifier,
+                        dep.version_range,
+                        "needs_enable",
+                        depth=dep.depth,
+                        required_by=dep.required_by,
+                    )
+                )
+                continue
 
             if (
                 provided.satisfies(dep.identifier, dep.version_range, range_loader)
@@ -674,11 +735,19 @@ async def resolve_closure(
                 and dep.is_catalog_edge
                 and provided.has_project(will_import.project_id, will_import.slug)
             ):
+                found: ResolutionStatus = (
+                    "needs_enable"
+                    if loaded
+                    and not provided.has_project(
+                        will_import.project_id, will_import.slug, enabled=True
+                    )
+                    else "already_satisfied"
+                )
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
                         dep.version_range,
-                        "already_satisfied",
+                        found,
                         depth=dep.depth,
                         required_by=dep.required_by,
                     )

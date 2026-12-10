@@ -2399,6 +2399,11 @@ export const en = {
     "{mod} requires {dependency} ({range}), which is not installed.",
   "plugins.validation.missingCatalogDep":
     "{mod} requires {dependency}, which is not installed.",
+  // A dependency only disabled plugins provide (issue #4744).
+  "plugins.validation.missingDepDisabled":
+    "{mod} requires {dependency} ({range}), which is installed but disabled.",
+  "plugins.validation.missingCatalogDepDisabled":
+    "{mod} requires {dependency}, which is installed but disabled.",
   "plugins.validation.versionUnsatisfied":
     "{mod} requires {dependency} ({range}), but the installed {present} does not satisfy it.",
   "plugins.validation.conflict": "{mod} conflicts with {other}.",
@@ -2413,6 +2418,8 @@ export const en = {
   "plugins.resolve.importItem": "{dependency} → {project} {version}",
   "plugins.resolve.satisfiedHeading": "Already satisfied",
   "plugins.resolve.satisfiedItem": "{dependency}",
+  "plugins.resolve.needsEnableHeading": "Installed but disabled",
+  "plugins.resolve.needsEnableItem": "{dependency} — enable it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with an installed plugin.",

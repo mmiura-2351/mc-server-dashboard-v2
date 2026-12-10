@@ -4326,6 +4326,8 @@ export interface components {
          * @description A required Modrinth catalog dep no installed project covers (issue #1321).
          */
         MissingCatalogDependencyResponse: {
+            /** Disabled */
+            disabled: boolean;
             /** Mod Id */
             mod_id: string;
             /** Project Id */
@@ -4339,6 +4341,8 @@ export interface components {
         MissingDependencyResponse: {
             /** Depends On */
             depends_on: string;
+            /** Disabled */
+            disabled: boolean;
             /** Mod Id */
             mod_id: string;
             /** Version Range */

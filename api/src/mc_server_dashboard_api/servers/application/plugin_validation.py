@@ -10,7 +10,10 @@ Five finding kinds:
   ``mod_identifier`` is not present anywhere in the set. A dependency's id is
   present when it appears as some plugin's ``mod_identifier`` *or* in that
   plugin's ``provides`` list. This catches the canonical "Fabric API entirely
-  absent" failure.
+  absent" failure. An enabled plugin's dependency that only disabled plugins
+  provide is listed too, with ``disabled`` set: a disabled jar is
+  ``<name>.jar.disabled``, which the loader does not load (issue #4744). A
+  disabled plugin's own requirements are met by any plugin, enabled or not.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
   Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
   the set. Catalog deps live in a different namespace from manifest deps: they
@@ -19,7 +22,9 @@ Five finding kinds:
   set provides, as a jar uploaded by hand does (issue #4742). Many mods (e.g.
   Roughly Enough Items) declare deps only in their Modrinth metadata, not the
   jar manifest, so this surfaces what the manifest-driven ``missing_deps``
-  cannot. Captured at ingest.
+  cannot. Captured at ingest. As for ``missing_deps``, only an enabled plugin
+  meets an enabled plugin's catalog dependency, and one only disabled plugins
+  meet is listed with ``disabled`` set (issue #4744).
 * ``version_unsatisfied`` -- the dependency's target id **is** present, but no
   version a copy of it declares (``provided_versions``, issues #4743, #4745)
   satisfies the required ``version_range``. The range is evaluated by
@@ -79,11 +84,16 @@ def _loader_dialect(server_type: str) -> str:
 
 @dataclass(frozen=True)
 class MissingDependency:
-    """A required dependency of ``mod_id`` that nothing in the set provides."""
+    """A required dependency of ``mod_id`` that nothing in the set provides.
+
+    ``disabled`` is set when ``mod_id`` is enabled and only disabled plugins
+    provide the dependency (issue #4744): it is installed, but not loaded.
+    """
 
     mod_id: str
     depends_on: str
     version_range: str
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,12 +104,14 @@ class MissingCatalogDependency:
     ``mod_identifier`` deps). ``slug`` / ``title`` are the dep project's
     human-readable label, captured at ingest so display needs no extra round-trip
     (either may be ``None`` if the catalog did not return it at install time).
+    ``disabled`` is set as on :class:`MissingDependency` (issue #4744).
     """
 
     mod_id: str
     project_id: str
     slug: str | None
     title: str | None
+    disabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,12 +192,16 @@ def _required_dep_findings(
                 continue
             raw_range = dep.get("version_range")
             version_range = raw_range if isinstance(raw_range, str) else ""
-            if target not in provided.versions:
+            # An enabled plugin needs a loaded copy: only an enabled plugin's
+            # jar is loaded (issue #4744). Then the range is not compared.
+            only_disabled = plugin.enabled and target not in provided.enabled_ids
+            if target not in provided.versions or only_disabled:
                 missing.append(
                     MissingDependency(
                         mod_id=plugin.mod_identifier,
                         depends_on=target,
                         version_range=version_range,
+                        disabled=target in provided.versions,
                     )
                 )
                 continue
@@ -210,8 +226,9 @@ def _missing_catalog_deps(
 
     Evaluated only for Modrinth-sourced plugins (a local upload has no catalog
     deps). A dep is satisfied when :meth:`ProvidedSet.has_project` finds its
-    project, by id or by slug; otherwise it is a missing-dependency finding
-    carrying the dep project's slug/title for display.
+    project, by id or by slug, on an enabled plugin when the requirer is enabled
+    (issue #4744); otherwise it is a missing-dependency finding carrying the dep
+    project's slug/title for display.
     """
 
     findings: list[MissingCatalogDependency] = []
@@ -219,7 +236,7 @@ def _missing_catalog_deps(
         if not plugin.mod_identifier:
             continue
         for dep in required_catalog_deps(plugin):
-            if provided.has_project(dep.project_id, dep.slug):
+            if provided.has_project(dep.project_id, dep.slug, enabled=plugin.enabled):
                 continue
             findings.append(
                 MissingCatalogDependency(
@@ -227,6 +244,7 @@ def _missing_catalog_deps(
                     project_id=dep.project_id,
                     slug=dep.slug,
                     title=dep.title,
+                    disabled=provided.has_project(dep.project_id, dep.slug),
                 )
             )
     return findings

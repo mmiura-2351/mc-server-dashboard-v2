@@ -2207,6 +2207,10 @@
       "MissingCatalogDependencyResponse": {
         "description": "A required Modrinth catalog dep no installed project covers (issue #1321).",
         "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
           "mod_id": {
             "title": "Mod Id",
             "type": "string"
@@ -2242,7 +2246,8 @@
           "mod_id",
           "project_id",
           "slug",
-          "title"
+          "title",
+          "disabled"
         ],
         "title": "MissingCatalogDependencyResponse",
         "type": "object"
@@ -2252,6 +2257,10 @@
           "depends_on": {
             "title": "Depends On",
             "type": "string"
+          },
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
           },
           "mod_id": {
             "title": "Mod Id",
@@ -2265,7 +2274,8 @@
         "required": [
           "mod_id",
           "depends_on",
-          "version_range"
+          "version_range",
+          "disabled"
         ],
         "title": "MissingDependencyResponse",
         "type": "object"

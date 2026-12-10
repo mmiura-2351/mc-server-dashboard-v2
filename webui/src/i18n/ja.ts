@@ -2136,6 +2136,11 @@ export const ja: Record<TranslationKey, string> = {
     "{mod} は {dependency}（{range}）を必要としますが、インストールされていません。",
   "plugins.validation.missingCatalogDep":
     "{mod} は {dependency} を必要としますが、インストールされていません。",
+  // 無効なプラグインだけが提供する依存関係 (issue #4744)。
+  "plugins.validation.missingDepDisabled":
+    "{mod} は {dependency}（{range}）を必要としますが、インストール済みで無効になっています。",
+  "plugins.validation.missingCatalogDepDisabled":
+    "{mod} は {dependency} を必要としますが、インストール済みで無効になっています。",
   "plugins.validation.versionUnsatisfied":
     "{mod} は {dependency}（{range}）を必要としますが、インストール済みの {present} は条件を満たしません。",
   "plugins.validation.conflict": "{mod} は {other} と競合します。",
@@ -2150,6 +2155,9 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.importItem": "{dependency} → {project} {version}",
   "plugins.resolve.satisfiedHeading": "解決済み",
   "plugins.resolve.satisfiedItem": "{dependency}",
+  "plugins.resolve.needsEnableHeading": "インストール済みで無効",
+  "plugins.resolve.needsEnableItem":
+    "{dependency} — 一覧で有効にしてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
     "{dependency} はインストールできません（インストール済みプラグインと競合します）。",

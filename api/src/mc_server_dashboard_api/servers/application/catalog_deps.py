@@ -9,7 +9,8 @@ read these the same way, so the parsing lives here once.
 
 What the installed set provides is answered once, by :func:`provided_set`, in
 both namespaces: the manifest ids with their versions, and the catalog project
-ids. The validator, the resolver and the Dependencies expander all read it.
+ids, each also as the subset an enabled plugin provides (issue #4744). The
+validator, the resolver and the Dependencies expander all read it.
 
 A required catalog dep is satisfied when some installed plugin has a matching
 ``source_project_id``, or when the dep project's slug equals a manifest id some
@@ -132,6 +133,13 @@ class ProvidedSet:
     recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
+    enabled_ids: frozenset[str]
+    """The ids in ``versions`` that an enabled plugin provides (issue #4744).
+
+    A disabled plugin's jar is ``<name>.jar.disabled``, which the loader does not
+    load, so an id only disabled plugins provide is installed but not loaded."""
+    enabled_project_ids: frozenset[str]
+    """The ids in ``project_ids`` that an enabled plugin has (issue #4744)."""
 
     def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
         """Whether some copy of ``mod_id`` the set provides is in ``version_range``.
@@ -168,14 +176,21 @@ class ProvidedSet:
             version_satisfies(version, break_range, loader) for version in versions
         )
 
-    def has_project(self, project_id: str, slug: str | None) -> bool:
+    def has_project(
+        self, project_id: str, slug: str | None, *, enabled: bool = False
+    ) -> bool:
         """Whether a catalog dependency on ``project_id`` (``slug``) is present.
 
         Present by its project id, or when its ``slug`` is a manifest id the set
         provides (issue #4742). A project whose slug differs from its mod id is
-        found by its project id only.
+        found by its project id only. With ``enabled``, only an enabled plugin
+        counts (issue #4744).
         """
 
+        if enabled:
+            return project_id in self.enabled_project_ids or (
+                slug is not None and slug in self.enabled_ids
+            )
         return project_id in self.project_ids or (
             slug is not None and slug in self.versions
         )
@@ -185,11 +200,14 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
     versions: dict[str, dict[str, None] | None] = {}
+    enabled_ids: set[str] = set()
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
             add_copy(versions, pid, plugin.provided_versions.get(pid))
+            if plugin.enabled:
+                enabled_ids.add(pid)
     return ProvidedSet(
         versions={
             pid: None if known is None else tuple(known)
@@ -197,5 +215,11 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         },
         project_ids=frozenset(
             p.source_project_id for p in plugins if p.source_project_id is not None
+        ),
+        enabled_ids=frozenset(enabled_ids),
+        enabled_project_ids=frozenset(
+            p.source_project_id
+            for p in plugins
+            if p.source_project_id is not None and p.enabled
         ),
     )
