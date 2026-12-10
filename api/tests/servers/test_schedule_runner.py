@@ -3925,13 +3925,31 @@ async def test_a_start_its_pinned_worker_refuses_failed_and_names_why() -> None:
     assert _run_details(env, schedule) == ["pinned worker unavailable"]
 
 
-async def test_a_start_of_a_server_held_torn_failed_and_names_why() -> None:
-    # Issue #4811: a Worker holds the server's working set torn (#3204), so the
-    # start is refused before anything is written. The run names the hold as
-    # the HTTP start and the Worker's own refusal do.
+def _hold_torn(server: Server) -> None:
+    server.working_set_torn_worker_id = _WORKER
+
+
+def _hold_creation_incomplete(server: Server) -> None:
+    server.creation_incomplete = True
+
+
+@pytest.mark.parametrize(
+    ("hold", "detail"),
+    [
+        (_hold_torn, "working_set_torn"),
+        (_hold_creation_incomplete, "creation_incomplete"),
+    ],
+    ids=["working-set-torn", "creation-incomplete"],
+)
+async def test_a_start_of_a_held_server_failed_and_names_why(
+    hold: Callable[[Server], None], detail: str
+) -> None:
+    # Issue #4811: a Worker holds the server's working set torn (#3204), or its
+    # creation did not finish (#4065), so the start is refused before anything
+    # is written. The run names the refusal as the HTTP start does.
     env = _env(control_plane=FakeControlPlane(place_to=_WORKER))
     server = _stopped_server()
-    server.working_set_torn_worker_id = _WORKER
+    hold(server)
     schedule = _schedule(
         server,
         action=ScheduleAction.START,
@@ -3944,7 +3962,7 @@ async def test_a_start_of_a_server_held_torn_failed_and_names_why() -> None:
 
     assert env.uow.servers.by_id[server.id].desired_state is DesiredState.STOPPED
     assert _runs(env, schedule) == [ScheduleRunOutcome.FAILURE]
-    assert _run_details(env, schedule) == ["working_set_torn"]
+    assert _run_details(env, schedule) == [detail]
 
 
 async def test_a_start_the_worker_refused_failed() -> None:

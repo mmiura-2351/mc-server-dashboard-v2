@@ -227,6 +227,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
     ServerAssignedError,
+    ServerCreationIncompleteError,
     ServerError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
@@ -416,6 +417,10 @@ def _failure_detail(exc: ServerError) -> str:
         # A Worker holds the server's working set torn (issue #3204), named as
         # the HTTP start and the Worker's own refusal answer it.
         return "working_set_torn"
+    if isinstance(exc, ServerCreationIncompleteError):
+        # The server's create seed or import did not finish (issue #4065),
+        # named as the HTTP start answers it.
+        return "creation_incomplete"
     return "action failed"
 
 
