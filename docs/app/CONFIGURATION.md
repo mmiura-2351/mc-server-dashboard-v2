@@ -277,7 +277,7 @@ marks keys with no default.
 | `control.worker_credential` | *required when enabled* | secret | Shared credential a Worker must present (`authorization: Bearer <credential>` metadata) to authenticate its stream (REQUIREMENTS.md NFR-SEC-1); the API-side counterpart of the Worker's `api.credential` (Section 6.1). |
 | `control.tls.cert_file` | *required²* | | Path to the control-channel TLS server certificate the gRPC listener presents (REQUIREMENTS.md NFR-SEC-1). |
 | `control.tls.key_file` | *required²* | secret | Path to the control-channel TLS private key. |
-| `control.tls.insecure` | `false` | | When `true`, bind the control-plane gRPC listener in plaintext (no TLS). Local/dev only; the API logs a `WARN` at startup. Required to opt out of TLS when no cert/key pair is set. |
+| `control.tls.insecure` | `false` | | When `true`, bind the control-plane gRPC listener in plaintext (no TLS); the API logs a `WARN` at startup. Use it for local development, behind a TLS-terminating proxy, or on a private network whose only members are first-party services, with the gRPC port unpublished. The last is the shipped compose stack's posture on `mcsd`, and it never covers a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when no cert/key pair is set. |
 | `control.tls.client_ca_file` | — | | **Reserved; not implemented.** Client-certificate (mTLS) verification of the Worker. Reserved, unused — the shared `control.worker_credential` authenticates the Worker (NFR-SEC-1) and the control channel is server-side TLS only. Documented so the config shape admits mTLS without renaming. |
 | `control.heartbeat_timeout_seconds` | `30` | | Liveness window: a Worker missing heartbeats past this is marked disconnected (REQUIREMENTS.md FR-WRK-2). It is also how long after a Worker's session ended the reconciler waits before it marks that Worker's servers `unknown` itself, when the session's teardown did not (Section 5.6, "A Worker that never reconnects"). Must be positive. |
 | `control.command_timeout_seconds` | `30` | | Deadline for a dispatched `ApiCommand` to be answered by a `CommandResult`; an unanswered command is treated as a failure (CONTROL_PLANE.md Section 4.2). It governs every dispatched command except those with their own budget: a start's hydrate (`hydrate_timeout_seconds`), every snapshot (`snapshot_timeout_seconds`), a stop (`stop_timeout_seconds`), and a restart (`stop_timeout_seconds + command_timeout_seconds`). Must be greater than `1`, the command expiry margin: a command is sent only while more than 1 s of its budget is left ([`CONTROL_PLANE.md`](CONTROL_PLANE.md) Section 5, "Expiry"), so a smaller budget never dispatches, and the API refuses it at load. See the reconciler grace floor below.³ |
@@ -317,11 +317,12 @@ unless** `control.tls.insecure=true`; a blank value counts as unset for both
 (the secret-blank rule of Section 3). With neither the cert/key pair nor
 `insecure=true` set — or with only one of cert/key set — `create_app` fails fast
 at startup; with `control.tls.insecure=true` the listener binds plaintext
-(local/dev only) and logs a `WARN`. Production must set the cert/key pair (or
-terminate TLS at a reverse proxy and run the listener `insecure=true` behind it
-— see CONTROL_PLANE.md Section 2). This mirrors the Worker's `api.tls.*`
-required-unless-insecure rule (Section 6.1): the Worker verifies this
-certificate against its `api.tls.ca_file`.
+and logs a `WARN`. Production must set the cert/key pair, terminate TLS at a
+reverse proxy and run the listener `insecure=true` behind it, or keep the
+plaintext listener on a private network whose only members are first-party
+services, as the shipped compose stack does (CONTROL_PLANE.md Section 2). This
+mirrors the Worker's `api.tls.*` required-unless-insecure rule (Section 6.1):
+the Worker verifies this certificate against its `api.tls.ca_file`.
 
 ³ **Reconciler grace floor (duplicate-start + stop-hold safety).** Keep
 `reconciler.grace_seconds > max(control.hydrate_timeout_seconds + control.command_timeout_seconds, control.snapshot_timeout_seconds, control.stop_timeout_seconds)`.
@@ -1189,7 +1190,7 @@ can run**, and **where its scratch space is**.
 | `api.grpc_endpoint` | *required* | | Address of the API control-plane gRPC server the Worker dials to open its persistent stream (REQUIREMENTS.md Section 5.1). |
 | `api.credential` | *required* | secret | The Worker's credential for authenticating to the API (REQUIREMENTS.md NFR-SEC-1, FR-WRK-1). |
 | `api.tls.ca_file` | *required¹* | | Path to the CA bundle used to verify the API's control-channel TLS (REQUIREMENTS.md NFR-SEC-1). |
-| `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS). Local/dev only; the Worker logs a `WARN` at startup. Required to opt out of TLS when `api.tls.ca_file` is unset. |
+| `api.tls.insecure` | `false` | | When `true`, dial the control channel in plaintext (no TLS); the Worker logs a `WARN` at startup. Use it for local development, or on a private network whose only members are first-party services. The latter is the shipped compose stack's posture, where the Worker dials `api:50051` on `mcsd`. Never for a Worker on another host (CONTROL_PLANE.md Section 2, DEPLOYMENT.md Section 8, SECURITY.md Section 6). Required to opt out of TLS when `api.tls.ca_file` is unset. |
 | `api.tls.client_cert_file` | — | | **Reserved; not implemented.** Path to the Worker's client certificate for an mTLS control channel. The API does not verify client certificates (server-side TLS only; `api.credential` authenticates the Worker), so this key is reserved, unused; it is documented so the config shape admits mTLS without renaming. Must be set together with `api.tls.client_key_file` (or neither); a half-configured pair fails config validation, naming the missing half. |
 | `api.tls.client_key_file` | — | secret | **Reserved; not implemented.** Path to the Worker's client private key (mTLS). Reserved, unused (see `api.tls.client_cert_file`). |
 | `worker.id` | *(auto)* | | Stable identifier the Worker registers under. **Must be a UUID**: the API persists a server's assigned worker as a UUID column, so registration rejects a non-UUID id with `INVALID_ARGUMENT` (and the Worker fails config load if an explicit `worker.id` is not a UUID). The API accepts any spelling Python's `uuid.UUID` parses (uppercase, no hyphens, braces, a `urn:uuid:` prefix) and canonicalises it to the lowercase-hyphenated form at registration, so the Worker still matches its stored assignments and drain (issue #3542); the shipped Worker itself accepts an explicit `worker.id` only in the 36-character hyphenated form (either case). When unset, the Worker generates a UUIDv4 on first boot, persists it at `<worker.scratch_dir>/worker-id` (mode `0600`), and reuses it on later restarts so identity stays stable. A Worker that loses its persisted id (a wiped scratch dir) registers as a brand-new Worker. Rows still assigned to the old id stay assigned to a Worker that never reconnects: the disconnect marks them `unknown` (a crashed one stays `crashed`), and nothing re-places them. Move each with a stop and then a start (Section 5.6, "A Worker that never reconnects"); the start places it on another Worker, except a server pinned to the old id, whose start is refused until a platform admin changes its pin. |
@@ -1198,7 +1199,8 @@ can run**, and **where its scratch space is**.
 counts as unset (the secret-blank rule of Section 3, which the Worker applies to
 every required key and to the `api.tls.client_*` pair as well). With neither
 set, configuration validation fails fast at startup; with `api.tls.insecure=true`
-the Worker dials plaintext (local/dev only). Production must set `api.tls.ca_file`.
+the Worker dials plaintext. Production must set `api.tls.ca_file`, except on the
+shipped compose stack's private first-party network (the `api.tls.insecure` row).
 
 ### 6.2 Advertised capabilities
 
