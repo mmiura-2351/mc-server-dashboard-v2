@@ -4554,6 +4554,10 @@
           "capabilities": {
             "$ref": "#/components/schemas/CapabilitiesResponse"
           },
+          "drained": {
+            "title": "Drained",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4581,6 +4585,7 @@
           "id",
           "version",
           "status",
+          "drained",
           "assigned_count",
           "registered_at",
           "last_heartbeat_at",

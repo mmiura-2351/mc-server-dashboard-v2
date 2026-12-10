@@ -5206,6 +5206,8 @@ export interface components {
             /** Assigned Count */
             assigned_count: number;
             capabilities: components["schemas"]["CapabilitiesResponse"];
+            /** Drained */
+            drained: boolean;
             /** Id */
             id: string;
             /**

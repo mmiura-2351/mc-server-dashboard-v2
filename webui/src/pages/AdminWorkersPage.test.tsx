@@ -45,6 +45,7 @@ const WORKERS = {
       id: "worker-a",
       version: "0.9.2",
       status: "online",
+      drained: false,
       assigned_count: 2,
       last_heartbeat_at: new Date(NOW.getTime() - 5_000).toISOString(),
       registered_at: NOW.toISOString(),
@@ -58,6 +59,7 @@ const WORKERS = {
       id: "worker-b",
       version: "0.9.2",
       status: "draining",
+      drained: true,
       assigned_count: 1,
       last_heartbeat_at: new Date(NOW.getTime() - 120_000).toISOString(),
       registered_at: NOW.toISOString(),
@@ -75,9 +77,11 @@ function methodOf(init: RequestInit | undefined): string {
 }
 
 // Wire a signed-in admin. `onDrain` is invoked for the drain/undrain calls so a
-// case can assert the request shape or force an error.
+// case can assert the request shape or force an error; `workers` replaces the
+// fleet list.
 function signedIn(
   onDrain?: (url: string, init: RequestInit | undefined) => Response,
+  workers: unknown = WORKERS,
 ) {
   fetchMock.mockImplementation(
     (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,7 +92,7 @@ function signedIn(
       if (url.endsWith("/me/permissions"))
         return Promise.resolve(jsonResponse({}));
       if (url === "/api/workers" && methodOf(init) === "GET")
-        return Promise.resolve(jsonResponse(WORKERS));
+        return Promise.resolve(jsonResponse(workers));
       if (/^\/api\/workers\/[^/]+\/drain$/.test(url) && onDrain !== undefined)
         return Promise.resolve(onDrain(url, init));
       return Promise.resolve(tokenResponse());
@@ -247,6 +251,42 @@ describe("admin workers page", () => {
         method: "DELETE",
       });
     });
+  });
+
+  it("offers Undrain for an offline drained worker and sends DELETE /workers/{id}/drain", async () => {
+    // Issue #4804: liveness wins in `status`, so a drained Worker that went
+    // offline reads `offline`; the row goes by the `drained` flag instead.
+    const calls: { url: string; method: string }[] = [];
+    signedIn(
+      (url, init) => {
+        calls.push({ url, method: methodOf(init) });
+        return new Response(null, { status: 204 });
+      },
+      { workers: [{ ...WORKERS.workers[1], status: "offline" }] },
+    );
+
+    renderApp({ path: "/admin/workers" });
+
+    const row = within(
+      (await screen.findByText("worker-b")).closest("tr") as HTMLElement,
+    );
+    expect(row.getByText("offline")).toBeInTheDocument();
+    fireEvent.click(
+      row.getByRole("button", { name: t("admin.workers.undrain") }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: t("admin.workers.undrainConfirm"),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(calls).toEqual([
+        { url: "/api/workers/worker-b/drain", method: "DELETE" },
+      ]);
+    });
+    expect(row.getByText(t("admin.workers.drainedTag"))).toBeInTheDocument();
   });
 
   it("cancel dismisses the confirm without calling the endpoint", async () => {
