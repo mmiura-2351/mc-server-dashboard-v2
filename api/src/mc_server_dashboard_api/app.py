@@ -36,7 +36,11 @@ from mc_server_dashboard_api.community.api import (
     members,
     roles,
 )
-from mc_server_dashboard_api.config import Settings, load_settings
+from mc_server_dashboard_api.config import (
+    Settings,
+    describe_settings_error,
+    load_settings,
+)
 from mc_server_dashboard_api.core.adapters.api_process_lock import (
     take_api_process_lock,
 )
@@ -713,7 +717,15 @@ async def _lifecycle_lock_lost(_request: Request, _exc: Exception) -> JSONRespon
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
-        settings = load_settings(_resolve_config_file())
+        try:
+            settings = load_settings(_resolve_config_file())
+        except (ValueError, OSError) as exc:
+            # pydantic's own message echoes a failed section check's input, the
+            # section's secrets included (issue #4763). ``from None`` keeps it out
+            # of the traceback too.
+            raise ValueError(
+                f"invalid configuration: {describe_settings_error(exc)}"
+            ) from None
 
     # Install the configured log handler/formatter BEFORE any validation that
     # logs, so warnings (bedrock_enabled-without-relay, reconciler grace-floor)
