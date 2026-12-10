@@ -501,5 +501,29 @@ echo "=== compose project name (scripts/compose_project.sh) ==="
 
 # ---------------------------------------------------------------------------
 echo
+echo "=== healthcheck port (update.sh / deploy.sh) ==="
+
+# --- 14. An .env without API_HTTP_PORT polls the default port 8000 -----------
+# The variable is optional (DEPLOYMENT.md, default 8000). A lookup that let
+# grep's no-match status end the script under `set -euo pipefail` left the
+# stack started, the healthcheck never run, and exit 1 with no message
+# (issue #4793).
+for script in "$UPDATE_SCRIPT" "$DEPLOY_SCRIPT"; do
+	name="$(basename "$script")"
+	base="$(make_fixture)"
+	printf 'POSTGRES_USER=mcsd\n' > "$base/repo/.env"
+	run_script "$base" "$script"
+
+	if [ "$exit_code" -eq 0 ]; then
+		ok "$name, no API_HTTP_PORT in .env: exit 0"
+	else
+		fail_test "$name, no API_HTTP_PORT in .env: expected exit 0, got $exit_code -- $output"
+	fi
+	assert_output_contains "$name, no API_HTTP_PORT in .env: polls port 8000" "(port 8000)"
+	rm -rf "$base"
+done
+
+# ---------------------------------------------------------------------------
+echo
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
