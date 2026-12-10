@@ -18,6 +18,9 @@ import io
 import json
 import uuid
 import zipfile
+from collections.abc import Callable, Mapping
+
+import pytest
 
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
@@ -35,7 +38,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import ServerId
 _NOW = dt.datetime(2026, 6, 20, 12, 0, 0, tzinfo=dt.timezone.utc)
 
 
-def _jar(entries: dict[str, str]) -> bytes:
+def _jar(entries: Mapping[str, str | bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in entries.items():
@@ -78,7 +81,7 @@ def _plugin(
         provides=provides or [],
         # The jar's declared version, for its own id and each alias (#4743).
         provided_versions=(
-            dict.fromkeys([mod_identifier, *(provides or [])], version)
+            {pid: [version] for pid in [mod_identifier, *(provides or [])]}
             if mod_identifier and version is not None
             else {}
         ),
@@ -222,6 +225,53 @@ class TestVersionUnsatisfied:
 
         assert result.version_unsatisfied == []
 
+    def test_a_nested_mod_is_compared_at_its_own_version(self) -> None:
+        # Fabric API 0.97.3 nests fabric-networking-api-v1 3.1.9 (issue #4745):
+        # a range on the nested id is compared with 3.1.9, not with 0.97.3.
+        nested = _jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {"id": "fabric-networking-api-v1", "version": "3.1.9+2fc1ea2b4f"}
+                )
+            }
+        )
+        meta = parse_manifest(
+            _jar(
+                {
+                    "fabric.mod.json": json.dumps(
+                        {
+                            "id": "fabric-api",
+                            "version": "0.97.3+1.20.4",
+                            "jars": [
+                                {
+                                    "file": (
+                                        "META-INF/jars/"
+                                        "fabric-networking-api-v1-0.97.3.jar"
+                                    )
+                                }
+                            ],
+                        }
+                    ),
+                    "META-INF/jars/fabric-networking-api-v1-0.97.3.jar": nested,
+                }
+            ),
+            server_type="fabric",
+        )
+        fabric_api = _plugin(mod_identifier="fabric-api", provides=meta.provides)
+        fabric_api.provided_versions = meta.provided_versions
+        luckperms = _plugin(
+            mod_identifier="luckperms",
+            dependencies=[
+                _dep("fabric-networking-api-v1", required=True, version_range=">=1.0.0")
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[luckperms, fabric_api]
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+
     def test_empty_range_present_is_not_flagged(self) -> None:
         sodium = _plugin(
             mod_identifier="sodium",
@@ -267,6 +317,169 @@ class TestVersionUnsatisfied:
         old_lib = _plugin(mod_identifier="old-lib", version=None)
         result = validate_plugin_set(
             server_type="fabric", mc_version="1.21", plugins=[mod, lib, old_lib]
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
+
+
+def _fabric_jar(mod_id: str, version: str, *nested: bytes) -> bytes:
+    """A Fabric jar of ``mod_id`` at ``version`` that nests the jars ``nested``."""
+
+    jars = {f"META-INF/jars/nested-{i}.jar": jar for i, jar in enumerate(nested)}
+    manifest = {
+        "id": mod_id,
+        "version": version,
+        "jars": [{"file": path} for path in jars],
+    }
+    return _jar({"fabric.mod.json": json.dumps(manifest), **jars})
+
+
+def _row(jar: bytes) -> ServerPlugin:
+    """The row an upload of ``jar`` records, its ids read by the real parser."""
+
+    meta = parse_manifest(jar, server_type="fabric")
+    plugin = _plugin(mod_identifier=meta.mod_identifier, provides=meta.provides)
+    plugin.provided_versions = meta.provided_versions
+    return plugin
+
+
+def _needs(mod_id: str, version_range: str) -> dict[str, object]:
+    return _dep(mod_id, required=True, version_range=version_range)
+
+
+def _breaks(mod_id: str, version_range: str) -> dict[str, object]:
+    return {
+        "mod_identifier": mod_id,
+        "version_range": version_range,
+        "required": False,
+        "conflict": True,
+    }
+
+
+class TestCopiesOfOneId:
+    """An id several jars, or a jar and its nested mods, provide (issue #4745).
+
+    Fabric Loader loads one copy of the id, any one the requirements on it
+    accept, so every copy's version counts.
+    """
+
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            # Fabric API nests fabric-api-base 0.4.37 and Mod Menu nests 0.4.35,
+            # in either row order, or both nested in one jar.
+            pytest.param(
+                lambda base: [
+                    _fabric_jar("fabric-api", "1.0.0", base("0.4.37")),
+                    _fabric_jar("modmenu", "1.0.0", base("0.4.35")),
+                ],
+                id="fabric-api-row-first",
+            ),
+            pytest.param(
+                lambda base: [
+                    _fabric_jar("modmenu", "1.0.0", base("0.4.35")),
+                    _fabric_jar("fabric-api", "1.0.0", base("0.4.37")),
+                ],
+                id="modmenu-row-first",
+            ),
+            pytest.param(
+                lambda base: [
+                    _fabric_jar(
+                        "bundle",
+                        "1.0.0",
+                        _fabric_jar("modmenu", "1.0.0", base("0.4.35")),
+                        base("0.4.37"),
+                    )
+                ],
+                id="one-jar",
+            ),
+        ],
+    )
+    def test_a_newer_copy_meets_a_minimum_an_older_copy_misses(
+        self, rows: Callable[[Callable[[str], bytes]], list[bytes]]
+    ) -> None:
+        def base(version: str) -> bytes:
+            return _fabric_jar("fabric-api-base", version)
+
+        dependant = _plugin(
+            mod_identifier="needs-base",
+            dependencies=[
+                _needs("fabric-api-base", ">=0.4.36"),
+                _breaks("fabric-api-base", "<0.4.36"),
+            ],
+        )
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[dependant, *(_row(jar) for jar in rows(base))],
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+        assert result.conflicts == []
+
+    def test_an_older_copy_meets_a_range_a_newer_copy_misses(self) -> None:
+        # A jar of lib 1.5.0 and a jar that nests lib 2.1.0: Fabric Loader loads
+        # 1.5.0 for a dependency on ^1.5.0.
+        lib = _fabric_jar("lib", "1.5.0")
+        bundle = _fabric_jar("bundle", "1.0.0", _fabric_jar("lib", "2.1.0"))
+        dependant = _plugin(
+            mod_identifier="needs", dependencies=[_needs("lib", "^1.5.0")]
+        )
+        result = validate_plugin_set(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=[dependant, _row(lib), _row(bundle)],
+        )
+
+        assert result.missing_deps == []
+        assert result.version_unsatisfied == []
+
+    @pytest.mark.parametrize(
+        ("with_lib_jar", "conflicts"),
+        [
+            # Fabric Loader refuses the 2.1.0 copy and loads 1.5.0.
+            pytest.param(True, [], id="a-copy-outside-the-range"),
+            pytest.param(False, [("picky", "lib")], id="every-copy-in-the-range"),
+        ],
+    )
+    def test_a_break_is_a_conflict_only_when_every_copy_is_in_its_range(
+        self, with_lib_jar: bool, conflicts: list[tuple[str, str]]
+    ) -> None:
+        lib = _fabric_jar("lib", "1.5.0")
+        bundle = _fabric_jar("bundle", "1.0.0", _fabric_jar("lib", "2.1.0"))
+        picky = _plugin(
+            mod_identifier="picky", dependencies=[_breaks("lib", ">=2.0.0")]
+        )
+        rows = [_row(lib), _row(bundle)] if with_lib_jar else [_row(bundle)]
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[picky, *rows]
+        )
+
+        assert [(c.mod_id, c.conflicts_with) for c in result.conflicts] == conflicts
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            pytest.param("1." + "9" * 5000, id="5000-digits"),
+            pytest.param("1.0.²", id="a-superscript-digit"),
+        ],
+    )
+    def test_a_version_that_cannot_be_compared_is_not_a_finding(
+        self, version: str
+    ) -> None:
+        # Rows as an import may carry them: the parser does not record a
+        # version this long. The odd copy comes first, so it is compared.
+        odd = _plugin(mod_identifier="lib", version=version)
+        lib = _plugin(mod_identifier="lib", version="1.0.0")
+        dependant = _plugin(
+            mod_identifier="needs",
+            dependencies=[_needs("lib", ">=1.0.0"), _breaks("lib", "<1.0.0")],
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[dependant, odd, lib]
         )
 
         assert result.missing_deps == []

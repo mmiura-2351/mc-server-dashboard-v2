@@ -135,20 +135,23 @@ class ServerPlugin:
     the jar manifest metadata parsed at ingest (issue #1307): the uniform
     dependency source for both local uploads and Modrinth installs.
     ``mod_identifier`` is the manifest's declared id (``None`` when the jar
-    carried no recognized manifest); ``provides`` are alias ids the jar also
-    satisfies; ``dependencies`` use the shape ``[{"mod_identifier",
-    "version_range", "required", "conflict"}]``; ``mc_versions`` are the declared
-    compatible Minecraft versions. The phase-B validator reads these to surface
-    missing required deps, conflicts, and MC-version mismatch.
+    carried no recognized manifest); ``provides`` are the other ids the jar
+    satisfies: its aliases, the mods nested in a Fabric jar, and a
+    ``plugin.yml``'s ``provides`` (issue #4745); ``dependencies`` use the shape
+    ``[{"mod_identifier", "version_range", "required", "conflict"}]``;
+    ``mc_versions`` are the declared compatible Minecraft versions. The phase-B
+    validator reads these to surface missing required deps, conflicts, and
+    MC-version mismatch.
 
     ``provided_versions`` (issue #4743) maps ``mod_identifier`` and each id in
-    ``provides`` to the version the jar declares for it, parsed at ingest. A
-    dependency's version range is compared with it. ``version_number`` is the
-    catalog's label for the version and is not compared: it can differ from the
-    jar's own (``v5.4.113-fabric`` for ``5.4.113``), and a local upload has
-    none. An id with no entry has an unknown version (the jar declared none, or
-    the row was written before the field), and an unknown version is never a
-    finding.
+    ``provides`` to the versions declared for it, parsed at ingest: the jar's,
+    and that of each nested mod that also provides it, each listed once (issue
+    #4745). A dependency's version range is compared with them.
+    ``version_number`` is the catalog's label for the version and is not
+    compared: it can differ from the jar's own (``v5.4.113-fabric`` for
+    ``5.4.113``), and a local upload has none. An id with no entry has an
+    unknown version (a copy declared none, or the row was written before the
+    field), and an unknown version is never a finding.
 
     ``side`` (issue #1308) is where the content is needed -- ``server``,
     ``client``, or ``both`` -- auto-detected at ingest and manually overridable.
@@ -187,7 +190,7 @@ class ServerPlugin:
     updated_at: dt.datetime
     mod_identifier: str | None = None
     provides: list[str] = field(default_factory=list)
-    provided_versions: dict[str, str] = field(default_factory=dict)
+    provided_versions: dict[str, list[str]] = field(default_factory=dict)
     dependencies: list[dict[str, object]] = field(default_factory=list)
     mc_versions: list[str] = field(default_factory=list)
     side: PluginSide = "both"

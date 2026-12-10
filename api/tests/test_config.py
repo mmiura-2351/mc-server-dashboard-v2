@@ -1076,6 +1076,22 @@ def test_an_unknown_key_is_described_on_one_escaped_line(
     )
 
 
+@pytest.mark.parametrize("entry", ["cloudflared", "10.0.0.0/33"])
+def test_a_trusted_proxy_that_is_not_an_ip_or_cidr_fails_fast(
+    monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    # The resolver skipped such an entry on every request, so with no valid
+    # entry left every tunnelled client counted as the proxy (issue #4765).
+    monkeypatch.setenv("MCD_API_DATABASE__URL", "postgresql+asyncpg://u:p@h/db")
+    monkeypatch.setenv("MCD_API_AUTH__PROXY__TRUSTED_PROXIES", json.dumps([entry]))
+    with pytest.raises(ValidationError) as caught:
+        load_settings(config_file=None)
+
+    assert describe_settings_error(caught.value).startswith(
+        "auth.proxy.trusted_proxies: "
+    )
+
+
 @pytest.mark.parametrize("algorithm", ["RS256", "ES256", "PS256", "EdDSA"])
 def test_asymmetric_token_algorithm_fails_fast_with_a_clear_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, algorithm: str

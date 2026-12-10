@@ -705,8 +705,8 @@ class ImportServer:
         nest deeper than :data:`_MAX_PLUGIN_FIELD_DEPTH` levels (issue #4332).
         Each JSON field, when present, must be a list of what the plugin
         validation reads in it, as :data:`_PLUGIN_LIST_FIELDS` says (issue #4504),
-        and ``provided_versions`` an object whose values are strings, the
-        versions the validation compares (issue #4743).
+        and ``provided_versions`` an object whose values are lists of strings,
+        the versions the validation compares (issues #4743, #4745).
         Raises :class:`InvalidExportMetadataError` for an entry that fails any of
         these.
         """
@@ -757,7 +757,9 @@ class ImportServer:
                 raise InvalidExportMetadataError(f"plugin {key} has the wrong shape")
         versions = raw.get("provided_versions", {})
         if not isinstance(versions, dict) or not all(
-            isinstance(version, str) for version in versions.values()
+            isinstance(copies, list)
+            and all(isinstance(version, str) for version in copies)
+            for copies in versions.values()
         ):
             raise InvalidExportMetadataError(
                 "plugin provided_versions has the wrong shape"
