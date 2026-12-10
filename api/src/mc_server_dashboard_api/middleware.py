@@ -36,9 +36,9 @@ class CorrelationIdMiddleware:
     this middleware while the ID is bound (issue #4766). A ``BaseHTTPMiddleware``
     unbinds it before the response is sent.
 
-    uvicorn runs every other ``send`` and every ``receive`` with the ID unbound:
-    finishing a response or resuming the read there schedules the connection's
-    next request, which would inherit this request's ID otherwise.
+    Every other ``send`` and every ``receive`` reaches uvicorn with the ID
+    unbound: finishing a response or resuming the read there schedules the
+    connection's next request, which would inherit this request's ID otherwise.
     """
 
     def __init__(self, app: ASGIApp) -> None:
