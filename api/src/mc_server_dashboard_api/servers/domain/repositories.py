@@ -135,7 +135,8 @@ class ServerRepository(abc.ABC):
         The config's system JAR keys (``resolved_jar_sha256``,
         ``resolved_jar_source`` and ``delivered_jar_sha256``) are left as the row
         holds them when the write runs, whatever ``server`` carries: a start
-        records them after an edit may have read the row (issue #4801).
+        may record ``delivered_jar_sha256`` after an edit read the row
+        (issue #4801).
         """
 
     @abc.abstractmethod
