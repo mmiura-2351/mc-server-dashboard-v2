@@ -45,12 +45,21 @@ const AUTH_PATHS = ["/login", "/register"];
  * relative path: a single leading "/" followed by a non-"/"/non-"\" char (or
  * the bare root). That rejects absolute URLs ("https://evil.com"), scheme URIs
  * ("javascript:alert(1)"), and the protocol-relative forms browsers resolve
- * off-origin ("//evil.com", "/\\evil.com"). The auth routes are rejected too so
+ * off-origin ("//evil.com", "/\\evil.com"). It also rejects any value the URL
+ * parser would strip characters from before resolving it: a tab, LF or CR
+ * anywhere, or a C0 control or space at the end. Otherwise the parser resolves
+ * a string other than the one checked here, and "/\t/evil.com" means
+ * "//evil.com" (#4774). The auth routes are rejected too so
  * a return target never loops back to /login. Returns the validated path
  * (query + hash preserved) or null when it is unusable.
  */
 export function safeNextPath(raw: unknown): string | null {
-  if (typeof raw !== "string" || !/^\/(?![/\\])/.test(raw)) {
+  if (
+    typeof raw !== "string" ||
+    !/^\/(?![/\\])/.test(raw) ||
+    /[\t\n\r]/.test(raw) ||
+    raw.charCodeAt(raw.length - 1) <= 0x20
+  ) {
     return null;
   }
   const path = raw.split(/[?#]/, 1)[0];
