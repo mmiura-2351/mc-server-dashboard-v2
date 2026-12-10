@@ -125,10 +125,10 @@ DEFAULT_REASON = "request_too_large"
 # takes none). ``test_http_body_credential.py`` derives that set from the table
 # and pins each route's largest legitimate body, every field at its cap in code
 # points and each code point at its worst on the wire, 12 bytes (an astral code
-# point JSON-escaped as a surrogate pair). The largest is a login of 24,608
-# bytes: a username and a password at their 1024 caps (``LoginRequest``; the
-# username's is a DoS bound, not the 64-character write cap, issue #3689). A
-# registration is 16,138 bytes: a 1024 password, a 64 username and a 254 email,
+# point JSON-escaped as a surrogate pair). The largest is a login of 18,464
+# bytes: a 512 username and a 1024 password (``LoginRequest``; the username's
+# cap is not the 64-character write cap, issue #3689). A registration is
+# 16,138 bytes: a 1024 password, a 64 username and a 254 email,
 # all astral but its ``@`` (``RegisterUserRequest``); a refresh or a logout
 # carries a 43-character token.
 ANONYMOUS_MAX_REQUEST_BODY_BYTES = 64 * 1024

@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from mc_server_dashboard_api.audit.domain import operations as ops
 from mc_server_dashboard_api.audit.domain.events import AuditEvent, Outcome
@@ -62,9 +62,11 @@ from mc_server_dashboard_api.identity.application.token_pair import TokenPair
 from mc_server_dashboard_api.identity.domain.errors import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
+    InvalidUsernameError,
     PasswordVerificationUnavailableError,
     RefreshTokenReuseError,
 )
+from mc_server_dashboard_api.identity.domain.value_objects import Username
 
 router = APIRouter(route_class=RequestBodyLimitRoute)
 
@@ -99,11 +101,25 @@ def _clear_refresh_cookie(response: Response, token_cfg: TokenSettings) -> None:
 
 
 class LoginRequest(BaseModel):
-    # DoS guards only (issue #3689). The username bound is not the 64-character
-    # write cap, so an account whose name was stored before it can still sign in;
-    # the password bound is the one a new password has.
-    username: str = Field(min_length=1, max_length=1024)
+    # The username bound is not the 64-character write cap, so an account whose
+    # name was stored before it can still sign in (issue #3689). The login keys
+    # its attempt record by the name, and 512 code points are at most 2,048 bytes
+    # of UTF-8, which the btree index on ``login_attempt`` (2,704-byte rows)
+    # always takes (issue #4760). The password bound is a DoS guard, the one a
+    # new password has.
+    username: str = Field(min_length=1, max_length=512)
     password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("username")
+    @classmethod
+    def _username_not_blank(cls, value: str) -> str:
+        # The lookup trims the name, so a blank one is a malformed body, not a
+        # refused login (issue #4760).
+        try:
+            Username(value)
+        except InvalidUsernameError as exc:
+            raise ValueError(str(exc)) from exc
+        return value
 
 
 class RefreshRequest(BaseModel):

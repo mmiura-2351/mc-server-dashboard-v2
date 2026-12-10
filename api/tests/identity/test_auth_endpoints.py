@@ -580,8 +580,8 @@ def test_me_with_invalid_token_returns_401() -> None:
 # --- Request-size caps on login (issue #3689) ---------------------------------
 #
 # The username's is 512, not the 64-character write cap, so a username stored
-# before that cap can still sign in; it is the most the attempt store's index
-# takes with room to spare (issue #4760). The password's is a DoS bound of 1024.
+# before that cap can still sign in, and a name the attempt store's index always
+# takes (issue #4760). The password's is a DoS bound of 1024.
 
 
 @pytest.mark.parametrize(("field", "cap"), [("username", 512), ("password", 1024)])
