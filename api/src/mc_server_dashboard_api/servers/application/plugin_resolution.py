@@ -21,6 +21,12 @@ Classification of each required dependency:
   id, is satisfied by an installed plugin with that ``source_project_id``, or by
   one whose manifest id is the project's slug, as a jar uploaded by hand has
   (issue #4742). Re-running after apply yields this, so apply is idempotent.
+* ``needs_enable`` -- an enabled plugin, or an import, requires the dep, and
+  only disabled plugins provide it (issue #4744). A disabled jar is
+  ``<name>.jar.disabled``, which the loader does not load. The entry names
+  those plugins (``disabled_providers``); the user enables one, and apply never
+  imports the dep. A disabled plugin's own requirements are judged against
+  every plugin, enabled or not, as the validator judges them.
 * ``needs_import`` -- the id is missing from (or unsatisfiable by) the installed
   set, and Modrinth has a version compatible with the server's loader, MC
   version, and the required range. The concrete ``will_import``
@@ -111,6 +117,7 @@ _LOGGER = logging.getLogger(__name__)
 
 ResolutionStatus = Literal[
     "already_satisfied",
+    "needs_enable",
     "needs_import",
     "unresolvable",
     "depth_exceeded",
@@ -175,6 +182,9 @@ class ResolutionEntry:
     broken by -- a plugin already present or being added elsewhere in the
     closure. Apply skips a blocked entry: the user must resolve the conflict by
     hand."""
+    disabled_providers: tuple[str, ...] = ()
+    """For a ``needs_enable`` dep, the display names of the disabled plugins that
+    provide it: enabling one meets the dep (issue #4744)."""
 
 
 @dataclass(frozen=True)
@@ -454,6 +464,8 @@ class _FrontierDep:
     depth: int
     required_by: str | None
     """The id whose resolution surfaced this edge (``None`` at depth 0)."""
+    slugs: tuple[str, ...] = ()
+    """Every slug the installed plugins' catalog deps store for the project."""
 
     @property
     def is_catalog_edge(self) -> bool:
@@ -507,16 +519,28 @@ def _catalog_frontier(
     project is already installed (by ``source_project_id``, or by a manifest id
     equal to its stored slug, issue #4742) or already queued by a manifest dep
     that captured the same ``project_id`` is skipped, so a project needed via
-    both a manifest dep and a catalog dep is planned/imported once.
+    both a manifest dep and a catalog dep is planned/imported once. For an
+    enabled plugin's dep, only an enabled plugin counts as installed (issue
+    #4744): one only disabled plugins have is queued, and the walk classifies it
+    ``needs_enable`` by the slugs it carries. A project is matched by every slug
+    any plugin stored for it, so which plugin comes first changes nothing.
     """
 
+    slugs: dict[str, set[str]] = {}
+    for plugin in plugins:
+        for dep in required_catalog_deps(plugin):
+            if dep.slug is not None:
+                slugs.setdefault(dep.project_id, set()).add(dep.slug)
     manifest_project_ids = {f.project_id for f in manifest_frontier if f.project_id}
     seen: set[str] = set()
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
         for dep in required_catalog_deps(plugin):
+            project_slugs = tuple(sorted(slugs.get(dep.project_id, ())))
             if (
-                provided.has_project(dep.project_id, dep.slug)
+                _has_project(
+                    provided, dep.project_id, project_slugs, enabled=plugin.enabled
+                )
                 or dep.project_id in manifest_project_ids
                 or dep.project_id in seen
             ):
@@ -529,9 +553,52 @@ def _catalog_frontier(
                     project_id=dep.project_id,
                     depth=0,
                     required_by=None,
+                    slugs=project_slugs,
                 )
             )
     return frontier
+
+
+def _has_project(
+    provided: ProvidedSet, project_id: str, slugs: tuple[str, ...], *, enabled: bool
+) -> bool:
+    """:meth:`ProvidedSet.has_project`, by the project id or by any of ``slugs``."""
+
+    return any(
+        provided.has_project(project_id, slug, enabled=enabled)
+        for slug in (None, *slugs)
+    )
+
+
+def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
+    """The dep ids an enabled plugin requires, in both namespaces (issue #4744).
+
+    Manifest deps by mod id, catalog deps by project id: the keys the walk
+    classifies them by.
+    """
+
+    ids: set[str] = set()
+    for plugin in plugins:
+        if not plugin.enabled:
+            continue
+        ids.update(
+            dep.identifier
+            for dep in _frontier_from_plugin(plugin, depth=0, required_by=None)
+        )
+        ids.update(dep.project_id for dep in required_catalog_deps(plugin))
+    return ids
+
+
+def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
+    """Whether ``dep`` is installed, but only on disabled plugins (issue #4744)."""
+
+    installed = dep.identifier in provided.versions or _has_project(
+        provided, dep.identifier, dep.slugs, enabled=False
+    )
+    loaded = dep.identifier in provided.enabled_ids or _has_project(
+        provided, dep.identifier, dep.slugs, enabled=True
+    )
+    return installed and not loaded
 
 
 def _conflict_edges(plugins: list[ServerPlugin]) -> list[tuple[str, str]]:
@@ -619,6 +686,11 @@ async def resolve_closure(
     # the project's slug, known once the lookup below has fetched the project,
     # is a manifest id the set provides (issue #4742).
     provided = provided_set(plugins)
+    # A dep an enabled plugin requires, or an import (enabled once installed),
+    # is not met by disabled plugins alone: a disabled plugin's jar is not loaded
+    # (issue #4744). Decided per id before the walk, since the walk classifies an
+    # id once, whichever requirer it meets first.
+    enabled_required = _enabled_requirements(plugins)
 
     frontier: list[_FrontierDep] = []
     for plugin in plugins:
@@ -632,6 +704,22 @@ async def resolve_closure(
             if dep.identifier in visited:
                 continue
             visited.add(dep.identifier)
+
+            loaded = dep.depth > 0 or dep.identifier in enabled_required
+            if loaded and _only_disabled_provide(provided, dep):
+                entries.append(
+                    ResolutionEntry(
+                        dep.identifier,
+                        dep.version_range,
+                        "needs_enable",
+                        depth=dep.depth,
+                        required_by=dep.required_by,
+                        disabled_providers=provided.disabled_providers(
+                            dep.identifier, dep.slugs
+                        ),
+                    )
+                )
+                continue
 
             if (
                 provided.satisfies(dep.identifier, dep.version_range, range_loader)
@@ -674,13 +762,23 @@ async def resolve_closure(
                 and dep.is_catalog_edge
                 and provided.has_project(will_import.project_id, will_import.slug)
             ):
+                to_enable = loaded and not provided.has_project(
+                    will_import.project_id, will_import.slug, enabled=True
+                )
                 entries.append(
                     ResolutionEntry(
                         dep.identifier,
                         dep.version_range,
-                        "already_satisfied",
+                        "needs_enable" if to_enable else "already_satisfied",
                         depth=dep.depth,
                         required_by=dep.required_by,
+                        disabled_providers=(
+                            provided.disabled_providers(
+                                will_import.project_id, (will_import.slug,)
+                            )
+                            if to_enable
+                            else ()
+                        ),
                     )
                 )
                 continue
@@ -949,6 +1047,7 @@ def _replace_entry_blocked(entry: ResolutionEntry) -> ResolutionEntry:
         depth=entry.depth,
         required_by=entry.required_by,
         blocked=True,
+        disabled_providers=entry.disabled_providers,
     )
 
 
