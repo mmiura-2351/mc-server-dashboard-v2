@@ -347,9 +347,10 @@ another mutating lifecycle command holds in flight, and once shutdown is signall
 stops after the id it is on, leaving the rest untouched. An id it does not reclaim
 keeps its scratch dir, so the next registration lists it in `held_servers` or
 `unheld_scratch_server_ids` again and the API re-derives `unknown_held_server_ids`
-from that listing. A running id stops: the Worker re-reports its instance after
-the ack, and the API answers with a `StopServer` (Section 6, issue #4802). Its
-scratch then waits for the Worker's next registration.
+from that listing. A running id is sent a stop: the Worker re-reports its
+instance after the ack, and the API answers with a `StopServer` (Section 6,
+issue #4802). Once the instance has stopped, its scratch waits for the Worker's
+next registration.
 A Worker that stays connected does not wait for a registration: once a delete commits,
 the API sends `ReclaimDeletedServer` to every connected Worker (Section 5), and one that
 has a scratch dir for the id, or whose driver records a container a failed start of it
