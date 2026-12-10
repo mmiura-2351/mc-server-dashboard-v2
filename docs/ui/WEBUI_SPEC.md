@@ -1515,7 +1515,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   again; the row's role controls are held only until the PUT is answered.
 - **Roles**: list (preset Owner locked); editor = name + permission-matrix
   grouped by family (server/file/backup/schedule/member/role/grant/group/
-  community/audit/plugin) with select-all per family. A name it sends over 100
+  community/plugin/audit/session) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
   name is not sent. The list is in creation order, so an edit moves no role
   (#4755).
