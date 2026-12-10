@@ -41,6 +41,13 @@ JAR_SOURCE_CONFIG_FIELD = "resolved_jar_source"
 # holds, so the #1676 JAR-change check compares against this key instead.
 JAR_DELIVERED_CONFIG_FIELD = "delivered_jar_sha256"
 
+# The config keys only the start path writes (issue #1965). An edit never writes
+# them: the update strips them from the config it is sent, and the repository's
+# ``update`` leaves them as the row holds them when it writes (issue #4801).
+SYSTEM_JAR_CONFIG_FIELDS = frozenset(
+    {JAR_KEY_CONFIG_FIELD, JAR_SOURCE_CONFIG_FIELD, JAR_DELIVERED_CONFIG_FIELD}
+)
+
 
 @dataclass(frozen=True)
 class ServerId:

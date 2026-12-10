@@ -569,7 +569,9 @@ clears nothing. The PATCH replaces the stored config with the one it sends, so
 a caller clears it with `"config": {}`, and removes one key by sending the
 stored config without that key. Clearing removes every key except the
 system-written `resolved_jar_sha256`, `resolved_jar_source` and
-`delivered_jar_sha256`, which the update puts back from the row.
+`delivered_jar_sha256`, which the update leaves as the row holds them when
+it writes, so a `delivered_jar_sha256` a start records after the update
+read the row is kept (issue #4801).
 
 **Desired / observed split (FR-SRV-3, FR-SRV-4).** The two state columns are the
 heart of the model. `desired_state` is the **source of truth for intent**, mutated

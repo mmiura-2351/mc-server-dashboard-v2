@@ -159,6 +159,7 @@ from mc_server_dashboard_api.servers.domain.store_generation import (
 from mc_server_dashboard_api.servers.domain.unit_of_work import UnitOfWork
 from mc_server_dashboard_api.servers.domain.value_objects import (
     JAR_DELIVERED_CONFIG_FIELD,
+    SYSTEM_JAR_CONFIG_FIELDS,
     CommunityId,
     CrashReason,
     DesiredState,
@@ -964,8 +965,10 @@ class FakeServerRepository(ServerRepository):
         # entity wholesale let a caller's STALE ``observed_state`` /
         # ``observed_at`` -- every lifecycle entity carries one, having been
         # loaded before the edit -- clobber a fresher row, which is the very
-        # thing the #216 freshest-wins guard exists to prevent. A missing id
-        # matches no row: a no-op, not an insert.
+        # thing the #216 freshest-wins guard exists to prevent. Inside
+        # ``config``, the system JAR keys are likewise left as the row holds
+        # them (issue #4801). A missing id matches no row: a no-op, not an
+        # insert.
         self.events.append((server.id, "update-row"))
         current = self.by_id.get(server.id)
         if current is None:
@@ -974,7 +977,18 @@ class FakeServerRepository(ServerRepository):
         # The jsonb blob is copied all the way down for the reason ``_copy``
         # copies it (issue #2505): the UPDATE serializes it there and then, so
         # nothing the caller does to its dict afterwards can reach the row.
-        current.config = deepcopy(server.config)
+        current.config = {
+            **{
+                key: value
+                for key, value in deepcopy(server.config).items()
+                if key not in SYSTEM_JAR_CONFIG_FIELDS
+            },
+            **{
+                key: current.config[key]
+                for key in SYSTEM_JAR_CONFIG_FIELDS
+                if key in current.config
+            },
+        }
         current.game_port = server.game_port
         current.bedrock_port = server.bedrock_port
         current.slug = server.slug

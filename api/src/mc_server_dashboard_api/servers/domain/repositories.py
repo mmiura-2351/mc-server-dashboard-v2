@@ -131,6 +131,12 @@ class ServerRepository(abc.ABC):
 
         The game port is included so an at-rest re-port (issue #311) lands in the
         same write; a name/config-only edit leaves it unchanged.
+
+        The config's system JAR keys (``resolved_jar_sha256``,
+        ``resolved_jar_source`` and ``delivered_jar_sha256``) are left as the row
+        holds them when the write runs, whatever ``server`` carries: a start
+        may record ``delivered_jar_sha256`` after an edit read the row
+        (issue #4801).
         """
 
     @abc.abstractmethod
