@@ -858,6 +858,7 @@ describe("ServerFilesTab operations", () => {
     await openFiles();
     const empty = await screen.findByText(t("files.empty"));
 
+    expect(empty).toHaveAttribute("tabindex", "0");
     empty.focus();
     expect(empty).toHaveFocus();
     fireEvent.contextMenu(empty);
