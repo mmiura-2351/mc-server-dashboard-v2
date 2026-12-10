@@ -261,7 +261,7 @@ _JOBS: list[tuple[str, str]] = [
     ("archive_file_member_streams", "next"),
     ("archive_file_member_streams", "member_read"),
     ("file_parts", "read"),
-    ("write_backup_targz", "addfile"),
+    ("write_backup_targz", "addheader"),
     # The end-of-archive marker, written once every member is in (issue #3859).
     ("write_backup_targz", "close"),
 ]

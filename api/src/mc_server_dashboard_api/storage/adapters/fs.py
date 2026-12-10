@@ -4875,6 +4875,10 @@ class _CountedMembers(tarfile.TarFile):
 
     The one past :attr:`max_entries` is :class:`ArchiveTooLargeError`, refused
     before it is written. ``None`` counts without a cap.
+
+    A member whose data arrives a piece at a time is written as :meth:`addfile`
+    writes it, without the data held whole (issue #4816): :meth:`addheader`, its
+    ``size`` bytes of data written to :attr:`fileobj`, then :meth:`addpadding`.
     """
 
     max_entries: int | None = None
@@ -4883,12 +4887,32 @@ class _CountedMembers(tarfile.TarFile):
     def addfile(
         self, tarinfo: tarfile.TarInfo, fileobj: SupportsRead[bytes] | None = None
     ) -> None:
+        self._count()
+        super().addfile(tarinfo, fileobj)
+
+    def addheader(self, tarinfo: tarfile.TarInfo) -> None:
+        """Count ``tarinfo`` and write its header, as :meth:`addfile` does first."""
+
+        self._count()
+        header = tarinfo.tobuf(self.format, self.encoding, self.errors)
+        self.fileobj.write(header)
+        self.offset += len(header)
+
+    def addpadding(self, tarinfo: tarfile.TarInfo) -> None:
+        """Pad ``tarinfo``'s data to a whole block, as :meth:`addfile` does last."""
+
+        blocks, remainder = divmod(tarinfo.size, tarfile.BLOCKSIZE)
+        if remainder:
+            self.fileobj.write(tarfile.NUL * (tarfile.BLOCKSIZE - remainder))
+            blocks += 1
+        self.offset += blocks * tarfile.BLOCKSIZE
+
+    def _count(self) -> None:
         if self.max_entries is not None and self._added >= self.max_entries:
             raise ArchiveTooLargeError(
                 f"backup archive exceeds {self.max_entries} members"
             )
         self._added += 1
-        super().addfile(tarinfo, fileobj)
 
 
 class _CountedWrites(io.RawIOBase):
