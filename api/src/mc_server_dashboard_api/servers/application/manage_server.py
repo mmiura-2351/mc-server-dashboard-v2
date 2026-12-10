@@ -1174,6 +1174,12 @@ class DeleteServer:
     simply retried), never a server whose Storage is pruned but row survives with a
     dangling backup index.
 
+    Once the pack is durable and before the prune removes anything, it marks the
+    row ``deletion_incomplete`` in a transaction of its own (issue #4813). A row
+    that survives a failed delete then refuses every write to its working set and
+    every start, so the retry finds no new working set to pack over the
+    ``final.tar.gz`` the first attempt kept.
+
     Two-transaction shape (the DeleteBackup pattern): the at-rest check and the
     destructive prune live in separate transactions with a potentially minutes-long
     pack between them. The whole sequence runs under the per-server lifecycle lock
@@ -1233,6 +1239,12 @@ class DeleteServer:
 
             async def fence() -> None:
                 await lock.ensure_held()
+                # The store calls this after the pack and before it removes
+                # anything, so a row that survives a later failure is marked
+                # (issue #4813). Its own transaction: the row delete's may fail.
+                async with self.uow:
+                    await self.uow.servers.mark_deletion_incomplete(server_id)
+                    await self.uow.commit()
                 done.append("working-set prune started")
 
             try:

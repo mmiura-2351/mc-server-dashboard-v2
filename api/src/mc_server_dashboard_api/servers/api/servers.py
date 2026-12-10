@@ -196,6 +196,7 @@ from mc_server_dashboard_api.servers.domain.errors import (
     ServerBusyError,
     ServerCreationIncompleteError,
     ServerDeleteIncompleteError,
+    ServerDeletionIncompleteError,
     ServerFileNotFoundError,
     ServerFileStorageUnavailableError,
     ServerFilesUnsettledError,
@@ -2195,6 +2196,9 @@ _LIFECYCLE_CLASSIFICATION: dict[type[Exception], tuple[Outcome, str]] = {
     # working set is only what was written. No retry clears it; deleting the
     # server and creating or importing it again does.
     ServerCreationIncompleteError: (Outcome.DENIED, "creation_incomplete"),
+    # A server whose delete got past its prune and whose row stayed (issue
+    # #4813): only deleting it again clears it.
+    ServerDeletionIncompleteError: (Outcome.DENIED, "deletion_incomplete"),
     # A Worker holds the server's working set torn (issue #3204): no start is
     # sent until a platform admin recovers the set and clears the mark. The
     # reason is the one the Worker's own refusal answers.

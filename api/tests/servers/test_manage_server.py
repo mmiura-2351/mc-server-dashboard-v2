@@ -2796,7 +2796,9 @@ async def test_delete_removes_server() -> None:
         community_id=community, server_id=server.id
     )
     assert server.id not in uow.servers.by_id
-    assert uow.commits == 1
+    # The deletion mark before the prune removes anything (issue #4813), then
+    # the row delete.
+    assert uow.commits == 2
     # The working set is always packed into the retained final tar.gz (#777).
     assert store.pruned == [server.id]
 
@@ -2893,8 +2895,12 @@ async def test_delete_reports_nothing_when_the_commit_fails() -> None:
     # The scratch a Worker holds is the latest copy of a server whose delete did
     # not commit, so the report waits for the commit, not for the row delete.
     class _FailingCommitUoW(FakeUnitOfWork):
+        # The row delete's commit fails; the deletion mark's, before the prune
+        # removes anything, does not (issue #4813).
         async def commit(self) -> None:
-            raise RuntimeError("simulated commit failure")
+            if any(kind == "delete-server" for _, kind in self.servers.events):
+                raise RuntimeError("simulated commit failure")
+            await super().commit()
 
     uow = _FailingCommitUoW()
     store = FakeBackupArchiveStore()
@@ -3052,7 +3058,8 @@ async def test_delete_rechecks_at_rest_after_the_pack_window() -> None:
     # is rejected and retryable once the server stops again.
     assert store.pruned == [server.id]
     assert server.id in uow.servers.by_id
-    assert uow.commits == 0
+    # Only the deletion mark committed (issue #4813).
+    assert uow.commits == 1
 
 
 async def test_delete_reconciles_a_backup_created_during_the_pack_window() -> None:
@@ -3341,4 +3348,5 @@ async def test_delete_rechecks_assignment_after_the_pack_window() -> None:
     # Pack ran but the row survives.
     assert store.pruned == [server.id]
     assert server.id in uow.servers.by_id
-    assert uow.commits == 0
+    # Only the deletion mark committed (issue #4813).
+    assert uow.commits == 1

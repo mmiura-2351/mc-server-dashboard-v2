@@ -330,6 +330,21 @@ class ServerCreationIncompleteError(ServerError):
     """
 
 
+class ServerDeletionIncompleteError(ServerError):
+    """The server's delete got past its working-set prune, and the row stayed.
+
+    The delete packed the working set into ``final.tar.gz`` and began to remove
+    the rest, then a step before its row delete's commit failed (issue #4813).
+    A write to the working set would make a new one, and the retried delete
+    would pack that over ``final.tar.gz``, the only copy of the world it kept.
+    So every write to the working set refuses the row
+    (:meth:`Server.not_quiescent_error`), and so do a start, a manual backup and
+    an export. The remedy is to delete the server again. Not
+    :class:`ServerDeleteIncompleteError`, which is that failed delete's own
+    error. The edge maps it to 409 ``deletion_incomplete``.
+    """
+
+
 class WorkingSetTornError(ServerError):
     """A Worker holds the server's working set known to be torn (issue #3204).
 
