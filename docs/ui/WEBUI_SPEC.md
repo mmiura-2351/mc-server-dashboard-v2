@@ -863,8 +863,8 @@ live status & uptime via WS, RCON console with command history, live log
 viewer (follow/pause/filter), metrics strip (CPU/mem/players).
 
 **File management** — directory browser, text-file editor (base64 transport),
-upload (w/ ZIP extract), download, rename, delete, mkdir, search,
-per-file version history + rollback.
+upload, ZIP extract (a `.zip` file's "Extract here"), download, rename,
+delete, mkdir, search, per-file version history + rollback.
 
 **Backups** — on-demand create, list w/ statistics, download, upload,
 restore (stopped-only, guarded confirm), delete.
