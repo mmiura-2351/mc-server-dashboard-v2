@@ -26,7 +26,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.application.version_range import version_satisfies
+from mc_server_dashboard_api.servers.application.version_range import (
+    MAX_RANGE_CHARS,
+    version_satisfies,
+)
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -96,14 +99,6 @@ def incompatible_catalog_deps(plugin: ServerPlugin) -> list[CatalogDep]:
 MAX_VERSION_CHARS = 128
 MAX_VERSIONS_PER_ID = 8
 
-# A dependency range longer than ``MAX_RANGE_CHARS`` is unknown too (issue
-# #4902): a check parses the whole range once for each version of its id, so
-# its length bounds the check's cost. The longest range in the ten real Fabric
-# jars measured for #4745, nested jars included, is 31 characters (Create's
-# ``breaks`` on Sodium). The cap holds a two-sided interval at
-# ``MAX_VERSION_CHARS``, or eight Maven intervals of real versions.
-MAX_RANGE_CHARS = 512
-
 
 def add_copy(
     versions: dict[str, dict[str, None] | None], mod_id: str, copy: list[str] | None
@@ -160,22 +155,15 @@ class ProvidedSet:
 
         ``loader`` is the range dialect (:func:`version_satisfies`). Fabric Loader
         loads one copy of an id, any one the requirements on it accept (issue
-        #4745). An unknown version satisfies any range (issue #4743), and any
-        version satisfies a range longer than ``MAX_RANGE_CHARS`` (issue #4902):
-        neither can be evaluated, and "I can't evaluate this" errs toward
-        not-a-finding.
+        #4745). An unknown version satisfies any range (issue #4743): it cannot be
+        evaluated, and "I can't evaluate this" errs toward not-a-finding.
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
-        return (
-            versions is None
-            or len(version_range) > MAX_RANGE_CHARS
-            or any(
-                version_satisfies(version, version_range, loader)
-                for version in versions
-            )
+        return versions is None or any(
+            version_satisfies(version, version_range, loader) for version in versions
         )
 
     def breaks(self, mod_id: str, break_range: str, loader: str) -> bool:
@@ -185,8 +173,9 @@ class ProvidedSet:
         Fabric Loader refuses only the copies a ``breaks`` names, and loads
         another if there is one (issue #4745). An unknown version cannot be placed
         inside a range, nor any version inside a range longer than
-        ``MAX_RANGE_CHARS`` (issue #4902), so then only a break on every version
-        (an empty or ``*`` range) is a conflict (issue #4743).
+        ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as any (issue
+        #4902). So then only a break on every version (an empty or ``*`` range)
+        is a conflict (issue #4743).
         """
 
         if mod_id not in self.versions:

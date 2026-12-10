@@ -22,7 +22,6 @@ from collections.abc import Callable, Mapping
 
 import pytest
 
-from mc_server_dashboard_api.servers.application.catalog_deps import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.application.plugin_manifest import parse_manifest
 from mc_server_dashboard_api.servers.application.plugin_validation import (
     MissingCatalogDependency,
@@ -30,6 +29,7 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     validate_plugin_set,
 )
+from mc_server_dashboard_api.servers.application.version_range import MAX_RANGE_CHARS
 from mc_server_dashboard_api.servers.domain.plugin import (
     LoaderType,
     PluginId,
@@ -491,12 +491,13 @@ class TestCopiesOfOneId:
         assert result.conflicts == []
 
     def test_a_range_too_long_to_compare_is_not_a_finding(self) -> None:
-        # Each range parses and decides 1.0.0, but is longer than the cap, so
-        # it is unknown and not compared (issue #4902).
+        # Each range parses and decides 1.0.0 (or the server's 1.21), but is
+        # longer than the cap, so it is unknown and not compared (issue #4902).
         pad = " >=0.0.0" * (MAX_RANGE_CHARS // 8)
         lib = _plugin(mod_identifier="lib", version="1.0.0")
         dependant = _plugin(
             mod_identifier="needs",
+            mc_versions=[">=2.0.0" + pad],
             dependencies=[
                 _needs("lib", ">=2.0.0" + pad),
                 _breaks("lib", "<2.0.0" + pad),
@@ -508,6 +509,7 @@ class TestCopiesOfOneId:
 
         assert result.version_unsatisfied == []
         assert result.conflicts == []
+        assert result.mc_mismatch == []
 
 
 class TestConflicts:
