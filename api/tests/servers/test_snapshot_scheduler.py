@@ -88,6 +88,7 @@ def _scheduler(
 ) -> RunSnapshotCadenceTick:
     return RunSnapshotCadenceTick(
         uow=uow,
+        make_uow=lambda: uow,
         control_plane=cp,
         clock=clock,
         default_interval_seconds=3600,
@@ -680,6 +681,60 @@ async def test_cancellation_inside_consider_escapes_the_per_server_handler() -> 
 
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+# --- Workers side by side (issue #4798) ------------------------------------
+
+
+class _InFlightControlPlane(FakeControlPlane):
+    """Counts the snapshots in flight at once; each one takes a moment."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = 0
+        self.peak = 0
+
+    async def snapshot(
+        self,
+        *,
+        worker_id: WorkerId,
+        community_id: CommunityId,
+        server_id: ServerId,
+        final: bool = False,
+        hold: dt.datetime | None = None,
+    ) -> CommandOutcome:
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        await asyncio.sleep(0.01)
+        self.in_flight -= 1
+        return await super().snapshot(
+            worker_id=worker_id,
+            community_id=community_id,
+            server_id=server_id,
+            final=final,
+            hold=hold,
+        )
+
+
+async def test_another_workers_snapshot_is_dispatched_while_one_is_in_flight() -> None:
+    # Issue #4798: the pass awaited each server's snapshot in turn across the
+    # whole fleet, so a server waited behind the snapshots of every other
+    # Worker's servers.
+    uow = FakeUnitOfWork()
+    first = _running_server(worker=WorkerId(uuid.uuid4()))
+    second = _running_server(worker=WorkerId(uuid.uuid4()))
+    uow.servers.seed(first)
+    uow.servers.seed(second)
+    cp = _InFlightControlPlane()
+    clock = FakeClock(_NOW)
+    scheduler = _scheduler(uow, cp, clock)
+    await scheduler.tick()
+    clock.set(_NOW + dt.timedelta(seconds=3600))
+
+    await scheduler.tick()
+
+    assert {sid for _, _, sid in cp.dispatched} == {first.id, second.id}
+    assert cp.peak == 2
 
 
 # --- on-demand snapshot hook (SnapshotServer) ------------------------------

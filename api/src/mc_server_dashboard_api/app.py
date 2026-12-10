@@ -1275,6 +1275,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # floor (CONFIGURATION.md Section 5.4).
             scheduler = RunSnapshotCadenceTick(
                 uow=ServersUnitOfWork(create_session_factory(engine), real_time_events),
+                # Each Worker's servers run beside the other Workers' (issue
+                # #4798), so each group gets a fresh UnitOfWork (#871 pattern).
+                make_uow=lambda: ServersUnitOfWork(
+                    create_session_factory(engine), real_time_events
+                ),
                 control_plane=FleetControlPlaneAdapter(
                     registry=registry,
                     control_plane=app.state.control_plane,

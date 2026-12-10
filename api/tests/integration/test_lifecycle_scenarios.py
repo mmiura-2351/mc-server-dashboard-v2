@@ -1533,6 +1533,7 @@ async def test_crash_time_snapshot_that_wins_the_race_moves_to_the_full_grace(
     )
     scheduler = RunSnapshotCadenceTick(
         uow=ServersUnitOfWork(create_session_factory(engine)),
+        make_uow=lambda: ServersUnitOfWork(create_session_factory(engine)),
         control_plane=cp,
         clock=clock,
         default_interval_seconds=300,

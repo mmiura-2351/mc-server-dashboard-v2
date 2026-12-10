@@ -135,6 +135,7 @@ async def test_a_periodic_snapshot_is_not_marked_final() -> None:
     clock = FakeClock(_NOW)
     scheduler = RunSnapshotCadenceTick(
         uow=uow,
+        make_uow=lambda: uow,
         control_plane=worker.cp,
         clock=clock,
         default_interval_seconds=3600,
