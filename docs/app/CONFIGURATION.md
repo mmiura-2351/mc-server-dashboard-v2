@@ -833,7 +833,10 @@ clients via `GET /api/meta` so the create wizard can pre-fill and cap the value.
 
 Both formats also carry uvicorn's own server and access lines and Python's
 warnings (logger `py.warnings`), which therefore go to stderr with every other
-line. `log.level` does not filter uvicorn's lines: uvicorn keeps its own loggers
+line. An access line carries its request's correlation ID, like every line the
+API writes while it handles the request: the client's `X-Correlation-ID`, or
+else one the API makes up and returns in that response header. `log.level` does
+not filter uvicorn's lines: uvicorn keeps its own loggers
 at `INFO`. It does filter the warnings, which are `WARNING` records, so
 `log.level=error` drops them. Under uvicorn's `--reload` or `--workers`
 supervisor (`api/README.md`) the parent process never builds the app, so its own

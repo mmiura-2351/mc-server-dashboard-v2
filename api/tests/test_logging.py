@@ -684,13 +684,16 @@ _ACCESS_LINE = 'INFO uvicorn.access 127.0.0.1:5000 - "GET /x HTTP/1.1" 200'
 
 
 def _serve_main_app(
-    monkeypatch: pytest.MonkeyPatch, paths: list[tuple[str, str]]
+    monkeypatch: pytest.MonkeyPatch,
+    paths: list[tuple[str, str]],
+    headers: dict[str, str] | None = None,
 ) -> None:
     """Serve ``create_app`` under a real uvicorn and GET each (listener, path).
 
     Built the way ``serve.py`` builds it: uvicorn's default ``Config`` (its own
     ``dictConfig``) first, then the app factory. ``listener`` is ``"api"`` or
-    ``"metrics"``; the metrics listener is enabled on a loopback port.
+    ``"metrics"``; the metrics listener is enabled on a loopback port. Each GET
+    sends ``headers``.
     """
 
     monkeypatch.setenv("MCD_API_LOG__FORMAT", "text")
@@ -718,7 +721,11 @@ def _serve_main_app(
             "metrics": apps[0].state.metrics_listener.port,
         }
         for listener, path in paths:
-            httpx2.get(f"http://127.0.0.1:{ports[listener]}{path}", timeout=10.0)
+            httpx2.get(
+                f"http://127.0.0.1:{ports[listener]}{path}",
+                headers=headers,
+                timeout=10.0,
+            )
     finally:
         server.should_exit = True
         thread.join(timeout=30)
@@ -740,9 +747,28 @@ def test_the_api_access_log_survives_the_metrics_listener(
     assert len(access) == 1
     assert re.fullmatch(
         r'INFO uvicorn\.access 127\.0\.0\.1:\d+ - "GET /api/healthz HTTP/1\.1" '
-        r"(200|503)",
+        r"(200|503) correlation_id=[0-9a-f]{32}",
         access[0],
     )
+
+
+@pytest.mark.usefixtures("_restore_logging")
+def test_the_access_line_carries_the_request_correlation_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # uvicorn writes the access line as the response starts, outside the app's
+    # own handling of the request (issue #4766).
+    _serve_main_app(
+        monkeypatch, [("api", "/api/healthz")], {"X-Correlation-ID": "probe-cid"}
+    )
+
+    access = [
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("INFO uvicorn.access ")
+    ]
+    assert len(access) == 1
+    assert access[0].endswith(" correlation_id=probe-cid")
 
 
 @pytest.mark.usefixtures("_restore_logging")

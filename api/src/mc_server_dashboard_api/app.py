@@ -118,7 +118,7 @@ from mc_server_dashboard_api.identity.application.prune_login_attempts import (
 )
 from mc_server_dashboard_api.logging import configure_logging, route_uvicorn_logging
 from mc_server_dashboard_api.middleware import (
-    correlation_id_middleware,
+    CorrelationIdMiddleware,
     security_headers_middleware,
     strip_no_content_body_headers_middleware,
 )
@@ -1832,13 +1832,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # case FastAPI does not merge a dependency sub-response's headers into, so the
     # gate cannot set the cookie itself.
     app.middleware("http")(download_cookie_middleware)
-    # Adding the correlation-id middleware after the catch-all makes it wrap it,
-    # so the correlation contextvar is set when the catch-all runs and the 500
-    # response carries the correlation ID header.
-    app.middleware("http")(correlation_id_middleware)
     # Defence-in-depth security headers (issue #635): CSP, X-Frame-Options,
-    # nosniff, Referrer-Policy, Permissions-Policy and HSTS. Registered after the
-    # correlation-ID middleware so it wraps it (outermost-last ordering).
+    # nosniff, Referrer-Policy, Permissions-Policy and HSTS.
     app.middleware("http")(security_headers_middleware)
     # Strip the spurious Content-Type/Content-Length the default JSONResponse
     # stamps onto a 204 No Content (issue #633). Registered last of the ``http``
@@ -1850,6 +1845,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # with the final message even when the app under it raised, so this one is
     # registered after all of them, to wrap them all.
     app.add_middleware(AbortFailedBodyMiddleware)
+    # Bind the request's correlation ID (NFR-OBS-1). Registered last, so it wraps
+    # every layer above: the catch-all's 500 carries the ID, and the ID is still
+    # bound when uvicorn writes the access line (issue #4766).
+    app.add_middleware(CorrelationIdMiddleware)
     # One ``/api`` prefix carried by a parent router that includes every other
     # router, so the prefix lives in one place and the generated openapi.json
     # paths are honest (issue #498). Sub-router order is preserved (e.g. the
