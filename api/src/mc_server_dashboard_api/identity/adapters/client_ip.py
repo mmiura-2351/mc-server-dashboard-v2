@@ -71,7 +71,7 @@ def resolve_scheme(
         peer_ip, trust_forwarded_headers, trusted_proxies
     ):
         return scheme
-    nearest = forwarded_proto.rsplit(",", 1)[-1].strip().lower()
+    nearest = forwarded_proto.rsplit(",", 1)[-1].strip()
     return nearest if nearest in _FORWARDED_SCHEMES else scheme
 
 
