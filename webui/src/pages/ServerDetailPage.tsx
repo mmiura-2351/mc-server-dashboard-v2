@@ -1710,8 +1710,8 @@ interface ConfigRow {
   // from its display string. `undefined` for rows the user added.
   original?: unknown;
   // Set once the user edits this row's value (or key), so a save reparses the
-  // string (or, for the MOTD, sends it as written) instead of reusing
-  // `original`.
+  // string (or, for the MOTD and the level seed, sends it as text) instead of
+  // reusing `original`.
   edited?: boolean;
 }
 
@@ -1736,6 +1736,14 @@ function systemManagedConfig(
     ),
   );
 }
+
+// The server.properties key of the world seed. The server reads it as text: a
+// whole 64-bit number is the seed, any other text is hashed into one. So it is
+// stored as text: parsed as a JavaScript number, a seed beyond 2^53 would be
+// rounded, and `1.0` would become `1`, each another world (#4918). Surrounding
+// spaces are trimmed, as `JSON.parse` dropped them: `Long.parseLong` refuses
+// them, so a server that does not trim the seed would hash a padded number.
+const LEVEL_SEED_KEY = "level-seed";
 
 // Parse a value-input string with JSON-value semantics: a valid JSON literal
 // (number / boolean / null / object / array) keeps that type, anything else
@@ -1785,13 +1793,16 @@ function fromRows(rows: ConfigRow[]): Record<string, unknown> {
     }
     // An untouched loaded row keeps its original typed value; an edited or new
     // row is parsed from its display string, except the MOTD, whose editor's
-    // text is stored as written (#4782).
+    // text is stored as written (#4782), and the level seed, stored as trimmed
+    // text (#4918).
     out[trimmed] =
       row.edited !== true && "original" in row
         ? row.original
         : trimmed === MOTD_KEY
           ? row.value
-          : parseConfigValue(row.value);
+          : trimmed === LEVEL_SEED_KEY
+            ? row.value.trim()
+            : parseConfigValue(row.value);
   }
   return out;
 }

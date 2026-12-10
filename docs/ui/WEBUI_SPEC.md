@@ -863,8 +863,8 @@ live status & uptime via WS, RCON console with command history, live log
 viewer (follow/pause/filter), metrics strip (CPU/mem/players).
 
 **File management** — directory browser, text-file editor (base64 transport),
-upload (w/ ZIP extract), download, rename, delete, mkdir, search,
-per-file version history + rollback.
+upload, ZIP extract (a `.zip` file's "Extract here"), download, rename,
+delete, mkdir, search, per-file version history + rollback.
 
 **Backups** — on-demand create, list w/ statistics, download, upload,
 restore (stopped-only, guarded confirm), delete.
@@ -939,8 +939,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   trims to nothing, is an inline error before anything is sent (#4517).
 
 ### 6.2 Dashboard (community home)
-- Grid of server cards: name, type/version badge, backend badge, observed
-  state pill (color-coded: running=green, starting/stopping/restarting=amber,
+- Grid of server cards: name, type/version badge, observed state pill
+  (color-coded: running=green, starting/stopping/restarting=amber,
   crashed=red, stopped=gray, unknown=striped), game port, assigned worker.
   Under the name, a server with a `motd` override shows it formatted, its
   first two lines as the Minecraft server list shows them (6.9). The card
@@ -1037,7 +1037,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Delete — each disabled by state machine (e.g. Start hidden under a running
   intent) and permission. A server crashed under a running intent offers Stop
   only: Start and Restart are hidden, since the API refuses both there. Under a
-  stopped intent Stop is offered exactly while a Worker is still assigned — a
+  stopped intent Stop is offered exactly while a Worker is still assigned and
+  the server reads no transitional state (starting, stopping or restarting) — a
   drained server still running, or a stop left half-done — since the API then
   converges it at once, and refuses it with no Worker assigned. Under a running
   intent with no Worker assigned — a start the reconciler has yet to place —
@@ -1255,8 +1256,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 ### 6.6 Server detail — Files
 - Two-pane: directory tree / listing (with `truncated` notice) + viewer.
 - Text files open in an editor (save = versioned write); binary → download
-  only. Path breadcrumbs; upload (w/ "extract ZIP" toggle), mkdir, rename,
-  delete; search box (`files/search`).
+  only. Path breadcrumbs; upload, mkdir, rename, delete; search box
+  (`files/search`). An upload is never extracted: the context menu of a file
+  whose name ends in `.zip` has an "Extract here" item, which extracts it into
+  the current folder (`…/files/upload?extract=true`).
 - A folder whose listing answers 404 is gone: on the object backend a folder
   exists only while it holds a file, so deleting or moving its last one removes
   it (`STORAGE.md` Section 3.4). The tab then moves up to the nearest folder
@@ -1433,7 +1436,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
 
 ### 6.9 Server detail — Settings
 - Rename, game-port edit (with availability check), `config` key/value
-  editor; execution backend displayed read-only (immutable post-create).
+  editor.
   A changed name over 100 characters shows an inline error and holds Save,
   counted as the create wizard counts it (6.3). An unchanged name is not
   sent, so a server stored with a longer name still saves (#3915).
@@ -1514,7 +1517,7 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   again; the row's role controls are held only until the PUT is answered.
 - **Roles**: list (preset Owner locked); editor = name + permission-matrix
   grouped by family (server/file/backup/schedule/member/role/grant/group/
-  community/audit/plugin) with select-all per family. A name it sends over 100
+  community/plugin/audit/session) with select-all per family. A name it sends over 100
   characters is an inline error before anything is sent (#4521); an unchanged
   name is not sent. The list is in creation order, so an edit moves no role
   (#4755).
@@ -1618,7 +1621,9 @@ numbers): the UI for the general scheduler.
 - Create/edit dialog: name; action select (create only — the action is
   immutable; the edit dialog disables it and points at delete + recreate);
   cadence = interval (minutes/hours) XOR cron expression; IANA timezone select
-  (`Intl.supportedValuesOf("timeZone")`, default UTC); command-line field only
+  over a fixed list (UTC, Asia/Tokyo, America/New_York, America/Chicago,
+  America/Los_Angeles, Europe/London, Europe/Berlin), UTC on create and the
+  stored zone on edit, a stored zone not in the list put first; command-line field only
   for the `command` action; warning-steps editor (≤5 `{offset_minutes 1–120,
   message}` rows) only for `stop`/`restart`; a "back up only while the server
   is running" checkbox only for `backup` (checked by default; prefilled from
