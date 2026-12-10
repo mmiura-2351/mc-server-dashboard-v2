@@ -6,12 +6,20 @@ on:
       - "webui/**"
       - "Makefile"
       - ".github/workflows/webui.yml"
+      # The API's audit operation codes, pinned by src/pages/auditShared.test.tsx.
+      - "api/src/mc_server_dashboard_api/audit/domain/operations.py"
+      # The relay's MOTD case table, pinned by src/motd.test.ts.
+      - "relay/internal/mc/testdata/legacy_text_cases.json"
   push:
     branches: [main]
     paths:
       - "webui/**"
       - "Makefile"
       - ".github/workflows/webui.yml"
+      # The API's audit operation codes, pinned by src/pages/auditShared.test.tsx.
+      - "api/src/mc_server_dashboard_api/audit/domain/operations.py"
+      # The relay's MOTD case table, pinned by src/motd.test.ts.
+      - "relay/internal/mc/testdata/legacy_text_cases.json"
 
 permissions:
   contents: read

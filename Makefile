@@ -26,7 +26,7 @@
 #   make update         # selective rebuild with change detection
 
 .PHONY: all check lint format test docs-check migrations-check test-client-check \
-	image-pins-check \
+	image-pins-check workflow-paths-check \
 	api-env-check api-benchmark-collection-check api-lint api-format api-test \
 	worker-lint worker-format worker-test worker-test-race worker-e2e-compile \
 	relay-lint relay-format relay-test relay-test-race relay-e2e relay-e2e-compile \
@@ -173,6 +173,15 @@ test-client-check:
 image-pins-check:
 	python3 scripts/check_image_pins.py --self-test
 	python3 scripts/check_image_pins.py
+
+# Each path-filtered workflow runs on every file its tests read (#3929, #4795):
+# a test that reads a file outside its module fails this until the api, webui
+# or worker workflow's paths list that file. Pure stdlib python3 and git, no
+# venv. Same shape as docs-check/migrations-check: self-test then the real run
+# it guards.
+workflow-paths-check:
+	python3 scripts/check_workflow_paths.py --self-test
+	python3 scripts/check_workflow_paths.py
 
 # ---------------------------------------------------------------------------
 # api/ (Python via uv)
@@ -506,12 +515,13 @@ hooks-test:
 # real run is the Dependabot flow, not a gate. check_compose_topology.py is
 # another: its real run shells out to `docker compose config`, and this gate
 # does not assume the docker CLI, so that run is a sanity.yml step (#2619).
-# The other five self-tests live next to the real run they guard --
+# The other six self-tests live next to the real run they guard --
 # check_docs.py's in docs-check,
 # check_migrations.py's in migrations-check (#2511),
 # check_test_client_pattern.py's in test-client-check (#2698),
-# check_api_env.py's in api-env-check (#2880), and
-# check_image_pins.py's in image-pins-check (#2905).
+# check_api_env.py's in api-env-check (#2880),
+# check_image_pins.py's in image-pins-check (#2905), and
+# check_workflow_paths.py's in workflow-paths-check (#4795).
 #
 # The recipe lines here are the deploy helper suites and only those: they cost
 # more than twice the whole cheap set, and .github/workflows/sanity.yml is the
@@ -670,9 +680,8 @@ restart:
 status:
 	@sg docker -c "docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'"
 	@echo ""
-	@api_port="$$(grep -E '^API_HTTP_PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '[:space:]')"; \
-	api_port="$${api_port:-8000}"; \
-	if curl -sf "http://localhost:$${api_port}/api/healthz" > /dev/null 2>&1; then \
+	@if api_url="$$(scripts/api_url.sh 2>/dev/null)" && \
+		curl -sf "$${api_url}/api/healthz" > /dev/null 2>&1; then \
 		echo "API healthcheck: OK"; \
 	else \
 		echo "API healthcheck: FAIL"; \
