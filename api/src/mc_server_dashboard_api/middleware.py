@@ -2,8 +2,8 @@
 
 Honors an inbound ``X-Correlation-ID`` (so a request can be traced across the
 reverse proxy and the Worker control plane) and otherwise mints one. The value
-is bound to the logging context for the duration of the request and echoed back
-on the response.
+is bound to the logging context while the app handles the request and while the
+server writes its access line, and echoed back on the response.
 
 The security-headers middleware stamps defence-in-depth headers (CSP,
 X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) on every response,
@@ -17,8 +17,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.docs import SWAGGER_INIT_SCRIPT_CSP_HASH
 from mc_server_dashboard_api.logging import correlation_id
@@ -26,17 +28,51 @@ from mc_server_dashboard_api.logging import correlation_id
 _HEADER = "X-Correlation-ID"
 
 
-async def correlation_id_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    cid = request.headers.get(_HEADER) or uuid.uuid4().hex
-    token = correlation_id.set(cid)
-    try:
-        response = await call_next(request)
-    finally:
-        correlation_id.reset(token)
-    response.headers[_HEADER] = cid
-    return response
+class CorrelationIdMiddleware:
+    """Bind the request's correlation ID for the app and the access line.
+
+    The outermost of the app's own middleware, and pure ASGI: uvicorn writes the
+    access line inside the ``send`` of the response start, which leaves through
+    this middleware while the ID is bound (issue #4766). A ``BaseHTTPMiddleware``
+    unbinds it before the response is sent.
+
+    Every other ``send`` and every ``receive`` reaches uvicorn with the ID
+    unbound: finishing a response or resuming the read there schedules the
+    connection's next request, which would inherit this request's ID otherwise.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        cid = Headers(scope=scope).get(_HEADER) or uuid.uuid4().hex
+
+        async def receive_unbound() -> Message:
+            token = correlation_id.set(None)
+            try:
+                return await receive()
+            finally:
+                correlation_id.reset(token)
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[_HEADER] = cid
+                await send(message)
+                return
+            token = correlation_id.set(None)
+            try:
+                await send(message)
+            finally:
+                correlation_id.reset(token)
+
+        token = correlation_id.set(cid)
+        try:
+            await self.app(scope, receive_unbound, send_with_id)
+        finally:
+            correlation_id.reset(token)
 
 
 async def strip_no_content_body_headers_middleware(
