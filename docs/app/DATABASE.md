@@ -592,10 +592,11 @@ these producers:
 - The API writes it at startup, before the reconciler's first tick, for every
   assigned server reading `starting`, `running`, `stopping` or `restarting`
   (issue #224).
-- A start writes it when it keeps the server on its placed Worker, which may run
-  an instance of it: that Worker refused the hydrate `BUSY`, `UNAVAILABLE` or
-  `EXPIRED`, left it unanswered, or was never sent it because an upload of the
-  server from that Worker was still in flight (issues #3890, #3923, #3950).
+- A start writes it when it keeps the server on its placed Worker with no start
+  command sent: that Worker refused the hydrate `BUSY`, `UNAVAILABLE` or
+  `EXPIRED`, left it unanswered, or was never sent it because the wait for that
+  Worker's uploads of the server left too little time to send it (issues #3890,
+  #3923, #3950).
 - The release of a stop left `stopping` on a disconnected Worker writes it,
   whether the reconciler or a later stop of the server runs that release
   (issues #2452, #3491).

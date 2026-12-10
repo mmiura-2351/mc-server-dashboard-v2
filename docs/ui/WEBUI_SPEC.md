@@ -515,8 +515,8 @@ with 4404.
 
 Every change of a server's observed state publishes a `status` frame, after
 the write that made it commits: a Worker-reported transition, and equally the
-states the API records on its own — `unknown` on each API path DATABASE.md
-Section 7 lists for it, such as for each server of a Worker whose session drops
+states the API records on its own — `unknown` wherever DATABASE.md Section 7
+says the API writes it, such as for each server of a Worker whose session drops
 (except a crashed one, which keeps its state) and for each in-flight server at
 API startup, and the state a lifecycle operation converges from a command's
 outcome (CONTROL_PLANE.md
