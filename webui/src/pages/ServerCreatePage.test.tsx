@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   renderHook,
@@ -1135,6 +1136,39 @@ describe("import tab", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       t("serverCreate.nameTooLong", { max: 100 }),
     );
+  });
+
+  // Once the whole body is sent the API runs the import to its end, so an
+  // abort would only hide a server that still appears (#4827).
+  it("offers Cancel while the body uploads, not once it is all sent (#4827)", async () => {
+    resetUploadProgress();
+    let onProgress: (loaded: number, total: number) => void = () => {};
+    let respond: (server: { id: string }) => void = () => {};
+    mockPostFormWithProgress.mockImplementation(
+      (_path, _form, progress) =>
+        new Promise((resolve) => {
+          onProgress = progress;
+          respond = resolve;
+        }),
+    );
+    await submitImport();
+    const cancel = () =>
+      screen.queryByRole("button", { name: t("common.cancel") });
+
+    act(() => onProgress(50, 100));
+    expect(cancel()).toBeInTheDocument();
+
+    act(() => onProgress(100, 100));
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(cancel()).toBeNull();
+
+    respond({ id: "s-imported" });
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
+    });
   });
 });
 
