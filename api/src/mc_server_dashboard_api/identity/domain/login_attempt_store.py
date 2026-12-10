@@ -7,13 +7,13 @@ model, reached only through this Port (NFR-PORT-1). The brute-force use case
 depends on the Port; the M1 adapter is the DB-backed implementation, bound at
 the edge.
 
-The Port exposes exactly what the Section 2 algorithm needs: record an attempt
-and later settle or withdraw it, count failures over the per-username and per-IP
-sliding windows, read and write the per-account lockout/back-off record, clear
-it on a successful login, and prune attempts older than the longest window (the
-Section 3 cleanup story). :meth:`LoginAttemptStore.serialized` runs a check and
-the record it decides on as one step, so concurrent attempts cannot all pass a
-threshold (issue #4534).
+The Port exposes exactly what the Section 2 algorithm needs: fold a username into
+the key its state is kept under, record an attempt and later settle or withdraw
+it, count failures over the per-username and per-IP sliding windows, read and
+write the per-account lockout/back-off record, clear it on a successful login,
+and prune attempts older than the longest window (the Section 3 cleanup story).
+:meth:`LoginAttemptStore.serialized` runs a check and the record it decides on
+as one step, so concurrent attempts cannot all pass a threshold (issue #4534).
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ import abc
 import datetime as dt
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+
+from mc_server_dashboard_api.identity.domain.value_objects import Username
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,15 @@ class Lockout:
 
 class LoginAttemptStore(abc.ABC):
     """Port: persists and queries brute-force / lockout state (SECURITY.md 3)."""
+
+    @abc.abstractmethod
+    async def username_key(self, username: Username) -> str:
+        """The key this store keeps ``username``'s per-username state under.
+
+        The name folded as the account lookup folds it, so every spelling that
+        reaches one account shares its counter and its lockout (issue #4759). It
+        depends on the name alone, never on whether an account has it.
+        """
 
     @abc.abstractmethod
     def serialized(

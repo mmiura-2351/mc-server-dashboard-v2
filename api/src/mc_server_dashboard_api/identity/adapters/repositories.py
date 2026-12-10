@@ -125,8 +125,11 @@ class SqlAlchemyUserRepository(UserRepository):
         return _to_user(row) if row is not None else None
 
     async def get_by_username(self, username: Username) -> User | None:
+        # Both sides go through PostgreSQL's lower(), the expression of the
+        # unique index: Python's str.lower() differs from it on U+0130 and on a
+        # word-final capital sigma (#4759).
         stmt = select(UserModel).where(
-            func.lower(UserModel.username) == username.value.lower()
+            func.lower(UserModel.username) == func.lower(username.value)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user(row) if row is not None else None

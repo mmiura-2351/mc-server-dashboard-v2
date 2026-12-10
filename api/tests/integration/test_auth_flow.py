@@ -15,6 +15,7 @@ import os
 from collections.abc import AsyncIterator
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from mc_server_dashboard_api.core.adapters.database import create_session_factory
@@ -24,6 +25,10 @@ from mc_server_dashboard_api.identity.adapters.login_attempt_store import (
 )
 from mc_server_dashboard_api.identity.adapters.login_failure_delay import (
     FixedLoginFailureDelay,
+)
+from mc_server_dashboard_api.identity.adapters.models import (
+    AccountLockoutModel,
+    LoginAttemptModel,
 )
 from mc_server_dashboard_api.identity.adapters.password_hasher import (
     Argon2PasswordHasher,
@@ -564,3 +569,47 @@ async def test_concurrent_wrong_passwords_verify_at_most_the_threshold(
     assert sorted(answers, key=lambda a: a or 0) == [None] * len(verified) + [
         lockout
     ] * (burst - len(verified))
+
+
+async def test_a_lockout_holds_for_every_spelling_the_lookup_finds(
+    engine: AsyncEngine,
+) -> None:
+    # Issue #4759: the lookup folds "admİn" (U+0130) onto the account
+    # "admin", so the per-username counter and lockout must fold it the same way.
+    factory = create_session_factory(engine)
+    user = make_user(username="admin", email="admin@example.com")
+    async with SqlAlchemyUnitOfWork(factory) as uow:
+        await uow.users.add(user)
+        await uow.commit()
+    hasher = StubHasher()
+    config = make_brute_force_config()
+    clock = FakeClock(dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc))
+
+    def _login() -> Login:
+        return Login(
+            uow=SqlAlchemyUnitOfWork(factory),
+            attempts=SqlAlchemyLoginAttemptStore(factory),
+            brute_force=config,
+            hasher=hasher,
+            dummy_password_hash=DummyPasswordHash(hasher, "dummy"),
+            tokens=_tokens(),
+            clock=clock,
+            failure_delay=FixedLoginFailureDelay(
+                delay=dt.timedelta(), sleeper=RecordingSleeper()
+            ),
+            refresh_ttl=_REFRESH_TTL,
+        )
+
+    for _ in range(config.username_threshold):
+        with pytest.raises(InvalidCredentialsError):
+            await _login()(username="admin", password="wrong", ip="198.51.100.5")
+
+    with pytest.raises(InvalidCredentialsError) as refusal:
+        await _login()(username="admİn", password=_PASSWORD, ip="198.51.100.5")
+
+    assert refusal.value.retry_after == int(config.lockout_base.total_seconds())
+    async with factory() as session:
+        attempts = (await session.scalars(select(LoginAttemptModel.username))).all()
+        lockouts = (await session.scalars(select(AccountLockoutModel.username))).all()
+    assert set(attempts) == {"admin"}
+    assert lockouts == ["admin"]

@@ -1258,7 +1258,9 @@ async def issue_export_download_grant(
     same 404 / 409 the download returns is returned here instead, and the 409
     records the DENIED ``server:export`` row the download would have recorded —
     once the Web UI mints first the download is never reached, and the denial
-    would otherwise vanish from the audit log.
+    would otherwise vanish from the audit log. The pre-flight also lists the
+    working-set root, the zip's first store call, so a store outage is the
+    download's 503 ``storage_unavailable`` (issue #4758).
 
     Nothing is audited on success: bytes leave the system at redemption, which
     records ``server:export`` with this same subject as actor.
@@ -1288,6 +1290,10 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise server_assigned() from exc
+    except ServerFileNotFoundError as exc:
+        raise _not_found() from exc
+    except ServerFileStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
 
     grant = tokens.issue_download_grant(
         IdentityUserId(authorized.user_id.value), _export_grant_resource(request)

@@ -340,9 +340,15 @@ class ResolveServerExport:
     server is the *common* export failure, not a race: without this the browser
     would save the mint's problem+json under the export's filename instead of
     showing the error.
+
+    Then it lists the working-set root, the store call the export's zip makes
+    first (issue #4758), so a store outage is the download's
+    :class:`ServerFileStorageUnavailableError` here too. It is a listing, not the
+    zip: beginning the zip reads its first member's bytes.
     """
 
     uow: UnitOfWork
+    file_store: FileStore
 
     async def __call__(self, *, community_id: CommunityId, server_id: ServerId) -> None:
         async with self.uow:
@@ -351,6 +357,9 @@ class ResolveServerExport:
             raise ServerCreationIncompleteError(str(server_id.value))
         if not server.is_quiescent():
             raise server.not_quiescent_error(ServerFilesUnsettledError)
+        await self.file_store.list_dir(
+            community_id=community_id, server_id=server_id, rel_path="."
+        )
 
 
 @dataclass(frozen=True)

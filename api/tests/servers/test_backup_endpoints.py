@@ -62,7 +62,6 @@ from mc_server_dashboard_api.dependencies import (
     get_list_backups,
     get_membership_visibility,
     get_permission_checker,
-    get_resolve_backup,
     get_restore_backup,
     get_server_backup_statistics,
     get_set_backup_retention,
@@ -94,6 +93,7 @@ from mc_server_dashboard_api.servers.application.archive_validation import (
     ArchiveUploadAdmission,
 )
 from mc_server_dashboard_api.servers.application.backups import (
+    DownloadBackup,
     ListedBackup,
     PruneScheduledBackups,
     RestoreBackup,
@@ -208,9 +208,6 @@ from tests.storage.helpers import (
 )
 from tests.test_http_body_limit import _request
 
-if TYPE_CHECKING:
-    from mc_server_dashboard_api.servers.application.backups import DownloadBackup
-
 _NOW = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 
 # A 32-byte HS256 key; the value is irrelevant, only that mint and verify share it.
@@ -317,7 +314,6 @@ def _app(
     member: bool,
     allow: bool,
     subject: User | None = None,
-    resolve: _FakeUseCase | None = None,
     create: _FakeUseCase | None = None,
     list_: _FakeUseCase | None = None,
     restore: _FakeUseCase | RestoreBackup | None = None,
@@ -360,8 +356,6 @@ def _app(
         member=member
     )
     app.dependency_overrides[get_permission_checker] = lambda: _FakeChecker(allow=allow)
-    if resolve is not None:
-        app.dependency_overrides[get_resolve_backup] = lambda: resolve
     if create is not None:
         app.dependency_overrides[get_create_backup] = lambda: create
     if list_ is not None:
@@ -2307,31 +2301,64 @@ def _mint(
 
 
 def test_non_member_gets_404_on_download_grant() -> None:
-    app = _app(member=False, allow=True, resolve=_FakeUseCase())
+    app = _app(member=False, allow=True, download=_FakeDownload())
     client = _client(app)
     resp = _mint(client, uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
     assert resp.status_code == 404
 
 
 def test_member_without_permission_gets_403_on_download_grant() -> None:
-    app = _app(member=True, allow=False, resolve=_FakeUseCase())
+    app = _app(member=True, allow=False, download=_FakeDownload())
     client = _client(app)
     resp = _mint(client, uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
     assert resp.status_code == 403
 
 
-def test_download_grant_for_unknown_backup_is_404() -> None:
-    app = _app(
-        member=True, allow=True, resolve=_FakeUseCase(error=BackupNotFoundError("x"))
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("unknown_backup", (404, "not_found")),
+        ("archive_missing", (404, "not_found")),
+        ("store_unavailable", (503, "storage_unavailable")),
+    ],
+)
+def test_download_grant_answers_what_the_download_would(
+    case: str, expected: tuple[int, str]
+) -> None:
+    """The mint runs the download's own pre-flight, the row lookup and then the
+    archive's size, so a backup the download would refuse gets that refusal and
+    no grant (issue #4758). A grant for it would have the browser save the
+    download's problem+json under the archive's filename."""
+
+    community, server = uuid.uuid4(), uuid.uuid4()
+    servers = FakeServerRepository()
+    servers.seed(_stopped_server(community, server))
+    backups = FakeBackupRepository()
+    backup = _backup_row(server, "ref")
+    if case != "unknown_backup":
+        backups.seed(backup)
+    # Holds no archive under "ref".
+    store = FakeBackupArchiveStore()
+    if case == "store_unavailable":
+        store.unavailable_refs.add("ref")
+    download = DownloadBackup(
+        uow=ServersFakeUnitOfWork(servers=servers, backups=backups),
+        backup_store=store,
     )
-    client = _client(app)
-    resp = _mint(client, uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
-    assert resp.status_code == 404
+    client = _client(_app(member=True, allow=True, download=download))
+
+    minted = _mint(client, community, server, backup.id.value)
+    downloaded = client.get(
+        _url(community, server, f"/{backup.id.value}/download"), headers=_bearer()
+    )
+
+    assert (minted.status_code, minted.json()["reason"]) == expected
+    assert (downloaded.status_code, downloaded.json()["reason"]) == expected
 
 
 def test_download_grant_response_is_not_cached_and_reports_expiry() -> None:
     community, server, backup = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    app = _app(member=True, allow=True, resolve=_FakeUseCase())
+    app = _app(member=True, allow=True, download=_FakeDownload())
     client = _client(app)
     resp = _mint(client, community, server, backup)
     assert resp.status_code == 200
@@ -2349,7 +2376,7 @@ def test_download_grant_response_is_not_cached_and_reports_expiry() -> None:
 def test_minting_a_grant_records_no_audit_event() -> None:
     # Bytes leave the system at redemption, not at issuance (issue #2313).
     recorder = RecordingAuditRecorder()
-    app = _app(member=True, allow=True, resolve=_FakeUseCase(), recorder=recorder)
+    app = _app(member=True, allow=True, download=_FakeDownload(), recorder=recorder)
     client = _client(app)
     assert _mint(client, uuid.uuid4(), uuid.uuid4(), uuid.uuid4()).status_code == 200
     assert recorder.events == []
@@ -2362,7 +2389,6 @@ def test_minted_url_downloads_without_an_authorization_header() -> None:
     app = _app(
         member=True,
         allow=True,
-        resolve=_FakeUseCase(),
         download=download,
         recorder=recorder,
     )
@@ -2387,7 +2413,6 @@ def test_grant_redeemed_download_matches_the_bearer_response() -> None:
     app = _app(
         member=True,
         allow=True,
-        resolve=_FakeUseCase(),
         download=_FakeDownload(_ARCHIVE),
     )
     client = _client(app)
