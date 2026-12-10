@@ -723,12 +723,15 @@ class _InFlightControlPlane(FakeControlPlane):
 async def test_another_workers_snapshot_is_dispatched_while_one_is_in_flight() -> None:
     # Issue #4798: the pass awaited each server's snapshot in turn across the
     # whole fleet, so a server waited behind the snapshots of every other
-    # Worker's servers.
+    # Worker's servers. A Worker still takes its own servers one at a time: the
+    # third server shares the first one's Worker, so a peak of 3 would mean
+    # every server ran at once.
     uow = FakeUnitOfWork()
     first = _running_server(worker=WorkerId(uuid.uuid4()))
     second = _running_server(worker=WorkerId(uuid.uuid4()))
-    uow.servers.seed(first)
-    uow.servers.seed(second)
+    third = _running_server(worker=first.assigned_worker_id)
+    for server in (first, second, third):
+        uow.servers.seed(server)
     cp = _InFlightControlPlane()
     clock = FakeClock(_NOW)
     scheduler = _scheduler(uow, cp, clock)
@@ -737,7 +740,7 @@ async def test_another_workers_snapshot_is_dispatched_while_one_is_in_flight() -
 
     await scheduler.tick()
 
-    assert {sid for _, _, sid in cp.dispatched} == {first.id, second.id}
+    assert {sid for _, _, sid in cp.dispatched} == {first.id, second.id, third.id}
     assert cp.peak == 2
 
 

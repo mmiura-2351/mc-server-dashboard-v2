@@ -188,9 +188,22 @@ class RunSnapshotCadenceTick:
         by_worker: defaultdict[WorkerId | None, list[Server]] = defaultdict(list)
         for server in servers:
             by_worker[server.assigned_worker_id].append(server)
-        await asyncio.gather(
-            *(self._consider_in_turn(group, now) for group in by_worker.values())
+        # return_exceptions=True keeps the tick waiting for every group even when
+        # one raises past its per-server handler. Returning early left the other
+        # groups running unawaited, and the next tick could then put a second
+        # snapshot on the same Worker. What escaped is logged, as the reconciler
+        # does (#871).
+        results = await asyncio.gather(
+            *(self._consider_in_turn(group, now) for group in by_worker.values()),
+            return_exceptions=True,
         )
+        for group, result in zip(by_worker.values(), results, strict=True):
+            if isinstance(result, Exception):
+                _LOG.exception(
+                    "periodic snapshot pass failed for servers %s; continuing",
+                    [server.id.value for server in group],
+                    exc_info=result,
+                )
 
     async def _consider_in_turn(self, servers: list[Server], now: dt.datetime) -> None:
         uow = self.make_uow()
