@@ -13,7 +13,8 @@ Five finding kinds:
   absent" failure. An enabled plugin's dependency that only disabled plugins
   provide is listed too, with ``disabled`` set: a disabled jar is
   ``<name>.jar.disabled``, which the loader does not load (issue #4744). A
-  disabled plugin's own requirements are met by any plugin, enabled or not.
+  disabled plugin's own requirements are judged against every plugin, enabled
+  or not.
 * ``missing_catalog_deps`` -- a required **Modrinth catalog** dependency of a
   Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
   the set. Catalog deps live in a different namespace from manifest deps: they
@@ -192,8 +193,9 @@ def _required_dep_findings(
                 continue
             raw_range = dep.get("version_range")
             version_range = raw_range if isinstance(raw_range, str) else ""
-            # An enabled plugin needs a loaded copy: only an enabled plugin's
-            # jar is loaded (issue #4744). Then the range is not compared.
+            # An enabled plugin's dependency that only disabled plugins provide
+            # is missing: a disabled plugin's jar is not loaded (issue #4744).
+            # Its range is not compared.
             only_disabled = plugin.enabled and target not in provided.enabled_ids
             if target not in provided.versions or only_disabled:
                 missing.append(

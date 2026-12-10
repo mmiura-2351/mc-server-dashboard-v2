@@ -2419,7 +2419,7 @@ export const en = {
   "plugins.resolve.satisfiedHeading": "Already satisfied",
   "plugins.resolve.satisfiedItem": "{dependency}",
   "plugins.resolve.needsEnableHeading": "Installed but disabled",
-  "plugins.resolve.needsEnableItem": "{dependency} — enable it in the list.",
+  "plugins.resolve.needsEnableItem": "{plugin} — enable it in the list.",
   "plugins.resolve.conflictsHeading": "Blocked by conflicts",
   "plugins.resolve.conflictItem":
     "{dependency} cannot be installed — it conflicts with an installed plugin.",

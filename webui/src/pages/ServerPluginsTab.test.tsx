@@ -794,9 +794,9 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
   });
 
   it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
-    // The plan the API gives when Sodium requires Fabric API by mod id and by
-    // catalog project, and the only Fabric API jar, uploaded by hand, is
-    // disabled: one entry per namespace, for the one plugin to enable.
+    // The plan the API gives when Sodium requires Fabric API by mod id, by a
+    // mod id the jar provides and by catalog project, and the only Fabric API
+    // jar, uploaded by hand, is disabled: one entry each, all naming that jar.
     mockGets({
       plugins: [
         plugin(),
@@ -817,26 +817,17 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       depth: 0,
       required_by: null,
       blocked: false,
+      disabled_providers: ["fabric-api-0.92.2+1.20.4"],
     };
     mockApi.post.mockImplementation((url: string) => {
       if (url.endsWith("/plugins/resolve")) {
         return Promise.resolve({
           entries: [
             { ...needsEnable, dep_identifier: "fabric-api" },
+            { ...needsEnable, dep_identifier: "fabric-networking-api-v1" },
             { ...needsEnable, dep_identifier: "P7dR8mSH" },
           ],
-          validation: {
-            ...EMPTY_VALIDATION,
-            missing_catalog_deps: [
-              {
-                mod_id: "sodium",
-                project_id: "P7dR8mSH",
-                slug: "fabric-api",
-                title: "Fabric API",
-                disabled: true,
-              },
-            ],
-          },
+          validation: EMPTY_VALIDATION,
         });
       }
       return Promise.resolve({});
@@ -851,7 +842,9 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
     expect(
       screen.getAllByText("fabric-api-0.92.2+1.20.4 — enable it in the list."),
     ).toHaveLength(1);
-    expect(screen.queryByText(/P7dR8mSH/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/fabric-networking-api-v1|P7dR8mSH/),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText(t("plugins.resolve.nothing")),
     ).not.toBeInTheDocument();

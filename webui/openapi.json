@@ -2965,6 +2965,13 @@
             "title": "Depth",
             "type": "integer"
           },
+          "disabled_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Disabled Providers",
+            "type": "array"
+          },
           "required_by": {
             "anyOf": [
               {
@@ -3002,7 +3009,8 @@
           "will_import",
           "depth",
           "required_by",
-          "blocked"
+          "blocked",
+          "disabled_providers"
         ],
         "title": "ResolutionEntryResponse",
         "type": "object"

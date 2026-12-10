@@ -4599,6 +4599,8 @@ export interface components {
             dep_identifier: string;
             /** Depth */
             depth: number;
+            /** Disabled Providers */
+            disabled_providers: string[];
             /** Required By */
             required_by: string | null;
             /** Required Range */

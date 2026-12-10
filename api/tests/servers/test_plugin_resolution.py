@@ -120,13 +120,14 @@ def _plugin(
     source_project_id: str | None = None,
     catalog_dependencies: list[dict[str, object]] | None = None,
     enabled: bool = True,
+    display_name: str | None = None,
 ) -> ServerPlugin:
     return ServerPlugin(
         id=PluginId.new(),
         server_id=server_id,
         rel_path=f"mods/{mod_identifier or 'plugin'}.jar",
         filename=f"{mod_identifier or 'plugin'}.jar",
-        display_name=mod_identifier or "plugin",
+        display_name=display_name or mod_identifier or "plugin",
         description=None,
         loader_type=LoaderType.MOD,
         source=source,
@@ -1169,32 +1170,52 @@ class TestResolveCatalogDeps:
         rows = await uow.plugins.list_for_server(server.id)
         assert [p.mod_identifier for p in rows].count("ferritecore") == 1
 
+    # The plugins are listed by display name: Appleskin comes before Chunky,
+    # Zoomify after it.
+    @pytest.mark.parametrize("unslugged", ["Appleskin", "Zoomify"])
     async def test_a_dependency_only_a_disabled_plugin_provides_needs_enable(
-        self,
+        self, unslugged: str
     ) -> None:
         # The only Fabric API jar is a disabled one, uploaded by hand (issue
-        # #4744). mod-a requires it by mod id, Chunky by catalog project, whose
-        # slug is the jar's mod id. Both need it enabled, not imported: Apply
-        # installs nothing, and fails nothing (the #4742 guard would refuse a
-        # second fabric-api).
+        # #4744). mod-a requires it by mod id and by a mod id it provides;
+        # Chunky and another mod by catalog project, which only Chunky stored
+        # with its slug, the jar's mod id. All need the jar enabled, not
+        # imported, whichever of the two mods is listed first, and without
+        # Modrinth: the plan names the jar. Apply installs nothing, and fails
+        # nothing (the #4742 guard would refuse a second fabric-api).
         server = _server()
         mod_a = _plugin(
             server_id=server.id,
             mod_identifier="mod-a",
-            dependencies=[_dep("fabric-api")],
+            dependencies=[_dep("fabric-api"), _dep("fabric-networking-api-v1")],
         )
         chunky = _plugin(
             server_id=server.id,
             mod_identifier="chunky",
+            display_name="Chunky",
             source=PluginSource.MODRINTH,
             source_project_id="CHUNKY",
             catalog_dependencies=[
                 _catalog_dep("P7dR8mSH", slug="fabric-api", title="Fabric API")
             ],
         )
-        local = _plugin(server_id=server.id, mod_identifier="fabric-api", enabled=False)
+        other = _plugin(
+            server_id=server.id,
+            mod_identifier="other",
+            display_name=unslugged,
+            source=PluginSource.MODRINTH,
+            source_project_id="OTHER",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        local = _plugin(
+            server_id=server.id,
+            mod_identifier="fabric-api",
+            provides=["fabric-networking-api-v1"],
+            display_name="Fabric API",
+            enabled=False,
+        )
         uow = FakeUnitOfWork()
-        _seed(uow, server, mod_a, chunky, local)
+        _seed(uow, server, mod_a, chunky, other, local)
         catalog = FakeCatalogProvider()
         jar = _fabric_jar(mod_id="fabric-api")
         version = _version(file_content=jar)
@@ -1202,9 +1223,9 @@ class TestResolveCatalogDeps:
         _seed_downloadable(catalog, version, jar)
         install = _install_uc(uow, catalog, FakeFileStore(), FakePluginCacheStore())
 
-        plan = await ResolvePluginDependencies(uow, catalog)(
-            community_id=_COMMUNITY, server_id=server.id
-        )
+        plan = await ResolvePluginDependencies(
+            uow, FakeCatalogProvider(unavailable=True)
+        )(community_id=_COMMUNITY, server_id=server.id)
         new_plan, installed, failed = await ApplyPluginResolution(
             uow, catalog, install
         )(
@@ -1213,12 +1234,19 @@ class TestResolveCatalogDeps:
             applied_by=uuid.uuid4(),
         )
 
-        expected = {("fabric-api", "needs_enable"), ("P7dR8mSH", "needs_enable")}
-        assert {(e.dep_identifier, e.status) for e in plan.entries} == expected
+        expected = {
+            (dep, "needs_enable", ("Fabric API",))
+            for dep in ("fabric-api", "fabric-networking-api-v1", "P7dR8mSH")
+        }
+        assert {
+            (e.dep_identifier, e.status, e.disabled_providers) for e in plan.entries
+        } == expected
         assert all(e.will_import is None for e in plan.entries)
         assert installed == []
         assert failed == []
-        assert {(e.dep_identifier, e.status) for e in new_plan.entries} == expected
+        assert {
+            (e.dep_identifier, e.status, e.disabled_providers) for e in new_plan.entries
+        } == expected
 
 
 class TestResolveIncompatibleCatalogEdges:

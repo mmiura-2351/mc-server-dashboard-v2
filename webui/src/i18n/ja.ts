@@ -2156,8 +2156,7 @@ export const ja: Record<TranslationKey, string> = {
   "plugins.resolve.satisfiedHeading": "解決済み",
   "plugins.resolve.satisfiedItem": "{dependency}",
   "plugins.resolve.needsEnableHeading": "インストール済みで無効",
-  "plugins.resolve.needsEnableItem":
-    "{dependency} — 一覧で有効にしてください。",
+  "plugins.resolve.needsEnableItem": "{plugin} — 一覧で有効にしてください。",
   "plugins.resolve.conflictsHeading": "競合によりブロック",
   "plugins.resolve.conflictItem":
     "{dependency} はインストールできません（インストール済みプラグインと競合します）。",

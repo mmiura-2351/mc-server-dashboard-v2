@@ -398,6 +398,7 @@ class ResolutionEntryResponse(BaseModel):
     depth: int
     required_by: str | None
     blocked: bool
+    disabled_providers: list[str]
 
 
 class ResolutionPlanResponse(BaseModel):
@@ -427,6 +428,7 @@ class ResolutionPlanResponse(BaseModel):
                     depth=e.depth,
                     required_by=e.required_by,
                     blocked=e.blocked,
+                    disabled_providers=list(e.disabled_providers),
                 )
                 for e in plan.entries
             ],

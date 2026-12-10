@@ -1042,19 +1042,12 @@ function PluginResolveModal({
     (e) => e.status === "unresolvable" && !e.blocked,
   );
   // Installed, but only on disabled plugins (issue #4744): each line names a
-  // plugin to enable. A catalog dep's entry is keyed by its project id; its
-  // checklist finding carries the slug, which the plugin's mod id may equal.
-  // A dep required both ways names the same plugin once.
+  // disabled plugin to enable, once, however many deps it provides.
   const toEnable = [
     ...new Set(
       entries
         .filter((e) => e.status === "needs_enable" && !e.blocked)
-        .map((e) => {
-          const finding = plan?.validation.missing_catalog_deps.find(
-            (f) => f.project_id === e.dep_identifier,
-          );
-          return nameOf(finding?.slug ?? e.dep_identifier);
-        }),
+        .flatMap((e) => e.disabled_providers),
     ),
   ];
   const busy = applyMutation.isPending;
@@ -1136,7 +1129,7 @@ function PluginResolveModal({
                 {toEnable.map((label) => (
                   <li key={`enable-${label}`} className="field-hint warn">
                     {t("plugins.resolve.needsEnableItem").replace(
-                      "{dependency}",
+                      "{plugin}",
                       () => label,
                     )}
                   </li>

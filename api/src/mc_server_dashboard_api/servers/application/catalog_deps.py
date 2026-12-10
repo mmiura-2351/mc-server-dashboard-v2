@@ -23,6 +23,7 @@ deps are evaluated; a local upload has none.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.application.version_range import version_satisfies
@@ -140,6 +141,11 @@ class ProvidedSet:
     load, so an id only disabled plugins provide is installed but not loaded."""
     enabled_project_ids: frozenset[str]
     """The ids in ``project_ids`` that an enabled plugin has (issue #4744)."""
+    disabled_by_id: dict[str, tuple[str, ...]]
+    """For each id in ``versions`` a disabled plugin provides, the display names
+    of the disabled plugins that provide it: the ones to enable (issue #4744)."""
+    disabled_by_project: dict[str, tuple[str, ...]]
+    """The same, for each id in ``project_ids`` a disabled plugin has."""
 
     def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
         """Whether some copy of ``mod_id`` the set provides is in ``version_range``.
@@ -195,19 +201,43 @@ class ProvidedSet:
             slug is not None and slug in self.versions
         )
 
+    def disabled_providers(
+        self, key: str, slugs: Iterable[str] = ()
+    ) -> tuple[str, ...]:
+        """The display names of the disabled plugins that provide ``key``.
+
+        ``key`` is a manifest id, or a project id, found also by any of its
+        ``slugs`` as :meth:`has_project` finds it (issue #4744).
+        """
+
+        names = [
+            *self.disabled_by_id.get(key, ()),
+            *self.disabled_by_project.get(key, ()),
+            *(name for slug in slugs for name in self.disabled_by_id.get(slug, ())),
+        ]
+        return tuple(dict.fromkeys(names))
+
 
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
     versions: dict[str, dict[str, None] | None] = {}
     enabled_ids: set[str] = set()
+    disabled_by_id: dict[str, dict[str, None]] = {}
+    disabled_by_project: dict[str, dict[str, None]] = {}
     for plugin in plugins:
+        if not plugin.enabled and plugin.source_project_id is not None:
+            disabled_by_project.setdefault(plugin.source_project_id, {})[
+                plugin.display_name
+            ] = None
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
             add_copy(versions, pid, plugin.provided_versions.get(pid))
             if plugin.enabled:
                 enabled_ids.add(pid)
+            else:
+                disabled_by_id.setdefault(pid, {})[plugin.display_name] = None
     return ProvidedSet(
         versions={
             pid: None if known is None else tuple(known)
@@ -222,4 +252,8 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
             for p in plugins
             if p.source_project_id is not None and p.enabled
         ),
+        disabled_by_id={key: tuple(names) for key, names in disabled_by_id.items()},
+        disabled_by_project={
+            key: tuple(names) for key, names in disabled_by_project.items()
+        },
     )
