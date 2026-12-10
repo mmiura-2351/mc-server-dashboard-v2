@@ -201,7 +201,7 @@ class RunSnapshotCadenceTick:
             if isinstance(result, Exception):
                 _LOG.exception(
                     "periodic snapshot pass failed for servers %s; continuing",
-                    [server.id.value for server in group],
+                    ", ".join(str(server.id.value) for server in group),
                     exc_info=result,
                 )
 
