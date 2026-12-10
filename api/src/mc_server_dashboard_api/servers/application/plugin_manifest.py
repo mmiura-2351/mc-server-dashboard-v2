@@ -394,9 +394,9 @@ def _nested_mod(
     """The mod of the jar nested at ``path`` in ``zf``, then the mods nested in it.
 
     Empty when that jar is not in ``zf``, would pass the budget, does not read
-    back, or carries no usable ``fabric.mod.json``. Its bytes are charged to the
-    budget before they are read, and the read stops at the size the jar's entry
-    declares.
+    back, or carries no usable ``fabric.mod.json``. Its bytes, and its
+    manifest's, are charged to the budget at the size their entries declare
+    before they are read, and a read stops at that size.
     """
 
     info = _entry(zf, path)
@@ -412,10 +412,10 @@ def _nested_mod(
             return []
         with zipfile.ZipFile(archive) as inner:
             manifest_info = _entry(inner, _FABRIC_MANIFEST)
-            if manifest_info is None:
+            if manifest_info is None or manifest_info.file_size > budget.manifest_bytes:
                 return []
-            data = _read_bounded(inner, manifest_info, budget.manifest_bytes)
-            budget.manifest_bytes -= len(data)
+            budget.manifest_bytes -= manifest_info.file_size
+            data = _read_bounded(inner, manifest_info, manifest_info.file_size)
             manifest = data.decode("utf-8", errors="replace")
             mod = _parse_fabric(manifest)
             if mod is None:
@@ -461,7 +461,7 @@ def _with_nested(
     A nested mod provides its own id and its ``provides``, each at the version
     that mod declares, never at the jar's. The jar's own ids keep their
     versions. An id more than one nested mod provides is recorded at the newest
-    of their versions (:func:`newest_version`), the copy Fabric Loader loads.
+    of their versions (:func:`newest_version`).
     """
 
     own = {manifest.mod_identifier, *manifest.provides}
