@@ -110,12 +110,12 @@ that runs untrusted code to `mcsd`, or moving the Minecraft containers onto it,
 invalidates the posture: the Worker credential rides this channel in the clear
 ([`../dev/DEPLOYMENT.md`](../dev/DEPLOYMENT.md) Section 8).
 
-A Worker on another host must not use this posture, and a plaintext listener
-must never be reachable off-host: put way 1 or way 2 in place before the gRPC
-port is published or routed to such a Worker (DEPLOYMENT.md Section 8 gives the
-steps for way 1). Any other plaintext use is for local development only. The API
-logs a `WARN` at startup whenever the listener binds plaintext, this posture
-included.
+A Worker on another host must not use this posture, and the gRPC port is never
+published while the listener is plaintext. Such a Worker needs TLS first: on the
+listener (way 1; DEPLOYMENT.md Section 8 gives the steps), or at a proxy it dials
+instead of the gRPC port (way 2). Any other plaintext use is for local
+development only. The API logs a `WARN` at startup whenever the listener binds
+plaintext, this posture included.
 
 ---
 
