@@ -44,7 +44,7 @@ class CorrelationIdMiddleware:
 
     An exception that leaves the app is logged under the ID too (issue #4907).
     Before the response starts, this middleware answers it with the app's
-    catch-all handler, and the 500 leaves like any other response. Any other
+    catch-all handler, and its answer leaves like any other response. Any other
     exception, a response already started or a client disconnect (issue #2161),
     leaves with the ID still bound, so the server logs it under the ID. The
     server then closes the connection, and its own 500 says ``Connection:
