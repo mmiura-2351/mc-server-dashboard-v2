@@ -191,6 +191,7 @@ describe("ServerPluginsTab validation checklist", () => {
             mod_id: "sodium",
             depends_on: "fabric-api",
             version_range: ">=0.90.0",
+            disabled: false,
           },
         ],
       },
@@ -216,6 +217,7 @@ describe("ServerPluginsTab validation checklist", () => {
             project_id: "lhGA9TYQ",
             slug: "architectury-api",
             title: "Architectury",
+            disabled: false,
           },
         ],
       },
@@ -239,6 +241,7 @@ describe("ServerPluginsTab validation checklist", () => {
             project_id: "lhGA9TYQ",
             slug: null,
             title: null,
+            disabled: false,
           },
         ],
       },
@@ -281,6 +284,7 @@ describe("ServerPluginsTab validation checklist", () => {
             mod_id: "sodium",
             depends_on: "Vault",
             version_range: "",
+            disabled: false,
           },
         ],
       },
@@ -308,6 +312,7 @@ describe("ServerPluginsTab validation checklist", () => {
             mod_id: "sodium",
             depends_on: "fabric-api",
             version_range: ">=0.90.0",
+            disabled: false,
           },
         ],
       },
@@ -320,6 +325,43 @@ describe("ServerPluginsTab validation checklist", () => {
         ),
       ).toBeInTheDocument();
     });
+  });
+
+  it("says a dependency only a disabled plugin provides is installed but disabled (#4744)", async () => {
+    mockGets({
+      plugins: [plugin()],
+      validation: {
+        ...EMPTY_VALIDATION,
+        missing_deps: [
+          {
+            mod_id: "sodium",
+            depends_on: "fabric-api",
+            version_range: ">=0.90.0",
+            disabled: true,
+          },
+        ],
+        missing_catalog_deps: [
+          {
+            mod_id: "sodium",
+            project_id: "P7dR8mSH",
+            slug: "fabric-api",
+            title: "Fabric API",
+            disabled: true,
+          },
+        ],
+      },
+    });
+    renderTab();
+    expect(
+      await screen.findByText(
+        "Sodium requires fabric-api (>=0.90.0), which is installed but disabled.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Sodium requires Fabric API, which is installed but disabled.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("does not render the checklist when no plugins are installed", async () => {
@@ -346,6 +388,7 @@ describe("ServerPluginsTab validation checklist", () => {
             mod_id: "cashmod",
             depends_on: "fabric-api",
             version_range: "",
+            disabled: false,
           },
         ],
       },
@@ -748,6 +791,63 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByText(/ARCHPROJECTID/)).not.toBeInTheDocument();
+  });
+
+  it("lists a dependency to enable instead of the all-clear (#4744)", async () => {
+    // The plan the API gives when Sodium requires Fabric API by mod id, by a
+    // mod id the jar provides and by catalog project, and the only Fabric API
+    // jar, uploaded by hand, is disabled: one entry each, all naming that jar.
+    mockGets({
+      plugins: [
+        plugin(),
+        plugin({
+          id: "p2",
+          display_name: "fabric-api-0.92.2+1.20.4",
+          mod_identifier: "fabric-api",
+          enabled: false,
+          rel_path: "mods/fabric-api-0.92.2+1.20.4.jar.disabled",
+        }),
+      ],
+      validation: EMPTY_VALIDATION,
+    });
+    const needsEnable = {
+      required_range: "",
+      status: "needs_enable",
+      will_import: null,
+      depth: 0,
+      required_by: null,
+      blocked: false,
+      disabled_providers: ["fabric-api-0.92.2+1.20.4"],
+    };
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.resolve({
+          entries: [
+            { ...needsEnable, dep_identifier: "fabric-api" },
+            { ...needsEnable, dep_identifier: "fabric-networking-api-v1" },
+            { ...needsEnable, dep_identifier: "P7dR8mSH" },
+          ],
+          validation: EMPTY_VALIDATION,
+        });
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    expect(
+      await screen.findByText("Installed but disabled"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("fabric-api-0.92.2+1.20.4 — enable it in the list."),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByText(/fabric-networking-api-v1|P7dR8mSH/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(t("plugins.resolve.nothing")),
+    ).not.toBeInTheDocument();
   });
 });
 

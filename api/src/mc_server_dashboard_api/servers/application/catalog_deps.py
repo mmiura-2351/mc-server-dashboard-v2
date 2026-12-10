@@ -9,7 +9,8 @@ read these the same way, so the parsing lives here once.
 
 What the installed set provides is answered once, by :func:`provided_set`, in
 both namespaces: the manifest ids with their versions, and the catalog project
-ids. The validator, the resolver and the Dependencies expander all read it.
+ids, each also as the subset an enabled plugin provides (issue #4744). The
+validator, the resolver and the Dependencies expander all read it.
 
 A required catalog dep is satisfied when some installed plugin has a matching
 ``source_project_id``, or when the dep project's slug equals a manifest id some
@@ -22,6 +23,7 @@ deps are evaluated; a local upload has none.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from mc_server_dashboard_api.servers.application.version_range import version_satisfies
@@ -132,6 +134,18 @@ class ProvidedSet:
     recognized manifest) provides nothing."""
     project_ids: frozenset[str]
     """Every catalog ``source_project_id`` in the installed set."""
+    enabled_ids: frozenset[str]
+    """The ids in ``versions`` that an enabled plugin provides (issue #4744).
+
+    A disabled plugin's jar is ``<name>.jar.disabled``, which the loader does not
+    load, so an id only disabled plugins provide is installed but not loaded."""
+    enabled_project_ids: frozenset[str]
+    """The ids in ``project_ids`` that an enabled plugin has (issue #4744)."""
+    disabled_by_id: dict[str, tuple[str, ...]]
+    """For each id in ``versions`` a disabled plugin provides, the display names
+    of the disabled plugins that provide it: the ones to enable (issue #4744)."""
+    disabled_by_project: dict[str, tuple[str, ...]]
+    """The same, for each id in ``project_ids`` a disabled plugin has."""
 
     def satisfies(self, mod_id: str, version_range: str, loader: str) -> bool:
         """Whether some copy of ``mod_id`` the set provides is in ``version_range``.
@@ -168,28 +182,62 @@ class ProvidedSet:
             version_satisfies(version, break_range, loader) for version in versions
         )
 
-    def has_project(self, project_id: str, slug: str | None) -> bool:
+    def has_project(
+        self, project_id: str, slug: str | None, *, enabled: bool = False
+    ) -> bool:
         """Whether a catalog dependency on ``project_id`` (``slug``) is present.
 
         Present by its project id, or when its ``slug`` is a manifest id the set
         provides (issue #4742). A project whose slug differs from its mod id is
-        found by its project id only.
+        found by its project id only. With ``enabled``, only an enabled plugin
+        counts (issue #4744).
         """
 
+        if enabled:
+            return project_id in self.enabled_project_ids or (
+                slug is not None and slug in self.enabled_ids
+            )
         return project_id in self.project_ids or (
             slug is not None and slug in self.versions
         )
+
+    def disabled_providers(
+        self, key: str, slugs: Iterable[str] = ()
+    ) -> tuple[str, ...]:
+        """The display names of the disabled plugins that provide ``key``.
+
+        ``key`` is a manifest id, or a project id, found also by any of its
+        ``slugs`` as :meth:`has_project` finds it (issue #4744).
+        """
+
+        names = [
+            *self.disabled_by_id.get(key, ()),
+            *self.disabled_by_project.get(key, ()),
+            *(name for slug in slugs for name in self.disabled_by_id.get(slug, ())),
+        ]
+        return tuple(dict.fromkeys(names))
 
 
 def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
     """The ids and project ids ``plugins`` provide (see :class:`ProvidedSet`)."""
 
     versions: dict[str, dict[str, None] | None] = {}
+    enabled_ids: set[str] = set()
+    disabled_by_id: dict[str, dict[str, None]] = {}
+    disabled_by_project: dict[str, dict[str, None]] = {}
     for plugin in plugins:
+        if not plugin.enabled and plugin.source_project_id is not None:
+            disabled_by_project.setdefault(plugin.source_project_id, {})[
+                plugin.display_name
+            ] = None
         if not plugin.mod_identifier:
             continue
         for pid in (plugin.mod_identifier, *plugin.provides):
             add_copy(versions, pid, plugin.provided_versions.get(pid))
+            if plugin.enabled:
+                enabled_ids.add(pid)
+            else:
+                disabled_by_id.setdefault(pid, {})[plugin.display_name] = None
     return ProvidedSet(
         versions={
             pid: None if known is None else tuple(known)
@@ -198,4 +246,14 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         project_ids=frozenset(
             p.source_project_id for p in plugins if p.source_project_id is not None
         ),
+        enabled_ids=frozenset(enabled_ids),
+        enabled_project_ids=frozenset(
+            p.source_project_id
+            for p in plugins
+            if p.source_project_id is not None and p.enabled
+        ),
+        disabled_by_id={key: tuple(names) for key, names in disabled_by_id.items()},
+        disabled_by_project={
+            key: tuple(names) for key, names in disabled_by_project.items()
+        },
     )

@@ -51,6 +51,18 @@ describe("safeNextPath", () => {
     expect(safeNextPath("/\\evil.com")).toBeNull();
   });
 
+  // The URL parser strips these before it resolves, so "/\t/evil.example"
+  // means "//evil.example" (#4774).
+  it.each([
+    ["a tab", "/\t/evil.example"],
+    ["an LF", "/\n/x"],
+    ["a CR", "/\r/x"],
+    ["a trailing space", "/x "],
+    ["a trailing C0 control", "/x\u0001"],
+  ])("rejects a value with %s the URL parser strips", (_kind, raw) => {
+    expect(safeNextPath(raw)).toBeNull();
+  });
+
   it("rejects absolute URLs", () => {
     expect(safeNextPath("https://evil.com")).toBeNull();
     expect(safeNextPath("http://evil.com/path")).toBeNull();

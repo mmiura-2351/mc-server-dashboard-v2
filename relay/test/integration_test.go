@@ -17,6 +17,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -554,6 +556,38 @@ func TestUnknownHostDropped(t *testing.T) {
 	_ = player.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if n, err := player.Read(make([]byte, 1)); err == nil && n > 0 {
 		t.Errorf("unknown host should be dropped without a response, got %d bytes", n)
+	}
+}
+
+// TestUnknownNextStateDropped verifies a handshake whose next_state is not
+// status, login or transfer is malformed: even with a Status Request behind it,
+// the relay closes the connection without a response (issue #4771).
+func TestUnknownNextStateDropped(t *testing.T) {
+	h := newHarness(t)
+
+	for _, next := range []int32{0, 99} {
+		t.Run(fmt.Sprintf("next_state=%d", next), func(t *testing.T) {
+			player, err := net.Dial("tcp", h.gameAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = player.Close() }()
+
+			hs := handshakePacket(765, "stopped.mc.example.com", 25565, next)
+			statusReq := []byte{0x01, 0x00} // empty Status Request
+			if _, err := player.Write(append(hs, statusReq...)); err != nil {
+				t.Fatal(err)
+			}
+
+			// The read deadline is under the relay's 5 s pre-route deadline, so a
+			// closed connection here is the drop, not the relay timing out. A close
+			// with unread bytes may arrive as a reset rather than EOF.
+			_ = player.SetReadDeadline(time.Now().Add(2 * time.Second))
+			n, err := player.Read(make([]byte, 1))
+			if n > 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("read = (%d bytes, %v); want the connection closed with no response", n, err)
+			}
+		})
 	}
 }
 

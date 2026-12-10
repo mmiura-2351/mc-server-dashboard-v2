@@ -149,7 +149,8 @@ func (h Handshake) IsLogin() bool {
 
 // ReadHandshake reads and parses one handshake packet from r, returning the
 // parsed fields and the verbatim packet bytes. It enforces the 1 KiB pre-route
-// cap and VarInt bounds (RELAY.md Section 7). r must be a *bufio.Reader so the
+// cap and VarInt bounds, and rejects a next_state other than status, login or
+// transfer (RELAY.md Section 7). r must be a *bufio.Reader so the
 // caller and this function share one buffered stream.
 func ReadHandshake(r *bufio.Reader) (Handshake, error) {
 	raw, body, err := readPacket(r)
@@ -181,6 +182,11 @@ func ReadHandshake(r *bufio.Reader) (Handshake, error) {
 	next, _, _, err := readVarInt(br)
 	if err != nil {
 		return Handshake{}, err
+	}
+	switch NextState(next) {
+	case NextStateStatus, NextStateLogin, NextStateTransfer:
+	default:
+		return Handshake{}, fmt.Errorf("mc: handshake: unknown next_state %d", next)
 	}
 
 	return Handshake{
