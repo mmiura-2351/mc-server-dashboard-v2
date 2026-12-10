@@ -36,6 +36,7 @@ import { type TranslationKey, t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
 import { useOnForbidden } from "../permissions/useOnForbidden.ts";
 import { classifyQueryResult } from "../queryState.ts";
+import { serverKey } from "./serverKey.ts";
 import {
   type PluginJarOperation,
   pluginErrorPresentation,
@@ -192,6 +193,11 @@ export function ServerPluginsTab({
     });
     queryClient.invalidateQueries({
       queryKey: pluginValidationKey(communityId, serverId),
+    });
+    // The server read's Bedrock address follows the enabled Geyser copies
+    // (#4775), and the page header renders it.
+    queryClient.invalidateQueries({
+      queryKey: serverKey(communityId, serverId),
     });
   };
 
