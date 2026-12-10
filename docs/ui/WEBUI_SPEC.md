@@ -1637,7 +1637,8 @@ numbers): the UI for the general scheduler.
   name over 100 characters, or an interval past the API's maximum (shown in
   hours), is an inline error before anything is sent (#4521), and so is an
   empty name, or one the API trims to nothing (#4517), and a warning step
-  with an empty message or an offset that is not a whole number (#4781).
+  with an empty message or an offset that is not a whole number from 1 to
+  120 (#4781, #4853).
   An edit sends
   the name only when it changed, so a schedule stored with a longer name can
   still have its other fields edited.
