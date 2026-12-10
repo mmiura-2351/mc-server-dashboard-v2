@@ -105,7 +105,14 @@ async def _create_server(
             loaded = await uow.servers.get_by_id(server.id)
             assert loaded is not None
             loaded.config = {**loaded.config, JAR_KEY_CONFIG_FIELD: jar}
-            await uow.servers.update(loaded)
+            # The start's write records the key; an edit's update() leaves it as
+            # the row holds it (issue #4801).
+            assert await uow.servers.update_lifecycle(
+                loaded,
+                expected_from=loaded.desired_state,
+                expected_assigned_worker_id=loaded.assigned_worker_id,
+                write_config=True,
+            )
             await uow.commit()
 
 
