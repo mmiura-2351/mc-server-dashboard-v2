@@ -1452,9 +1452,11 @@ def make_grpc_server(
         database_ping=database_ping,
     )
     add_WorkerServiceServicer_to_server(servicer, server)
+    # gRPC needs an IPv6 literal bracketed (issue #4764); a ``:`` marks one, the
+    # same sniff uvicorn and the metrics listener use for ``server.host``.
     _bind_port(
         server,
-        address=f"{host}:{port}",
+        address=f"[{host}]:{port}" if ":" in host else f"{host}:{port}",
         cert_file=cert_file,
         key_file=key_file,
         insecure=insecure,
