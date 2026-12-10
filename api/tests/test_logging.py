@@ -747,7 +747,7 @@ def test_the_api_access_log_survives_the_metrics_listener(
     assert len(access) == 1
     assert re.fullmatch(
         r'INFO uvicorn\.access 127\.0\.0\.1:\d+ - "GET /api/healthz HTTP/1\.1" '
-        r"(200|503)",
+        r"(200|503) correlation_id=[0-9a-f]{32}",
         access[0],
     )
 

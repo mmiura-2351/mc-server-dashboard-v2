@@ -25,7 +25,7 @@ from mc_server_dashboard_api.http_problem import (
     unhandled_exception_middleware,
 )
 from mc_server_dashboard_api.middleware import (
-    correlation_id_middleware,
+    CorrelationIdMiddleware,
     security_headers_middleware,
 )
 from tests.core.fakes import server_error
@@ -257,8 +257,8 @@ def _app_with_middleware() -> tuple[FastAPI, CollectorRegistry]:
     install_problem_handlers(app)
     # Same registration order as app.py: innermost first.
     app.middleware("http")(unhandled_exception_middleware)
-    app.middleware("http")(correlation_id_middleware)
     app.middleware("http")(security_headers_middleware)
+    app.add_middleware(CorrelationIdMiddleware)
 
     @app.get("/boom")
     def boom() -> None:
