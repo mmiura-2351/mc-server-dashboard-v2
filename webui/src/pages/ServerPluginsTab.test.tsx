@@ -849,6 +849,29 @@ describe("ServerPluginsTab dependency resolution (issue #1309)", () => {
       screen.queryByText(t("plugins.resolve.nothing")),
     ).not.toBeInTheDocument();
   });
+
+  it("reports a plan that could not be computed as an error, not the all-clear (#4780)", async () => {
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    mockApi.post.mockImplementation((url: string) => {
+      if (url.endsWith("/plugins/resolve")) {
+        return Promise.reject(
+          new ApiError(502, { reason: "catalog_upstream_failed" }),
+        );
+      }
+      return Promise.resolve({});
+    });
+    renderTab();
+
+    fireEvent.click(await screen.findByText("Resolve dependencies"));
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(t("plugins.error.generic")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(t("plugins.resolve.nothing")),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("ServerPluginsTab Paper: no side column, no download button (issue #1342)", () => {

@@ -2428,6 +2428,7 @@ export const en = {
     "{dependency} — no compatible Modrinth version found.",
   "plugins.resolve.apply": "Install dependencies",
   "plugins.resolve.cancel": "Cancel",
+  "plugins.resolve.retry": "Retry",
   "plugins.resolve.applied": "Dependencies installed.",
   "plugins.resolve.appliedWithFailures":
     "Some dependencies could not be installed.",

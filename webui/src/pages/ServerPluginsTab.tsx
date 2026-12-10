@@ -1064,7 +1064,14 @@ function PluginResolveModal({
         <p className="sub">{t("plugins.resolve.loading")}</p>
       ) : (
         <div className="plugins-resolve">
-          {imports.length === 0 &&
+          {/* A plan request that failed left no plan (#4780): say so, and keep
+              the all-clear for a plan that found nothing to do. */}
+          {planMutation.isError && (
+            <p className="field-error">{t("plugins.error.generic")}</p>
+          )}
+
+          {plan !== undefined &&
+            imports.length === 0 &&
             conflicts.length === 0 &&
             unresolvable.length === 0 &&
             toEnable.length === 0 && (
@@ -1164,6 +1171,11 @@ function PluginResolveModal({
             <button type="button" className="btn" onClick={onClose}>
               {t("plugins.resolve.cancel")}
             </button>
+            {planMutation.isError && (
+              <button type="button" className="btn" onClick={() => runPlan()}>
+                {t("plugins.resolve.retry")}
+              </button>
+            )}
             <button
               type="button"
               className="btn primary"
