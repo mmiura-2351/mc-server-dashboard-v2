@@ -1354,8 +1354,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   hover explanation, and its condition badge names the storage-side remedy
   rather than the damaged-world one.
   A restore answering 503 `seed_failed`, `plugin_reconcile_incomplete`,
-  `publish_incomplete` (the store failed after it published, #3564) or
-  `restore_incomplete` (the lifecycle lock was lost after the publish, #3927)
+  `publish_incomplete` (the store failed after it published, #3564),
+  `restore_incomplete` (the lifecycle lock was lost after the publish, #3927),
+  or 503 `bedrock_port_range_exhausted` / 409 `bedrock_port_taken` (a restored
+  Geyser found no Bedrock port, #4823)
   published the backup and then failed or skipped a follow-up step, so its
   message says the backup was restored and asks the user to retry the restore.
   A restore answering 503 `publish_unknown` (the store could not confirm whether

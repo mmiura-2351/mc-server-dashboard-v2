@@ -1191,7 +1191,10 @@ export interface paths {
          *     set that IS restored — retrying the restore heals both: ``seed_failed`` when
          *     the platform-managed ``server.properties`` keys could not be re-applied
          *     (#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory
-         *     could not be read, leaving the plugin rows unreconciled (#3221). The store
+         *     could not be read, leaving the plugin rows unreconciled (#3221). A Geyser the
+         *     restored plugins hold that finds no free Bedrock port leaves them unreconciled
+         *     too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or
+         *     409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store
          *     itself can also fail after it published, answering ``publish_incomplete``, or
          *     fail to confirm whether it published, answering ``publish_unknown`` (#3564);
          *     both steps still run over that working set. A lifecycle lock lost after the
