@@ -1913,6 +1913,7 @@ async def test_rebuild_failure_tears_down_registration() -> None:
 
         # The worker must not be ONLINE / placeable.
         worker = WorkerId(_WORKER_ID)
+        assert h.registry.list_workers()[0].status is WorkerStatus.OFFLINE
         candidates = h.registry.candidates_for_placement()
         assert candidates == []
 

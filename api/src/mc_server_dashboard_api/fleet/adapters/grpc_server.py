@@ -564,10 +564,12 @@ class WorkerSessionServicer(WorkerServiceServicer):
                             worker_id=worker_id.value, observed_at=previous_end
                         )
                     # Hold each server whose set the Worker reports torn (issue
-                    # #3204) before the ack: once acked, the Worker can be
-                    # placed on, and a start of the server must already find it
-                    # marked. A write that fails refuses the registration, which
-                    # the Worker retries.
+                    # #3204) before the session opens. The Worker is a placement
+                    # candidate from the rebuild above (issue #4799), but no
+                    # command is sent on this session until ``open_session``
+                    # below, so the mark is written before this session can
+                    # carry a start. A write that fails refuses the
+                    # registration, which the Worker retries.
                     if torn_ids:
                         await self._state_sink.mark_torn_working_sets(
                             worker_id=worker_id.value, server_ids=torn_ids
