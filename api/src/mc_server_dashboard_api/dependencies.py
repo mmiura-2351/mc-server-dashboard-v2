@@ -255,7 +255,6 @@ from mc_server_dashboard_api.servers.application.backups import (
     GlobalBackupStatistics,
     ListBackups,
     PruneScheduledBackups,
-    ResolveBackup,
     RestoreBackup,
     ServerBackupStatistics,
     SetBackupRetention,
@@ -2571,11 +2570,16 @@ def get_export_server(
     )
 
 
-def get_resolve_server_export(request: Request) -> ResolveServerExport:
+def get_resolve_server_export(
+    request: Request,
+    file_store: Annotated[ServersFileStore, Depends(get_servers_file_store)],
+) -> ResolveServerExport:
     """Assemble the :class:`ResolveServerExport` use case (grant mint, issue #2352)."""
 
     session_factory = create_session_factory(get_engine(request))
-    return ResolveServerExport(uow=ServersUnitOfWork(session_factory))
+    return ResolveServerExport(
+        uow=ServersUnitOfWork(session_factory), file_store=file_store
+    )
 
 
 def get_import_server(
@@ -2872,13 +2876,6 @@ def get_download_backup(
         uow=ServersUnitOfWork(session_factory),
         backup_store=backup_store,
     )
-
-
-def get_resolve_backup(request: Request) -> ResolveBackup:
-    """Assemble the :class:`ResolveBackup` use case (grant mint, issue #2313)."""
-
-    session_factory = create_session_factory(get_engine(request))
-    return ResolveBackup(uow=ServersUnitOfWork(session_factory))
 
 
 def get_upload_backup(

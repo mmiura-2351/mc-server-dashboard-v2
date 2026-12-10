@@ -461,7 +461,11 @@ Each mint endpoint is gated by the same permission its download is, and runs the
 same pre-flight, so it returns the download's own errors: an unknown or
 cross-server backup is 404 with no existence signal; a `?path=` that does not
 exist is 404 and a traversal-unsafe one 422 `invalid_path`; an export or file
-download of a running server is 409 `server_unsettled`. Issuance is
+download of a running server is 409 `server_unsettled`. The backup and export
+mints also make the store call their downloads make first: the backup mint
+reads the archive's size, a stat or `HEAD`, and the export mint lists the
+working-set root. So a backup whose archive is missing is 404, and a store
+outage is 503 `storage_unavailable` at either mint. Issuance is
 not audited on success: bytes leave the system at redemption, which records the
 download's own operation with the grant's subject as actor. A mint that *fails*
 its pre-flight does record the DENIED row the download would have recorded —

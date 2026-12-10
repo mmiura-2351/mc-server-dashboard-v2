@@ -38,7 +38,6 @@ from mc_server_dashboard_api.dependencies import (
     get_download_backup,
     get_global_backup_statistics,
     get_list_backups,
-    get_resolve_backup,
     get_restore_backup,
     get_server_backup_statistics,
     get_set_backup_retention,
@@ -88,7 +87,6 @@ from mc_server_dashboard_api.servers.application.backups import (
     GlobalBackupStatistics,
     ListBackups,
     ListedBackup,
-    ResolveBackup,
     RestoreBackup,
     ServerBackupStatistics,
     SetBackupRetention,
@@ -1102,7 +1100,7 @@ async def issue_backup_download_grant(
             )
         ),
     ],
-    use_case: Annotated[ResolveBackup, Depends(get_resolve_backup)],
+    use_case: Annotated[DownloadBackup, Depends(get_download_backup)],
     tokens: Annotated[TokenService, Depends(get_token_service)],
 ) -> BackupDownloadGrantResponse:
     """Mint a self-authenticating download URL for one backup (backup:read, #2313).
@@ -1114,23 +1112,37 @@ async def issue_backup_download_grant(
     download re-runs the full ``backup:read`` gate on redemption.
 
     The URL is relative because the Web UI is same-origin by design
-    (WEBUI_SPEC.md Section 7.7). An unknown / cross-server backup is 404, through
-    the same lookup the download uses (no existence signal).
+    (WEBUI_SPEC.md Section 7.7).
+
+    The pre-flight is the download's own: the row lookup, then the archive's size
+    from the store, the stat or HEAD the download's ``HEAD`` probe makes (issue
+    #4758). So an unknown / cross-server backup is 404 (no existence signal), as is
+    a row whose archive is missing, and a store outage is 503
+    ``storage_unavailable``; none of them gets a grant. The Web UI mints first, so
+    a grant for a download that cannot succeed would have the browser save the
+    download's ``problem+json`` under the archive's filename.
 
     Nothing is audited here: bytes leave the system at redemption, which records
     ``backup:download`` with this same subject as actor.
     """
 
     try:
-        await use_case(
+        backup = await use_case.resolve(
             community_id=CommunityId(community_id),
             server_id=ServerId(server_id),
             backup_id=BackupId(backup_id),
+        )
+        await use_case.archive_size(
+            community_id=CommunityId(community_id),
+            server_id=ServerId(server_id),
+            backup=backup,
         )
     except ServerNotFoundError as exc:
         raise _not_found() from exc
     except BackupNotFoundError as exc:
         raise _not_found() from exc
+    except BackupStorageUnavailableError as exc:
+        raise _service_unavailable("storage_unavailable") from exc
 
     grant = tokens.issue_download_grant(
         IdentityUserId(authorized.user_id.value), _grant_resource(request)
