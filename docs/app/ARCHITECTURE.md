@@ -219,7 +219,7 @@ adapter on the other side of the wire may fulfil it (e.g. the API's
 | `LoginAttemptStore` | Brute-force/lockout runtime state: record attempts, count per-username/per-IP failures over sliding windows, hold the per-account lockout + back-off (FR-AUTH-4). Decision in SECURITY.md Section 3 | DB-backed adapter (`login_attempt` + `account_lockout` tables) |
 | `LoginFailureDelay` | Artificial per-failure delay so the failure-timing signal is flat (FR-AUTH-4, SECURITY.md Section 2 step 5) | fixed-delay adapter over `Sleeper` |
 | `Sleeper` | Non-blocking awaitable pause the failure delay is built on (FR-AUTH-4) | `asyncio.sleep` adapter |
-| `ControlPlane` | Send commands to a Worker, receive its events; track liveness (FR-SRV-5, FR-WRK-2, Section 6.13) | gRPC bidi-stream server (`proto/`) |
+| `ControlPlane` | Send commands to a Worker, receive its events; track liveness (FR-SRV-5, FR-WRK-2, REQUIREMENTS.md Section 6.13) | gRPC bidi-stream server (`proto/`) |
 | `WorkerRegistry` | Connected Workers, capabilities, liveness, placement input (FR-WRK-1, FR-WRK-2, FR-WRK-3) | in-memory registry fed by the stream |
 | `WorkerDrainStore` | Durable drain intent: which Worker ids are drained, seeded into `WorkerRegistry` at startup so drain survives an API restart (FR-WRK-5) | DB-backed adapter (`worker_drain` table) |
 | `AssignedServerStopper` | Mark every server a drained Worker holds `desired=stopped`; the reconciler then drives the stops (FR-WRK-5) | servers-backed adapter over the servers stop use case |
