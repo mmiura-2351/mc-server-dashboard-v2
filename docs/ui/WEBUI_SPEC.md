@@ -650,7 +650,11 @@ Right before each snapshot read, the status frames (and on the community
 stream the `servers` frames) still buffered are
 discarded: each was published, hence committed, before the read, so the
 snapshot already shows it or a newer state, and delivering one after the
-snapshot could only roll the client back. A status frame published after the
+snapshot could only roll the client back. The `metrics` frames still buffered
+are discarded with them (#4808): each sample was taken before the state the
+snapshot shows, and a client clears its samples when a snapshot puts the
+server at rest, so a sample delivered after it would show the server's last
+running numbers. A status frame published after the
 discard is delivered after the snapshot, in order; one that raced the read may
 repeat what the snapshot showed, which is harmless because status frames are
 idempotent sets. It may also be older than the snapshot — published while the

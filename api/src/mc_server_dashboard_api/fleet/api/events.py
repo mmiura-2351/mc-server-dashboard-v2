@@ -167,9 +167,15 @@ _REAUTHZ_INTERVAL_SECONDS = 60.0
 # :class:`EventStream`.
 _SNAPSHOT_STREAM = "snapshot"
 
-# The buffered events a snapshot supersedes (:func:`_relay`): the states, and
-# on the community stream the server set (#3308).
-_SNAPSHOT_SUPERSEDES = frozenset({EventStream.STATUS, EventStream.SERVERS})
+# The streams a snapshot carries, so a gap that dropped one of them is followed
+# by a fresh snapshot (:func:`_relay`): the states, and on the community stream
+# the server set (#3308).
+_SNAPSHOT_CARRIES = frozenset({EventStream.STATUS, EventStream.SERVERS})
+
+# The buffered events a snapshot supersedes, discarded right before it is read
+# (:func:`_relay`): those of the streams it carries, and the metrics samples,
+# taken before the state it shows (#4808).
+_SNAPSHOT_SUPERSEDES = _SNAPSHOT_CARRIES | {EventStream.METRICS}
 
 # The streams a client may subscribe to (the gap marker is always delivered and
 # is never selectable).
@@ -434,7 +440,7 @@ async def _relay(
 
     When ``snapshot`` is given, its frame is sent first, and again right after
     a delivered GAP marker when ``take_dropped`` reports drops of the streams
-    it supersedes (status, and the community stream's server set, #3308)
+    it carries (status, and the community stream's server set, #3308)
     recorded since the previous accounting check (#1795): the stream replays
     nothing, so the snapshot is what lets a (re)connecting or overflowed client
     converge without a REST round-trip. A gap that dropped only other streams
@@ -452,7 +458,12 @@ async def _relay(
       or a newer state. Delivering it after the snapshot could only roll the
       client back. The same holds for a buffered server-set event: its
       creation or deletion committed before the read, which lists the server
-      set as it left it.
+      set as it left it. The buffered metrics samples are discarded with them
+      (#4808). The snapshot carries no metrics, but each sample was taken
+      before the state it shows: a client clears its samples on a snapshot
+      that puts the server at rest, so a sample delivered after it would show
+      the server's last running numbers. A server still running loses only
+      the samples until its next one.
     - A status event published after the discard is delivered after the
       snapshot, in order. One that raced the read may repeat what the snapshot
       showed, which is harmless: status frames are idempotent sets. It may also
@@ -568,7 +579,7 @@ async def _relay(
                 await _send_event(event)
                 if (
                     event.stream is EventStream.GAP
-                    and _SNAPSHOT_SUPERSEDES & subscription.take_dropped()
+                    and _SNAPSHOT_CARRIES & subscription.take_dropped()
                 ):
                     code = await _send_snapshot()
                     if code is not None or disconnected.done():
