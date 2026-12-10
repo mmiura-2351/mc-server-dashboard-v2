@@ -44,28 +44,20 @@ from mc_server_dashboard_api.storage.domain.errors import (
 # multipart parts while keeping per-call memory bounded.
 _PART = 8 * 1024 * 1024
 
-# Transport/backend failures the S3 client raises during an upload that mean the
-# object store could not complete the operation (issue #2270): a service
-# ``ClientError`` (e.g. SeaweedFS's HTTP 500 ``InternalError`` on ``UploadPart``, the
-# 2026-07-23 incident) or a connection/timeout transport error. ``ConnectionError``
+# The transport failures: the request never got a usable HTTP response back
+# (connection refused, connect/read timeout, connection closed). ``ConnectionError``
 # is botocore's own base for ``EndpointConnectionError`` / ``ConnectTimeoutError``;
-# ``HTTPClientError`` for ``ReadTimeoutError`` / ``ConnectionClosedError``. Caught at
-# this adapter boundary and translated to :class:`ObjectStoreUnavailableError` so no
-# raw ``botocore`` type crosses the Storage Port. A ``botocore`` *usage* error
-# (bad params, missing credentials) is deliberately NOT included — that is a bug or
+# ``HTTPClientError`` for ``ReadTimeoutError`` / ``ConnectionClosedError``. With a
+# backend 5xx (:func:`_is_backend_fault`) they are the outage every path translates
+# at this adapter boundary (issues #2270, #2376, #4817), so no raw ``botocore`` type
+# crosses the Storage Port for one. A ``botocore`` *usage* error (bad params,
+# missing credentials) is deliberately NOT included — that is a bug or
 # misconfiguration to surface loudly, not a backend-availability condition.
-_UPLOAD_FAILURE_ERRORS = (
-    ClientError,
-    botocore.exceptions.ConnectionError,
-    botocore.exceptions.HTTPClientError,
-)
-
-# The transport half of the tuple above, on its own: the request never got a usable
-# HTTP response back (connection refused, connect/read timeout, connection closed).
-# Used by the READ paths, which cannot take the ``ClientError`` half wholesale — see
-# :func:`_translating_backend_faults` — and by ``delete_object``. Both raise
-# :class:`ObjectStoreUnreachableError` for it: the store gave no answer at all, so a
-# GC pass ends rather than skipping one key after another (issue #3871).
+#
+# The reads and ``delete_object`` raise :class:`ObjectStoreUnreachableError` for
+# them: the store gave no answer at all, so a GC pass ends rather than skipping one
+# key after another (issue #3871). The uploads raise the wider
+# :class:`ObjectStoreUnavailableError`.
 _TRANSPORT_FAILURE_ERRORS = (
     botocore.exceptions.ConnectionError,
     botocore.exceptions.HTTPClientError,
@@ -92,18 +84,13 @@ def _is_backend_fault(exc: ClientError) -> bool:
 def _translating_backend_faults(operation: str, key: str) -> Iterator[None]:
     """Translate a store outage into :class:`ObjectStoreUnavailableError` (#2376).
 
-    The read paths' counterpart to ``_UPLOAD_FAILURE_ERRORS``, and deliberately
-    NARROWER than it: that tuple catches ``ClientError`` wholesale, which on a read
-    would sweep in a 403 ``AccessDenied`` or an ``InvalidAccessKeyId`` — standing
-    credential/policy misconfigurations that retrying never fixes. Reporting those as
-    a transient backend outage would tell every client to retry forever and hide the
-    real cause from the operator, so only a 5xx (:func:`_is_backend_fault`) or a
-    transport failure is translated here; everything else propagates unchanged and
-    keeps whatever semantics it carried.
-
-    (The write paths' broader tuple has the same weakness. Widening this rule to them
-    is issue #2270's taxonomy question, not this seam's — the point here is not to
-    make it worse on the paths being fixed.)
+    Used by the reads and by ``delete_object``. Only a 5xx (:func:`_is_backend_fault`)
+    or a transport failure is translated. A 403 ``AccessDenied`` or an
+    ``InvalidAccessKeyId`` is a standing credential/policy misconfiguration that
+    retrying never fixes. Reporting it as a transient backend outage would tell every
+    client to retry forever and hide the real cause from the operator, so everything
+    else propagates unchanged and keeps whatever semantics it carried. The uploads
+    apply the same rule in their own handlers (issue #4817).
 
     Wraps the per-method handlers rather than replacing them: those run first and
     re-raise what they do not recognize, which lands here for classification.
@@ -178,14 +165,21 @@ class _Aioboto3S3Client:
         return _iter_body(resp["Body"])
 
     async def put_object(self, key: str, body: bytes) -> None:
-        # Single-object write (no multipart abort to run): translate a botocore
-        # transport/backend failure to a StorageError at this boundary (issue #2273),
-        # mirroring upload_multipart (#2270), so no raw botocore type crosses the Port.
+        # Single-object write (no multipart abort to run): translate a backend 5xx
+        # or a transport failure to a StorageError at this boundary (issue #2273),
+        # mirroring upload_multipart (#2270). A refusal propagates unchanged, as on
+        # the reads (issue #4817).
         try:
             await self._client.put_object(Bucket=self._bucket, Key=key, Body=body)
         except UnicodeEncodeError as exc:
             raise _unencodable(key) from exc
-        except _UPLOAD_FAILURE_ERRORS as exc:
+        except ClientError as exc:
+            if not _is_backend_fault(exc):
+                raise
+            raise ObjectStoreUnavailableError(
+                f"object store put failed for {key!r}"
+            ) from exc
+        except _TRANSPORT_FAILURE_ERRORS as exc:
             raise ObjectStoreUnavailableError(
                 f"object store put failed for {key!r}"
             ) from exc
@@ -207,10 +201,12 @@ class _Aioboto3S3Client:
                 raise ConditionalPutUnsupportedError(
                     f"object store rejected a conditional put for {key!r}"
                 ) from exc
+            if not _is_backend_fault(exc):
+                raise
             raise ObjectStoreUnavailableError(
                 f"object store put failed for {key!r}"
             ) from exc
-        except _UPLOAD_FAILURE_ERRORS as exc:
+        except _TRANSPORT_FAILURE_ERRORS as exc:
             raise ObjectStoreUnavailableError(
                 f"object store put failed for {key!r}"
             ) from exc
@@ -221,12 +217,12 @@ class _Aioboto3S3Client:
         # minimum, without ever holding the whole object: at most one part plus one
         # incoming chunk in memory.
         #
-        # Translate a botocore transport/backend failure to a StorageError at this
+        # Translate a backend 5xx or a transport failure to a StorageError at this
         # boundary (issue #2270): create/upload_part/complete may raise a service
         # ``ClientError`` (e.g. the SeaweedFS 500 ``InternalError`` on ``UploadPart``)
-        # or a connection/timeout error, and the Storage Port contract is that only
-        # storage-domain errors escape. The wrap is OUTSIDE the abort-cleanup block so
-        # the cleanup still runs first and the ORIGINAL failure is preserved as the
+        # or a connection/timeout error. A refusal propagates unchanged, as on the
+        # reads (issue #4817). The wrap is OUTSIDE the abort-cleanup block so the
+        # cleanup still runs first and the ORIGINAL failure is preserved as the
         # ``__cause__``; a non-botocore error from the ``parts`` source stream falls
         # through untranslated.
         try:
@@ -272,7 +268,13 @@ class _Aioboto3S3Client:
                 with suppress(Exception):
                     await self.abort_multipart_upload(key, upload_id)
                 raise
-        except _UPLOAD_FAILURE_ERRORS as exc:
+        except ClientError as exc:
+            if not _is_backend_fault(exc):
+                raise
+            raise ObjectStoreUnavailableError(
+                f"object store upload failed for {key!r}"
+            ) from exc
+        except _TRANSPORT_FAILURE_ERRORS as exc:
             raise ObjectStoreUnavailableError(
                 f"object store upload failed for {key!r}"
             ) from exc
@@ -317,9 +319,9 @@ class _Aioboto3S3Client:
 
     async def delete_object(self, key: str) -> None:
         # Delete is idempotent at the store (a missing key is a success, not an error),
-        # so there is no NotFoundError to preserve: translate only a botocore
-        # transport/backend failure to a StorageError at this boundary (issue #2273),
-        # mirroring upload_multipart (#2270), so no raw botocore type crosses the Port.
+        # so there is no NotFoundError to preserve: translate only a backend 5xx or a
+        # transport failure to a StorageError at this boundary (issue #2273), and let
+        # a refusal propagate unchanged, as on the reads (issue #4817).
         #
         # The two halves stay apart (issue #3871): a store that answered, even with a
         # 5xx or a refusal, failed this key; one that gave no answer is unreachable.
@@ -327,18 +329,8 @@ class _Aioboto3S3Client:
         # The key is repr'd: a GC pass logs this error in its traceback, and a
         # resource-pack key stored before the upload refused control characters
         # may carry them (issue #3907).
-        try:
+        with _translating_backend_faults("delete", key):
             await self._client.delete_object(Bucket=self._bucket, Key=key)
-        except UnicodeEncodeError as exc:
-            raise _unencodable(key) from exc
-        except _TRANSPORT_FAILURE_ERRORS as exc:
-            raise ObjectStoreUnreachableError(
-                f"object store delete failed for {key!r}"
-            ) from exc
-        except ClientError as exc:
-            raise ObjectStoreUnavailableError(
-                f"object store delete failed for {key!r}"
-            ) from exc
 
     async def list_objects(self, prefix: str) -> list[S3Object]:
         # A bucketless store reads as empty (issue #946): SeaweedFS auto-creates the
@@ -561,7 +553,7 @@ async def _iter_body(body: Any) -> AsyncGenerator[bytes, None]:
     #
     # This catches broadly ON PURPOSE. Enumerating the failure types was tried and is
     # wrong: the shapes a short body actually produces are spread across three
-    # libraries and none of them is in the upload tuple above.
+    # libraries and none of them is in ``_TRANSPORT_FAILURE_ERRORS`` above.
     #
     #   * ``aiohttp.ClientPayloadError`` — what the reported defect raises. aiohttp's
     #     parser hits ``ContentLengthError`` at ``feed_eof`` and surfaces this. It is
