@@ -614,7 +614,9 @@ class RestoreBackup:
     integrity sweep that reads the archive back in full revises it. A restore that
     is itself the first read to find the archive unreadable (issue #3230) is
     refused the same way and records ``UNREADABLE``, the verdict the sweep would
-    have reached, so the next attempt is refused up front.
+    have reached, so the next attempt is refused up front. So is one that finds no
+    archive in the store at all (issue #4824): the row exists, so it is not
+    :class:`BackupNotFoundError`.
 
     A backup carries the working set as it was when the backup was taken, so the
     republished ``server.properties`` holds the platform-managed values of THAT
@@ -739,6 +741,21 @@ class RestoreBackup:
                     )
                     await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
                     raise
+                except BackupNotFoundError as exc:
+                    # The row exists but its archive is gone from the store, the
+                    # sweep's dangling row (issue #4824): nothing to restore,
+                    # override or not. The sweep's verdict and the unreadable
+                    # answer, so the next attempt is refused up front; only a row
+                    # that does not exist is not found.
+                    _LOG.warning(
+                        "restore of backup %s: its archive is missing; marking "
+                        "unreadable",
+                        backup_id.value,
+                    )
+                    await self._mark_health(lock, backup_id, BackupHealth.UNREADABLE)
+                    raise BackupUnreadableError(
+                        storage_ref, why="the archive is missing"
+                    ) from exc
                 except BackupRestorePartiallyPublishedError as exc:
                     # The store published the backup, then failed before its
                     # restore returned, or cannot tell whether it published (issue

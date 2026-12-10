@@ -2799,6 +2799,12 @@ refuses it as an outage (`ObjectStoreUnavailableError`, 503) rather than condemn
 the backup. The fs `check_backup_health` reaches the verdict the same way as
 restore, its extraction failing before any region is walked.
 
+A restore can also find no archive at all, a dangling row (issue #4824). The
+store raises `NotFoundError`, which the servers seam translates to
+`BackupNotFoundError` for the restore as for the probe. The restore use case
+then records `UNREADABLE`, as the sweep does for that row, and answers the same
+409. Only a backup row that does not exist answers 404 `not_found`.
+
 **The fs backup fsck's staging.** The fs `check_backup_health` extracts the
 archive into a new directory in Python's default temp directory (`TMPDIR`,
 normally `/tmp`) of the process that runs it, not into the store's `incoming/`

@@ -1127,7 +1127,7 @@ def load_settings(config_file: Path | None) -> Settings:
 
 
 def describe_settings_error(exc: ValueError | OSError) -> str:
-    """One line for a :func:`load_settings` failure, for an operator command.
+    """One line for a :func:`load_settings` failure, at startup or in a command.
 
     pydantic's own message runs over several lines, so a ``ValidationError`` is
     its first failing key and message and how many keys failed (issue #3942). A
