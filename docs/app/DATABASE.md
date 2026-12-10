@@ -227,8 +227,9 @@ Constraints: `UNIQUE(username)`, a unique index on `lower(username)`
 The length caps (issue #3689) are application-level: the domain enforces them
 on a value being created or changed, and the API schemas declare them on
 creation. The columns stay unconstrained, so a row written before the caps may
-exceed them; it still loads, signs in, and can be resubmitted unchanged beside
-an edit to the other field (`PATCH /users/me`).
+exceed them; it still loads, signs in with a name of up to 512 characters (the
+login's bound, [`AUTH_API.md`](AUTH_API.md) Section 2), and can be resubmitted
+unchanged beside an edit to the other field (`PATCH /users/me`).
 
 > The brute-force / lockout state from FR-AUTH-4 (per-username and per-IP failure
 > counters over sliding windows, lockout with back-off) is **auth-hardening

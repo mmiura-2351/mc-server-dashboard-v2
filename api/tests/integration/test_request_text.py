@@ -1,7 +1,8 @@
-"""A request string Postgres cannot store is refused 422 (issue #4520).
+"""A request string Postgres cannot store is refused 422 (issues #4520, #4760).
 
-Drives the real app against PostgreSQL, which refuses a NUL in a text column:
-without the request rule, both requests below reach a query and answer 500.
+Drives the real app against PostgreSQL, which refuses a NUL in a text column and
+a btree index row past 2,704 bytes: without the request rules, each request
+below reaches a query and answers 500.
 
 Runs only when ``MCD_TEST_DATABASE_URL`` is set (the CI Postgres service);
 skipped otherwise (TESTING.md Section 5).
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from collections.abc import AsyncIterator
 
 import pytest
@@ -49,6 +51,23 @@ def test_an_anonymous_login_with_a_nul_in_the_username_is_422() -> None:
             "/api/auth/login",
             content=json.dumps({"username": "a\x00b", "password": "x"}),
             headers={"Content-Type": "application/json"},
+        )
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["reason"] == "validation_error"
+    assert [error["loc"] for error in body["errors"]] == [["body", "username"]]
+
+
+@pytest.mark.usefixtures("_database")
+def test_an_anonymous_login_with_a_username_too_long_to_index_is_422() -> None:
+    # 1024 random CJK characters: 3,072 bytes of UTF-8 that do not compress, past
+    # the row limit of the login_attempt username index the attempt is keyed in.
+    rng = random.Random(4760)
+    username = "".join(chr(rng.randint(0x4E00, 0x9FFF)) for _ in range(1024))
+    with TestClient(create_app()) as client:
+        response = client.post(
+            "/api/auth/login", json={"username": username, "password": "x"}
         )
 
     assert response.status_code == 422, response.text
