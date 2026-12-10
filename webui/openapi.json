@@ -2026,7 +2026,7 @@
             "type": "string"
           },
           "username": {
-            "maxLength": 1024,
+            "maxLength": 512,
             "minLength": 1,
             "title": "Username",
             "type": "string"
