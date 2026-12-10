@@ -13,6 +13,7 @@ Section 5.1/5.5); the rest land with their features.
 from __future__ import annotations
 
 import tomllib
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from typing import Any, Literal
 
@@ -987,7 +988,23 @@ class ProxySettings(_Section):
     """
 
     trust_forwarded_headers: bool = False
-    trusted_proxies: tuple[str, ...] = ()
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _parse_trusted_proxies(cls, value: object) -> object:
+        # Each entry is an IP or a CIDR, parsed once here; host bits are allowed.
+        # The resolver used to skip any other entry on every request, so a
+        # hostname such as `cloudflared` left the proxy untrusted and every
+        # client behind it counted as one (issue #4765). Reject it at load.
+        if not isinstance(value, list | tuple):
+            return value
+        networks = []
+        for entry in value:
+            if not isinstance(entry, str):
+                raise ValueError(f"{entry!r} is not an IP address or CIDR")
+            networks.append(ip_network(entry, strict=False))
+        return tuple(networks)
 
 
 class AuthSettings(_Section):
