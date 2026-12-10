@@ -623,7 +623,7 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.error.portOutOfRange":
     "そのゲームポートは許可された範囲外です。",
   "serverDetail.error.invalidSnapshotInterval":
-    "snapshot_interval_seconds は、設定された下限以上の整数の秒数である必要があります。",
+    "snapshot_interval_seconds は、設定された下限以上、31536000（1年）以下の整数の秒数である必要があります。",
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours は廃止されました。定期バックアップは「スケジュール」で設定してください。",
   "serverDetail.error.invalidMemoryLimit":

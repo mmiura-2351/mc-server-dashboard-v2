@@ -769,7 +769,7 @@ export const en = {
   "serverDetail.error.portOutOfRange":
     "That game port is outside the allowed range.",
   "serverDetail.error.invalidSnapshotInterval":
-    "snapshot_interval_seconds must be a whole number of seconds at or above the configured floor.",
+    "snapshot_interval_seconds must be a whole number of seconds, at or above the configured floor and at most 31536000 (one year).",
   "serverDetail.error.retiredConfigKey":
     "backup_interval_hours is no longer supported — configure scheduled backups under Schedules.",
   "serverDetail.error.invalidMemoryLimit":

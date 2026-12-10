@@ -453,7 +453,7 @@ Worker's.
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
 | `snapshot.default_interval_seconds` | `3600` | | Global default periodic snapshot interval applied to every running server. Must be positive. |
-| `snapshot.min_interval_seconds` | `300` | | Lower bound a per-server override may not go below (guards against snapshot thrash). Must be positive and **not exceed** `default_interval_seconds`; a floor above the default fails fast at load. |
+| `snapshot.min_interval_seconds` | `300` | | Lower bound a per-server override may not go below (guards against snapshot thrash). Must be positive and **not exceed** `default_interval_seconds`; a floor above the default fails fast at load. A per-server override also has a fixed maximum of 31,536,000 seconds (one year); a larger one is refused (`422`). |
 
 ### 5.5 Backup cadence
 
@@ -1727,7 +1727,8 @@ behavioural, not configured.
 - **Per-server override** — each server may carry its own interval, stored on
   the `Server` entity (REQUIREMENTS.md Appendix B) and edited through the
   server-configuration API, **not** through this static configuration file. An
-  override is clamped to at least `snapshot.min_interval_seconds`.
+  override is clamped to at least `snapshot.min_interval_seconds`, and one
+  above 31,536,000 seconds (one year) is refused (`422`).
 - **Event-driven snapshots** — taken on graceful stop and on-demand backup
   (REQUIREMENTS.md FR-DATA-7 and REQUIREMENTS.md Section 6.11) regardless of the
   interval; they have no configuration key.

@@ -1356,8 +1356,9 @@ async def update_server(
 
     **Error precedence (issue #115).** Validation runs first: config-bounds
     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
-    a retired config key (``retired_config_key``), the cadence-override floor/shape
-    (``invalid_snapshot_interval``), and the game-port range
+    a retired config key (``retired_config_key``), the cadence-override
+    floor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,
+    31536000 seconds, issue #4940), and the game-port range
     (``port_out_of_range``) are 422 and are evaluated before any state gating.
     Only then does the state gate apply: an edit that requires the server to be at
     rest but finds it running is 409 (``server_not_stopped``). So a below-floor
