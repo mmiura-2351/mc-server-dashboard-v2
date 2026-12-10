@@ -687,7 +687,11 @@ async def test_cancellation_inside_consider_escapes_the_per_server_handler() -> 
 
 
 class _InFlightControlPlane(FakeControlPlane):
-    """Counts the snapshots in flight at once; each one takes a moment."""
+    """Counts the snapshots in flight at once.
+
+    Each one yields to the event loop once before it answers, so any snapshot
+    dispatched concurrently enters while it is still in flight.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -705,7 +709,7 @@ class _InFlightControlPlane(FakeControlPlane):
     ) -> CommandOutcome:
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         self.in_flight -= 1
         return await super().snapshot(
             worker_id=worker_id,
