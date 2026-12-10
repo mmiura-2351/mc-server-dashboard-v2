@@ -273,7 +273,10 @@ from mc_server_dashboard_api.servers.application.unrecorded_stops import (
 from mc_server_dashboard_api.servers.application.warn_missing_ports import (
     WarnLegacyMissingPorts,
 )
-from mc_server_dashboard_api.servers.domain.errors import LifecycleLockLostError
+from mc_server_dashboard_api.servers.domain.errors import (
+    LifecycleLockLostError,
+    ServerPartlyDeletedError,
+)
 from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.store_capacity import StoreCapacity
 from mc_server_dashboard_api.storage.adapters.capacity import (
@@ -713,6 +716,18 @@ async def _lifecycle_lock_lost(_request: Request, _exc: Exception) -> JSONRespon
     """
 
     return problem_response(status.HTTP_503_SERVICE_UNAVAILABLE, "lifecycle_lock_lost")
+
+
+async def _deletion_incomplete(_request: Request, _exc: Exception) -> JSONResponse:
+    """Answer an operation on a server whose delete did not finish (issue #4813).
+
+    The delete got past its working-set prune and the row stayed, so deleting
+    the server again is the one thing left to do. Every write to the working set
+    refuses it, as do a manual backup and an export, so it is answered here
+    once. The start route maps it itself, to keep its audit row.
+    """
+
+    return problem_response(status.HTTP_409_CONFLICT, "deletion_incomplete")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -1816,6 +1831,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The OpenAPI document declares that one shape (issue #2883).
     install_problem_openapi(app)
     app.add_exception_handler(LifecycleLockLostError, _lifecycle_lock_lost)
+    app.add_exception_handler(ServerPartlyDeletedError, _deletion_incomplete)
     # Bound how much request body a route reads (issue #3363), and how much a
     # request without a valid credential can make it read (issue #3561).
     # Registered before everything below so it sits inside all of it, next to

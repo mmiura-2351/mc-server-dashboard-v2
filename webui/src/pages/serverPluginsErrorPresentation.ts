@@ -26,6 +26,8 @@ const PLUGIN_REASON_PRESENTATION: Record<string, TranslationKey> = {
   server_busy: "plugins.error.busy",
   // A change the stop's Worker still holds the server for (#3998, #4003).
   server_assigned: "common.serverAssigned",
+  // A change on a server whose delete did not finish (#4813).
+  deletion_incomplete: "common.deletionIncomplete",
   invalid_path: "plugins.error.invalidPath",
   // A file where the content directory should be (#4233), or a file, folder
   // or symlink at the name the jar's file takes (#4680, #4684).

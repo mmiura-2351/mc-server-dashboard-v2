@@ -196,6 +196,12 @@ class ServerModel(Base):
     creation_incomplete: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=false()
     )
+    # Whether a delete of the server got past its working-set prune and the row
+    # stayed (issue #4813): set before the prune removes anything, never cleared.
+    # Writes to the working set, a start and an export refuse the row.
+    deletion_incomplete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
     # The Worker that holds the server's working set known to be torn (issue
     # #3204), or NULL. Set by that Worker's report or refusal, cleared only by a
     # platform admin. While it is set, no start of the server is sent. No FK, as

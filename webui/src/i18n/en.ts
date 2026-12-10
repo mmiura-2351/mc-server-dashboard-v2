@@ -153,6 +153,10 @@ export const en = {
   // (#4003). One key on every surface, so a hold can be worded by its cause.
   "common.serverAssigned":
     "The server is still assigned to a Worker. Wait for it to be released, then try again.",
+  // A write, start, backup or export of a server whose delete did not finish
+  // (409 deletion_incomplete, #4813): deleting it again is the only remedy.
+  "common.deletionIncomplete":
+    "This server's deletion did not finish, so it cannot be changed or started. Delete it again.",
   // The same hold once the Worker refused the final snapshot BUSY or
   // UNAVAILABLE (#4056): the server stays held, with no bound, until a retry
   // of the snapshot succeeds (#4057). A stop the Worker refused over a
