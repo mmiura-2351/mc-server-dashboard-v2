@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ipaddress
 from collections.abc import Sequence
+from ipaddress import IPv4Network, IPv6Network
 
 _FORWARDED_FOR_HEADER = "x-forwarded-for"
 
@@ -32,7 +33,7 @@ def resolve_client_ip(
     peer_ip: str | None,
     forwarded_for: str | None,
     trust_forwarded_headers: bool,
-    trusted_proxies: Sequence[str],
+    trusted_proxies: Sequence[IPv4Network | IPv6Network],
 ) -> str | None:
     """Return the trustworthy client IP, or ``None`` if the peer is unknown."""
 
@@ -57,7 +58,7 @@ def forwarded_for_header(headers: object) -> str | None:
 
 
 def _rightmost_untrusted(
-    forwarded_for: str | None, trusted_proxies: Sequence[str]
+    forwarded_for: str | None, trusted_proxies: Sequence[IPv4Network | IPv6Network]
 ) -> str | None:
     """The first ``X-Forwarded-For`` hop, from the right, that is not our proxy.
 
@@ -77,18 +78,13 @@ def _rightmost_untrusted(
     return None
 
 
-def _peer_is_trusted(peer_ip: str, trusted_proxies: Sequence[str]) -> bool:
+def _peer_is_trusted(
+    peer_ip: str, trusted_proxies: Sequence[IPv4Network | IPv6Network]
+) -> bool:
     """Whether ``peer_ip`` falls in any configured trusted IP/CIDR."""
 
     try:
         peer = ipaddress.ip_address(peer_ip)
     except ValueError:
         return False
-    for entry in trusted_proxies:
-        try:
-            network = ipaddress.ip_network(entry, strict=False)
-        except ValueError:
-            continue
-        if peer in network:
-            return True
-    return False
+    return any(peer in network for network in trusted_proxies)
