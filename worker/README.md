@@ -155,7 +155,7 @@ uv run alembic upgrade head
 psql postgresql://mcsd:mcsd@localhost:5432/mcsd -v ON_ERROR_STOP=1 \
   -f ../worker/test/e2e/seed.sql
 uv run uvicorn mc_server_dashboard_api.app:create_app --factory \
-  --host 127.0.0.1 --port 8000 &
+  --host 127.0.0.1 --port 8000 --no-proxy-headers &
 
 # 2. From worker/: run the e2e-tagged test against it.
 MCD_E2E_API_URL=http://127.0.0.1:8000 \

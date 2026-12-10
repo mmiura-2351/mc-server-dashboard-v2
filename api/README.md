@@ -61,8 +61,13 @@ it with `MCD_API_CONFIG_FILE`.
 
 ```sh
 export MCD_API_DATABASE__URL="postgresql+asyncpg://mcsd:mcsd@localhost:5432/mcsd"
-uv run uvicorn mc_server_dashboard_api.app:create_app --factory --reload
+uv run uvicorn mc_server_dashboard_api.app:create_app --factory --reload \
+  --no-proxy-headers
 ```
+
+`--no-proxy-headers` leaves the client address to `auth.proxy.*`, as the
+image's entry point does (`serve.py`, SECURITY.md Section 4). Without it uvicorn
+takes the address from `X-Forwarded-For` on a request from loopback.
 
 Then `curl http://127.0.0.1:8000/api/healthz` — it returns `{"ok": ...,
 "database_reachable": ...}`; `ok` is `false` (HTTP 200, degraded) when the

@@ -2168,7 +2168,7 @@ kills it 10 s after the stop. The stop goes through these steps, in this order
 
 1. Docker sends `SIGTERM`. uvicorn stops accepting connections and waits for
    the HTTP requests still open to end. It has no limit of its own: `serve.py`
-   passes only the bind. Meanwhile the API is up but unreachable (the Web UI,
+   sets no shutdown timeout. Meanwhile the API is up but unreachable (the Web UI,
    the health check, the data plane), and the scheduler still takes ticks.
 2. The lifespan shutdown stops the scheduler taking ticks and waits up to
    `schedule.shutdown_drain_seconds` for the tick in flight, every run that

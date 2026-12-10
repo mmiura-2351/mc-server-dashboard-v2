@@ -119,7 +119,8 @@ jobs:
 
           # Boot uvicorn in the background; capture logs for diagnosis.
           (cd api && uv run uvicorn mc_server_dashboard_api.app:create_app \
-            --factory --host 127.0.0.1 --port 8000 >/tmp/uvicorn.log 2>&1) &
+            --factory --host 127.0.0.1 --port 8000 --no-proxy-headers \
+            >/tmp/uvicorn.log 2>&1) &
           uvicorn_pid=$!
 
           cleanup() { kill "$uvicorn_pid" 2>/dev/null || true; }
