@@ -4010,6 +4010,93 @@ describe("ServerDetailPage header addresses (issues #961, #982, #1543)", () => {
     // Relay mode: the game port appears nowhere in the header.
     expect(screen.queryByText(/25565/)).not.toBeInTheDocument();
   });
+
+  it("shows the Bedrock address once Geyser is enabled on the Plugins tab (#4775)", async () => {
+    // The server read answers a Bedrock address only while the server carries
+    // an enabled Geyser copy (WEBUI_SPEC.md), so the header follows a toggle
+    // only if the tab refetches that read. The socket never opens, so no
+    // stream event refetches it instead.
+    const restoreWs = installMockWebSocket();
+    let geyserEnabled = false;
+    mockApi.get.mockImplementation((path: string) => {
+      if (path.endsWith("/plugins/validate")) {
+        return Promise.resolve({
+          missing_deps: [],
+          missing_catalog_deps: [],
+          version_unsatisfied: [],
+          conflicts: [],
+          mc_mismatch: [],
+        });
+      }
+      if (path.endsWith("/plugins/updates")) {
+        return Promise.resolve({ updates: [] });
+      }
+      if (path.endsWith("/plugins")) {
+        return Promise.resolve({
+          plugins: [
+            {
+              id: "p1",
+              server_id: SID,
+              rel_path: "plugins/Geyser-Spigot.jar",
+              filename: "Geyser-Spigot.jar",
+              display_name: "Geyser-Spigot",
+              description: null,
+              loader_type: "plugin",
+              source: "local",
+              source_project_id: null,
+              source_version_id: null,
+              version_number: "2.4.0",
+              checksum_sha512: null,
+              size_bytes: 100,
+              enabled: geyserEnabled,
+              installed_by: null,
+              created_at: "2026-06-20T00:00:00Z",
+              updated_at: "2026-06-20T00:00:00Z",
+              mod_identifier: "Geyser-Spigot",
+              side: "server",
+            },
+          ],
+        });
+      }
+      if (path === "/api/meta") {
+        return Promise.resolve(
+          meta({ relay_enabled: true, bedrock_enabled: true }),
+        );
+      }
+      return Promise.resolve(
+        server({
+          desired_state: "stopped",
+          observed_state: "stopped",
+          assigned_worker_id: null,
+          join_hostname: "survival.relay.example.com",
+          bedrock_address: geyserEnabled ? "play.example.com" : null,
+          bedrock_port: geyserEnabled ? 19132 : null,
+        }),
+      );
+    });
+    mockApi.post.mockImplementation((path: string) => {
+      if (path.endsWith("/plugins/p1/enable")) {
+        geyserEnabled = true;
+      }
+      return Promise.resolve({});
+    });
+    try {
+      renderPage(`/communities/${CID}/servers/${SID}#plugins`);
+      const panel = await screen.findByRole("tabpanel");
+      fireEvent.click(
+        await within(panel).findByRole("button", { name: t("plugins.enable") }),
+      );
+      await waitFor(() => expect(geyserEnabled).toBe(true));
+
+      expect(
+        await screen.findByRole("button", {
+          name: `${t("dashboard.bedrockLabel")}: play.example.com:19132`,
+        }),
+      ).toBeInTheDocument();
+    } finally {
+      restoreWs();
+    }
+  });
 });
 
 describe("ServerDetailPage settings slug (issue #961)", () => {
