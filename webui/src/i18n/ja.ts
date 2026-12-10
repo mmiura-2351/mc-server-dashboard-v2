@@ -2165,6 +2165,7 @@ export const ja: Record<TranslationKey, string> = {
     "{dependency} — 互換性のある Modrinth バージョンが見つかりません。",
   "plugins.resolve.apply": "依存関係をインストール",
   "plugins.resolve.cancel": "キャンセル",
+  "plugins.resolve.retry": "再試行",
   "plugins.resolve.applied": "依存関係をインストールしました。",
   "plugins.resolve.appliedWithFailures":
     "一部の依存関係をインストールできませんでした。",
