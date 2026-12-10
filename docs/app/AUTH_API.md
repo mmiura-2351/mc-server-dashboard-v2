@@ -164,7 +164,8 @@ branches on exactly one contract:
 - A `409` with `reason: "pinned_worker_unavailable"` from a server's `start`
   adds a `worker_state` member naming why the Worker a platform admin pinned
   the server to cannot take it (issue #4096): `"not_connected"` when it has
-  not registered with the running API or its session is gone, `"draining"`
+  not finished registering with the running API or its session is gone,
+  `"draining"`
   when it is drained, and `"full"` when it is at its advertised server cap or
   lacks the memory the server declares. A pinned server is placed on no other
   Worker, so the server stays stopped and unassigned, and nothing is

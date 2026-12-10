@@ -12,7 +12,7 @@ import datetime as dt
 from mc_server_dashboard_api.fleet.adapters.registry import InMemoryWorkerRegistry
 from mc_server_dashboard_api.fleet.domain.entities import WorkerStatus
 from mc_server_dashboard_api.fleet.domain.value_objects import DriverKind, WorkerId
-from tests.fleet.fakes import FakeClock, make_worker
+from tests.fleet.fakes import FakeClock, make_worker, register_rebuilt
 
 _T0 = dt.datetime(2026, 6, 4, 12, 0, tzinfo=dt.timezone.utc)
 _TIMEOUT = dt.timedelta(seconds=30)
@@ -245,7 +245,7 @@ def test_drain_survives_reregistration() -> None:
 
     # The Go agent reconnects automatically; the operator's drain intent must
     # not evaporate on the re-registration.
-    registry.register(make_worker(at=_T0))
+    register_rebuilt(registry, make_worker(at=_T0))
 
     assert registry.list_workers()[0].status is WorkerStatus.DRAINING
     assert registry.candidates_for_placement() == []
@@ -274,7 +274,7 @@ def test_restored_drain_applies_on_first_registration() -> None:
         drained=frozenset({WorkerId("worker-1")}),
     )
 
-    registry.register(make_worker(at=_T0))
+    register_rebuilt(registry, make_worker(at=_T0))
 
     assert registry.list_workers()[0].status is WorkerStatus.DRAINING
     assert registry.candidates_for_placement() == []
@@ -355,7 +355,7 @@ def test_reservation_counts_toward_load_before_commit() -> None:
     # concurrent placement sees the slot taken (#778).
     clock = FakeClock(_T0)
     registry = _registry(clock)
-    registry.register(make_worker(at=_T0, max_servers=4))
+    register_rebuilt(registry, make_worker(at=_T0, max_servers=4))
 
     registry.reserve(WorkerId("worker-1"), "server-a", 512)
 
@@ -475,7 +475,7 @@ def test_candidate_committed_memory_sums_committed_and_reserved() -> None:
     # registry-side so the memory gate cannot be raced across an await (#843).
     clock = FakeClock(_T0)
     registry = _registry(clock)
-    registry.register(make_worker(at=_T0))
+    register_rebuilt(registry, make_worker(at=_T0))
     registry.reserve(WorkerId("worker-1"), "server-a", 512)
     registry.increment_assignment(WorkerId("worker-1"), "server-a")
     registry.reserve(WorkerId("worker-1"), "server-b", 256)
@@ -779,7 +779,7 @@ def test_get_reflects_disconnected_worker() -> None:
 def test_candidates_include_online_worker_with_load() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
-    registry.register(make_worker(at=_T0, max_servers=4))
+    register_rebuilt(registry, make_worker(at=_T0, max_servers=4))
     registry.reserve(WorkerId("worker-1"), "server-a", 0)
     registry.increment_assignment(WorkerId("worker-1"), "server-a")
 
@@ -796,7 +796,7 @@ def test_candidates_include_online_worker_with_load() -> None:
 def test_candidates_exclude_draining_worker() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
-    registry.register(make_worker(at=_T0))
+    register_rebuilt(registry, make_worker(at=_T0))
     registry.set_draining(WorkerId("worker-1"), True)
 
     assert registry.candidates_for_placement() == []
@@ -805,7 +805,7 @@ def test_candidates_exclude_draining_worker() -> None:
 def test_candidates_exclude_offline_worker() -> None:
     clock = FakeClock(_T0)
     registry = _registry(clock)
-    session = registry.register(make_worker(at=_T0))
+    session = register_rebuilt(registry, make_worker(at=_T0))
     registry.mark_disconnected(WorkerId("worker-1"), session)
 
     assert registry.candidates_for_placement() == []

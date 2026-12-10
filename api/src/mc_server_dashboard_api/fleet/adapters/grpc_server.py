@@ -540,7 +540,8 @@ class WorkerSessionServicer(WorkerServiceServicer):
         try:
             # The registry resets this Worker's load to zero on (re)registration;
             # rebuild it from the authoritative running-server tally so placement is
-            # correct after a reconnect (epic #7 reconciliation obligation).
+            # correct after a reconnect (epic #7 reconciliation obligation). Until
+            # the rebuild lands, the Worker is no placement candidate (#4799).
             deadline = (
                 asyncio.get_running_loop().time()
                 + _REGISTRATION_DATABASE_TIMEOUT_SECONDS

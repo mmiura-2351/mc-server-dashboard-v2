@@ -71,7 +71,7 @@ from mc_server_dashboard_api.servers.domain.value_objects import (
 )
 from mcsd.controlplane.v1 import control_plane_pb2 as pb
 from tests.fleet.fakes import FakeClock as FleetFakeClock
-from tests.fleet.fakes import make_worker
+from tests.fleet.fakes import make_worker, register_rebuilt
 from tests.servers.fakes import (
     FakeClock,
     FakeControlPlane,
@@ -408,8 +408,8 @@ class _Worker:
         self.registry = InMemoryWorkerRegistry(
             clock=FleetFakeClock(_NOW), heartbeat_timeout=dt.timedelta(seconds=30)
         )
-        self.session = self.registry.register(
-            make_worker(worker_id=self.fleet_id.value, at=_NOW)
+        self.session = register_rebuilt(
+            self.registry, make_worker(worker_id=self.fleet_id.value, at=_NOW)
         )
         self.state = ControlPlaneState(late_snapshot_sink=_Sink(self, repo))
         self.queue = self.state.open_session(self.fleet_id, self.session)
