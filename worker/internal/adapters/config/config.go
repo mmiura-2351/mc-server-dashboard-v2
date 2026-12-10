@@ -15,6 +15,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -275,6 +276,15 @@ func applyFile(cfg *Config, path string) error {
 
 	var fc fileConfig
 	if err := toml.Unmarshal(data, &fc); err != nil {
+		// A ParseError's message, and its LastKey, can quote text from the file:
+		// part of a secret written unquoted, or written alone on a line (issue
+		// #4895). Report where it failed, not what it read. The other decode
+		// errors name only types and keys.
+		var pe toml.ParseError
+		if errors.As(err, &pe) {
+			return fmt.Errorf("config: parse file %q: line %d, column %d: invalid TOML syntax or value",
+				path, pe.Position.Line, pe.Position.Col)
+		}
 		return fmt.Errorf("config: parse file %q: %w", path, err)
 	}
 
