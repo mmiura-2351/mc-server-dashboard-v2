@@ -773,9 +773,10 @@ class UpdateServer:
 
     A per-server snapshot-interval override carried on ``config`` is validated
     against ``min_interval_seconds`` (the thrash floor, CONFIGURATION.md Section
-    5.4): a below-floor or non-integer value is rejected (FR-DATA-7), surfaced as
-    422 at the edge. Validation runs **before** the state gate, so a below-floor
-    override on a running server is a 422, not a 409 (the precedence ruling).
+    5.4) and a one-year maximum (issue #4940): a below-floor, above-maximum or
+    non-integer value is rejected (FR-DATA-7), surfaced as 422 at the edge.
+    Validation runs **before** the state gate, so a below-floor override on a
+    running server is a 422, not a 409 (the precedence ruling).
 
     A **game port** change (issue #311) is at-rest only and validated like create:
     the new port must be in the configured range (422 out of range), free

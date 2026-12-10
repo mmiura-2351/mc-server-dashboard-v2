@@ -1459,6 +1459,22 @@ async def test_update_rejects_snapshot_interval_override_below_floor() -> None:
     assert uow.commits == 0
 
 
+async def test_update_rejects_snapshot_interval_override_above_maximum() -> None:
+    # Issue #4940: an override past one year is refused on write, so no server
+    # stores an interval the scheduler's due-time math overflows on.
+    uow = FakeUnitOfWork()
+    community = CommunityId(uuid.uuid4())
+    server = _server(community_id=community)
+    uow.servers.seed(server)
+    with pytest.raises(InvalidSnapshotIntervalError):
+        await _updater(uow, min_interval_seconds=300)(
+            community_id=community,
+            server_id=server.id,
+            config={"snapshot_interval_seconds": 31_536_001},
+        )
+    assert uow.commits == 0
+
+
 async def test_update_rejects_retired_backup_interval_key() -> None:
     # The FR-BAK-3 backup cadence is retired into the general scheduler (#1840):
     # a PATCH still carrying ``backup_interval_hours`` is rejected before any
