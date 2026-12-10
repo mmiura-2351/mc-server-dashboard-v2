@@ -173,8 +173,8 @@ _SNAPSHOT_STREAM = "snapshot"
 _SNAPSHOT_CARRIES = frozenset({EventStream.STATUS, EventStream.SERVERS})
 
 # The buffered events a snapshot supersedes, discarded right before it is read
-# (:func:`_relay`): those of the streams it carries, and the metrics samples,
-# taken before the state it shows (#4808).
+# (:func:`_relay`): those of the streams it carries, and the metrics samples
+# published before the read (#4808).
 _SNAPSHOT_SUPERSEDES = _SNAPSHOT_CARRIES | {EventStream.METRICS}
 
 # The streams a client may subscribe to (the gap marker is always delivered and
@@ -459,11 +459,12 @@ async def _relay(
       client back. The same holds for a buffered server-set event: its
       creation or deletion committed before the read, which lists the server
       set as it left it. The buffered metrics samples are discarded with them
-      (#4808). The snapshot carries no metrics, but each sample was taken
-      before the state it shows: a client clears its samples on a snapshot
-      that puts the server at rest, so a sample delivered after it would show
-      the server's last running numbers. A server still running loses only
-      the samples until its next one.
+      (#4808): every sample published before the read, which may include one
+      published after the status write the read sees. The snapshot carries
+      no metrics, and a client clears its samples on a snapshot that puts the
+      server at rest, so a sample from before the stop, delivered after it,
+      would show the server's last running numbers. A server still running
+      loses only the samples until its next one.
     - A status event published after the discard is delivered after the
       snapshot, in order. One that raced the read may repeat what the snapshot
       showed, which is harmless: status frames are idempotent sets. It may also
