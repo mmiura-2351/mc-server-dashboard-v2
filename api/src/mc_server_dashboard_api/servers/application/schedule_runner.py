@@ -227,9 +227,11 @@ from mc_server_dashboard_api.servers.domain.errors import (
     NoEligibleWorkerError,
     PinnedWorkerUnavailableError,
     ServerAssignedError,
+    ServerCreationIncompleteError,
     ServerError,
     ServerNotRunningError,
     SnapshotUploadInFlightError,
+    WorkingSetTornError,
 )
 from mc_server_dashboard_api.servers.domain.next_run_calculator import NextRunCalculator
 from mc_server_dashboard_api.servers.domain.notifier import ServerNotifier
@@ -411,6 +413,14 @@ def _failure_detail(exc: ServerError) -> str:
         # A start whose wait for the Worker's uploads used the hydrate budget
         # (issue #3950), named as the HTTP start answers it.
         return "upload_in_flight"
+    if isinstance(exc, WorkingSetTornError):
+        # A Worker holds the server's working set torn (issue #3204), named as
+        # the HTTP start and the Worker's own refusal answer it.
+        return "working_set_torn"
+    if isinstance(exc, ServerCreationIncompleteError):
+        # The server's create seed or import did not finish (issue #4065),
+        # named as the HTTP start answers it.
+        return "creation_incomplete"
     return "action failed"
 
 

@@ -801,8 +801,6 @@ class TestInvalidJar:
         [
             pytest.param(_manifest_with_a_bad_local_header(), id="BadZipFile"),
             pytest.param(_damaged_manifest(zipfile.ZIP_DEFLATED), id="zlib.error"),
-            pytest.param(_damaged_manifest(zipfile.ZIP_BZIP2), id="OSError-bzip2"),
-            pytest.param(_damaged_manifest(zipfile.ZIP_LZMA), id="LZMAError"),
             pytest.param(_encrypted_manifest(), id="RuntimeError-encrypted"),
             pytest.param(_zip64_offset_past_any_seek(), id="OverflowError"),
             pytest.param(_utf8_flagged_undecodable_name(), id="UnicodeDecodeError"),
@@ -861,3 +859,27 @@ class TestZipSafety:
         entries: dict[str, str | bytes] = {"fabric.mod.json": bomb}
         with pytest.raises(InvalidModJarError):
             parse_manifest(_make_jar(entries), server_type="fabric")
+
+    # ``zipfile`` inflates a bzip2 or LZMA member with no limit per read, so one
+    # read could pass the size cap many times over (issue #4893). A JVM reads
+    # only stored and deflated members, so one in another method is refused
+    # before it is opened, as one past the cap is.
+    @pytest.mark.parametrize(
+        "method",
+        [
+            pytest.param(zipfile.ZIP_BZIP2, id="bzip2"),
+            pytest.param(zipfile.ZIP_LZMA, id="lzma"),
+        ],
+    )
+    def test_a_member_no_jvm_reads_is_refused_before_it_is_opened(
+        self, method: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        jar = _manifest_jar(method)
+
+        def opened(*args: object, **kwargs: object) -> NoReturn:
+            raise AssertionError("the member was opened to be decompressed")
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", opened)
+
+        with pytest.raises(InvalidModJarError):
+            parse_manifest(jar, server_type="fabric")
