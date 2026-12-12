@@ -15,6 +15,7 @@ import {
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -957,6 +958,19 @@ describe("import tab", () => {
     const form = mockPostFormWithProgress.mock.calls[0][1] as FormData;
     expect(form.get("name")).toBe("restored");
     expect(form.get("file")).toBeInstanceOf(File);
+  });
+
+  // An export of a server that accepted the EULA holds its eula.txt, and the
+  // import publishes it, so the first start passes the EULA check (#4828).
+  it("says the source server's EULA acceptance carries over (#4828)", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+
+    expect(
+      await screen.findByText(/EULA acceptance carries over with its files/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/never carried over/)).toBeNull();
+    expect(ja["serverCreate.import.hint"]).not.toContain("引き継がれません");
   });
 
   it("blocks the import of a name over 100 characters (#3915)", async () => {
