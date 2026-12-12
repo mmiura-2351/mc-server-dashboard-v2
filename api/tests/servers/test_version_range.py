@@ -99,6 +99,10 @@ class TestSemver:
             pytest.param(
                 "1.0.5-263", ">=1.0.5-264", False, id="prerelease-numeric-order"
             ),
+            # An empty pre-release (``X-``) has no identifiers and ranks lowest.
+            pytest.param(
+                "1.0.5-264", ">=1.0.5-", True, id="empty-prerelease-ranks-lowest"
+            ),
         ],
     )
     def test_predicates(self, version: str, spec: str, expected: bool) -> None:

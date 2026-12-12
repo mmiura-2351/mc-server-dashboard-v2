@@ -175,11 +175,12 @@ def _compare_prerelease(a: str, b: str) -> int:
 
     Numeric identifiers compare as integers and rank below alphanumeric ones,
     which compare lexically; when every shared identifier is equal, the longer
-    pre-release ranks higher. Returns -1/0/1.
+    pre-release ranks higher. An empty pre-release (a bound written ``1.0.5-``)
+    has no identifiers, so it ranks lowest, as in Fabric Loader. Returns -1/0/1.
     """
 
-    a_ids = a.split(".")
-    b_ids = b.split(".")
+    a_ids = a.split(".") if a else []
+    b_ids = b.split(".") if b else []
     for x, y in zip(a_ids, b_ids):
         if x == y:
             continue
