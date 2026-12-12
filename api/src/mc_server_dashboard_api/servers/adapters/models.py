@@ -117,7 +117,8 @@ class ServerModel(Base):
     game_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The public Bedrock UDP port (issue #1541), allocated from the dedicated UDP
     # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall. Nullable: NULL is the not-Bedrock-enabled state.
+    # Geyser uninstall or on a backup restore that leaves no Geyser (issue
+    # #4823). Nullable: NULL is the not-Bedrock-enabled state.
     bedrock_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
     desired_state: Mapped[str] = mapped_column(String, nullable=False)
     observed_state: Mapped[str] = mapped_column(String, nullable=False)
