@@ -1151,10 +1151,11 @@ when no publish can be in flight.
 
 The post-flip reclaim is best-effort on every backend (#3269). On fs, a fault
 reclaiming the prior snapshot is logged and the tree is left to the sweep. On
-the object backend, a store outage while deleting the staging or prior prefix is
-handled the same way. The object restore's local archive spool is removed last,
-and a failure to remove it is logged too. Either way the publish or restore
-still returns its result, because its content is already live.
+the object backend, a failure deleting the staging or prior prefix, a store
+outage or a refusal such as a 403, is handled the same way (#4817). The object
+restore's local archive spool is removed last, and a failure to remove it is
+logged too. Either way the publish or restore still returns its result, because
+its content is already live.
 
 For the fs / remote-fs backends, the staged tree's file data is fsynced
 (`_fsync_tree`) before the flip and the prior snapshot is reclaimed only
@@ -1561,7 +1562,10 @@ delete that landed finishes the removal. Otherwise a plugin route answers an
 outage `503 storage_unavailable` (#3317). The exception is an enable, a disable
 or a side change whose check of the name the jar goes to meets the outage: it
 checks that name again, and an entry in the jar's way answers
-`409 destination_exists` (#4699).
+`409 destination_exists` (#4699). A plugin change other than a removal also
+reads the working set back when the store answers a 403 `AccessDenied` or
+another 4xx, as a rename can stop after its copy there too, and answers that
+error as a `500` when its change did not land (#4817).
 A refusal does not bump. The object backend makes its checks before the bump.
 On fs, a directory at a `rename_file` destination, any entry at a `rename_dir`
 destination and a file in the way of `make_dir` are probed before it rather than
@@ -2184,13 +2188,17 @@ later refusal logs `start refused: the working set carries a torn verdict` or
    after step 2. While the directory and its verdict are still on the Worker, a start
    placed on that Worker is refused and marks the server again, and so does the
    Worker's next registration while the server is unassigned, but a start placed on
-   another Worker hydrates the store's copy there and boots it. The clear leaves the
-   corrupt notice, which stays until a snapshot of the server publishes (Section 8).
+   another Worker hydrates the store's copy there and boots it, unless that Worker
+   already holds the store's generation or newer and boots its own copy
+   (CONTROL_PLANE.md Section 5.1). The clear leaves the corrupt notice, which stays
+   until a snapshot of the server publishes (Section 8).
 5. **Start the server.** Its start hydrates the store's copy, the restored world in the
    first two cases. Until the Worker next registers, the API may still count the moved
    set as held and send the start without a hydrate; the Worker refuses that start for
    the missing directory, and the API sends it again with the hydrate (CONTROL_PLANE.md
-   Section 5.1).
+   Section 5.1). In the third case, a start placed on another Worker that already
+   holds the store's generation or newer boots that Worker's own copy instead, with no
+   hydrate (same section).
 
 Repair in place is not supported: a store write, such as a backup restore, makes the
 server's next start hydrate over the repaired set. The server's own code can write in the
@@ -2216,10 +2224,12 @@ of a torn set marks nothing while the server is assigned to another Worker (owne
 decision on issue #3204). In each case the verdict stays on the Worker: a start placed
 on that Worker is refused and marks the server, and so does that Worker's next
 registration while the server is unassigned, but a start the API places on another
-Worker before then hydrates the store's copy there and boots it, and the torn set stays
-where it was. A server deleted while it holds a torn set is reclaimed as any other, the
-set and its verdict included (Section 4.6), so archive the set before deleting the
-server.
+Worker before then hydrates the store's copy there and boots it, unless, on an
+operator's or a schedule's start, that Worker already holds the store's generation or
+newer and boots its own copy (CONTROL_PLANE.md Section 5.1). Either way, the torn set
+stays where it was. A server deleted while it holds a torn set is reclaimed as any
+other, the set and its verdict included (Section 4.6), so archive the set before
+deleting the server.
 
 ---
 
@@ -2251,10 +2261,10 @@ An edit that fails before then has captured a version and evicted none. The
 oldest version, which may be the one a rollback restores, is still there, so
 the repeat converges. So the ring may be one over its size after a failed edit,
 and each further failed edit can add one more. When the prune after a landed
-edit meets a store outage (on fs, any I/O error), it is logged rather than
-reported, as the post-publish cleanup is (issue #3269): the edit is published,
-and failing it would invite a repeat that captures one more version or, for a
-delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
+edit fails (on fs, any I/O error; on object, an outage or a refusal), it is
+logged rather than reported, as the post-publish cleanup is (issue #3269): the
+edit is published, and failing it would invite a repeat that captures one more
+version or, for a delete, answers a miss. That leaves the ring over its size too. The next edit of the file that captures a version
 prunes the whole excess. `retain_file_version` changes nothing in `current/`,
 so it prunes right after its capture.
 
@@ -2938,10 +2948,10 @@ Supporting this, `_iter_body` translates **any** exception raised while reading 
 response body to `ObjectStoreUnavailableError`, so a teardown is a typed storage
 outcome rather than a raw third-party type crossing the Port. The breadth is
 deliberate: the shapes a short body produces are spread across three libraries and
-none is in the upload-failure tuple — aiohttp's `ClientPayloadError` (what a
-short body raises) is a *sibling* of `ClientConnectionError`, which is all
-aiobotocore's `StreamingBody.read` maps, and botocore's `IncompleteReadError` is a
-bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
+none is among the transport failures the other paths translate — aiohttp's
+`ClientPayloadError` (what a short body raises) is a *sibling* of
+`ClientConnectionError`, which is all aiobotocore's `StreamingBody.read` maps,
+and botocore's `IncompleteReadError` is a bare `BotoCoreError`. A name-based enumeration there is a standing bug, because a
 miss does not degrade the probe, it disables it. `BaseException` is not caught, so
 `GeneratorExit` and `CancelledError` still pass through.
 

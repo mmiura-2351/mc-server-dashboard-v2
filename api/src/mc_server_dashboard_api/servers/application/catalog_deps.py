@@ -13,9 +13,10 @@ ids, each also as the subset an enabled plugin provides (issue #4744). The
 validator, the resolver and the Dependencies expander all read it.
 
 A required catalog dep is satisfied when some installed plugin has a matching
-``source_project_id``, or when the dep project's slug equals a manifest id some
-installed plugin provides (issue #4742): a jar uploaded by hand records no
-project id, and a mod id often equals its project's slug. An incompatible
+``source_project_id``, or when the dep project's slug, as any installed plugin
+stored it (:func:`catalog_dep_slugs`), equals a manifest id some installed
+plugin provides (issue #4742): a jar uploaded by hand records no project id,
+and a mod id often equals its project's slug. An incompatible
 catalog dep is a conflict iff some installed/imported plugin has that
 ``source_project_id`` (issue #1318). Only a Modrinth-sourced plugin's catalog
 deps are evaluated; a local upload has none.
@@ -26,7 +27,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.application.version_range import version_satisfies
+from mc_server_dashboard_api.servers.application.version_range import (
+    MAX_RANGE_CHARS,
+    version_satisfies,
+)
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -169,14 +173,16 @@ class ProvidedSet:
         It is when every copy of ``mod_id`` the set provides is in the range:
         Fabric Loader refuses only the copies a ``breaks`` names, and loads
         another if there is one (issue #4745). An unknown version cannot be placed
-        inside a range, so then only a break on every version (an empty or ``*``
-        range) is a conflict (issue #4743).
+        inside a range, nor any version inside a range longer than
+        ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as any (issue
+        #4902). So then only a break on every version (an empty or ``*`` range)
+        is a conflict (issue #4743).
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
-        if versions is None:
+        if versions is None or len(break_range) > MAX_RANGE_CHARS:
             return break_range.strip() in ("", "*")
         return all(
             version_satisfies(version, break_range, loader) for version in versions
@@ -256,4 +262,33 @@ def provided_set(plugins: list[ServerPlugin]) -> ProvidedSet:
         disabled_by_project={
             key: tuple(names) for key, names in disabled_by_project.items()
         },
+    )
+
+
+def catalog_dep_slugs(plugins: list[ServerPlugin]) -> dict[str, tuple[str, ...]]:
+    """Every slug the plugins' required catalog deps store, per project id.
+
+    A dep's slug is captured at ingest, and is ``None`` when the lookup failed
+    then, so one plugin may store a project's slug where another stored none.
+    The validator and the resolver match a project by all of them
+    (:func:`has_catalog_project`), so they agree whichever plugin stored it
+    (issue #4915).
+    """
+
+    slugs: dict[str, set[str]] = {}
+    for plugin in plugins:
+        for dep in required_catalog_deps(plugin):
+            if dep.slug is not None:
+                slugs.setdefault(dep.project_id, set()).add(dep.slug)
+    return {project_id: tuple(sorted(found)) for project_id, found in slugs.items()}
+
+
+def has_catalog_project(
+    provided: ProvidedSet, project_id: str, slugs: tuple[str, ...], *, enabled: bool
+) -> bool:
+    """:meth:`ProvidedSet.has_project`, by the project id or by any of ``slugs``."""
+
+    return any(
+        provided.has_project(project_id, slug, enabled=enabled)
+        for slug in (None, *slugs)
     )

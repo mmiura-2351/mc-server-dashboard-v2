@@ -1185,6 +1185,12 @@ func walkInto(ctx context.Context, tw *tar.Writer, dirFd int, rel string, depth 
 	dir := os.NewFile(uintptr(dirFd), rel)
 	defer func() { _ = dir.Close() }()
 	names, err := readDirNames(dir)
+	if errors.Is(err, unix.ENOENT) {
+		// Removed since its open: skipped like a directory gone before the open.
+		log.Warn("snapshot: directory vanished between walk and read; skipping",
+			"path", rel)
+		return nil
+	}
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: rel, Err: err}
 	}
