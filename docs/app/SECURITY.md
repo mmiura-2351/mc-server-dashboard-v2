@@ -870,10 +870,11 @@ unreadable or read-only fails the reclaim of a deleted server's scratch: each
 logs a `WARN` (`failed to remove scratch dir after final snapshot`, `failed to
 reclaim deleted-server scratch`) with the path and the error, and leaves what it
 could not remove. The removal of a displaced or superseded working set fails on
-either the same way and logs nothing. A directory unreadable to its owner, even
-an empty one, also fails the hand-over of the working set before a container
-create, which cannot open it (`containerdriver: hand working set to uid:gid
-<uid>:<gid>: open <path>: permission denied`); a read-only one does not. So a
+either the same way and logs nothing. A directory below the working set's root
+and unreadable to its owner, even an empty one, also fails the hand-over of the
+working set before a container create, which cannot open it (`containerdriver:
+hand working set to uid:gid <uid>:<gid>: open <path>: permission denied`); a
+read-only one does not. So a
 start that runs on the working set the Worker holds, without a hydrate, fails,
 and so does a restart, which relaunches without one: the Worker answers both
 `INTERNAL`. Because that hand-over is root re-owning a tree hostile code
