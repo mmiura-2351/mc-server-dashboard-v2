@@ -13,12 +13,13 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import gzip
+import hashlib
 import io
 import json
 import logging
 import tarfile
 import tracemalloc
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -2014,3 +2015,60 @@ async def test_a_member_walk_allocates_what_a_small_member_holds(walk: str) -> N
 
     # The health walk's gzip reader reads its source 1 MiB at a time.
     assert peak < object_store_mod._PART // 2
+
+
+async def test_the_backup_writer_holds_a_chunk_of_a_member_not_the_member(
+    tmp_path: Path,
+) -> None:
+    # Issue #4816: the writer read each object's whole body into memory before it
+    # added the member, so a backup's peak grew with the largest file.
+    mib = 1024 * 1024
+    count = 64
+    obj = S3Object(
+        key="snap/world/big.dat",
+        size=count * mib,
+        last_modified=dt.datetime.now(dt.UTC),
+    )
+
+    def _chunks() -> Iterator[bytes]:
+        # A different byte per chunk, so the round trip checks their order; runs
+        # of one byte keep the gzip pass fast.
+        for i in range(count):
+            yield bytes([i]) * mib
+
+    class _ChunkedClient:
+        async def get_object(self, _key: str) -> AsyncIterator[bytes]:
+            async def _body() -> AsyncIterator[bytes]:
+                for chunk in _chunks():
+                    yield chunk
+
+            return _body()
+
+    spool = tmp_path / "backup.tar.gz"
+    tracemalloc.start()
+    try:
+        await object_store_mod._write_backup_targz(
+            _ChunkedClient(),  # type: ignore[arg-type]
+            "snap/",
+            [obj],
+            spool,
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    # A few 1 MiB chunks and gzip's buffers, a quarter of the 64 MiB member at
+    # most: holding the member whole costs all of it.
+    assert peak < obj.size // 4
+    expected = hashlib.sha256()
+    for chunk in _chunks():
+        expected.update(chunk)
+    with tarfile.open(spool, "r:gz") as tar:
+        member = tar.getmember("world/big.dat")
+        assert member.size == obj.size
+        data = tar.extractfile(member)
+        assert data is not None
+        written = hashlib.sha256()
+        while part := data.read(mib):
+            written.update(part)
+    assert written.hexdigest() == expected.hexdigest()
