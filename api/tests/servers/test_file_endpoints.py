@@ -3367,6 +3367,31 @@ def test_file_head_names_the_working_set_root_root_zip(
     )
 
 
+@pytest.mark.parametrize(
+    "path", ["world/level.dat/.", "world/level.dat/"], ids=["slash-dot", "slash"]
+)
+async def test_file_head_names_and_sizes_a_file_path_as_the_store_resolves_it(
+    path: str,
+) -> None:
+    # The store resolves both spellings to world/level.dat. The name came from
+    # the raw string, "download", and with "/." the size lookup split it into
+    # "world/level.dat" and ".", so no Content-Length (issue #4997).
+    community, server = uuid.uuid4(), uuid.uuid4()
+    app, file_store, _ = _real_download_app(community, server, RecordingAuditRecorder())
+    await _seed_level_dat(file_store, community, server)
+
+    resp = _client(app).head(
+        _url(community, server, "/download"), params={"path": path}, headers=_bearer()
+    )
+
+    assert resp.status_code == 200
+    assert (
+        resp.headers["content-disposition"]
+        == "attachment; filename=\"level.dat\"; filename*=UTF-8''level.dat"
+    )
+    assert resp.headers["content-length"] == str(len(b"level-bytes"))
+
+
 def test_file_head_of_a_running_server_is_409_and_records_nothing() -> None:
     # The GET records file:download DENIED here; the probe does not, for the same
     # reason it does not record a success — it is not a download attempt.
