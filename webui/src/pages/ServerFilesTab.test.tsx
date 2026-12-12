@@ -3207,6 +3207,109 @@ describe("ServerFilesTab drag-and-drop upload", () => {
       expect(screen.getByText(t("files.error.tooLarge"))).toBeInTheDocument(),
     );
   });
+
+  type HeldRequest = {
+    send: (loaded: number, total: number) => void;
+    done: () => void;
+  };
+  // Hold each drop request until the test settles it; an abort rejects it as
+  // the real client does.
+  function holdRequests(): HeldRequest[] {
+    const requests: HeldRequest[] = [];
+    mockPostFormWithProgress.mockImplementation(
+      (
+        _url: string,
+        _form: FormData,
+        send: HeldRequest["send"],
+        signal: AbortSignal,
+      ) =>
+        new Promise<void>((done, fail) => {
+          signal.addEventListener("abort", () =>
+            fail(new DOMException("The operation was aborted.", "AbortError")),
+          );
+          requests.push({ send, done });
+        }),
+    );
+    return requests;
+  }
+
+  // Cancel also stops the files not yet sent, so it stays until the last
+  // file's body is sent. Past that the API stores the file anyway, so an abort
+  // would only hide it (#5009).
+  it.each([
+    ["one file", () => [new File(["hello"], "a.txt")]],
+    [
+      "several files",
+      () => [
+        new File(["hello"], "a.txt"),
+        new File(["hi"], "b.txt"),
+        new File([], "c.txt"),
+      ],
+    ],
+  ])(
+    "offers Cancel on a drop of %s until the last body is sent (#5009)",
+    async (_name, makeFiles) => {
+      resetUploadProgress();
+      routeGet({ detail: server(), list: listing([]) });
+      const requests = holdRequests();
+      renderPage();
+      await openFiles();
+      await screen.findByText(t("files.empty"));
+      const files = makeFiles();
+      fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+        dataTransfer: dataTransfer(files),
+      });
+      const cancel = () =>
+        screen.queryByRole("button", { name: t("common.cancel") });
+
+      for (const [i, file] of files.entries()) {
+        await waitFor(() => expect(requests).toHaveLength(i + 1));
+        // A request's own count includes its form encoding.
+        const body = file.size + 200;
+        act(() => requests[i].send(body - 1, body));
+        expect(cancel()).toBeInTheDocument();
+        act(() => requests[i].send(body, body));
+        if (i < files.length - 1) {
+          expect(cancel()).toBeInTheDocument();
+          await act(async () => requests[i].done());
+        }
+      }
+      expect(screen.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "100",
+      );
+      expect(cancel()).toBeNull();
+
+      await act(async () => requests[files.length - 1].done());
+    },
+  );
+
+  // The files before the cancelled one are stored, so the list shows them
+  // without a reload (#5009).
+  it("lists the files a cancelled drop already stored (#5009)", async () => {
+    resetUploadProgress();
+    const routes = { detail: server(), list: listing([]) };
+    routeGet(routes);
+    const requests = holdRequests();
+    renderPage();
+    await openFiles();
+    await screen.findByText(t("files.empty"));
+    fireEvent.drop(document.querySelector(".file-tree") as HTMLElement, {
+      dataTransfer: dataTransfer([
+        new File(["hello"], "a.txt"),
+        new File(["hi"], "b.txt"),
+      ]),
+    });
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    routes.list = listing([{ name: "a.txt", kind: "file" }]);
+    await act(async () => requests[0].done());
+    await waitFor(() => expect(requests).toHaveLength(2));
+    act(() => requests[1].send(100, 202));
+    fireEvent.click(screen.getByRole("button", { name: t("common.cancel") }));
+
+    expect(await screen.findByText(/a\.txt/)).toBeInTheDocument();
+  });
 });
 
 describe("ServerFilesTab multi-select", () => {
