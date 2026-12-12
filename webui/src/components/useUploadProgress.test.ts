@@ -102,7 +102,7 @@ describe("useUploadProgress", () => {
     act(() => {
       signal = result.current.start(2000);
     });
-    act(() => result.current.cancel());
+    act(() => result.current.cancel?.());
 
     expect(signal.aborted).toBe(true);
     expect(result.current.active).toBe(false);
@@ -115,7 +115,7 @@ describe("useUploadProgress", () => {
     act(() => {
       first = result.current.start(1000);
     });
-    act(() => result.current.cancel());
+    act(() => result.current.cancel?.());
 
     let second!: AbortSignal;
     act(() => {
@@ -137,7 +137,7 @@ describe("useUploadProgress", () => {
     });
 
     expect(signal.aborted).toBe(false);
-    act(() => result.current.cancel());
+    act(() => result.current.cancel?.());
     expect(signal.aborted).toBe(true);
   });
 
@@ -148,7 +148,7 @@ describe("useUploadProgress", () => {
     act(() => {
       first = result.current.start(1000);
     });
-    act(() => result.current.cancel());
+    act(() => result.current.cancel?.());
     expect(first.aborted).toBe(true);
 
     let second!: AbortSignal;
