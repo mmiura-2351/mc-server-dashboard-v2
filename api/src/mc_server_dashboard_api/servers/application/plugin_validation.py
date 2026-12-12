@@ -110,6 +110,8 @@ class MissingCatalogDependency:
     human-readable label, captured at ingest so display needs no extra round-trip
     (either may be ``None`` if the catalog did not return it at install time).
     ``disabled`` is set as on :class:`MissingDependency` (issue #4744).
+    ``mod_id`` is the requirer's file name when its jar gave no mod id (issue
+    #4995).
     """
 
     mod_id: str
@@ -241,8 +243,6 @@ def _missing_catalog_deps(
     slugs = catalog_dep_slugs(plugins)
     findings: list[MissingCatalogDependency] = []
     for plugin in plugins:
-        if not plugin.mod_identifier:
-            continue
         for dep in required_catalog_deps(plugin):
             project_slugs = slugs.get(dep.project_id, ())
             if has_catalog_project(
@@ -251,7 +251,7 @@ def _missing_catalog_deps(
                 continue
             findings.append(
                 MissingCatalogDependency(
-                    mod_id=plugin.mod_identifier,
+                    mod_id=plugin.mod_identifier or plugin.filename,
                     project_id=dep.project_id,
                     slug=dep.slug,
                     title=dep.title,

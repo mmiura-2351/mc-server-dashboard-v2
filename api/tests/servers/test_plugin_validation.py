@@ -999,3 +999,44 @@ class TestDisabledProviders:
         assert [(e.dep_identifier, e.status) for e in plan.entries] == [
             ("P7dR8mSH", "needs_enable")
         ]
+
+    async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
+        # A catalog install whose jar gave no mod id still stores its catalog
+        # dependencies (issue #4995). The finding names it by its file name, and
+        # reads disabled, as Resolve plans needs_enable.
+        requirer = _plugin(
+            mod_identifier=None,
+            source=PluginSource.MODRINTH,
+            source_project_id="CHUNKY",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH", slug="fabric-api")],
+        )
+        fabric_api = _plugin(
+            mod_identifier="fabric-api",
+            source=PluginSource.MODRINTH,
+            source_project_id="P7dR8mSH",
+            enabled=False,
+        )
+        plugins = [requirer, fabric_api]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(unavailable=True),
+        )
+
+        assert result.missing_catalog_deps == [
+            MissingCatalogDependency(
+                mod_id="plugin.jar",
+                project_id="P7dR8mSH",
+                slug="fabric-api",
+                title=None,
+                disabled=True,
+            )
+        ]
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("P7dR8mSH", "needs_enable")
+        ]
