@@ -211,7 +211,7 @@ func TestLoadKeepsNonBlankCredentialVerbatim(t *testing.T) {
 
 // An unquoted credential is a TOML syntax error, and the parser's message
 // quotes the token it stopped at (issue #4895). The error names the file and
-// the position, and carries no text from the file.
+// the line, and carries no text from the file.
 func TestLoadParseErrorQuotesNothingFromTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.toml")
 	if err := os.WriteFile(path, []byte("[api]\ncredential = SuperSecretCred\n"), 0o600); err != nil {
@@ -222,7 +222,7 @@ func TestLoadParseErrorQuotesNothingFromTheFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with an unquoted credential: want error, got nil")
 	}
-	want := fmt.Sprintf("config: parse file %q: line 2, column 14: invalid TOML syntax or value", path)
+	want := fmt.Sprintf("config: parse file %q: line 2: invalid TOML syntax or value", path)
 	if err.Error() != want {
 		t.Errorf("Load() error = %q, want %q", err.Error(), want)
 	}
