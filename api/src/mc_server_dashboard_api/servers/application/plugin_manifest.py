@@ -40,6 +40,9 @@ Robustness contract:
   returns :meth:`ParsedManifest.empty` rather than raising. The install still
   succeeds (the loader is known from the server type); the jar simply carries no
   dependency metadata.
+* A manifest whose own id is longer than ``_MAX_MOD_ID_CHARS`` is identity-less,
+  with a warning that gives the id's length and first characters (issue #5010).
+  The id is never cut, since a cut id could name another mod.
 * A nested jar that does not read back, or that a cap on nested jars skips
   (``_MAX_NESTED_DEPTH`` and the limits beside it), costs the jar only the mods
   in it: it never raises.
@@ -119,6 +122,15 @@ _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
 # most measured on real jars (2026-12) is Create's 40. The entries past it, in
 # the order the parser reads them, are left out (``capped_dependencies``).
 _MAX_DEPENDENCY_ENTRIES = 128
+
+# The most characters a jar's own mod id may hold (issue #5010). Fabric requires
+# its ``id`` to match ``^[a-z][a-z0-9-_]{1,63}$`` and Forge its ``modId``
+# ``^[a-z][a-z0-9_]{1,63}$``, at most 64 characters, so twice that costs no jar
+# either loader accepts. Only ``_MAX_MANIFEST_BYTES`` bounded it before: a crafted
+# 2.3 KB jar stored an id of 2,096,491 characters, which every plugin list answer
+# carried and the compatibility checklist repeated once per finding (67 MB for
+# 32), and its server's export no longer imported (``kept_mod_identifier``).
+_MAX_MOD_ID_CHARS = 128
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -275,7 +287,8 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
         if raw is None:
             continue
         result = _PARSERS[manifest_name](raw)
-        if result is not None:
+        # An id past its cap leaves the manifest with no identity (issue #5010).
+        if result is not None and kept_mod_identifier(result.mod_identifier):
             if server_type == "forge":
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
@@ -863,6 +876,25 @@ def _versions(
     if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
     return {pid: [version] for pid in [mod_id, *provides]}
+
+
+def kept_mod_identifier(mod_identifier: str | None) -> str | None:
+    """``mod_identifier``, or ``None`` when it is longer than ``_MAX_MOD_ID_CHARS``.
+
+    An id past the cap is dropped whole (issue #5010), with a warning that gives
+    its length and its first 16 characters.
+    """
+
+    if mod_identifier is None or len(mod_identifier) <= _MAX_MOD_ID_CHARS:
+        return mod_identifier
+    _LOG.warning(
+        "a jar's mod id of %d characters, starting %r, is longer than %d; "
+        "it is not stored",
+        len(mod_identifier),
+        mod_identifier[:16],
+        _MAX_MOD_ID_CHARS,
+    )
+    return None
 
 
 def capped_dependencies(

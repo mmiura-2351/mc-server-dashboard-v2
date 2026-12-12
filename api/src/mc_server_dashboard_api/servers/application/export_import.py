@@ -74,6 +74,7 @@ from mc_server_dashboard_api.servers.application.files import (
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     capped_dependencies,
+    kept_mod_identifier,
 )
 from mc_server_dashboard_api.servers.application.plugins import (
     allocate_bedrock_port_if_geyser,
@@ -698,7 +699,8 @@ class ImportServer:
         title is, an explicit ``null`` taken as a missing one.
 
         The ``rel_path`` and each other field are stored as they are (only
-        ``dependencies`` is cut to its first entries, issue #4994), after the
+        ``dependencies`` is cut to its first entries, issue #4994, and a
+        ``mod_identifier`` past its cap is dropped, issue #5010), after the
         row is created, so they are checked here, before (issue #4002):
         ``loader_type``, ``source`` and ``side`` must hold one of their values
         when present, each text field must be a string or ``null``, and no string
@@ -1117,10 +1119,13 @@ def _deserialize_plugin(
 
     ``raw`` is an entry :meth:`ImportServer._checked_plugin` returned. Its
     ``dependencies`` keep their first entries, as many as a parsed jar keeps
-    (issue #4994).
+    (issue #4994). A ``mod_identifier`` longer than a parsed jar keeps is
+    stored as ``None`` (issue #5010), so the export of a server whose row holds
+    one still imports, and the row's other fields are kept as exported.
     """
 
     filename = str(raw["filename"])
+    mod_identifier = kept_mod_identifier(raw.get("mod_identifier"))  # type: ignore[arg-type]
     return ServerPlugin(
         id=PluginId.new(),
         server_id=server_id,
@@ -1141,12 +1146,12 @@ def _deserialize_plugin(
         installed_by=None,
         created_at=now,
         updated_at=now,
-        mod_identifier=raw.get("mod_identifier"),  # type: ignore[arg-type]
+        mod_identifier=mod_identifier,
         provides=raw.get("provides", []),  # type: ignore[arg-type]
         provided_versions=raw.get("provided_versions", {}),  # type: ignore[arg-type]
         dependencies=capped_dependencies(
             raw.get("dependencies", []),  # type: ignore[arg-type]
-            mod_identifier=raw.get("mod_identifier"),  # type: ignore[arg-type]
+            mod_identifier=mod_identifier,
         ),
         mc_versions=raw.get("mc_versions", []),  # type: ignore[arg-type]
         side=raw.get("side", "both"),  # type: ignore[arg-type]
