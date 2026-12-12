@@ -178,6 +178,11 @@ def _validate_pack_mcmeta(raw: bytes) -> None:
             " and max_format, each an integer, [major] or [major, minor]"
         )
 
+    # The game builds no pack from a ``pack`` object without ``description``
+    # (issue #4835).
+    if "description" not in pack:
+        raise InvalidResourcePackError("invalid pack.mcmeta: missing 'description'")
+
 
 def _is_integer(value: object) -> bool:
     """Whether ``value`` is a JSON integer (``bool`` is an ``int`` in Python)."""

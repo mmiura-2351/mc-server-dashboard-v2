@@ -16,3 +16,7 @@ dist/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# The store of a dev server run from api/ (README.md, "Run the dev server"):
+# storage.fs.root defaults to ./data (docs/app/CONFIGURATION.md Section 5.2).
+/data/

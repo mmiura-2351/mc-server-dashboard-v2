@@ -1169,6 +1169,16 @@ class SqlAlchemyServerRepository(ServerRepository):
             self._stage_torn(server_id, worker_id)
         return changed
 
+    async def lock_working_set_torn(self, server_id: ServerId) -> WorkerId | None:
+        # FOR NO KEY UPDATE, the lock the placement's UPDATE takes next: it
+        # makes a mark's UPDATE wait, and adds no wait of its own.
+        marked = await self._session.scalar(
+            select(ServerModel.working_set_torn_worker_id)
+            .where(ServerModel.id == server_id.value)
+            .with_for_update(key_share=True)
+        )
+        return None if marked is None else WorkerId(marked)
+
     async def clear_working_set_torn(
         self, community_id: CommunityId, server_id: ServerId
     ) -> bool:

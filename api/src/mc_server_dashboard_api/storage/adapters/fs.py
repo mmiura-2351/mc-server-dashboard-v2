@@ -63,6 +63,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, TypeVar
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
     CappedReader,
@@ -3722,7 +3723,7 @@ def _parse_kept_backup(raw: bytes) -> KeptBackup | None:
     reads as none, never as a record that kept nothing."""
 
     try:
-        body = json.loads(raw)
+        body = upstream_json.loads(raw)
     except ValueError:
         return None
     if not isinstance(body, dict) or "kept_backup" not in body:

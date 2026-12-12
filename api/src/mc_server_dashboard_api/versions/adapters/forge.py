@@ -79,22 +79,21 @@ class ForgeCatalog(VersionCatalog):
         _require_forge(server_type)
         try:
             metadata = await self.fetcher.get_text_cached(
-                _METADATA_URL, validate=_distinct_mc_versions
+                _METADATA_URL, validate=_listed_mc_versions
             )
         except FetchNotFoundError as exc:
             # The listing itself is missing: the source is unusable (#4316).
             raise CatalogUnavailableError(str(exc)) from exc
         return [
             VersionRef(server_type=ServerType.FORGE, version=mc)
-            for mc in _distinct_mc_versions(metadata)
-            if _mc_sort_key(mc) >= _FIRST_INSTALLER_MC and mc not in _UNPROMOTED_MC
+            for mc in _listed_mc_versions(metadata)
         ]
 
     async def resolve(self, server_type: ServerType, version: str) -> JarSource:
         _require_forge(server_type)
         try:
             metadata = await self.fetcher.get_text(
-                _METADATA_URL, validate=_distinct_mc_versions
+                _METADATA_URL, validate=_listed_mc_versions
             )
             if version not in set(_distinct_mc_versions(metadata)):
                 raise UnknownVersionError(f"forge {version}")
@@ -145,10 +144,26 @@ def _distinct_mc_versions(metadata: str) -> list[str]:
         if mc not in seen:
             seen.add(mc)
             mcs.append(mc)
-    if not mcs:
-        # No source ever lists nothing: refuse it, so it keeps the cache (#4392).
-        raise UnknownVersionError("empty forge metadata")
     return sorted(mcs, key=_mc_sort_key, reverse=True)
+
+
+def _listed_mc_versions(metadata: str) -> list[str]:
+    """The MC versions the listing offers, newest-first, which are never none.
+
+    From 1.5.2 on, the first with an installer, and without ``1.7.10_pre4``,
+    which has no promoted build (issue #4747). No source ever lists nothing:
+    metadata with no such version, empty or with every entry filtered out, is
+    refused, so it keeps the cache (#4392, #4887).
+    """
+
+    mcs = [
+        mc
+        for mc in _distinct_mc_versions(metadata)
+        if _mc_sort_key(mc) >= _FIRST_INSTALLER_MC and mc not in _UNPROMOTED_MC
+    ]
+    if not mcs:
+        raise UnknownVersionError("forge metadata lists no version")
+    return mcs
 
 
 def _versions(metadata: str) -> list[str]:

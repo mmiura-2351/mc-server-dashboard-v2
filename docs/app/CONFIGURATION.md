@@ -1660,12 +1660,14 @@ enumeration (REQUIREMENTS.md FR-AUTH-4).
 
 Forwarded client IPs are honored **only** from explicitly trusted proxy peers
 (REQUIREMENTS.md FR-AUTH-4); the per-IP brute-force counter depends on a
-trustworthy client IP.
+trustworthy client IP. The forwarded scheme follows the same trust: from a
+trusted peer, `X-Forwarded-Proto` sets the request scheme, which the API's own
+redirects carry (SECURITY.md Section 4, issue #4909).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded-for header at all. |
-| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. An entry that is neither, such as the hostname `cloudflared`, stops the API at startup with an error that names the key. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]` (Section 2). |
+| `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded headers (`X-Forwarded-For`, `X-Forwarded-Proto`) at all. |
+| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded headers are honored only when the immediate peer is on this list. An entry that is neither, such as the hostname `cloudflared`, stops the API at startup with an error that names the key. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]` (Section 2). |
 
 **Under the bundled Compose deployment both keys have other defaults** (issue
 #4533). `compose.yaml` sets `trust_forwarded_headers` to `true` and

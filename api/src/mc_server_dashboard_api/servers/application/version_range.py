@@ -33,10 +33,11 @@ Three range dialects, selected by the depending plugin's **loader**:
   (the parser emits ``""``), so this dialect is only ever exercised by the MC
   compatibility check.
 
-Tolerance is the contract: an empty range, ``*``, or anything that does not
-parse in the loader's dialect is treated as **any** (returns ``True``). The
-validator must never crash on a malformed manifest, and "I can't evaluate this"
-errs toward not-a-finding (the human still sees the raw range string).
+Tolerance is the contract: an empty range, ``*``, anything that does not parse
+in the loader's dialect, or a range longer than ``MAX_RANGE_CHARS`` is treated
+as **any** (returns ``True``). The validator must never crash on a malformed
+manifest, and "I can't evaluate this" errs toward not-a-finding (the human
+still sees the raw range string).
 
 Versions are compared component-wise: each is split into dot/dash-separated
 parts, numeric parts compared as integers and the rest lexically, with a
@@ -61,16 +62,29 @@ _PAPER_LOADERS = frozenset({"paper"})
 
 _COMPARATORS = ("<=", ">=", "<", ">")
 
+# A range longer than ``MAX_RANGE_CHARS`` is not parsed (issue #4902). Ranges
+# come from plugin manifests, a check parses the whole range, and a dependency
+# range is checked once for each version of its id, so the length bounds the
+# cost. The longest range in the ten real Fabric jars measured for #4745,
+# nested jars included, is 31 characters (Create's ``breaks`` on Sodium). The
+# cap holds a two-sided interval of two 128-character versions
+# (``catalog_deps.MAX_VERSION_CHARS``), or eight Maven intervals of real
+# versions.
+MAX_RANGE_CHARS = 512
+
 
 def version_satisfies(version: str, range_spec: str, loader: str) -> bool:
     """Return whether ``version`` satisfies ``range_spec`` under ``loader``.
 
     ``loader`` is the depending plugin's loader (``fabric``/``quilt`` -> semver
-    predicates, ``forge``/``neoforge`` -> Maven intervals). An empty/any range, or
-    any range that cannot be parsed in the loader's dialect, returns ``True`` (the
-    documented tolerant fallback). Never raises.
+    predicates, ``forge``/``neoforge`` -> Maven intervals). An empty/any range,
+    any range that cannot be parsed in the loader's dialect, or one longer than
+    ``MAX_RANGE_CHARS`` returns ``True`` (the documented tolerant fallback).
+    Never raises.
     """
 
+    if len(range_spec) > MAX_RANGE_CHARS:
+        return True
     spec = range_spec.strip()
     if not spec or spec == "*":
         return True
