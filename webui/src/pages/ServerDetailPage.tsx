@@ -35,6 +35,7 @@ import { classifyQueryResult } from "../queryState.ts";
 import { dashboardPath } from "../routes.ts";
 import { ForgeInstallLog } from "./ForgeInstallLog.tsx";
 import {
+  exportErrorMessage,
   isEulaNotAccepted,
   lifecycleErrorMessage,
   releaseErrorMessage,
@@ -713,7 +714,7 @@ function Controls({
     if (onForbidden(error)) {
       return;
     }
-    showToast(t(lifecycleErrorMessage(error)), "error");
+    showToast(t(exportErrorMessage(error)), "error");
   };
 
   // The optimistic pill, its #1727-safe rollback and the settle refetch live

@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.rfc3339 import serialize_utc
 from mc_server_dashboard_api.storage.adapters.fs import (
     _is_stale_spool,
@@ -95,7 +96,7 @@ def _named_installation(body: bytes) -> uuid.UUID | None:
     """The installation id the marker names, or ``None`` if it names none."""
 
     try:
-        data = json.loads(body)
+        data = upstream_json.loads(body)
         return uuid.UUID(data["installation_id"])
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
