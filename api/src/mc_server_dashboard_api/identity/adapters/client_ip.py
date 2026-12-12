@@ -1,4 +1,4 @@
-"""Trusted-proxy client-IP resolution (SECURITY.md Section 4, CONFIG 7.3).
+"""Trusted-proxy client IP and scheme resolution (SECURITY.md Section 4, CONFIG 7.3).
 
 A forwarded-for header is attacker-controlled unless it arrives from a proxy the
 operator runs, so the per-IP brute-force counter must not trust it blindly. This
@@ -15,8 +15,15 @@ prepend arbitrary entries to ``X-Forwarded-For``, but our trusted proxy appends
 the real peer on the right, so walking from the right and skipping our own
 trusted proxies lands on the address the attacker could not forge.
 
+The request scheme follows the same trust (issue #4909): the connection's own,
+unless the peer is trusted, and then the right-most ``X-Forwarded-Proto`` value
+when it is ``http`` or ``https``. The right-most value is the one the trusted
+peer contributed; a value to its left may have come from the client, as a
+prepended ``X-Forwarded-For`` entry may.
+
 This is an edge/adapter concern (it reads the transport peer and an HTTP header),
-so it lives in the adapters layer and is invoked from the wiring dependency.
+so it lives in the adapters layer. The wiring dependency resolves the client IP,
+and an ASGI middleware the scheme, before routing.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from collections.abc import Sequence
 from ipaddress import IPv4Network, IPv6Network
 
 _FORWARDED_FOR_HEADER = "x-forwarded-for"
+_FORWARDED_SCHEMES = frozenset({"http", "https"})
 
 
 def resolve_client_ip(
@@ -39,12 +47,32 @@ def resolve_client_ip(
 
     if peer_ip is None:
         return None
-    if not trust_forwarded_headers:
-        return peer_ip
-    if not _peer_is_trusted(peer_ip, trusted_proxies):
+    if not _forwarded_headers_trusted(
+        peer_ip, trust_forwarded_headers, trusted_proxies
+    ):
         return peer_ip
     forwarded = _rightmost_untrusted(forwarded_for, trusted_proxies)
     return forwarded if forwarded is not None else peer_ip
+
+
+def resolve_scheme(
+    *,
+    peer_ip: str | None,
+    scheme: str,
+    forwarded_proto: str,
+    trust_forwarded_headers: bool,
+    trusted_proxies: Sequence[IPv4Network | IPv6Network],
+) -> str:
+    """Return the request scheme: the connection's, or a trusted peer's forward."""
+
+    if peer_ip is None or not forwarded_proto:
+        return scheme
+    if not _forwarded_headers_trusted(
+        peer_ip, trust_forwarded_headers, trusted_proxies
+    ):
+        return scheme
+    nearest = forwarded_proto.rsplit(",", 1)[-1].strip()
+    return nearest if nearest in _FORWARDED_SCHEMES else scheme
 
 
 def forwarded_for_header(headers: object) -> str | None:
@@ -76,6 +104,16 @@ def _rightmost_untrusted(
         if not _peer_is_trusted(hop, trusted_proxies):
             return hop
     return None
+
+
+def _forwarded_headers_trusted(
+    peer_ip: str,
+    trust_forwarded_headers: bool,
+    trusted_proxies: Sequence[IPv4Network | IPv6Network],
+) -> bool:
+    """Whether the forwarded headers of a request from ``peer_ip`` are believed."""
+
+    return trust_forwarded_headers and _peer_is_trusted(peer_ip, trusted_proxies)
 
 
 def _peer_is_trusted(
