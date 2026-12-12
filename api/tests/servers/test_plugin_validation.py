@@ -1087,6 +1087,46 @@ class TestDisabledProviders:
             ("P7dR8mSH", "needs_enable")
         ]
 
+    @pytest.mark.parametrize(
+        ("provider_enabled", "findings", "status"),
+        [
+            pytest.param(False, [("other", True)], "needs_enable", id="disabled"),
+            pytest.param(True, [], "already_satisfied", id="enabled"),
+        ],
+    )
+    async def test_a_catalog_dependency_is_found_by_a_mod_id_equal_to_its_project_id(
+        self,
+        provider_enabled: bool,
+        findings: list[tuple[str, bool]],
+        status: str,
+    ) -> None:
+        # The requirer stored no slug, and a jar uploaded by hand declares the
+        # project id as its mod id. The checklist finds the project there, as
+        # Resolve does without the catalog (issue #4915).
+        other = _plugin(
+            mod_identifier="other",
+            source=PluginSource.MODRINTH,
+            source_project_id="OTHER",
+            catalog_dependencies=[_catalog_dep("P7dR8mSH")],
+        )
+        provider = _plugin(mod_identifier="P7dR8mSH", enabled=provider_enabled)
+        plugins = [other, provider]
+
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=plugins
+        )
+        plan = await resolve_closure(
+            server_type="fabric",
+            mc_version="1.21",
+            plugins=plugins,
+            catalog=FakeCatalogProvider(unavailable=True),
+        )
+
+        assert [(f.mod_id, f.disabled) for f in result.missing_catalog_deps] == findings
+        assert [(e.dep_identifier, e.status) for e in plan.entries] == [
+            ("P7dR8mSH", status)
+        ]
+
     async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
         # A catalog install whose jar gave no mod id still stores its catalog
         # dependencies (issue #4995). The finding names it by its display name

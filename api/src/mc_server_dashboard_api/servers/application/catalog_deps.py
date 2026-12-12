@@ -13,10 +13,10 @@ ids, each also as the subset an enabled plugin provides (issue #4744). The
 validator, the resolver and the Dependencies expander all read it.
 
 A required catalog dep is satisfied when some installed plugin has a matching
-``source_project_id``, or when the dep project's slug, as any installed plugin
-stored it (:func:`catalog_dep_slugs`), equals a manifest id some installed
-plugin provides (issue #4742): a jar uploaded by hand records no project id,
-and a mod id often equals its project's slug. An incompatible
+``source_project_id``, or when the dep project's id, or its slug as any
+installed plugin stored it (:func:`catalog_dep_slugs`), equals a manifest id
+some installed plugin provides (issues #4742, #4915): a jar uploaded by hand
+records no project id, and a mod id often equals its project's slug. An incompatible
 catalog dep is a conflict iff some installed/imported plugin has that
 ``source_project_id`` (issue #1318). Only a Modrinth-sourced plugin's catalog
 deps are evaluated; a local upload has none.
@@ -292,3 +292,18 @@ def has_catalog_project(
         provided.has_project(project_id, slug, enabled=enabled)
         for slug in (None, *slugs)
     )
+
+
+def provides_dependency(
+    provided: ProvidedSet, key: str, slugs: tuple[str, ...], *, enabled: bool
+) -> bool:
+    """Whether the set provides the dependency keyed by ``key``.
+
+    ``key`` is a manifest id, or a catalog project id, found also by any of its
+    ``slugs`` (:func:`has_catalog_project`). Either is present as a manifest id
+    the set provides: a jar uploaded by hand may declare a project's id as its
+    mod id (issue #4915). With ``enabled``, only an enabled plugin counts.
+    """
+
+    ids = provided.enabled_ids if enabled else provided.versions
+    return key in ids or has_catalog_project(provided, key, slugs, enabled=enabled)
