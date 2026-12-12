@@ -30,7 +30,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { zip } from "fflate";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate as useRouterNavigate } from "react-router";
 import {
   ApiError,
@@ -50,6 +57,7 @@ import { apiPath } from "../api/path.ts";
 import type { components } from "../api/schema";
 import { isComposing } from "../components/isComposing.ts";
 import { Modal, topmostDialog } from "../components/Modal.tsx";
+import { clampPopoverOffset, VIEWPORT_MARGIN } from "../components/Popover.tsx";
 import { SimpleConfirmDialog } from "../components/SimpleConfirmDialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { UploadProgress } from "../components/UploadProgress.tsx";
@@ -2356,6 +2364,26 @@ function FileContextMenu({
   onExtract?: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ top: y, left: x });
+
+  // The menu is fixed at the pointer, or where Shift+F10 puts it, so before
+  // paint it is moved back inside the window: up when it would pass the bottom
+  // edge, left when it would pass the right one, and to the top when it is
+  // taller than the window, where it scrolls (#5015). The bounds are the
+  // window less its scrollbars, which a fixed element must not slide under.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (menu === null) return;
+    const { clientWidth, clientHeight } = document.documentElement;
+    setPosition({
+      top:
+        y +
+        clampPopoverOffset(y, menu.offsetHeight, clientHeight, VIEWPORT_MARGIN),
+      left:
+        x +
+        clampPopoverOffset(x, menu.offsetWidth, clientWidth, VIEWPORT_MARGIN),
+    });
+  }, [x, y]);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -2387,7 +2415,7 @@ function FileContextMenu({
     <div
       ref={menuRef}
       className="file-context-menu"
-      style={{ top: y, left: x }}
+      style={position}
       role="menu"
     >
       {entry !== null && onOpen && (
