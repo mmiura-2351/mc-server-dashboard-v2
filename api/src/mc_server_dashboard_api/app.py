@@ -724,8 +724,9 @@ async def _deletion_incomplete(_request: Request, _exc: Exception) -> JSONRespon
 
     The delete got past its working-set prune and the row stayed, so deleting
     the server again is the one thing left to do. Every write to the working set
-    refuses it, as do a manual backup and an export, so it is answered here
-    once. The start route maps it itself, to keep its audit row.
+    refuses it, as does a manual backup, so it is answered here once. The start
+    route, the export and its download grant map it themselves, to keep their
+    audit rows.
     """
 
     return problem_response(status.HTTP_409_CONFLICT, "deletion_incomplete")
