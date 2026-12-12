@@ -495,6 +495,43 @@ def test_export_of_a_server_whose_creation_did_not_finish_is_409_and_exports_not
     ]
 
 
+@pytest.mark.parametrize("route", ["export", "download-grant"])
+def test_export_of_a_server_whose_delete_did_not_finish_is_409_and_audits_denied(
+    route: str,
+) -> None:
+    # A server whose delete got past its prune refuses the export (issue #4813),
+    # and the refusal is audited as the export's other 409s are (issue #5013).
+    # The grant's pre-flight records the row the download would have; a HEAD
+    # probe is not an export and records nothing.
+    community = uuid.uuid4()
+    server = _server_entity(community_id=community)
+    server.deletion_incomplete = True
+    uow = ServersFakeUnitOfWork()
+    uow.servers.seed(server)
+    store = FakeFileStore()
+    recorder = RecordingAuditRecorder()
+    if route == "export":
+        export = ExportServer(uow=uow, clock=ServersFakeClock(_NOW), file_store=store)
+        app = _app(member=True, allow=True, export=export, recorder=recorder)
+    else:
+        resolve = ResolveServerExport(uow=uow, file_store=store)
+        app = _app(member=True, allow=True, resolve_export=resolve, recorder=recorder)
+    client = _client(app)
+    if route == "export":
+        probe = client.head(_export_url(community, server.id.value), headers=_bearer())
+        assert probe.status_code == 409
+        assert recorder.events == []
+        resp = client.get(_export_url(community, server.id.value), headers=_bearer())
+    else:
+        resp = _mint(client, community, server.id.value)
+    assert resp.status_code == 409
+    assert resp.headers["content-type"] == "application/problem+json"
+    assert resp.json()["reason"] == "deletion_incomplete"
+    assert [(e.operation, e.outcome) for e in recorder.events] == [
+        (ops.SERVER_EXPORT, Outcome.DENIED)
+    ]
+
+
 def test_export_without_any_credential_is_401() -> None:
     app = _app(member=True, allow=True, export=_FakeExport())
     client = _client(app)
