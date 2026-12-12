@@ -28,6 +28,7 @@ import { DownloadTooLargeError } from "../api/download.ts";
 import type { components } from "../api/schema.ts";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
+import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
 import { humanizeBytes } from "../format.ts";
 import { en } from "../i18n/en.ts";
 import { t } from "../i18n/index.ts";
@@ -819,6 +820,64 @@ describe("ServerFilesTab operations", () => {
     expect(url).toBe(`${FILES_BASE}/upload?path=&extract=false`);
     expect((form as FormData).get("file")).toBe(file);
   });
+
+  // Once its body is sent the API writes or extracts the files even if the
+  // client goes, so an abort would only hide them (#5009).
+  it.each<[string, () => void]>([
+    [
+      "Upload",
+      () => {
+        fireEvent.click(
+          screen.getByRole("menuitem", { name: t("files.contextMenu.upload") }),
+        );
+        fireEvent.change(screen.getByLabelText(t("files.contextMenu.upload")), {
+          target: { files: [new File(["x"], "a.txt")] },
+        });
+      },
+    ],
+    [
+      "Extract here",
+      () =>
+        fireEvent.click(
+          screen.getByRole("menuitem", {
+            name: t("files.contextMenu.extractHere"),
+          }),
+        ),
+    ],
+  ])(
+    "offers Cancel while %s's body uploads, not once it is all sent (#5009)",
+    async (_name, choose) => {
+      resetUploadProgress();
+      routeGet({
+        detail: server(),
+        list: listing([{ name: "world.zip", kind: "file" }]),
+      });
+      let onProgress: (loaded: number, total: number) => void = () => {};
+      mockPostFormWithProgress.mockImplementation((_url, _form, progress) => {
+        onProgress = progress;
+        return new Promise(() => {});
+      });
+      renderPage();
+      await openFiles();
+      fireEvent.contextMenu(await screen.findByText(/world\.zip/));
+      choose();
+      await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+      const cancel = () =>
+        screen.queryByRole("button", { name: t("common.cancel") });
+
+      act(() => onProgress(999, 1000));
+      expect(cancel()).toBeInTheDocument();
+
+      act(() => onProgress(1000, 1000));
+      expect(screen.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "100",
+      );
+      expect(cancel()).toBeNull();
+
+      resetUploadProgress();
+    },
+  );
 
   it("creates a directory via context menu", async () => {
     routeGet({
