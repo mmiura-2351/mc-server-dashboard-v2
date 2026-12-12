@@ -974,6 +974,12 @@ function RestoreDialog({
         setRefusedCorrupt(true);
         onDone();
       }
+      // The API has recorded the backup unreadable (#3230, #4824), so no retry
+      // can restore it: the list is read again and the row shows it (#4899).
+      if (problem?.reason === "backup_unreadable") {
+        onDone();
+        onClose();
+      }
       showToast(
         t(backupRestoreErrorPresentation(problem?.status, problem?.reason)),
         "error",

@@ -982,9 +982,9 @@ class RegistrationSettings(_Section):
 class ProxySettings(_Section):
     """Reverse-proxy trust (CONFIGURATION.md Section 7.3).
 
-    Forwarded client IPs are honored only from explicitly trusted proxy peers
-    (SECURITY.md Section 4); the per-IP brute-force counter depends on a
-    trustworthy client IP.
+    Forwarded client IPs, and the forwarded scheme, are honored only from
+    explicitly trusted proxy peers (SECURITY.md Section 4); the per-IP
+    brute-force counter depends on a trustworthy client IP.
     """
 
     trust_forwarded_headers: bool = False

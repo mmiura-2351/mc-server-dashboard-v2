@@ -31,7 +31,8 @@ Five finding kinds:
   satisfies the required ``version_range``. The range is evaluated by
   :func:`version_range.version_satisfies` in the server's loader dialect; an
   empty/unparseable range is treated as "any" and never flagged, and neither is
-  a present id whose version is unknown.
+  a present id whose version is unknown, or a range too long to evaluate
+  (``MAX_RANGE_CHARS``, issue #4902).
 * ``conflicts`` -- a dependency entry explicitly marked as a break/conflict whose
   target id is present in the set. The manifest parser emits these entries: a
   declared ``breaks``/incompatible relation is stored as a dependency dict
@@ -265,7 +266,8 @@ def _conflicts(
     :func:`version_range.version_satisfies` in the server's loader dialect, the
     same way ``version_unsatisfied`` checks required ranges; an empty/unparseable
     range is "any version" and so always fires. When the present version is
-    unknown, only an empty or ``*`` range fires (issue #4743). A Modrinth catalog
+    unknown (issue #4743), or the range is longer than ``MAX_RANGE_CHARS``
+    (issue #4902), only an empty or ``*`` range fires. A Modrinth catalog
     ``incompatible`` edge (issue #1318) is keyed by ``project_id`` and flagged
     when an installed plugin has that ``source_project_id``; the finding reports
     that plugin's ``mod_identifier`` so the checklist stays in the same namespace

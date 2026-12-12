@@ -2337,6 +2337,27 @@ describe("ServerDetailPage export (minted grant, #2353)", () => {
     expect(clicks).toHaveLength(0);
   });
 
+  it("names the export, not a start, when the actions-bar mint finds the store down (#4885)", async () => {
+    routeGet({ srv: released });
+    mockApi.post.mockRejectedValue(
+      new ApiError(503, { reason: "storage_unavailable" }),
+    );
+    renderPage();
+
+    await screen.findByText("survival");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("serverDetail.export") }),
+    );
+
+    expect(
+      await screen.findByText(t("serverDetail.exportStorageUnavailable")),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(t("dashboard.lifecycle.storageUnavailable")),
+    ).not.toBeInTheDocument();
+    expect(clicks).toHaveLength(0);
+  });
+
   it("routes a mint 403 through the permission glue, and saves nothing", async () => {
     routeGet({ srv: released });
     mockApi.post.mockRejectedValue(
