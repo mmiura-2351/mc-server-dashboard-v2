@@ -71,7 +71,9 @@ def _resume_point() -> ResumePoint:
 def _pack_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("pack.mcmeta", json.dumps({"pack": {"pack_format": 15}}))
+        zf.writestr(
+            "pack.mcmeta", json.dumps({"pack": {"pack_format": 15, "description": "x"}})
+        )
     return buf.getvalue()
 
 

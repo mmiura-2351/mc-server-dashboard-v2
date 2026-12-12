@@ -182,19 +182,19 @@ async def test_upload_multipart_cleanup_abort_no_such_upload_surfaces() -> None:
     # periodic sweep aborted the upload, so complete returns NoSuchUpload) must
     # surface — NOT be masked by the cleanup abort's own NoSuchUpload. Routing cleanup
     # through the translated idempotent abort makes that abort a no-op, so the original
-    # error wins. The escaping type is the translated ObjectStoreUnavailableError
-    # (issue #2270), and its ``__cause__`` is the ORIGINAL complete error — proving the
-    # cleanup abort did not mask it. ``operation_name`` distinguishes the two errors.
+    # error wins. NoSuchUpload is not a backend fault, so it escapes as itself
+    # (issue #4817) — the ORIGINAL complete error, proving the cleanup abort did not
+    # mask it. ``operation_name`` distinguishes the two errors.
     complete_error = ClientError(
         {"Error": {"Code": "NoSuchUpload"}}, "CompleteMultipartUpload"
     )
     upload = _UploadClient(complete_error, "NoSuchUpload")
     client = _Aioboto3S3Client(upload, "bucket")
 
-    with pytest.raises(ObjectStoreUnavailableError) as excinfo:
+    with pytest.raises(ClientError) as excinfo:
         await client.upload_multipart("jars/x.jar", _one_part())
 
-    assert excinfo.value.__cause__ is complete_error
+    assert excinfo.value is complete_error
     assert upload.abort_calls == 1
 
 
@@ -204,9 +204,7 @@ async def test_upload_multipart_cleanup_abort_other_error_does_not_mask() -> Non
     # sweep, masking the cause is not (issue #935). The escaping type is the translated
     # ObjectStoreUnavailableError (issue #2270) whose ``__cause__`` is the original
     # complete error, not the cleanup abort's AccessDenied.
-    complete_error = ClientError(
-        {"Error": {"Code": "InternalError"}}, "CompleteMultipartUpload"
-    )
+    complete_error = _service_error("CompleteMultipartUpload", 500, "InternalError")
     upload = _UploadClient(complete_error, "AccessDenied")
     client = _Aioboto3S3Client(upload, "bucket")
 
@@ -245,7 +243,7 @@ async def test_upload_multipart_translates_client_error_on_upload_part() -> None
     # ObjectStoreUnavailableError so upstream receives a typed, categorizable storage
     # error instead of an untranslated third-party exception. The original error is
     # preserved as the cause, and the orphan upload is cleaned up via the abort.
-    error = ClientError({"Error": {"Code": "InternalError"}}, "UploadPart")
+    error = _service_error("UploadPart", 500, "InternalError")
     upload = _UploadPartRaisingClient(error)
     client = _Aioboto3S3Client(upload, "bucket")
 
@@ -292,7 +290,7 @@ class _CreateRaisingClient:
 async def test_upload_multipart_translates_client_error_on_create() -> None:
     # A backend failure initiating the multipart upload (CreateMultipartUpload) is
     # translated too (issue #2270); there is no upload id yet, so no cleanup abort.
-    error = ClientError({"Error": {"Code": "InternalError"}}, "CreateMultipartUpload")
+    error = _service_error("CreateMultipartUpload", 500, "InternalError")
     client = _Aioboto3S3Client(_CreateRaisingClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnavailableError) as excinfo:
@@ -656,9 +654,9 @@ async def test_copy_object_translates_not_found(code: str) -> None:
 # layer up fake an already-typed error on an ``FsStorage`` subclass, which is exactly
 # why they cannot catch a regression here.
 #
-# The read paths use a NARROWER rule than ``_UPLOAD_FAILURE_ERRORS``: a bare
-# ``ClientError`` would sweep in a 403 ``AccessDenied``, a standing misconfiguration
-# that must stay loud rather than read as "retry".
+# Only a 5xx or a transport failure is an outage: a bare ``ClientError`` would sweep
+# in a 403 ``AccessDenied``, a standing misconfiguration that must stay loud rather
+# than read as "retry". The writes apply the same rule (issue #4817).
 
 
 def _service_error(operation: str, status: int, code: str) -> ClientError:
@@ -782,16 +780,20 @@ async def test_read_reraises_non_transient_refusal(operation: str) -> None:
 # a botocore transport/backend failure must not cross the boundary as a raw type, so
 # it is translated to ObjectStoreUnavailableError with the original as the ``__cause__``
 # -- mirroring the upload_multipart translation (#2270). A botocore *usage* error is
-# deliberately NOT caught (it is excluded from ``_UPLOAD_FAILURE_ERRORS``).
+# deliberately NOT caught (it is not in ``_TRANSPORT_FAILURE_ERRORS``).
 
 
 class _RaisingWriteClient:
-    """A client double whose put_object/delete_object raise a set error."""
+    """A client double whose put_object/create_multipart_upload/delete_object
+    raise a set error."""
 
     def __init__(self, error: BaseException) -> None:
         self._error = error
 
     async def put_object(self, **_kwargs: object) -> None:
+        raise self._error
+
+    async def create_multipart_upload(self, **_kwargs: object) -> None:
         raise self._error
 
     async def delete_object(self, **_kwargs: object) -> None:
@@ -801,7 +803,7 @@ class _RaisingWriteClient:
 async def test_put_object_translates_client_error() -> None:
     # A backend service failure on PutObject (e.g. a SeaweedFS HTTP 500) must not cross
     # the Storage Port as a raw botocore type; it is translated (issue #2273).
-    error = ClientError({"Error": {"Code": "InternalError"}}, "PutObject")
+    error = _service_error("PutObject", 500, "InternalError")
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnavailableError) as excinfo:
@@ -814,7 +816,7 @@ async def test_delete_object_translates_client_error() -> None:
     # A backend service failure on DeleteObject is translated too (issue #2273).
     # The store answered, so it is reachable: a GC pass skips this one key and
     # goes on, rather than ending (issue #3871).
-    error = ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject")
+    error = _service_error("DeleteObject", 500, "InternalError")
     client = _Aioboto3S3Client(_RaisingWriteClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnavailableError) as excinfo:
@@ -867,7 +869,7 @@ async def test_delete_object_translates_transport_errors(error: BaseException) -
 @pytest.mark.parametrize(
     "error",
     [
-        ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject"),
+        _service_error("DeleteObject", 500, "InternalError"),
         EndpointConnectionError(endpoint_url="http://store:8333"),
     ],
 )
@@ -884,6 +886,43 @@ async def test_delete_object_failure_names_its_key_escaped(
         await client.delete_object(key)
 
     assert repr(key) in str(excinfo.value)
+
+
+_WRITE_CALLS: dict[str, Callable[[_Aioboto3S3Client], Awaitable[object]]] = {
+    "put_object": lambda c: c.put_object("communities/k/x", b"data"),
+    "put_object_if_absent": lambda c: c.put_object_if_absent(
+        "communities/k/x", b"data"
+    ),
+    "upload_multipart": lambda c: c.upload_multipart("communities/k/x", _one_part()),
+    "delete_object": lambda c: c.delete_object("communities/k/x"),
+}
+
+
+@pytest.mark.parametrize("operation", sorted(_WRITE_CALLS))
+async def test_write_keeps_a_refusal_and_translates_a_backend_fault(
+    operation: str,
+) -> None:
+    # The read paths' rule holds on the writes too (issue #4817, STORAGE.md
+    # Section 3 "Outages"). A 403 ``AccessDenied`` is a standing credential or
+    # policy fault: it stays the raw error, which the API answers 500, because
+    # a 503 would invite a retry that never succeeds. A 5xx is the store's own
+    # fault, the outage a retry may clear.
+    denied = _service_error("PutObject", 403, "AccessDenied")
+    client = _Aioboto3S3Client(_RaisingWriteClient(denied), "bucket")
+
+    with pytest.raises(ClientError) as refused:
+        await _WRITE_CALLS[operation](client)
+
+    assert refused.value is denied
+
+    fault = _service_error("PutObject", 503, "ServiceUnavailable")
+    client = _Aioboto3S3Client(_RaisingWriteClient(fault), "bucket")
+
+    with pytest.raises(ObjectStoreUnavailableError) as failed:
+        await _WRITE_CALLS[operation](client)
+
+    assert failed.value.__cause__ is fault
+    assert not isinstance(failed.value, StorageUnreachableError)
 
 
 class _RaisingKeyedCallsClient:
@@ -1028,7 +1067,7 @@ async def test_put_object_if_absent_flags_a_store_without_conditional_writes(
 
 
 async def test_put_object_if_absent_translates_backend_failures() -> None:
-    error = ClientError({"Error": {"Code": "InternalError"}}, "PutObject")
+    error = _service_error("PutObject", 500, "InternalError")
     client = _Aioboto3S3Client(_ConditionalPutClient(error), "bucket")
 
     with pytest.raises(ObjectStoreUnavailableError) as excinfo:

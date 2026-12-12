@@ -19,8 +19,9 @@ Five finding kinds:
   Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
   the set. Catalog deps live in a different namespace from manifest deps: they
   are keyed by ``project_id`` and satisfied when some installed plugin has a
-  matching ``source_project_id``, or when the dep's slug is a manifest id the
-  set provides, as a jar uploaded by hand does (issue #4742). Many mods (e.g.
+  matching ``source_project_id``, or when a slug any plugin stored for the
+  project is a manifest id the set provides, as a jar uploaded by hand does
+  (issues #4742, #4915). Many mods (e.g.
   Roughly Enough Items) declare deps only in their Modrinth metadata, not the
   jar manifest, so this surfaces what the manifest-driven ``missing_deps``
   cannot. Captured at ingest. As for ``missing_deps``, only an enabled plugin
@@ -31,7 +32,8 @@ Five finding kinds:
   satisfies the required ``version_range``. The range is evaluated by
   :func:`version_range.version_satisfies` in the server's loader dialect; an
   empty/unparseable range is treated as "any" and never flagged, and neither is
-  a present id whose version is unknown.
+  a present id whose version is unknown, or a range too long to evaluate
+  (``MAX_RANGE_CHARS``, issue #4902).
 * ``conflicts`` -- a dependency entry explicitly marked as a break/conflict whose
   target id is present in the set. The manifest parser emits these entries: a
   declared ``breaks``/incompatible relation is stored as a dependency dict
@@ -58,6 +60,8 @@ from dataclasses import dataclass, field
 
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
+    catalog_dep_slugs,
+    has_catalog_project,
     incompatible_catalog_deps,
     provided_set,
     required_catalog_deps,
@@ -227,18 +231,23 @@ def _missing_catalog_deps(
     """Flag each required Modrinth catalog dep no installed project covers.
 
     Evaluated only for Modrinth-sourced plugins (a local upload has no catalog
-    deps). A dep is satisfied when :meth:`ProvidedSet.has_project` finds its
-    project, by id or by slug, on an enabled plugin when the requirer is enabled
-    (issue #4744); otherwise it is a missing-dependency finding carrying the dep
+    deps). A dep is satisfied when :func:`has_catalog_project` finds its
+    project, by id or by any slug a plugin stored for it, as the resolver finds
+    it (issue #4915), on an enabled plugin when the requirer is enabled (issue
+    #4744); otherwise it is a missing-dependency finding carrying the dep
     project's slug/title for display.
     """
 
+    slugs = catalog_dep_slugs(plugins)
     findings: list[MissingCatalogDependency] = []
     for plugin in plugins:
         if not plugin.mod_identifier:
             continue
         for dep in required_catalog_deps(plugin):
-            if provided.has_project(dep.project_id, dep.slug, enabled=plugin.enabled):
+            project_slugs = slugs.get(dep.project_id, ())
+            if has_catalog_project(
+                provided, dep.project_id, project_slugs, enabled=plugin.enabled
+            ):
                 continue
             findings.append(
                 MissingCatalogDependency(
@@ -246,7 +255,9 @@ def _missing_catalog_deps(
                     project_id=dep.project_id,
                     slug=dep.slug,
                     title=dep.title,
-                    disabled=provided.has_project(dep.project_id, dep.slug),
+                    disabled=has_catalog_project(
+                        provided, dep.project_id, project_slugs, enabled=False
+                    ),
                 )
             )
     return findings
@@ -265,7 +276,8 @@ def _conflicts(
     :func:`version_range.version_satisfies` in the server's loader dialect, the
     same way ``version_unsatisfied`` checks required ranges; an empty/unparseable
     range is "any version" and so always fires. When the present version is
-    unknown, only an empty or ``*`` range fires (issue #4743). A Modrinth catalog
+    unknown (issue #4743), or the range is longer than ``MAX_RANGE_CHARS``
+    (issue #4902), only an empty or ``*`` range fires. A Modrinth catalog
     ``incompatible`` edge (issue #1318) is keyed by ``project_id`` and flagged
     when an installed plugin has that ``source_project_id``; the finding reports
     that plugin's ``mod_identifier`` so the checklist stays in the same namespace

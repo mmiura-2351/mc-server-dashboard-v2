@@ -515,8 +515,10 @@ without retrying, because the next install fails the same way, so a restart
 would only run it again. The server stays crashed, and its crash banner says it
 will not be restarted automatically: stop it, fix the cause (raise its memory
 limit, or fix the Java image mapping) and start it again. The skip holds only
-while the crash is newer than the server row's `updated_at`, and every write to
-the row bumps that. The writes are:
+while the crash is newer than the server row's `updated_at`. A narrow write
+leaves that as it is: an observed-state write, a backup-retention change, a pin
+change or a working-set condition. An intent commit or an edit of the row bumps
+it. The writes are:
 
 - an operator start. After the stop and start, the old reason stays recorded
   until the Worker reports the new launch, and a start whose answer was lost
@@ -1660,12 +1662,14 @@ enumeration (REQUIREMENTS.md FR-AUTH-4).
 
 Forwarded client IPs are honored **only** from explicitly trusted proxy peers
 (REQUIREMENTS.md FR-AUTH-4); the per-IP brute-force counter depends on a
-trustworthy client IP.
+trustworthy client IP. The forwarded scheme follows the same trust: from a
+trusted peer, `X-Forwarded-Proto` sets the request scheme, which the API's own
+redirects carry (SECURITY.md Section 4, issue #4909).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded-for header at all. |
-| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded header is honored only when the immediate peer is on this list. An entry that is neither, such as the hostname `cloudflared`, stops the API at startup with an error that names the key. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]` (Section 2). |
+| `auth.proxy.trust_forwarded_headers` | `false` | Whether to read the forwarded headers (`X-Forwarded-For`, `X-Forwarded-Proto`) at all. |
+| `auth.proxy.trusted_proxies` | *(empty)* | List of proxy peer IPs/CIDRs; the forwarded headers are honored only when the immediate peer is on this list. An entry that is neither, such as the hostname `cloudflared`, stops the API at startup with an error that names the key. In the environment it is a JSON array, `MCD_API_AUTH__PROXY__TRUSTED_PROXIES=["10.61.47.2"]` (Section 2). |
 
 **Under the bundled Compose deployment both keys have other defaults** (issue
 #4533). `compose.yaml` sets `trust_forwarded_headers` to `true` and
