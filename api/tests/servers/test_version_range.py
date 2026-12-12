@@ -103,6 +103,15 @@ class TestSemver:
             pytest.param(
                 "1.0.5-264", ">=1.0.5-", True, id="empty-prerelease-ranks-lowest"
             ),
+            # ``~`` and ``^`` keep a pre-release of the next minor or major out,
+            # and read a pre-release bound as that version (issue #4998).
+            pytest.param(
+                "1.3.0-beta", "~1.2.3", False, id="tilde-next-minor-prerelease"
+            ),
+            pytest.param(
+                "2.0.0-beta", "^1.2.3", False, id="caret-next-major-prerelease"
+            ),
+            pytest.param("1.0.5", "~1.1-0", False, id="tilde-prerelease-bound"),
         ],
     )
     def test_predicates(self, version: str, spec: str, expected: bool) -> None:

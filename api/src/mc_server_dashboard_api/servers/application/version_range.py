@@ -15,7 +15,7 @@ Three range dialects, selected by the depending plugin's **loader**:
   ``*`` / ``""``  any version
   ``1.2.3``    exact (a bare version; ``=1.2.3`` is accepted too)
   ``>=`` ``<=`` ``>`` ``<``  comparison against the predicate version
-  ``~1.2``     tilde: same major+minor, patch may rise (``>=1.2.0,<1.3.0``)
+  ``~1.2``     tilde: same major+minor, patch may rise (``>=1.2.0,<1.3.0-``)
   ``^1.2``     caret: same leftmost-non-zero, lower components may rise
   ``1.2.x``    x-range: any version whose given components match (also ``1.2.*``)
   ===========  =================================================================
@@ -43,7 +43,9 @@ Versions are compared component-wise: each is split into dot/dash-separated
 parts, numeric parts compared as integers and the rest lexically, with a
 missing component treated as ``0`` so ``1.2`` == ``1.2.0``. The Fabric / Quilt
 dialect first splits off a semver pre-release and ranks it below its release,
-as Fabric Loader does: ``1.0.5-264`` < ``1.0.5`` (issue #4892). The Maven
+as Fabric Loader does: ``1.0.5-264`` < ``1.0.5`` (issue #4892). Its ``~`` and
+``^`` keep every pre-release of the next minor or major out, and read a bound
+written with a pre-release as that version (issue #4998). The Maven
 dialect keeps the component-wise order, where ``1.0.5-264`` > ``1.0.5``.
 """
 
@@ -267,10 +269,16 @@ def _x_range(version: str, target: str) -> bool:
     return True
 
 
+def _release(version: str) -> str:
+    """``version`` without its ``+build`` metadata and its ``-`` pre-release."""
+
+    return version.split("+", 1)[0].partition("-")[0]
+
+
 def _tilde(version: str, target: str) -> bool:
     """``~1.2.3`` allows patch-level changes; ``~1.2``/``~1`` the minor/major."""
 
-    parts = [p for p in target.split(".") if p != ""]
+    parts = [p for p in _release(target).split(".") if p != ""]
     if not parts:
         raise ValueError("empty tilde target")
     lower = target
@@ -278,15 +286,18 @@ def _tilde(version: str, target: str) -> bool:
         upper = f"{parts[0]}.{int(parts[1]) + 1}"
     else:
         upper = f"{int(parts[0]) + 1}"
-    # The component-wise upper bound keeps ``1.3.0-5`` outside ``~1.2.3``;
-    # semver precedence would rank it below ``1.3``.
-    return _semver_compare(version, lower) >= 0 and _compare(version, upper) < 0
+    # The upper bound tests the release alone, so every pre-release of
+    # ``1.3`` is outside ``~1.2.3``, as in Fabric Loader, which requires the
+    # same major and minor.
+    return (
+        _semver_compare(version, lower) >= 0 and _compare(_release(version), upper) < 0
+    )
 
 
 def _caret(version: str, target: str) -> bool:
     """``^1.2.3`` allows changes that keep the leftmost non-zero component."""
 
-    parts = [int(p) for p in target.split(".") if p != ""]
+    parts = [int(p) for p in _release(target).split(".") if p != ""]
     if not parts:
         raise ValueError("empty caret target")
     upper_parts = list(parts)
@@ -296,9 +307,12 @@ def _caret(version: str, target: str) -> bool:
             upper_parts[i] += 1
             break
     upper = ".".join(str(p) for p in upper_parts)
-    # The component-wise upper bound keeps ``2.0.0-5`` outside ``^1.2.3``;
-    # semver precedence would rank it below ``2``.
-    return _semver_compare(version, target) >= 0 and _compare(version, upper) < 0
+    # The upper bound tests the release alone, so every pre-release of ``2``
+    # is outside ``^1.2.3``, as in Fabric Loader, which requires the same
+    # major.
+    return (
+        _semver_compare(version, target) >= 0 and _compare(_release(version), upper) < 0
+    )
 
 
 # --- Paper api-version floor -------------------------------------------------
