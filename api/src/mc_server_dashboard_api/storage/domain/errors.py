@@ -145,9 +145,9 @@ class ObjectStoreUnavailableError(StorageUnavailableError):
 
     Raised on the READ operations too — ``get_object`` at request initiation,
     ``head_object``, ``list_objects``, ``copy_object`` (issue #2376) — not only on the
-    writes. Those paths apply a narrower rule than the writes: only a backend 5xx or a
-    transport failure, so a 403 ``AccessDenied`` keeps its own semantics instead of
-    reading as a retryable outage.
+    writes. Reads and writes apply one rule: only a backend 5xx or a transport
+    failure, so a 403 ``AccessDenied`` keeps its own semantics instead of reading as a
+    retryable outage (issue #4817).
 
     Translating it here keeps the raw third-party ``botocore`` type from crossing the
     Storage Port boundary, so callers receive a typed, categorizable storage error

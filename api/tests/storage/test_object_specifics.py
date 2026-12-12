@@ -32,6 +32,7 @@ from mc_server_dashboard_api.storage.adapters.failure_seam import (
     InjectedCrash,
     PublishPhase,
 )
+from mc_server_dashboard_api.storage.adapters.fs import KEPT_BACKUP_RECORD
 from mc_server_dashboard_api.storage.adapters.object_store import (
     _DIR_MARKER,
     _GENERATION,
@@ -54,7 +55,7 @@ from mc_server_dashboard_api.storage.domain.errors import (
     RestorePublicationUnknownError,
     StaleGenerationError,
 )
-from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER
+from mc_server_dashboard_api.storage.domain.port import RESTORE_PUBLISHER, StoredServer
 from mc_server_dashboard_api.storage.domain.value_objects import (
     BackupKey,
     CommunityId,
@@ -157,6 +158,36 @@ async def test_pointer_object_names_the_live_snapshot_prefix() -> None:
     assert snap_prefix.startswith(_server_prefix(community, server) + "snapshots/")
     # The pointed-at prefix actually holds the data object (read-after-write).
     assert any(k.startswith(snap_prefix) for k in store.objects)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"not json", id="not-json"),
+        # ``json.loads`` raises RecursionError here (issue #4866).
+        pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
+    ],
+)
+async def test_a_pointer_that_does_not_parse_raises_value_error(body: bytes) -> None:
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    store.objects[_server_prefix(community, server) + _POINTER] = body
+
+    with pytest.raises(ValueError):
+        await storage.list_dir(community, server, RelPath("."))
+
+
+async def test_a_kept_backup_record_nested_past_the_parser_reads_as_none() -> None:
+    # ``json.loads`` raises RecursionError here (issue #4866). Both backends read
+    # the record with the same parser.
+    store, storage = _store_and_storage()
+    community, server = new_scope()
+    record = _server_prefix(community, server) + KEPT_BACKUP_RECORD
+    store.objects[record] = b"[" * 200000 + b"]" * 200000
+
+    assert await storage.list_stored_servers() == [
+        StoredServer(community, server, kept=None)
+    ]
 
 
 async def test_staged_uploads_land_under_incoming_prefix() -> None:

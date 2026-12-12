@@ -80,6 +80,26 @@ func TestWalkerSkipsADirectoryThatVanishedAfterTheListing(t *testing.T) {
 	assertKeptTheEarlierFinding(t, report, err, 3, 1)
 }
 
+// A directory removed after the walk opened it and before the walk lists it makes
+// the listing fail with ENOENT, which is skipped and counted like the same removal
+// before the open (issue #4820).
+func TestWalkerSkipsADirectoryRemovedBetweenItsOpenAndItsListing(t *testing.T) {
+	root := tornThenHealthy(t)
+	orig := openAt
+	t.Cleanup(func() { openAt = orig })
+	openAt = func(dirFd int, entry string, flags int) (int, error) {
+		fd, err := orig(dirFd, entry, flags)
+		if err == nil && entry == "zz" {
+			if rmErr := os.RemoveAll(filepath.Join(root, "zz")); rmErr != nil {
+				t.Error(rmErr) // not Fatal: checkWithin walks on another goroutine
+			}
+		}
+		return fd, err
+	}
+	report, err := checkWithin(t, root)
+	assertKeptTheEarlierFinding(t, report, err, 3, 1)
+}
+
 // The type a directory listing carries is not what the walk goes by: a region
 // file replaced by a link or a FIFO after the listing is seen for what it is by
 // the lstat, and left out unopened like any other.

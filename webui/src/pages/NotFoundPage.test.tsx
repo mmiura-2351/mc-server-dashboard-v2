@@ -35,6 +35,19 @@ describe("not-found route", () => {
     expect(screen.queryByText(t("page.placeholder"))).not.toBeInTheDocument();
   });
 
+  // A path that decodes to a line terminator (#4912): `*` alone does not
+  // match it.
+  it.each(["/%0A/x", "/%E2%80%A8/x"])(
+    "shows not-found copy at %s",
+    async (path) => {
+      renderApp({ path });
+
+      expect(
+        await screen.findByRole("heading", { name: t("page.notFound") }),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("offers a link back home so the user is not stranded", async () => {
     renderApp({ path: "/this/route/does/not/exist" });
 

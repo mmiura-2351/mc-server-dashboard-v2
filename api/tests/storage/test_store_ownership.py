@@ -493,7 +493,15 @@ async def test_a_marker_naming_another_installation_refuses_and_is_kept(
 
 @pytest.mark.parametrize(
     "body",
-    [b"", b"not json", b"[]", b'{"installation_id": 7}', b'{"installation_id": "x"}'],
+    [
+        b"",
+        b"not json",
+        b"[]",
+        b'{"installation_id": 7}',
+        b'{"installation_id": "x"}',
+        # ``json.loads`` raises RecursionError here (issue #4866).
+        pytest.param(b"[" * 200000 + b"]" * 200000, id="nested-past-the-parser"),
+    ],
 )
 async def test_an_unreadable_marker_refuses_and_is_kept(
     backend: _Backend, body: bytes

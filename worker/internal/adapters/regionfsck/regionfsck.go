@@ -278,7 +278,8 @@ func (Checker) CheckWorkingSet(ctx context.Context, root string) (regioncheck.Re
 // "regular file named *.mca" are lstat'ed at all.
 //
 // An entry gone between its directory's listing and that lstat is skipped and
-// counted in Report.Skipped: a running server deletes files all the time, and one
+// counted in Report.Skipped, and so is a directory removed between its open and
+// its listing (issue #4820): a running server deletes files all the time, and one
 // deletion must not cost the scan and the findings it already holds. So is an
 // entry the open then contradicts — gone in that narrower window, or replaced by
 // something of another kind (issue #3350). That was an error and no report, and
@@ -369,6 +370,12 @@ func walk(ctx context.Context, dirFd int, path string, depth int, report *region
 	dir := os.NewFile(uintptr(dirFd), path)
 	defer func() { _ = dir.Close() }()
 	entries, err := dir.ReadDir(-1)
+	if errors.Is(err, unix.ENOENT) {
+		// Removed since its open: skipped and counted like the same removal before
+		// the open.
+		report.Skipped++
+		return nil
+	}
 	if err != nil {
 		return &os.PathError{Op: "readdir", Path: path, Err: err}
 	}

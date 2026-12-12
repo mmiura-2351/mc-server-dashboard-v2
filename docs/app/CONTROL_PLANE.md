@@ -1838,8 +1838,10 @@ is the full set of values a Worker can report; the API caches the last-reported
 value in `observed_state` ([`DATABASE.md`](DATABASE.md)), whose value set this
 enum mirrors exactly.
 
-`SERVER_STATE_UNKNOWN` is part of that set. It has two
-producers, and the wire value exists for the second:
+`SERVER_STATE_UNKNOWN` is part of that set. [`DATABASE.md`](DATABASE.md)
+Section 7 lists every producer of the `unknown` it is stored as, the API's own
+startup among them. Two concern this contract, and the wire value exists for
+the second:
 
 - the **API** infers it for every server assigned to a Worker whose session drops,
   or is superseded by the Worker's next registration while still open, except a
