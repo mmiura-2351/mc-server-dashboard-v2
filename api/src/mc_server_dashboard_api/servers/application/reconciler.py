@@ -27,9 +27,9 @@ Divergence matrix (per candidate, after a grace window has lapsed):
   ``update_lifecycle``; an observed-state report, a release or a hold's record
   leaves it), so besides that start (whose replay, if its answer was lost, must
   not be held back) an edit, a rename, a Geyser install or
-  removal that moves the Bedrock port, the Bedrock gate-flip sweep and a
-  refused restart each re-arm one restart: one more failing attempt, never a
-  loop.
+  removal or a backup restore that moves the Bedrock port, the Bedrock gate-flip
+  sweep and a refused restart each re-arm one restart: one more failing attempt,
+  never a loop.
 - ``desired=running``, no assigned Worker (compensation-failure orphan) -> run
   the normal placement + dispatch path. Assignment stickiness invariant (issue
   #101): once ``place_and_start`` has SENT a start command for this server it KEEPS

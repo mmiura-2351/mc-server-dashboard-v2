@@ -83,8 +83,8 @@ class VanillaCatalog(VersionCatalog):
         return JarSource(
             server_type=ServerType.VANILLA,
             version=version,
-            url=str(server["url"]),
-            expected_hash=str(server["sha1"]),
+            url=server["url"],
+            expected_hash=server["sha1"],
             hash_algorithm=HashAlgorithm.SHA1,
         )
 
@@ -131,6 +131,11 @@ def _server_download(detail: object) -> dict[str, Any] | None:
     if not isinstance(downloads, dict):
         return None
     server = downloads.get("server")
-    if not isinstance(server, dict) or "url" not in server or "sha1" not in server:
+    if not isinstance(server, dict):
+        return None
+    # A url or hash that is not a non-empty string is a malformed answer, as in
+    # the listings (#4863, #4992).
+    url, sha1 = server.get("url"), server.get("sha1")
+    if not (isinstance(url, str) and url and isinstance(sha1, str) and sha1):
         return None
     return server
