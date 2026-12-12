@@ -712,9 +712,10 @@ export interface paths {
          *     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
          *     refused before the row is created. The characters the files-API writes refuse
          *     are not refused here: an export carries the names its working set held. A
-         *     member whose name carries a C0 control character or DEL, which no path in a
-         *     working set may carry, is 422 ``invalid_archive``, refused before the row is
-         *     created too (issue #4008), and so is a member that names the working-set
+         *     member whose name carries a C0 control character or DEL, which the write that
+         *     publishes the member refuses (STORAGE.md Section 6), is 422
+         *     ``invalid_archive``, refused before the row is created too (issue #4008),
+         *     and so is a member that names the working-set
          *     root, ``.`` say (issue #4002), or one below a path another member is the file
          *     at, ``a/b`` beside ``a`` (issue #4255).
          *
