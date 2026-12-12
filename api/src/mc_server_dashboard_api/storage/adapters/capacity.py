@@ -11,12 +11,12 @@ free space as ``df``'s ``Avail`` over its ``Size``, the scale SeaweedFS's
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 from pathlib import Path
 
 import httpx2
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.storage.domain.capacity import (
     CapacityProbe,
     CapacityProbeError,
@@ -103,7 +103,7 @@ def _disk_totals(body: bytes, url: str) -> CapacityReading:
     """Sum ``all`` and ``free`` over the body's ``DiskStatuses``."""
 
     try:
-        document = json.loads(body)
+        document = upstream_json.loads(body)
     except ValueError as exc:
         raise CapacityProbeError(f"GET {url} sent no JSON: {exc}") from exc
     disks = document.get("DiskStatuses") if isinstance(document, dict) else None
