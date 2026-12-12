@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   renderHook,
@@ -15,6 +16,7 @@ import {
   useUploadProgress,
 } from "../components/useUploadProgress.ts";
 import { t } from "../i18n/index.ts";
+import { ja } from "../i18n/ja.ts";
 import { meta } from "../test/meta.ts";
 import { ServerCreatePage } from "./ServerCreatePage.tsx";
 
@@ -959,6 +961,19 @@ describe("import tab", () => {
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
+  // An export of a server that accepted the EULA holds its eula.txt, and the
+  // import publishes it, so the first start passes the EULA check (#4828).
+  it("says the source server's EULA acceptance carries over (#4828)", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
+
+    expect(
+      await screen.findByText(/EULA acceptance carries over with its files/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/never carried over/)).toBeNull();
+    expect(ja["serverCreate.import.hint"]).not.toContain("引き継がれません");
+  });
+
   it("blocks the import of a name over 100 characters (#3915)", async () => {
     renderPage();
     fireEvent.click(await screen.findByText(t("serverCreate.tab.import")));
@@ -1135,6 +1150,40 @@ describe("import tab", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       t("serverCreate.nameTooLong", { max: 100 }),
     );
+  });
+
+  // Once the whole body is sent the API runs the import to its end, so an
+  // abort would only hide a server that still appears (#4827).
+  it("offers Cancel while the body uploads, not once it is all sent (#4827)", async () => {
+    resetUploadProgress();
+    let onProgress: (loaded: number, total: number) => void = () => {};
+    let respond: (server: { id: string }) => void = () => {};
+    mockPostFormWithProgress.mockImplementation(
+      (_path, _form, progress) =>
+        new Promise((resolve) => {
+          onProgress = progress;
+          respond = resolve;
+        }),
+    );
+    await submitImport();
+    const cancel = () =>
+      screen.queryByRole("button", { name: t("common.cancel") });
+
+    // The bar rounds this to 100 %, but the last byte is not sent yet.
+    act(() => onProgress(999, 1000));
+    expect(cancel()).toBeInTheDocument();
+
+    act(() => onProgress(1000, 1000));
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(cancel()).toBeNull();
+
+    respond({ id: "s-imported" });
+    await waitFor(() => {
+      expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
+    });
   });
 });
 

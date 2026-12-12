@@ -10,6 +10,9 @@ X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) on every response
 and HSTS when the request arrived over HTTPS. ``Cache-Control: no-store`` is not
 among them: it is declared by the routes that need it, so it is method-granular
 and a rename carries it along (issues #2491, #2587).
+
+The forwarded-scheme middleware sets the request scheme from a trusted proxy's
+``X-Forwarded-Proto`` before routing, under ``auth.proxy.*`` (issue #4909).
 """
 
 from __future__ import annotations
@@ -22,7 +25,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mc_server_dashboard_api.config import ProxySettings
 from mc_server_dashboard_api.docs import SWAGGER_INIT_SCRIPT_CSP_HASH
+from mc_server_dashboard_api.identity.adapters.client_ip import resolve_scheme
 from mc_server_dashboard_api.logging import correlation_id
 
 _HEADER = "X-Correlation-ID"
@@ -73,6 +78,39 @@ class CorrelationIdMiddleware:
             await self.app(scope, receive_unbound, send_with_id)
         finally:
             correlation_id.reset(token)
+
+
+class ForwardedSchemeMiddleware:
+    """Take the request scheme from a trusted proxy (issue #4909).
+
+    uvicorn reads no proxy header (issue #4767), so behind a TLS proxy the scheme
+    is the proxy's ``http`` unless the app takes it from ``X-Forwarded-Proto``.
+    The trust is the client IP's (``auth.proxy.*``, SECURITY.md Section 4), and
+    the scheme is set in the scope before routing, so a redirect and
+    ``request.url`` both see it. HTTP only: nothing reads a websocket's scheme.
+    """
+
+    def __init__(self, app: ASGIApp, proxy: ProxySettings) -> None:
+        self.app = app
+        self.proxy = proxy
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            client = scope.get("client")
+            scheme = scope.get("scheme", "http")
+            forwarded = resolve_scheme(
+                peer_ip=client[0] if client else None,
+                scheme=scheme,
+                # Every header line, in order: the right-most value counts.
+                forwarded_proto=",".join(
+                    Headers(scope=scope).getlist("x-forwarded-proto")
+                ),
+                trust_forwarded_headers=self.proxy.trust_forwarded_headers,
+                trusted_proxies=self.proxy.trusted_proxies,
+            )
+            if forwarded != scheme:
+                scope = {**scope, "scheme": forwarded}
+        await self.app(scope, receive, send)
 
 
 async def strip_no_content_body_headers_middleware(

@@ -153,8 +153,10 @@ def _listing(payload: object) -> list[dict[str, Any]]:
 
 def _newest_stable(payload: object, missing: str) -> str:
     # The meta API lists loader/installer versions newest-first, so the first
-    # stable entry is the newest stable one.
+    # stable entry is the newest stable one. An entry whose version is not a
+    # non-empty string is skipped, as the listings skip it (#4863, #4880).
     for entry in _entries(payload):
-        if entry.get("stable") is True and "version" in entry:
-            return str(entry["version"])
+        version = entry.get("version")
+        if entry.get("stable") is True and isinstance(version, str) and version:
+            return version
     raise UnknownVersionError(missing)

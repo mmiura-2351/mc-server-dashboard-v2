@@ -42,6 +42,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
 from starlette.types import Message
 
 from mc_server_dashboard_api.dataplane.api.uploads import SnapshotUploads
@@ -736,6 +737,52 @@ async def test_a_plugin_change_whose_store_step_answers_an_outage_leaves_row_and
         for plugin in await rig.uow.plugins.list_for_server(rig.server.id)
     ] == [(rel_path, enabled, _sha256(content))]
     assert await _mods(rig) == files
+
+
+class _AccessDenied(ClientError):  # type: ignore[misc]  # botocore is untyped
+    """A 403 ``AccessDenied``, which the object client lets through raw (#4817)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            {
+                "Error": {"Code": "AccessDenied", "Message": message},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            "DeleteObject",
+        )
+
+
+@pytest.mark.parametrize(
+    ("enable", "answered"),
+    [pytest.param(True, True, id="enable"), pytest.param(False, False, id="disable")],
+)
+async def test_a_toggle_whose_old_name_delete_is_refused_leaves_row_and_files_agreeing(  # noqa: E501
+    enable: bool, answered: bool
+) -> None:
+    """The store refuses every delete with a standing 403 and allows writes, so
+    the rename copies the jar to its new name and keeps the old one (issue
+    #4817). The refusal is read back as an outage is. An enable put the jar at
+    the clean name the server loads, so it stands. A disable left it there, so
+    the row goes back to enabled and the refusal goes on to the route."""
+
+    rig = _Rig(server_type=ServerType.FABRIC)
+    await rig.seed({"eula.txt": b"eula=true\n"})
+    act = await _arrange_toggle(rig, enable=enable)
+    rig.faults.error = _AccessDenied
+    rig.faults.when = lambda op, key: op == "delete_object"
+
+    if answered:
+        await act()
+    else:
+        with pytest.raises(ClientError):
+            await act()
+
+    rig.faults.clear()
+    assert [
+        (plugin.rel_path, plugin.enabled)
+        for plugin in await rig.uow.plugins.list_for_server(rig.server.id)
+    ] == [("mods/mod.jar", True)]
+    assert await _mods(rig) == {"mod.jar": _JAR, "mod.jar.disabled": _JAR}
 
 
 async def test_a_landed_step_whose_read_back_also_fails_is_taken_back_and_repeatable() -> (  # noqa: E501

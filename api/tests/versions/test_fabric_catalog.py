@@ -78,6 +78,18 @@ async def test_resolves_server_jar_with_newest_stable_loader_and_installer() -> 
 
 
 @pytest.mark.asyncio
+async def test_resolve_skips_a_stable_loader_whose_version_is_not_a_string() -> None:
+    """A ``null`` version is skipped, as the listings skip it (#4880, #4863)."""
+    catalog, fetcher = _catalog()
+    fetcher._payloads[_LOADER_URL] = [
+        {"version": None, "stable": True},
+        {"version": "0.16.5", "stable": True},
+    ]
+    source = await catalog.resolve(ServerType.FABRIC, "1.21.1")
+    assert source.url == _server_jar_url("1.21.1", "0.16.5", "1.0.1")
+
+
+@pytest.mark.asyncio
 async def test_resolve_unknown_game_version_raises() -> None:
     catalog, fetcher = _catalog()
     fetcher._payloads[_loader_for_game_url("9.9.9")] = []

@@ -1029,13 +1029,20 @@ function ScheduleDialog({
       );
       return;
     }
-    // The API refuses an empty message and a fractional offset with a
-    // structural 422 that names no field the dialog shows (#4781).
+    // The API refuses an empty message, a fractional offset and one past its
+    // int (1e21) with a structural 422 that names no field the dialog shows
+    // (#4781, #4853), so the offset is held to the range the API accepts.
     if (
       showWarnings &&
-      warnings.some(
-        (step) => step.message === "" || !Number.isInteger(Number(step.offset)),
-      )
+      warnings.some((step) => {
+        const offset = Number(step.offset);
+        return (
+          step.message === "" ||
+          !Number.isInteger(offset) ||
+          offset < MIN_OFFSET_MINUTES ||
+          offset > MAX_OFFSET_MINUTES
+        );
+      })
     ) {
       setWarningError(t("schedules.error.invalidWarnings"));
       return;
