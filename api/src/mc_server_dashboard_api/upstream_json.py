@@ -3,7 +3,8 @@
 ``json.loads`` raises ``RecursionError``, not ``ValueError``, for a document
 nested deeper than it goes. :func:`loads` raises ``ValueError`` for that one
 too, so the catalog fetchers, which turn a ``ValueError`` into their typed
-outage error, treat it as any other body they cannot read.
+outage error, treat it as any other body they cannot read. The storage
+adapters read their own store's documents with it too (issue #4866).
 """
 
 from __future__ import annotations
