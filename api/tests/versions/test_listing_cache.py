@@ -242,6 +242,15 @@ _RESOLVE_PAYLOADS: dict[str, object] = {
             id="forge-metadata",
         ),
         pytest.param(
+            ServerType.FORGE,
+            _METADATA_URL,
+            "<metadata><versioning><versions>"
+            "<version>1.4.7-6.6.2.534</version>"
+            "<version>1.7.10_pre4-10.12.2.1139-prerelease</version>"
+            "</versions></versioning></metadata>",
+            id="forge-metadata-all-filtered",
+        ),
+        pytest.param(
             ServerType.FORGE, _PROMOTIONS_URL, {"promos": {}}, id="forge-promotions"
         ),
     ],
