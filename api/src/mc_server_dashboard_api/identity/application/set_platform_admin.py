@@ -1,7 +1,8 @@
 """SetPlatformAdmin use case: a platform admin grants / revokes the admin flag.
 
 This is what replaces the documented ``psql`` bootstrap step (DEPLOYMENT.md
-Section 5) for everything past the very first admin (issue #278). Granting sets
+Section 6, "First-run bootstrap (create the platform admin)") for everything past
+the very first admin (issue #278). Granting sets
 ``is_platform_admin`` true; revoking sets it false but refuses to revoke from the
 last ACTIVE platform admin (:class:`LastPlatformAdminError`). Self-revoke is
 allowed -- the last-active-admin guard is the only thing that stops an admin

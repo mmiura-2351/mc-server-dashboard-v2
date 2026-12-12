@@ -923,6 +923,55 @@ describe("ServerBackupsTab restore (at-rest-only two-step)", () => {
     expect(await screen.findByText(t("backups.empty"))).toBeInTheDocument();
   });
 
+  // The API records a backup unreadable as it refuses it, whether the archive
+  // could not be read or is missing (#3230, #4824): no retry can restore it, so
+  // the dialog closes and the list is read again (#4899).
+  it("closes the dialog and re-reads the list when the backup is unreadable", async () => {
+    const stopped = {
+      observed_state: "stopped",
+      desired_state: "stopped",
+      assigned_worker_id: null,
+    };
+    routeGet({ srv: stopped });
+    mockApi.post.mockImplementation(() => {
+      routeGet({ srv: stopped, backups: [backup({ health: "unreadable" })] });
+      return Promise.reject(new ApiError(409, { reason: "backup_unreadable" }));
+    });
+    const listReads = () =>
+      mockApi.get.mock.calls.filter((call) =>
+        String(call[0]).endsWith("/backups"),
+      ).length;
+    await openBackups();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: t("backups.restore") }),
+    );
+    expect(listReads()).toBe(1);
+    fireEvent.change(
+      screen.getByPlaceholderText(t("backups.restoreDialog.phrase")),
+      { target: { value: "RESTORE" } },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: t("backups.restoreDialog.confirm") }),
+    );
+
+    expect(
+      (await screen.findByText(t("backups.error.unreadable"))).closest(
+        ".toast",
+      ),
+    ).not.toBeNull();
+    await waitFor(() => expect(listReads()).toBe(2));
+    expect(
+      screen.queryByPlaceholderText(t("backups.restoreDialog.phrase")),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(t("backups.health.unreadable")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: t("backups.restore") }),
+    ).toBeDisabled();
+  });
+
   // The API refuses an unverified backup whose world is corrupt and marks it
   // quarantined, and ?force=true restores it anyway (#4547).
   it("re-reads the list and offers the forced restore when the backup is corrupt", async () => {
