@@ -93,6 +93,7 @@ import posixpath
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
+from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
 
@@ -1034,7 +1035,10 @@ async def download_file(
             rel_path=path,
         )
         if is_dir:
-            name = posixpath.basename(path.rstrip("/")) or "root"
+            # Named from the path as the store resolves it, so every spelling of
+            # the root (no path, ``.``, ``./``) is ``root.zip``, not ``..zip``
+            # (issue #4997).
+            name = PurePosixPath(path).name or "root"
             zip_headers = {
                 "Content-Disposition": content_disposition(f"{name}.zip"),
                 # A per-user body is never stored, whichever credential fetched
