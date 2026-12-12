@@ -87,6 +87,17 @@ def _loader_dialect(server_type: str) -> str:
     return "fabric"
 
 
+def _name(plugin: ServerPlugin) -> str:
+    """How a finding names ``plugin``: its mod id, as the checklist names the rest.
+
+    A plugin whose jar gave no mod id (every mod on a Forge server at 1.12.2 or
+    older) is named by its display name, as the Plugins table shows it, or by its
+    file name if that is empty (issue #4995).
+    """
+
+    return plugin.mod_identifier or plugin.display_name or plugin.filename
+
+
 @dataclass(frozen=True)
 class MissingDependency:
     """A required dependency of ``mod_id`` that nothing in the set provides.
@@ -110,8 +121,7 @@ class MissingCatalogDependency:
     human-readable label, captured at ingest so display needs no extra round-trip
     (either may be ``None`` if the catalog did not return it at install time).
     ``disabled`` is set as on :class:`MissingDependency` (issue #4744).
-    ``mod_id`` is the requirer's file name when its jar gave no mod id (issue
-    #4995).
+    ``mod_id`` names the requirer as :func:`_name` does (issue #4995).
     """
 
     mod_id: str
@@ -136,7 +146,10 @@ class VersionUnsatisfied:
 
 @dataclass(frozen=True)
 class Conflict:
-    """An installed plugin that declares a break/conflict on another present one."""
+    """An installed plugin that declares a break/conflict on another present one.
+
+    Both ends are named as :func:`_name` does (issue #4995).
+    """
 
     mod_id: str
     conflicts_with: str
@@ -251,7 +264,7 @@ def _missing_catalog_deps(
                 continue
             findings.append(
                 MissingCatalogDependency(
-                    mod_id=plugin.mod_identifier or plugin.filename,
+                    mod_id=_name(plugin),
                     project_id=dep.project_id,
                     slug=dep.slug,
                     title=dep.title,
@@ -279,20 +292,19 @@ def _conflicts(
     unknown (issue #4743), or the range is longer than ``MAX_RANGE_CHARS``
     (issue #4902), only an empty or ``*`` range fires. A Modrinth catalog
     ``incompatible`` edge (issue #1318) is keyed by ``project_id`` and flagged
-    when an installed plugin has that ``source_project_id``; the finding reports
-    that plugin's ``mod_identifier`` so the checklist stays in the same namespace
-    as the rest.
+    when an installed plugin has that ``source_project_id``, whether or not
+    either end has a ``mod_identifier`` (issue #4995). Each end is named as
+    :func:`_name` does.
     """
 
     by_project_id = {
-        plugin.source_project_id: plugin.mod_identifier
+        plugin.source_project_id: _name(plugin)
         for plugin in plugins
-        if plugin.source_project_id is not None and plugin.mod_identifier
+        if plugin.source_project_id is not None
     }
     findings: list[Conflict] = []
     for plugin in plugins:
-        if not plugin.mod_identifier:
-            continue
+        name = _name(plugin)
         for dep in plugin.dependencies:
             if not dep.get("conflict"):
                 continue
@@ -303,16 +315,12 @@ def _conflicts(
             break_range = raw_range if isinstance(raw_range, str) else ""
             if not provided.breaks(target, break_range, loader):
                 continue
-            findings.append(
-                Conflict(mod_id=plugin.mod_identifier, conflicts_with=target)
-            )
+            findings.append(Conflict(mod_id=name, conflicts_with=target))
         for cdep in incompatible_catalog_deps(plugin):
-            target_id = by_project_id.get(cdep.project_id)
-            if target_id is None:
+            target_name = by_project_id.get(cdep.project_id)
+            if target_name is None:
                 continue
-            findings.append(
-                Conflict(mod_id=plugin.mod_identifier, conflicts_with=target_id)
-            )
+            findings.append(Conflict(mod_id=name, conflicts_with=target_name))
     return findings
 
 

@@ -19,6 +19,7 @@ import json
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 
 import pytest
 
@@ -27,6 +28,7 @@ from mc_server_dashboard_api.servers.application.plugin_resolution import (
     resolve_closure,
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
+    Conflict,
     MissingCatalogDependency,
     MissingDependency,
     PluginValidation,
@@ -703,6 +705,57 @@ class TestConflicts:
 
         assert result.conflicts == []
 
+    @pytest.mark.parametrize(
+        ("mod_id", "rival_id", "expected"),
+        [
+            pytest.param(
+                None,
+                "rival",
+                Conflict(mod_id="Mod A", conflicts_with="rival"),
+                id="declaring-end-without-id",
+            ),
+            pytest.param(
+                "mod-a",
+                None,
+                Conflict(mod_id="mod-a", conflicts_with="Rival"),
+                id="target-end-without-id",
+            ),
+            pytest.param(
+                None,
+                None,
+                Conflict(mod_id="Mod A", conflicts_with="Rival"),
+                id="both-without-id",
+            ),
+        ],
+    )
+    def test_catalog_incompatible_between_plugins_without_a_mod_id_is_flagged(
+        self, mod_id: str | None, rival_id: str | None, expected: Conflict
+    ) -> None:
+        # A catalog install whose jar gave no mod id (issue #4995) is still an
+        # end of a catalog incompatible edge, named by its display name.
+        mod = replace(
+            _plugin(
+                mod_identifier=mod_id,
+                source=PluginSource.MODRINTH,
+                source_project_id="MODA",
+                catalog_dependencies=[_incompatible_catalog_dep("RIVAL")],
+            ),
+            display_name="Mod A",
+        )
+        rival = replace(
+            _plugin(
+                mod_identifier=rival_id,
+                source=PluginSource.MODRINTH,
+                source_project_id="RIVAL",
+            ),
+            display_name="Rival",
+        )
+        result = validate_plugin_set(
+            server_type="fabric", mc_version="1.21", plugins=[mod, rival]
+        )
+
+        assert result.conflicts == [expected]
+
 
 class TestMcMismatch:
     def test_version_not_listed_is_flagged(self) -> None:
@@ -1002,8 +1055,9 @@ class TestDisabledProviders:
 
     async def test_a_catalog_dependency_of_a_plugin_without_a_mod_id(self) -> None:
         # A catalog install whose jar gave no mod id still stores its catalog
-        # dependencies (issue #4995). The finding names it by its file name, and
-        # reads disabled, as Resolve plans needs_enable.
+        # dependencies (issue #4995). The finding names it by its display name
+        # ("plugin", not the file name "plugin.jar"), and reads disabled, as
+        # Resolve plans needs_enable.
         requirer = _plugin(
             mod_identifier=None,
             source=PluginSource.MODRINTH,
@@ -1030,7 +1084,7 @@ class TestDisabledProviders:
 
         assert result.missing_catalog_deps == [
             MissingCatalogDependency(
-                mod_id="plugin.jar",
+                mod_id="plugin",
                 project_id="P7dR8mSH",
                 slug="fabric-api",
                 title=None,
