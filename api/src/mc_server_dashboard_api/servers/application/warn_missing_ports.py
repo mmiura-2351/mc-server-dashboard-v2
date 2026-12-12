@@ -35,7 +35,7 @@ class WarnLegacyMissingPorts:
                 "servers with no tracked game_port (legacy/imported rows that "
                 "predate port tracking) are invisible to port auto-assignment and "
                 "can collide on the host port; backfill them per DEPLOYMENT.md "
-                "Section 6",
+                'Section 7, "Backfilling rows without a tracked game_port"',
                 extra={
                     "count": len(ids),
                     "server_ids": [str(server_id.value) for server_id in ids],
