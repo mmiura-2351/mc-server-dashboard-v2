@@ -26,7 +26,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from mc_server_dashboard_api.servers.application.version_range import version_satisfies
+from mc_server_dashboard_api.servers.application.version_range import (
+    MAX_RANGE_CHARS,
+    version_satisfies,
+)
 from mc_server_dashboard_api.servers.domain.plugin import PluginSource, ServerPlugin
 
 
@@ -169,14 +172,16 @@ class ProvidedSet:
         It is when every copy of ``mod_id`` the set provides is in the range:
         Fabric Loader refuses only the copies a ``breaks`` names, and loads
         another if there is one (issue #4745). An unknown version cannot be placed
-        inside a range, so then only a break on every version (an empty or ``*``
-        range) is a conflict (issue #4743).
+        inside a range, nor any version inside a range longer than
+        ``MAX_RANGE_CHARS``, which :func:`version_satisfies` reads as any (issue
+        #4902). So then only a break on every version (an empty or ``*`` range)
+        is a conflict (issue #4743).
         """
 
         if mod_id not in self.versions:
             return False
         versions = self.versions[mod_id]
-        if versions is None:
+        if versions is None or len(break_range) > MAX_RANGE_CHARS:
             return break_range.strip() in ("", "*")
         return all(
             version_satisfies(version, break_range, loader) for version in versions
