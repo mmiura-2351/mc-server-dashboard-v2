@@ -187,6 +187,18 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def mark_deletion_incomplete(self, server_id: ServerId) -> None:
+        """Mark the server's delete as past its working-set prune (#4813).
+
+        :class:`DeleteServer` commits it before the prune removes anything, so
+        a row that survives a failed delete keeps it. A narrow single-column
+        write, like :meth:`clear_creation_incomplete`, and the only one that
+        writes the flag: no entity-wide write touches it, and nothing clears it,
+        since the row goes with the retried delete. A missing id matches no row
+        (a no-op). Not announced.
+        """
+
+    @abc.abstractmethod
     async def lock(self, server_id: ServerId) -> None:
         """Hold the server's row until the transaction ends (issue #4167).
 

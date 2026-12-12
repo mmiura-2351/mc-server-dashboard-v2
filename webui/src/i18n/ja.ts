@@ -152,6 +152,8 @@ export const ja: Record<TranslationKey, string> = {
     "操作が完了する前に中断されました。もう一度お試しください。",
   "common.serverAssigned":
     "サーバーはまだWorkerに割り当てられています。切り離されるまで待ってから、もう一度お試しください。",
+  "common.deletionIncomplete":
+    "このサーバーは削除が完了していないため、変更も起動もできません。もう一度削除してください。",
   "common.serverHeld.busy":
     "サーバーホストがこのサーバーの別の処理で使用中のため最終スナップショットを取れず、サーバーは切り離されないままです。最終スナップショットは自動で再試行されます。成功するまで待ってから、もう一度お試しください。",
   "common.serverHeld.unavailable":
