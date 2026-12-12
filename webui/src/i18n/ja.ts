@@ -1327,6 +1327,8 @@ export const ja: Record<TranslationKey, string> = {
     "backup_interval_hours は廃止されました。この上書きを削除し、サーバーの作成後に「スケジュール」で定期バックアップを設定してください。",
   "serverCreate.error.catalog_unavailable":
     "バージョンカタログに接続できないため、バージョンを確認できませんでした。しばらくしてからもう一度お試しください。",
+  "serverCreate.error.invalid_snapshot_interval":
+    "snapshot_interval_seconds はこのフォームでは設定できません。この上書きを削除し、サーバーの作成後に「設定」で設定してください。",
   "serverCreate.genericError":
     "サーバーを作成できませんでした。もう一度お試しください。",
   // Import tab.

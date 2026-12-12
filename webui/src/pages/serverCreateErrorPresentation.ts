@@ -55,9 +55,10 @@ const CREATE_ERROR_KEY: Record<string, TranslationKey> = {
   port_range_exhausted: "serverCreate.error.port_range_exhausted",
   retired_config_key: "serverCreate.error.retired_config_key",
   catalog_unavailable: "serverCreate.error.catalog_unavailable",
-  // A snapshot-interval override outside the rule, refused on create as on
-  // update (issue #4940): the Settings tab's message names the rule.
-  invalid_snapshot_interval: "serverDetail.error.invalidSnapshotInterval",
+  // A snapshot-interval override, refused on create as on update (issue
+  // #4940). This form sends every override as a string, which the rule never
+  // accepts, so the message points to the Settings tab, which sends a number.
+  invalid_snapshot_interval: "serverCreate.error.invalid_snapshot_interval",
 };
 
 // Mapped reasons answered inline against the field the user typed;
