@@ -207,6 +207,9 @@ from mc_server_dashboard_api.servers.application.lifecycle import (
     StartServer,
     StopServer,
 )
+from mc_server_dashboard_api.servers.application.storage_backend_errors import (
+    is_storage_backend_error,
+)
 from mc_server_dashboard_api.servers.domain.backup import BackupSource
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.control_plane import (
@@ -424,20 +427,6 @@ def _failure_detail(exc: ServerError) -> str:
     return "action failed"
 
 
-def _is_storage_backend_error(exc: BaseException) -> bool:
-    """Whether ``exc`` originates from the storage backend's S3 client (botocore).
-
-    Detected by module rather than an ``import`` so the servers application layer
-    keeps no dependency on the storage adapter's S3 library. Covers both
-    ``botocore`` and its async wrapper ``aiobotocore``.
-    """
-
-    return any(
-        cls.__module__.split(".", 1)[0] in ("botocore", "aiobotocore")
-        for cls in type(exc).__mro__
-    )
-
-
 def _unexpected_detail(exc: BaseException) -> str:
     """Sanitized category for a non-``ServerError`` raised mid-execution (#2248).
 
@@ -451,7 +440,7 @@ def _unexpected_detail(exc: BaseException) -> str:
     exception's class name — itself a safe, stable category.
     """
 
-    if _is_storage_backend_error(exc):
+    if is_storage_backend_error(exc):
         name = type(exc).__name__
         return "storage timeout" if "Timeout" in name else "storage error"
     return type(exc).__name__

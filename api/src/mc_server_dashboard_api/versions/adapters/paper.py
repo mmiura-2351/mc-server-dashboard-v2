@@ -72,8 +72,8 @@ class PaperCatalog(VersionCatalog):
         return JarSource(
             server_type=ServerType.PAPER,
             version=version,
-            url=str(download["url"]),
-            expected_hash=str(download["checksums"]["sha256"]),
+            url=download["url"],
+            expected_hash=download["checksums"]["sha256"],
             hash_algorithm=HashAlgorithm.SHA256,
         )
 
@@ -112,9 +112,14 @@ def _server_default(build_detail: object) -> dict[str, Any] | None:
     if not isinstance(downloads, dict):
         return None
     download = downloads.get("server:default")
-    if not isinstance(download, dict) or "url" not in download:
+    if not isinstance(download, dict):
         return None
     checksums = download.get("checksums")
-    if not isinstance(checksums, dict) or "sha256" not in checksums:
+    if not isinstance(checksums, dict):
+        return None
+    # A url or hash that is not a non-empty string is a malformed answer, as in
+    # the listings (#4863, #4992).
+    url, sha256 = download.get("url"), checksums.get("sha256")
+    if not (isinstance(url, str) and url and isinstance(sha256, str) and sha256):
         return None
     return download
