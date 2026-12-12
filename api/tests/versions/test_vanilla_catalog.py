@@ -75,6 +75,22 @@ async def test_resolves_server_jar_with_sha1() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", [None, "", 123])
+@pytest.mark.parametrize("field", ["url", "sha1"])
+async def test_resolve_raises_when_server_url_or_sha1_is_not_a_string(
+    field: str, value: object
+) -> None:
+    """A url or hash that is not a non-empty string is a malformed answer: it is
+    refused, not turned into the string ``None`` (#4992)."""
+    server = {**_DETAIL["downloads"]["server"], field: value}
+    detail = {"downloads": {"server": server}}
+    fetcher = FakeJsonFetcher({_MANIFEST_URL: _MANIFEST, _VERSION_URL: detail})
+    catalog = VanillaCatalog(fetcher=fetcher)
+    with pytest.raises(UnknownVersionError, match="has no server download"):
+        await catalog.resolve(ServerType.VANILLA, "1.21.1")
+
+
+@pytest.mark.asyncio
 async def test_resolve_unknown_version_raises() -> None:
     catalog, _ = _catalog()
     with pytest.raises(UnknownVersionError):
