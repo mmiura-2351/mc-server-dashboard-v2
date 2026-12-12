@@ -212,8 +212,8 @@ class ProvidedSet:
     ) -> tuple[str, ...]:
         """The display names of the disabled plugins that provide ``key``.
 
-        ``key`` is a manifest id, or a project id, found also by any of its
-        ``slugs`` as :meth:`has_project` finds it (issue #4744).
+        ``key`` is a catalog project id, found also as a manifest id and by any
+        of its ``slugs``, as :func:`provides_dependency` finds it (issue #4744).
         """
 
         names = [
@@ -299,10 +299,11 @@ def provides_dependency(
 ) -> bool:
     """Whether the set provides the dependency keyed by ``key``.
 
-    ``key`` is a manifest id, or a catalog project id, found also by any of its
-    ``slugs`` (:func:`has_catalog_project`). Either is present as a manifest id
-    the set provides: a jar uploaded by hand may declare a project's id as its
-    mod id (issue #4915). With ``enabled``, only an enabled plugin counts.
+    ``key`` is a catalog project id, found also by any of its ``slugs``
+    (:func:`has_catalog_project`). It is present also as a manifest id the set
+    provides: a jar uploaded by hand may declare a project's id as its mod id
+    (issue #4915). A manifest dependency is looked up among the manifest ids
+    alone (issue #5014). With ``enabled``, only an enabled plugin counts.
     """
 
     ids = provided.enabled_ids if enabled else provided.versions

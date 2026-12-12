@@ -578,10 +578,21 @@ def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
 
 
 def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
-    """Whether ``dep`` is installed, but only on disabled plugins (issue #4744)."""
+    """Whether ``dep`` is installed, but only on disabled plugins (issue #4744).
 
-    installed = provides_dependency(provided, dep.identifier, dep.slugs, enabled=False)
-    loaded = provides_dependency(provided, dep.identifier, dep.slugs, enabled=True)
+    A catalog edge is found as :func:`provides_dependency` finds it. A manifest
+    edge is found among the manifest ids alone, as the checklist finds it: a
+    plugin's catalog project id is not a mod id it provides (issue #5014).
+    """
+
+    if dep.is_catalog_edge:
+        installed = provides_dependency(
+            provided, dep.identifier, dep.slugs, enabled=False
+        )
+        loaded = provides_dependency(provided, dep.identifier, dep.slugs, enabled=True)
+    else:
+        installed = dep.identifier in provided.versions
+        loaded = dep.identifier in provided.enabled_ids
     return installed and not loaded
 
 
@@ -698,16 +709,17 @@ async def resolve_closure(
                         "needs_enable",
                         depth=dep.depth,
                         required_by=dep.required_by,
-                        disabled_providers=provided.disabled_providers(
-                            dep.identifier, dep.slugs
+                        disabled_providers=(
+                            provided.disabled_providers(dep.identifier, dep.slugs)
+                            if dep.is_catalog_edge
+                            else provided.disabled_by_id[dep.identifier]
                         ),
                     )
                 )
                 continue
 
-            if (
-                provided.satisfies(dep.identifier, dep.version_range, range_loader)
-                or dep.identifier in provided.project_ids
+            if provided.satisfies(dep.identifier, dep.version_range, range_loader) or (
+                dep.is_catalog_edge and dep.identifier in provided.project_ids
             ):
                 entries.append(
                     ResolutionEntry(
