@@ -114,6 +114,10 @@ from mc_server_dashboard_api.servers.application.plugin_cache import (
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
     parse_manifest_at_ingest,
 )
+from mc_server_dashboard_api.servers.application.plugins import (
+    allocate_bedrock_port_if_geyser,
+    release_bedrock_port_if_no_geyser,
+)
 from mc_server_dashboard_api.servers.application.snapshot_scheduler import (
     SnapshotServer,
 )
@@ -185,6 +189,7 @@ from mc_server_dashboard_api.servers.domain.plugin import (
     strip_disabled_suffix,
 )
 from mc_server_dashboard_api.servers.domain.plugin_cache_store import PluginCacheStore
+from mc_server_dashboard_api.servers.domain.ports import PortRange
 from mc_server_dashboard_api.servers.domain.server_properties import (
     apply_platform_properties,
     new_rcon_password,
@@ -638,7 +643,9 @@ class RestoreBackup:
 
     After a successful restore, plugin rows are reconciled against the restored
     filesystem (issue #1336): orphan DB rows are dropped, ghost files are ingested,
-    and shifted checksums are updated. The reconciliation requires ``file_store``,
+    and shifted checksums are updated. The server's Bedrock port follows the
+    reconciled rows: allocated for a Geyser, freed when none is left (issue
+    #4823). The reconciliation requires ``file_store``,
     ``cache``, and ``clock``; when not provided (``None``) it is skipped so existing
     callers without plugin support are unaffected. ``file_store`` also gates the
     properties re-apply, for the same reason.
@@ -665,6 +672,11 @@ class RestoreBackup:
     file_store: FileStore | None = None
     cache: PluginCacheStore | None = None
     clock: Clock | None = None
+    # The deployment's assignable Bedrock UDP window, or ``None`` when the Bedrock
+    # deployment gate is off (issue #1541), as InstallPlugin and ImportServer
+    # take it: a Geyser the plugin reconcile finds allocates the server's
+    # ``bedrock_port`` from it (issue #4823).
+    bedrock_port_range: PortRange | None = None
     # The deployment's public base URL, which the restored ``resource-pack`` line
     # points at (the same value :class:`AssignResourcePack` writes).
     public_base_url: str = ""
@@ -858,6 +870,7 @@ class RestoreBackup:
                 file_store=self.file_store,
                 cache=self.cache,
                 clock=self.clock,
+                bedrock_port_range=self.bedrock_port_range,
                 community_id=community_id,
                 server_id=server_id,
                 server=server,
@@ -935,6 +948,7 @@ async def _reconcile_plugins(
     file_store: FileStore,
     cache: PluginCacheStore | None,
     clock: Clock | None,
+    bedrock_port_range: PortRange | None,
     community_id: CommunityId,
     server_id: ServerId,
     server: Server,
@@ -964,6 +978,12 @@ async def _reconcile_plugins(
        the jar under its other name does not add a second row. A row whose
        jar step 3 finds is no longer client-only takes the jar's name, and its
        enabled state from that name, whichever name matched it (issue #4583).
+    5. **Bedrock port** -- the server's ``bedrock_port`` follows the rows the
+       steps above leave (issue #4823), through the code an install, an import
+       and an uninstall use (issue #1541): a Geyser among them allocates a port
+       from ``bedrock_port_range`` when the server holds none, and a held port
+       is freed when no Geyser is left. A server that keeps Geyser keeps its
+       port. The port commits with the rows.
 
     Errors during ghost ingestion or manifest parsing for a single file are
     logged and skipped (the restore must not fail for a bad jar). A listed jar
@@ -1171,6 +1191,17 @@ async def _reconcile_plugins(
             for plugin in (*db_plugins, *ghosts)
             if plugin.side == "client" and plugin.rel_path in jar_of
         ]
+
+        # 5. The Bedrock port follows the rows the steps above leave (issue
+        #    #4823), as an install, an import and an uninstall move it (#1541).
+        port = server.bedrock_port
+        now = clock.now() if clock is not None else dt.datetime.now(dt.timezone.utc)
+        for row in await uow.plugins.list_for_server(server_id):
+            await allocate_bedrock_port_if_geyser(
+                uow, server=server, plugin=row, port_range=bedrock_port_range, now=now
+            )
+        await release_bedrock_port_if_no_geyser(uow, server=server, now=now)
+        changed = changed or server.bedrock_port != port
 
         if changed:
             await lock.ensure_held()

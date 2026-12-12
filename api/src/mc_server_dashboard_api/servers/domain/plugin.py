@@ -225,7 +225,8 @@ def is_geyser_plugin(plugin: ServerPlugin) -> bool:
     """Whether ``plugin`` is the Geyser Bedrock translator (issue #1541).
 
     Geyser presence drives the server's ``bedrock_port`` lifecycle: detected on
-    install (allocate) and on uninstall (release). Floodgate is the expected
+    install (allocate), on uninstall (release) and on a backup restore (either,
+    issue #4823). Floodgate is the expected
     companion but is NOT the detection key -- the network path hangs off Geyser,
     which owns the UDP listener.
 

@@ -136,10 +136,12 @@ export function backupErrorDetail(
  * `seed_failed` or `plugin_reconcile_incomplete` (#3269), `publish_incomplete`
  * (#3564), or `restore_incomplete` (#3927), means the backup WAS published and
  * only a follow-up step failed or was skipped, so retrying the restore heals
- * it. A 503 `publish_unknown` (#3564) means the store could not confirm whether
- * it was published, so it only may have been. A 500 `working_set_corrupt`
- * (#4547) means the backup's world is damaged: it was not restored, the API
- * marked it quarantined, and only the forced restore takes it.
+ * it. So do a 503 `bedrock_port_range_exhausted` and a 409 `bedrock_port_taken`
+ * (#4823): the restored Geyser found no Bedrock port, and the plugin step was
+ * rolled back. A 503 `publish_unknown` (#3564) means the store could not
+ * confirm whether it was published, so it only may have been. A 500
+ * `working_set_corrupt` (#4547) means the backup's world is damaged: it was not
+ * restored, the API marked it quarantined, and only the forced restore takes it.
  */
 export function backupRestoreErrorPresentation(
   status: number | undefined,
@@ -155,7 +157,9 @@ export function backupRestoreErrorPresentation(
     reason === "seed_failed" ||
     reason === "plugin_reconcile_incomplete" ||
     reason === "publish_incomplete" ||
-    reason === "restore_incomplete"
+    reason === "restore_incomplete" ||
+    reason === "bedrock_port_range_exhausted" ||
+    reason === "bedrock_port_taken"
   ) {
     return "backups.error.restoreIncomplete";
   }
