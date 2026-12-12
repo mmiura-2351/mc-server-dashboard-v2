@@ -608,6 +608,9 @@ export const ja: Record<TranslationKey, string> = {
   "serverDetail.delete.prompt": "削除を有効にするにはサーバー名を入力",
   // Outcomes (toasts).
   "serverDetail.exportStarted": "エクスポートのダウンロードを開始しました。",
+  // 503 storage_unavailable on the header Export's grant mint (#4885); see en.ts.
+  "serverDetail.exportStorageUnavailable":
+    "エクスポートを準備できませんでした: サーバーのファイルを保管しているストレージを現在利用できません。しばらくしてから再試行してください。解決しない場合は、プラットフォーム管理者にストレージの確認を依頼してください。",
   "serverDetail.deleted": "サーバーを削除しました。",
   "serverDetail.error.notStopped":
     "この変更を行う前にサーバーを停止してください。",
