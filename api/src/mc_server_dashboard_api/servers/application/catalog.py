@@ -15,7 +15,10 @@ from dataclasses import dataclass
 from mc_server_dashboard_api.servers.application.archive_validation import (
     run_archive_validation,
 )
-from mc_server_dashboard_api.servers.application.catalog_deps import provided_set
+from mc_server_dashboard_api.servers.application.catalog_deps import (
+    provided_set,
+    provides_dependency,
+)
 from mc_server_dashboard_api.servers.application.plugin_cache import (
     ingest_into_cache,
 )
@@ -953,9 +956,9 @@ class ListPluginDependencies:
         if installed_version is None:
             return []
 
-        # The validator's match: by project id, or by the slug fetched below
-        # against the mod ids every plugin provides, a hand-uploaded one too
-        # (issue #4742).
+        # The validator's match: a plugin that is the project, or that provides
+        # a mod id equal to the project's id or to the slug fetched below, a
+        # hand-uploaded one too (issues #4742, #4915).
         provided = provided_set(all_plugins)
         sem = asyncio.Semaphore(_CATALOG_CONCURRENCY)
 
@@ -975,7 +978,12 @@ class ListPluginDependencies:
                     dependency_type=dep.dependency_type,
                     project_title=project_title,
                     project_slug=project_slug,
-                    installed=provided.has_project(dep.project_id, project_slug),
+                    installed=provides_dependency(
+                        provided,
+                        dep.project_id,
+                        () if project_slug is None else (project_slug,),
+                        enabled=False,
+                    ),
                 )
 
         results = await asyncio.gather(

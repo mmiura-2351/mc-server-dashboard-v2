@@ -1763,7 +1763,7 @@ backend support; the tab body also self-guards with an "unsupported" notice).
   (`GET …/plugins/{id}/dependencies`) listing each dependency as
   required/optional and installed/missing. A dependency is installed when a
   plugin on the server is that catalog project, or provides a mod id equal to
-  the project's slug, as a jar uploaded by hand may (#4742).
+  the project's id or slug, as a jar uploaded by hand may (#4742, #4915).
 - Install (`plugin:manage`): local `.jar` upload with a progress bar
   (`POST …/plugins`, multipart); **Browse** opens the Modrinth catalog modal — a
   debounced search (`GET …/catalog/search`) whose hits open a project detail
