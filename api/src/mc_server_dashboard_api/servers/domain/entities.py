@@ -63,7 +63,8 @@ class Server:
     game_port: int | None = None
     # The public Bedrock UDP port (issue #1541), allocated from the dedicated UDP
     # window when Geyser is detected among the server's plugins and released on
-    # Geyser uninstall. ``None`` is the not-Bedrock-enabled state -- non-None *is*
+    # Geyser uninstall or on a backup restore that leaves no Geyser (issue
+    # #4823). ``None`` is the not-Bedrock-enabled state -- non-None *is*
     # Bedrock-enabled, there is no separate boolean. Unique deployment-wide.
     bedrock_port: int | None = None
     # The relay slug (issue #955): a DNS-label string unique deployment-wide,
@@ -151,10 +152,10 @@ class Server:
         ``updated_at`` is bumped by every such write (``update`` and
         ``update_lifecycle``), not by an observed-state report, a release or a
         hold's record: an operator start, and also an edit, a rename, a Geyser
-        install or removal that moves the Bedrock port, the Bedrock gate-flip
-        sweep, and a restart the Worker then refuses. Each such write re-arms
-        one restart, which fails the same way and is reported again, so it costs
-        one more attempt, never a loop. The
+        install or removal or a backup restore that moves the Bedrock port, the
+        Bedrock gate-flip sweep, and a restart the Worker then refuses. Each
+        such write re-arms one restart, which fails the same way and is reported
+        again, so it costs one more attempt, never a loop. The
         start case is what this protects: after a stop and start the row reads
         ``crashed`` with the old reason until the Worker reports the new launch,
         and a start whose answer was lost there is owed a replay.

@@ -38,12 +38,12 @@ from mc_server_dashboard_api.servers.application.plugin_validation import (
     PluginValidation,
     validate_plugin_set,
 )
-from mc_server_dashboard_api.servers.application.schedule_runner import (
-    _is_storage_backend_error,
-)
 from mc_server_dashboard_api.servers.application.spooled_upload import (
     hexdigest_off_loop,
     size_of,
+)
+from mc_server_dashboard_api.servers.application.storage_backend_errors import (
+    is_storage_backend_error,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.entities import Server
@@ -371,7 +371,7 @@ async def undo_on_failure(
         answer: Exception = exc
         if isinstance(
             exc, ServerFileStorageUnavailableError
-        ) or _is_storage_backend_error(exc):
+        ) or is_storage_backend_error(exc):
             try:
                 if await _read_back(landed):
                     _LOG.warning(

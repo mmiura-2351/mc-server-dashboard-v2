@@ -524,7 +524,8 @@ it. The writes are:
   until the Worker reports the new launch, and a start whose answer was lost
   there is still re-sent.
 - a server edit (PATCH, including a rename).
-- a Geyser install or removal that moves the server's Bedrock port.
+- a Geyser install or removal, or a backup restore, that moves the server's
+  Bedrock port.
 - the Bedrock gate-flip sweep.
 - a restart the Worker refuses.
 
