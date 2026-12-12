@@ -25,6 +25,7 @@ import pytest
 
 from mc_server_dashboard_api.storage.adapters import object_store
 from mc_server_dashboard_api.storage.adapters.fs import _CappedTarGz
+from mc_server_dashboard_api.storage.adapters.object_client import _iter_body
 from mc_server_dashboard_api.storage.adapters.object_store import (
     S3Object,
     _archive_file_member_streams,
@@ -34,6 +35,7 @@ from mc_server_dashboard_api.storage.adapters.object_store import (
     _snapshot_file_members,
     _write_backup_targz,
 )
+from mc_server_dashboard_api.storage.domain.errors import ArchiveTooLargeError
 from tests.storage.helpers import tar_bytes
 
 # The walks open their tar with ``tarfile.TarFile`` itself (issue #3931).
@@ -261,7 +263,7 @@ _JOBS: list[tuple[str, str]] = [
     ("archive_file_member_streams", "next"),
     ("archive_file_member_streams", "member_read"),
     ("file_parts", "read"),
-    ("write_backup_targz", "addfile"),
+    ("write_backup_targz", "addheader"),
     # The end-of-archive marker, written once every member is in (issue #3859).
     ("write_backup_targz", "close"),
 ]
@@ -285,6 +287,62 @@ async def test_a_cancelled_job_keeps_its_handle_open_until_the_job_finishes(
 
     assert await asyncio.to_thread(held.closed.wait, 10)
     assert [handle.closed for handle in held.handles] == [True]
+
+
+class _Body:
+    """An aiobotocore ``StreamingBody`` double that records its close."""
+
+    def __init__(self) -> None:
+        self._data = b"A"
+        self.closed = False
+
+    async def read(self, _amt: int) -> bytes:
+        data, self._data = self._data, b""
+        return data
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _BodiesClient:
+    """Serves each body through the production ``_iter_body``, as the client does."""
+
+    def __init__(self) -> None:
+        self.bodies: list[_Body] = []
+
+    async def get_object(self, _key: str) -> AsyncGenerator[bytes, None]:
+        body = _Body()
+        self.bodies.append(body)
+        return _iter_body(body)
+
+
+@pytest.mark.parametrize("failure", ["refused", "cancelled"])
+async def test_a_member_whose_header_fails_leaves_no_object_response_open(
+    failure: str, held: _Held, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Closing a body generator that never started skips its ``finally``, so a
+    # response opened before its member's header failed was left open (#4816).
+    client = _BodiesClient()
+    now = dt.datetime.now(dt.UTC)
+    objs = [
+        S3Object(key=f"snap/{name}", size=1, last_modified=now)
+        for name in ("a.txt", "b.txt")
+    ]
+
+    async def _run(path: Path) -> None:
+        await _write_backup_targz(client, "snap/", objs, path, max_entries=1)  # type: ignore[arg-type]
+
+    if failure == "refused":
+        # The second member is one past ``max_entries``.
+        with pytest.raises(ArchiveTooLargeError):
+            await _run(spool)
+    else:
+        _patch_backup_writer(monkeypatch, held, "addheader")
+        await _cancel_while_held(_run, spool, held)
+        held.resume.set()
+        assert await asyncio.to_thread(held.closed.wait, 10)
+
+    assert [body for body in client.bodies if not body.closed] == []
 
 
 async def _until_set(event: threading.Event) -> None:

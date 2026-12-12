@@ -711,10 +711,14 @@ export interface paths {
          *     ``path_too_deep``, one with a component past 255 bytes in UTF-8
          *     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
          *     refused before the row is created. The characters the files-API writes refuse
-         *     are not refused here: an export carries the names its working set held. A
-         *     member whose name carries a C0 control character or DEL, which no path in a
-         *     working set may carry, is 422 ``invalid_archive``, refused before the row is
-         *     created too (issue #4008), and so is a member that names the working-set
+         *     are not refused here: an export carries the names its working set held,
+         *     except that it leaves out a file whose own name carries a C0 control
+         *     character or DEL, and a name that is not UTF-8, and logs a ``WARNING``
+         *     naming each (issues #4814, #4586). A
+         *     member whose name carries a C0 control character or DEL, which the write that
+         *     publishes the member refuses (STORAGE.md Section 6), is 422
+         *     ``invalid_archive``, refused before the row is created too (issue #4008),
+         *     and so is a member that names the working-set
          *     root, ``.`` say (issue #4002), or one below a path another member is the file
          *     at, ``a/b`` beside ``a`` (issue #4255).
          *
@@ -803,8 +807,9 @@ export interface paths {
          *
          *     **Error precedence (issue #115).** Validation runs first: config-bounds
          *     (``config_too_large`` / ``config_invalid_shape`` / ``config_null_value``),
-         *     a retired config key (``retired_config_key``), the cadence-override floor/shape
-         *     (``invalid_snapshot_interval``), and the game-port range
+         *     a retired config key (``retired_config_key``), the cadence-override
+         *     floor/maximum/shape (``invalid_snapshot_interval``; the maximum is one year,
+         *     31536000 seconds, issue #4940), and the game-port range
          *     (``port_out_of_range``) are 422 and are evaluated before any state gating.
          *     Only then does the state gate apply: an edit that requires the server to be at
          *     rest but finds it running is 409 (``server_not_stopped``). So a below-floor

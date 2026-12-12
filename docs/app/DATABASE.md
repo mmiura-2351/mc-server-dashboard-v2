@@ -524,7 +524,7 @@ here when it is added, so the blob does not accumulate undocumented keys.
 | `resolved_jar_sha256` | string (JAR content hash) | **system** — written by the start use case when a JAR is resolved; hidden from the config-overrides editor and never operator-settable |
 | `resolved_jar_source` | string (source fingerprint) | **system** — written by the start use case alongside `resolved_jar_sha256`; records the catalog's published digest or URL so a subsequent start can detect upstream updates without re-downloading. Format: `"{algorithm}:{hash}"` (e.g. `sha1:ab…`, `sha256:cd…`) or `"url:{download_url}"` (Fabric) |
 | `delivered_jar_sha256` | string (JAR content hash) | **system** — written by a start once its hydrate, which carried `resolved_jar_sha256`, has landed on the Worker; the JAR-change warning of a start that skips the hydrate compares against it ([`STORAGE.md`](STORAGE.md) Section 8, "JAR posture") |
-| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor |
+| `snapshot_interval_seconds` | integer seconds | **operator** — per-server snapshot-cadence override (FR-DATA-7), clamped up to the configured floor; at most 31,536,000 (one year), and a larger value is refused (`422`, issue #4940) |
 | `memory_limit_mb` | integer mebibytes (MiB) | **operator** — per-server memory limit; absent means no limit (the JVM heap stays at its default). The worker derives the JVM heap from it; the `container` driver also enforces it as a *hard* ceiling (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 | `cpu_millis` | integer millicores (1000 = one core) | **operator** — per-server CPU allocation; absent means no allocation (the driver's default share). A **soft, rough relative share** (owner decision), not a hard cap; the `container` driver translates it to a relative weight `CPUShares` that bites only under contention (see [`CONFIGURATION.md`](CONFIGURATION.md) Section 6.3) |
 
@@ -615,9 +615,11 @@ connected. It skips the server while the Worker is disconnected, and it skips
 a crash whose `crash_reason` the Worker does not retry
 (`forge_install_out_of_memory`, `forge_install_java_incompatible`) when that
 crash is newer than the row's `updated_at` (`observed_at > updated_at`), since
-the next attempt fails the same way. `updated_at` is bumped by every write to
-the row, not only an intent commit, so any such write after the crash re-arms
-one restart ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6 lists them).
+the next attempt fails the same way. An intent commit or an edit of the row
+bumps `updated_at`, so any such write after the crash re-arms one restart
+([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6 lists them). A narrow write
+leaves it as it is: an observed-state write, a backup-retention change, a pin
+change or a working-set condition.
 The server read and the status snapshot report the same rule as
 `crash_not_restarted`. A stop of a crashed
 server leaves `observed=crashed`. The Worker no
