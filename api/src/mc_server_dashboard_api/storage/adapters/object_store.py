@@ -3533,8 +3533,12 @@ async def _write_backup_targz(
             info = tarfile.TarInfo(name=name)
             info.size = obj.size
             left = obj.size
+            # The header goes before the body is opened. Closing the body's
+            # generator before its first read skips the ``finally`` that closes
+            # the response, so a header refused or cancelled after the open
+            # would leave the object's response open.
+            await jobs.run(archive.tar.addheader, info)
             async with aclosing(await client.get_object(obj.key)) as body:
-                await jobs.run(archive.tar.addheader, info)
                 async for chunk in body:
                     # Past the listed size is left out, as ``addfile`` left it.
                     if part := chunk[:left]:
