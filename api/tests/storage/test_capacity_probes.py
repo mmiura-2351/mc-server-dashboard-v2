@@ -85,6 +85,17 @@ async def test_seaweedfs_probe_reads_status_and_a_missing_free_is_a_full_disk(
 
 
 @pytest.mark.asyncio
+async def test_a_status_body_nested_past_the_parser_is_a_failed_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ``json.loads`` raises RecursionError, not ValueError, here (issue #4866).
+    _serve(monkeypatch, b"[" * 200000 + b"]" * 200000)
+
+    with pytest.raises(CapacityProbeError):
+        await SeaweedVolumeCapacityProbe("http://seaweedfs:8080").read()
+
+
+@pytest.mark.asyncio
 async def test_statvfs_probe_reports_the_root_filesystem(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
