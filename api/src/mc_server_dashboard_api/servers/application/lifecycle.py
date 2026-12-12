@@ -883,7 +883,8 @@ class StartServer:
                 # A Worker holds the working set torn (issue #3204): it would
                 # refuse the launch, and another Worker would boot the store's
                 # copy and leave the set behind. Refused whatever the server's
-                # pin (issue #4096), before anything is written or placed.
+                # pin (issue #4096), before anything is written or placed. A
+                # mark written after this read is met at the flip (issue #4809).
                 raise WorkingSetTornError(str(server_id.value))
             if server.desired_state is DesiredState.RUNNING:
                 raise InvalidLifecycleTransitionError(str(server_id.value))
@@ -978,6 +979,15 @@ class StartServer:
                     # commit, a stop and a newer start on the same Worker could both
                     # fit in before it.
                     stop_intent_count = self.stop_intents.current(server_id)
+                    # The torn mark again, under the row's lock (issue #4809): a
+                    # Worker's registration may have marked the server since the
+                    # read above, while the JAR was ensured, and the
+                    # compare-and-set below does not look at the mark. Nothing is
+                    # placed or dispatched, but the EULA and the owed player-group
+                    # files above may be written.
+                    torn = await self.uow.servers.lock_working_set_torn(server_id)
+                    if torn is not None:
+                        raise WorkingSetTornError(str(server_id.value))
                     applied = await self.uow.servers.update_lifecycle(
                         server,
                         expected_from=DesiredState.STOPPED,
@@ -1301,7 +1311,8 @@ class StartServer:
             if server.working_set_torn_worker_id is not None:
                 # Held until a platform admin clears it (issue #3204), as in
                 # ``__call__``. The reconciler selects no marked row; this covers
-                # a mark written since it read the row.
+                # a mark written since it read the row, and the flip covers one
+                # written after this read (issue #4809).
                 raise WorkingSetTornError(str(server_id.value))
             # Make the owed player-group file changes first, as ``__call__`` does
             # (issue #3223): this path always hydrates, so the store is what gets
@@ -1345,6 +1356,10 @@ class StartServer:
                     # Read before this placement's intent exists, as ``__call__``
                     # does (issue #3739).
                     stop_intent_count = self.stop_intents.current(server_id)
+                    # The torn mark again, as in ``__call__`` (issue #4809).
+                    torn = await self.uow.servers.lock_working_set_torn(server_id)
+                    if torn is not None:
+                        raise WorkingSetTornError(str(server_id.value))
                     applied = await self.uow.servers.update_lifecycle(
                         server,
                         expected_from=DesiredState.RUNNING,
@@ -1902,8 +1917,14 @@ class StartServer:
         # only. A stop may have released the row meanwhile and a newer start
         # placed it on this same Worker, whose hydrate has not landed (r2 review).
         # So the clear runs only once the re-read passes the compare, and its write
-        # also asserts the row's ``updated_at`` as that read saw it. The compare
-        # runs again after the unit of work closes, for the enqueue (above).
+        # also asserts the row's ``updated_at`` as that read saw it. A settings
+        # edit or a restart moves that stamp too, and one that committed between
+        # the read and the write made the clear miss, so the start's own instance
+        # was later recorded as an adoption (issue #4800). So the re-read takes
+        # the row's lock first and holds it to the commit: such a write waits for
+        # this commit, or this read sees it. Only the re-read, the writes below and
+        # the commit run under the lock. The compare runs again after the unit of
+        # work closes, for the enqueue (above).
         #
         # A hydrate that landed also records the JAR it delivered (issue #3891):
         # the data plane injected the key the row records, so the Worker now
@@ -1922,6 +1943,7 @@ class StartServer:
         # store has not moved past the generation recorded above.
         # ``redispatch_start`` reverts nothing, as on any failure.
         async with self.uow:
+            await self.uow.servers.lock(server_id)
             current = await self.uow.servers.get_by_id(server_id)
             if current is not None and self._still_owns(
                 current, worker_id, stop_intent_count
