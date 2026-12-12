@@ -483,7 +483,9 @@ def _wrapped_pack_with_a_long_cp437_name() -> bytes:
     placeholder = "x" * 22_000
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("my-pack/pack.mcmeta", '{"pack": {"pack_format": 15}}')
+        zf.writestr(
+            "my-pack/pack.mcmeta", '{"pack": {"pack_format": 15, "description": "x"}}'
+        )
         zf.writestr("my-pack/" + placeholder, "a")
     return buf.getvalue().replace(placeholder.encode(), b"\xb0" * len(placeholder))
 
@@ -1644,7 +1646,9 @@ async def test_an_upload_is_validated_repacked_and_stored_from_its_spool(
     payload = tmp_path / "upload.zip"
     sound = random.randbytes(_STREAMED_BYTES)
     with zipfile.ZipFile(payload, "w") as pack:
-        pack.writestr("MyPack/pack.mcmeta", '{"pack": {"pack_format": 15}}')
+        pack.writestr(
+            "MyPack/pack.mcmeta", '{"pack": {"pack_format": 15, "description": "x"}}'
+        )
         pack.writestr("MyPack/assets/minecraft/sounds/big.ogg", sound)
     headers, body = multipart_from(
         payload, filename="my-pack.zip", fields={"display_name": "My Pack"}

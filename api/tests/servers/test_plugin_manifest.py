@@ -509,6 +509,26 @@ class TestProvidedVersions:
 
         assert meta.provided_versions == expected
 
+    def test_provided_versions_stay_within_the_budget(self) -> None:
+        # The jar's version is listed for each id it provides, so a crafted
+        # 0.68 MB jar stored 83 MB (issue #4901).
+        version = "1" + ".1" * 63
+        ids = [f"alias-{i}" for i in range(1000)]
+        jar = _make_jar(
+            {
+                "fabric.mod.json": json.dumps(
+                    {"id": "bundle", "version": version, "provides": ids}
+                )
+            }
+        )
+
+        meta = parse_manifest_at_ingest(jar, loader="fabric")
+
+        assert len(json.dumps(meta.provided_versions)) <= 64 * 1024
+        assert meta.provided_versions["bundle"] == [version]
+        # The ids past the budget have an unknown version: still provided.
+        assert meta.provides == ids
+
 
 class TestNestedJars:
     """The mods nested in a Fabric jar (issue #4745)."""
@@ -801,8 +821,6 @@ class TestInvalidJar:
         [
             pytest.param(_manifest_with_a_bad_local_header(), id="BadZipFile"),
             pytest.param(_damaged_manifest(zipfile.ZIP_DEFLATED), id="zlib.error"),
-            pytest.param(_damaged_manifest(zipfile.ZIP_BZIP2), id="OSError-bzip2"),
-            pytest.param(_damaged_manifest(zipfile.ZIP_LZMA), id="LZMAError"),
             pytest.param(_encrypted_manifest(), id="RuntimeError-encrypted"),
             pytest.param(_zip64_offset_past_any_seek(), id="OverflowError"),
             pytest.param(_utf8_flagged_undecodable_name(), id="UnicodeDecodeError"),
@@ -861,3 +879,27 @@ class TestZipSafety:
         entries: dict[str, str | bytes] = {"fabric.mod.json": bomb}
         with pytest.raises(InvalidModJarError):
             parse_manifest(_make_jar(entries), server_type="fabric")
+
+    # ``zipfile`` inflates a bzip2 or LZMA member with no limit per read, so one
+    # read could pass the size cap many times over (issue #4893). A JVM reads
+    # only stored and deflated members, so one in another method is refused
+    # before it is opened, as one past the cap is.
+    @pytest.mark.parametrize(
+        "method",
+        [
+            pytest.param(zipfile.ZIP_BZIP2, id="bzip2"),
+            pytest.param(zipfile.ZIP_LZMA, id="lzma"),
+        ],
+    )
+    def test_a_member_no_jvm_reads_is_refused_before_it_is_opened(
+        self, method: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        jar = _manifest_jar(method)
+
+        def opened(*args: object, **kwargs: object) -> NoReturn:
+            raise AssertionError("the member was opened to be decompressed")
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", opened)
+
+        with pytest.raises(InvalidModJarError):
+            parse_manifest(jar, server_type="fabric")

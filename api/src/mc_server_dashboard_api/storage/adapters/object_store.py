@@ -63,6 +63,7 @@ from pathlib import Path, PurePosixPath
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, Protocol
 
+from mc_server_dashboard_api import upstream_json
 from mc_server_dashboard_api.archive_member import (
     STORAGE_HEADER_LIMITS,
     CappedReader,
@@ -636,7 +637,7 @@ class ObjectStorage(Storage):
         if await client.head_object(key) is None:
             return None
         raw = await _read_all(client, key)
-        value: str = json.loads(raw)["snapshot"]
+        value: str = upstream_json.loads(raw)["snapshot"]
         return value
 
     async def _read_marker(
