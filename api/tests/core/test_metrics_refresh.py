@@ -120,6 +120,7 @@ def _snapshot(status: WorkerStatus) -> WorkerSnapshot:
         registered_at=now,
         last_heartbeat_at=now,
         status=status,
+        drained=False,
         offline_since=None,
         disconnected_at=None,
         assigned_count=0,

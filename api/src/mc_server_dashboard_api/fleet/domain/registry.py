@@ -58,6 +58,10 @@ class WorkerSnapshot:
     registered_at: dt.datetime
     last_heartbeat_at: dt.datetime
     status: WorkerStatus
+    # Whether an operator has drained the Worker (``Worker.draining``). Unlike
+    # ``status``, where liveness wins, it stays true while the Worker is offline
+    # (issue #4804).
+    drained: bool
     # The instant ``status`` first read OFFLINE, or ``None`` while the Worker is
     # live (``Worker.offline_since``, issue #3963).
     offline_since: dt.datetime | None

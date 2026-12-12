@@ -445,7 +445,7 @@ Execution backend: `container` (the only backend provided).
 | POST | `/versions/refresh` `[A]` | Invalidate catalog cache (`?server_type=` optional). |
 | GET | `/versions/jar-pool/stats` `[A]` · POST `/versions/jar-pool/gc` `[A]` | JAR pool size / garbage collection. |
 | GET | `/ports/available?count=` · `/ports/check/{port}` | Free-port discovery / conflict check. |
-| GET | `/workers` `[A]` | Fleet list: status, capabilities (drivers, max_servers, cpu/mem), assigned_count, heartbeat. |
+| GET | `/workers` `[A]` | Fleet list: status, `drained`, capabilities (drivers, max_servers, cpu/mem), assigned_count, heartbeat. `status` is `online`, `draining` or `offline`, and liveness wins: a drained worker that has disconnected or missed its heartbeats reads `offline`. `drained` is the drain flag on its own, true from a drain until it is cleared, also while the worker is offline (#4804). |
 | PUT / DELETE | `/workers/{wid}/drain` `[A]` | Set / clear drain. Set MARKS the worker's running servers `desired=stopped` and returns `servers_stopped` (the count marked, not yet stopped); the reconciler then stops each + takes the final snapshot ASYNCHRONOUSLY (on the first reconciler tick once [`reconciler.grace_seconds`](../app/CONFIGURATION.md#56-divergence-reconciler) has elapsed since the drain (or since a later worker report for that server), so 660–720 s after the drain at the stock 660 s grace and 60 s `reconciler.interval_seconds`) and only while the worker stays connected — keep the worker up until convergence. If the worker disconnects first and stays gone, the reconciler releases each server `reconciler.grace_seconds` after the disconnect (the disconnect restarts the wait; after an API restart, no earlier than the API start plus `reconciler.grace_seconds`) without its final snapshot: the snapshot is skipped, not deferred, so a later start on another worker begins from the server's last published snapshot. If the drained worker comes back, is un-drained and is given the server again, the start reuses the scratch that worker kept, when it is at least as new as the store, instead of hydrating. Confirm convergence PER SERVER (each reaching unassigned, at `observed=stopped`, `crashed` for one that crashed, or `unknown` when its worker went away first), NOT by assigned load: drain decrements the load synchronously, so it drops to 0 before any stop runs. An operator stop of such a server skips the wait and stops it at once (`…/{sid}/stop`). Clear only re-enables placement (does not restart them; un-draining before convergence transiently oversubscribes the worker). Drain is persisted: it survives an API restart as well as a worker reconnect, and a drained worker re-registers `draining` until cleared. Set and clear answer `404` for a worker that has not registered with the running API, so a worker that went away before an API restart can no longer be drained; move its servers with a stop and a start instead ([CONFIGURATION.md](../app/CONFIGURATION.md#56-divergence-reconciler) Section 5.6, "A Worker that never reconnects"). A server pinned to the drained worker (`…/{sid}/worker`) is stopped too but starts nowhere else: its start is `409 pinned_worker_unavailable` until the drain is cleared or a platform admin changes the pin (#4096). |
 | GET | `/audit` `[A]` | Global audit (`community`, `operation`, `actor`, `since`, `until`, `limit`, `offset`). A `since` or `until` with no UTC instant is `422 validation_error`: one whose offset moves it before year 1 or past year 9999 in UTC, or one with no offset, which is read as the API host's local time, on the first or the last day of that range, as is an `offset` past 2^63-1, PostgreSQL's largest `bigint`, here and on `/communities/{cid}/audit`, `/admin/users`, `/admin/communities` and `…/{sid}/sessions` (#4521). |
 | GET | `/communities/{cid}/audit` | Community-scoped audit (same filters minus `community`). |
@@ -650,7 +650,12 @@ Right before each snapshot read, the status frames (and on the community
 stream the `servers` frames) still buffered are
 discarded: each was published, hence committed, before the read, so the
 snapshot already shows it or a newer state, and delivering one after the
-snapshot could only roll the client back. A status frame published after the
+snapshot could only roll the client back. The `metrics` frames still buffered
+are discarded with them (#4808): every sample published before the read,
+which may include one published after the status write the snapshot shows. A
+client clears its samples when a snapshot puts the server at rest, so a
+sample from before the stop, delivered after the snapshot, would show the
+server's last running numbers. A status frame published after the
 discard is delivered after the snapshot, in order; one that raced the read may
 repeat what the snapshot showed, which is harmless because status frames are
 idempotent sets. It may also be older than the snapshot — published while the
@@ -1601,6 +1606,8 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   Section 7.
 - **Workers**: table (id, version, status incl. draining, drivers,
   assigned/max, cpu/mem, heartbeat age); drain/undrain toggle with confirm.
+  The toggle follows `drained`, not the status: an offline Worker that is
+  drained shows a `drained` tag beside its status and offers Undrain (#4804).
   A Worker with no cap (`max_servers` 0) shows its load as `assigned / ∞`, on
   this page and in the Overview's fleet table (#4540).
 - **Versions**: per-type catalog freshness, refresh button (all or one type);

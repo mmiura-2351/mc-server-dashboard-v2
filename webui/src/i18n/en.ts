@@ -1542,7 +1542,7 @@ export const en = {
   // Import tab.
   "serverCreate.import.heading": "Import from a ZIP export",
   "serverCreate.import.hint":
-    "Upload a ZIP exported from another instance. The name below applies; the EULA is never carried over.",
+    "Upload a ZIP exported from another instance. The name below applies; the source server's EULA acceptance carries over with its files.",
   "serverCreate.import.fileLabel": "Export archive (.zip)",
   "serverCreate.import.submit": "Import server",
   "serverCreate.import.importing": "Importing…",
@@ -2159,6 +2159,8 @@ export const en = {
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "Drain",
   "admin.workers.undrain": "Undrain",
+  // Beside the status of a drained Worker that is offline (#4804).
+  "admin.workers.drainedTag": "drained",
   "admin.workers.drainDialogTitle": "Drain worker",
   "admin.workers.drainDialogBody":
     "Draining stops new placements on this worker and stops its running servers with a final snapshot so they can be restarted elsewhere.",

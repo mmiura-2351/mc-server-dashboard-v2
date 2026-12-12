@@ -1332,7 +1332,7 @@ export const ja: Record<TranslationKey, string> = {
   // Import tab.
   "serverCreate.import.heading": "ZIPエクスポートからインポート",
   "serverCreate.import.hint":
-    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。EULAは引き継がれません。",
+    "別のインスタンスからエクスポートしたZIPをアップロードします。下記の名前が適用されます。元のサーバーのEULAへの同意は、そのファイルとともに引き継がれます。",
   "serverCreate.import.fileLabel": "エクスポートアーカイブ（.zip）",
   "serverCreate.import.submit": "サーバーをインポート",
   "serverCreate.import.importing": "インポートしています…",
@@ -1924,6 +1924,7 @@ export const ja: Record<TranslationKey, string> = {
   "admin.workers.cpuCores": "c",
   "admin.workers.drain": "ドレイン",
   "admin.workers.undrain": "ドレイン解除",
+  "admin.workers.drainedTag": "ドレイン済み",
   "admin.workers.drainDialogTitle": "Workerをドレイン",
   "admin.workers.drainDialogBody":
     "ドレインすると、このWorkerへの新規配置を停止し、稼働中のサーバーを最終スナップショットとともに停止して、別の場所で再起動できるようにします。",

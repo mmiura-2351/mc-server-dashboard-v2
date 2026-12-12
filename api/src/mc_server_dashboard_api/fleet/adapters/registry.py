@@ -346,6 +346,7 @@ class InMemoryWorkerRegistry(WorkerRegistry):
             registered_at=worker.registered_at,
             last_heartbeat_at=worker.last_heartbeat_at,
             status=worker.status(now=now, timeout=self._timeout),
+            drained=worker.draining,
             offline_since=worker.offline_since(now=now, timeout=self._timeout),
             disconnected_at=worker.disconnected_at,
             # The read view reflects the same load placement sees: committed
