@@ -3,7 +3,8 @@
 Honors an inbound ``X-Correlation-ID`` (so a request can be traced across the
 reverse proxy and the Worker control plane) and otherwise mints one. The value
 is bound to the logging context while the app handles the request and while the
-server writes its access line, and echoed back on the response.
+server writes its access line or logs an exception that escaped the app, and
+echoed back on the response.
 
 The security-headers middleware stamps defence-in-depth headers (CSP,
 X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy) on every response,
@@ -23,6 +24,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mc_server_dashboard_api.docs import SWAGGER_INIT_SCRIPT_CSP_HASH
+from mc_server_dashboard_api.http_problem import unhandled_exception_handler
 from mc_server_dashboard_api.logging import correlation_id
 
 _HEADER = "X-Correlation-ID"
@@ -39,6 +41,14 @@ class CorrelationIdMiddleware:
     Every other ``send`` and every ``receive`` reaches uvicorn with the ID
     unbound: finishing a response or resuming the read there schedules the
     connection's next request, which would inherit this request's ID otherwise.
+
+    An exception that leaves the app is logged under the ID too (issue #4907).
+    Before the response starts, this middleware answers it with the app's
+    catch-all handler, and its answer leaves like any other response. Any other
+    exception, a response already started or a client disconnect (issue #2161),
+    leaves with the ID still bound, so the server logs it under the ID. The
+    server then closes the connection, and its own 500 says ``Connection:
+    close``, so no later request on it can inherit the ID.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -49,6 +59,7 @@ class CorrelationIdMiddleware:
             await self.app(scope, receive, send)
             return
         cid = Headers(scope=scope).get(_HEADER) or uuid.uuid4().hex
+        started = False
 
         async def receive_unbound() -> Message:
             token = correlation_id.set(None)
@@ -58,7 +69,9 @@ class CorrelationIdMiddleware:
                 correlation_id.reset(token)
 
         async def send_with_id(message: Message) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 MutableHeaders(scope=message)[_HEADER] = cid
                 await send(message)
                 return
@@ -71,8 +84,13 @@ class CorrelationIdMiddleware:
         token = correlation_id.set(cid)
         try:
             await self.app(scope, receive_unbound, send_with_id)
-        finally:
-            correlation_id.reset(token)
+        except Exception as exc:
+            if started:
+                raise
+            # Re-raises a client disconnect.
+            response = await unhandled_exception_handler(Request(scope), exc)
+            await response(scope, receive_unbound, send_with_id)
+        correlation_id.reset(token)
 
 
 async def strip_no_content_body_headers_middleware(

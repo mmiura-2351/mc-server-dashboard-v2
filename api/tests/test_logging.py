@@ -10,12 +10,14 @@ import threading
 import time
 import warnings
 import weakref
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 
 import httpx2
 import pytest
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from mc_server_dashboard_api.app import create_app
@@ -683,17 +685,13 @@ _ACCESS_ARGS = ('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/x", "1.1",
 _ACCESS_LINE = 'INFO uvicorn.access 127.0.0.1:5000 - "GET /x HTTP/1.1" 200'
 
 
-def _serve_main_app(
-    monkeypatch: pytest.MonkeyPatch,
-    paths: list[tuple[str, str]],
-    headers: dict[str, str] | None = None,
-) -> None:
-    """Serve ``create_app`` under a real uvicorn and GET each (listener, path).
+@contextmanager
+def _main_app_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, int]]:
+    """Serve ``create_app`` under a real uvicorn; yield each listener's port.
 
     Built the way ``serve.py`` builds it: uvicorn's default ``Config`` (its own
-    ``dictConfig``) first, then the app factory. ``listener`` is ``"api"`` or
-    ``"metrics"``; the metrics listener is enabled on a loopback port. Each GET
-    sends ``headers``.
+    ``dictConfig``) first, then the app factory. The listeners are ``"api"`` and
+    ``"metrics"``; the metrics listener is enabled on a loopback port.
     """
 
     monkeypatch.setenv("MCD_API_LOG__FORMAT", "text")
@@ -716,21 +714,31 @@ def _serve_main_app(
             assert thread.is_alive(), "the API server did not start"
             assert time.monotonic() < deadline, "the API server did not start"
             time.sleep(0.01)
-        ports = {
+        yield {
             "api": sock.getsockname()[1],
             "metrics": apps[0].state.metrics_listener.port,
         }
+    finally:
+        server.should_exit = True
+        thread.join(timeout=30)
+        sock.close()
+    assert not thread.is_alive(), "the API server did not stop"
+
+
+def _serve_main_app(
+    monkeypatch: pytest.MonkeyPatch,
+    paths: list[tuple[str, str]],
+    headers: dict[str, str] | None = None,
+) -> None:
+    """GET each (listener, path) of :func:`_main_app_server`, sending ``headers``."""
+
+    with _main_app_server(monkeypatch) as ports:
         for listener, path in paths:
             httpx2.get(
                 f"http://127.0.0.1:{ports[listener]}{path}",
                 headers=headers,
                 timeout=10.0,
             )
-    finally:
-        server.should_exit = True
-        thread.join(timeout=30)
-        sock.close()
-    assert not thread.is_alive(), "the API server did not stop"
 
 
 @pytest.mark.usefixtures("_restore_logging")
@@ -769,6 +777,75 @@ def test_the_access_line_carries_the_request_correlation_id(
     ]
     assert len(access) == 1
     assert access[0].endswith(" correlation_id=probe-cid")
+
+
+async def _fail_after_first_chunk() -> AsyncIterator[bytes]:
+    yield b"first"
+    raise RuntimeError("probe body failure")
+
+
+async def _failing_outermost_layer(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Stand in for the app's outermost ``http`` middleware, and fail in it."""
+
+    if request.url.path == "/api/probe/fail":
+        raise RuntimeError("probe failure")
+    if request.url.path == "/api/probe/fail-mid-body":
+        return StreamingResponse(_fail_after_first_chunk())
+    return await call_next(request)
+
+
+def _exchange(port: int, data: bytes) -> None:
+    """Write ``data`` on a new connection to ``port`` and read until it closes."""
+
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
+        conn.sendall(data)
+        while conn.recv(65536):
+            pass
+
+
+@pytest.mark.usefixtures("_restore_logging")
+def test_an_exception_past_every_handler_is_logged_under_the_request_id(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Such an exception reaches uvicorn's own handling of the request, which
+    # logs it and answers its 500 (issue #4907).
+    monkeypatch.setattr(
+        "mc_server_dashboard_api.app.strip_no_content_body_headers_middleware",
+        _failing_outermost_layer,
+    )
+    with _main_app_server(monkeypatch) as ports:
+        # The malformed request behind it on the same connection is logged by
+        # uvicorn alone, under whatever ID the connection carries on with.
+        _exchange(
+            ports["api"],
+            b"GET /api/probe/fail HTTP/1.1\r\nHost: x\r\nX-Correlation-ID: cid-a\r\n"
+            b"\r\nMALFORMED\r\n\r\n",
+        )
+        _exchange(
+            ports["api"],
+            b"GET /api/probe/fail-mid-body HTTP/1.1\r\nHost: x\r\n"
+            b"X-Correlation-ID: cid-b\r\n\r\n",
+        )
+
+    lines = [
+        re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:N", line)
+        for line in capsys.readouterr().err.splitlines()
+        if "correlation_id=cid-" in line or "Invalid HTTP request" in line
+    ]
+    assert lines == [
+        "ERROR mc_server_dashboard_api.http_problem unhandled exception serving "
+        "GET /api/probe/fail correlation_id=cid-a",
+        'INFO uvicorn.access 127.0.0.1:N - "GET /api/probe/fail HTTP/1.1" 500 '
+        "correlation_id=cid-a",
+        "WARNING uvicorn.error Invalid HTTP request received.",
+        'INFO uvicorn.access 127.0.0.1:N - "GET /api/probe/fail-mid-body HTTP/1.1" '
+        "200 correlation_id=cid-b",
+        "ERROR mc_server_dashboard_api.http_problem unhandled exception serving "
+        "GET /api/probe/fail-mid-body correlation_id=cid-b",
+        "ERROR uvicorn.error Exception in ASGI application\\n correlation_id=cid-b",
+    ]
 
 
 @pytest.mark.usefixtures("_restore_logging")
