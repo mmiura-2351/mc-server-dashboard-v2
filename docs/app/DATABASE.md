@@ -488,7 +488,7 @@ config, **desired** state, last-known **observed** state, and assigned Worker.
 | `server_type` | text | `vanilla` / `paper` / `fabric` / `forge` (CHECK enum). All are resolvable by the version catalog (forge resolves to the installer JAR — the worker runs `--installServer` on first start) |
 | `config` | jsonb | server configuration blob (properties, JVM args, plus the reserved keys catalogued below) |
 | `game_port` | integer nullable | the Minecraft game port, assigned at create from the configured range (CONFIGURATION.md Section 5.8) and **unique deployment-wide**. Nullable at the schema level only: every API path (create, import) assigns a port, so a row without a tracked port can arise only outside the API (direct SQL); such a row is excluded from the taken-port set, and Postgres treats `NULL`s as distinct so they never collide |
-| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
+| `bedrock_port` | integer nullable | the server's public Bedrock **UDP** port, allocated from the dedicated UDP window (CONFIGURATION.md Section 5.8) when Geyser is detected among the server's plugins and released (`NULL`) on Geyser uninstall or on a backup restore that leaves no Geyser; a server delete drops the row and with it the port. **Unique deployment-wide.** Non-`NULL` *is* the Bedrock-enabled state — there is no separate boolean |
 | `slug` | text | the relay hostname prefix (RELAY.md Section 3), e.g. `k7m2p9`. Auto-generated at create as a 6-character random lowercase-alphanumeric string (`[a-z0-9]{6}`) unless supplied, and **unique deployment-wide** (the hostname namespace is global). Renameable via the server update PATCH; released slugs are immediately reusable (RELAY.md Section 16). Validated as a lowercase DNS label (`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`) with a reserved-word list (`www`, `api`, `relay`, …). NOT NULL: every row carries one |
 | `backup_retention` | jsonb nullable | the scheduled-backup retention policy: `{"keep_last": N}` (keep the newest N, N ≥ 1) **or** `{"daily": D, "weekly": W, "monthly": M}` (keep the newest scheduled backup per UTC calendar day / ISO week / calendar month over those windows; each ≥ 0, at least one > 0). Rows are chosen as keepers in three ranks: first those whose `size_bytes` is recorded and whose `health` is `healthy`, `unknown` or `unreadable`, then a `quarantined` row whose `size_bytes` is recorded, then a row whose `size_bytes` is NULL, whatever its `health`; a row keeps only a slot or bucket no row of a rank above it is left to fill (Section 8). A SQL `NULL` or a JSON `null` means no retention (the API writes the latter: the column binds `None` as JSON `null`) — scheduled backups accumulate unbounded. Applies **only** to `source = scheduled` backup rows (Section 8); manual / uploaded / event rows are never auto-pruned. Validated in the domain (`RetentionPolicy`), not by a CHECK — the free-form `config` posture |
 | `desired_state` | text | what the operator wants: `running` / `stopped` (CHECK enum) |
@@ -1067,8 +1067,9 @@ the delete leaves the row without its jar until a repeat, which finds the jar
 gone and deletes the row.
 
 A server whose plugin set carries Geyser is what drives `server.bedrock_port`
-allocation (Section 7): the port is allocated on detection and released on
-uninstall ([`BEDROCK.md`](BEDROCK.md), [`CONFIGURATION.md`](CONFIGURATION.md)
+allocation (Section 7): the port is allocated on detection, a backup restore's
+included, and released on uninstall or on a backup restore that leaves no
+Geyser ([`BEDROCK.md`](BEDROCK.md), [`CONFIGURATION.md`](CONFIGURATION.md)
 Section 5.13).
 
 ---
@@ -1387,8 +1388,9 @@ Backup restore is the exception: any failure after its publish records `error`.
 That covers 503 `seed_failed`, 503 `plugin_reconcile_incomplete`, 503
 `publish_incomplete` from a store that failed after its flip, 503
 `publish_unknown` from one that could not confirm its flip (#3564), 503
-`restore_incomplete` from a lifecycle lock lost after it (#3927), and an
-unmapped 500. When the published backup was a forced corrupt one, that `error`
+`restore_incomplete` from a lifecycle lock lost after it (#3927), 503
+`bedrock_port_range_exhausted` and 409 `bedrock_port_taken` from a restored
+Geyser that found no Bedrock port (#4823), and an unmapped 500. When the published backup was a forced corrupt one, that `error`
 is recorded as `backup:force_restore`, not `backup:restore` (#3269).
 Server delete is the other exception: its working-set prune and archive deletes
 come before the row delete's commit. A failure after the prune passed its

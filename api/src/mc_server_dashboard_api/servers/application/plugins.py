@@ -300,6 +300,28 @@ async def allocate_bedrock_port_if_geyser(
     await uow.servers.update(server)
 
 
+async def release_bedrock_port_if_no_geyser(
+    uow: UnitOfWork, *, server: Server, now: dt.datetime
+) -> None:
+    """Release the server's Bedrock port once no Geyser is left (issue #1541).
+
+    Removing Geyser switches the server Bedrock-off: when none of the server's
+    plugin rows, as the transaction now holds them, is Geyser, its
+    ``bedrock_port`` is set back to NULL in the same transaction. Unconditional
+    on the deployment gate: a port allocated while the gate was on must not leak
+    if the gate is off now.
+    """
+
+    if server.bedrock_port is None:
+        return
+    remaining = await uow.plugins.list_for_server(server.id)
+    if any(is_geyser_plugin(p) for p in remaining):
+        return
+    server.bedrock_port = None
+    server.updated_at = now
+    await uow.servers.update(server)
+
+
 @contextlib.asynccontextmanager
 async def undo_on_failure(
     uow: UnitOfWork,
@@ -900,14 +922,11 @@ class RemovePlugin:
                     )
                 await self.uow.plugins.delete(plugin_id)
                 # Release the Bedrock port when the last Geyser leaves (issue
-                # #1541). Unconditional on the deployment gate: a port allocated
-                # while the gate was on must not leak if the gate is off now.
-                if server.bedrock_port is not None and is_geyser_plugin(plugin):
-                    remaining = await self.uow.plugins.list_for_server(server_id)
-                    if not any(is_geyser_plugin(p) for p in remaining):
-                        server.bedrock_port = None
-                        server.updated_at = self.clock.now()
-                        await self.uow.servers.update(server)
+                # #1541).
+                if is_geyser_plugin(plugin):
+                    await release_bedrock_port_if_no_geyser(
+                        self.uow, server=server, now=self.clock.now()
+                    )
                 await self.uow.commit()
 
 

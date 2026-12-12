@@ -123,6 +123,8 @@ from mc_server_dashboard_api.servers.domain.errors import (
     InvalidRetentionPolicyError,
     LifecycleLockLostError,
     PluginReconcileIncompleteError,
+    PortAlreadyTakenError,
+    PortRangeExhaustedError,
     RetentionAlreadySetError,
     ServerAssignedError,
     ServerBusyError,
@@ -682,7 +684,10 @@ async def restore_backup(
     set that IS restored — retrying the restore heals both: ``seed_failed`` when
     the platform-managed ``server.properties`` keys could not be re-applied
     (#2621), ``plugin_reconcile_incomplete`` when the restored plugin directory
-    could not be read, leaving the plugin rows unreconciled (#3221). The store
+    could not be read, leaving the plugin rows unreconciled (#3221). A Geyser the
+    restored plugins hold that finds no free Bedrock port leaves them unreconciled
+    too, answering the install routes' 503 ``bedrock_port_range_exhausted``, or
+    409 ``bedrock_port_taken`` for a concurrent allocation (#4823). The store
     itself can also fail after it published, answering ``publish_incomplete``, or
     fail to confirm whether it published, answering ``publish_unknown`` (#3564);
     both steps still run over that working set. A lifecycle lock lost after the
@@ -835,6 +840,16 @@ async def restore_backup(
             # mapped 503 the caller retries (the reconciliation is idempotent;
             # re-running the restore completes it).
             raise _service_unavailable("plugin_reconcile_incomplete") from exc
+        if isinstance(exc.cause, PortRangeExhaustedError):
+            # The restored plugins hold Geyser and the Bedrock UDP window has no
+            # free port (issue #4823): the plugin rows were rolled back with the
+            # allocation. The install routes' answer; a re-run of the restore
+            # completes it once a port is free.
+            raise _service_unavailable("bedrock_port_range_exhausted") from exc
+        if isinstance(exc.cause, PortAlreadyTakenError):
+            # The UNIQUE(bedrock_port) backstop fired on a concurrent allocation
+            # (issue #4823), as on an install: a re-run re-picks a free port.
+            raise _conflict("bedrock_port_taken") from exc
         if isinstance(exc.cause, BackupRestorePublicationUnknownError):
             # The store's flip failed and no read could confirm it (issue #3564):
             # the backup may be live. A mapped 503 the caller retries; a re-run of

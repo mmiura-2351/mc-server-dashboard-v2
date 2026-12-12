@@ -181,13 +181,16 @@ describe("backupRestoreErrorPresentation", () => {
   // The backup WAS published and only a follow-up step failed (issue #3269):
   // the bare-503 arm would blame the server host, while the remedy is to retry
   // the restore.
+  // A restored Geyser that found no Bedrock port (issue #4823) is one too.
   it.each([
-    "seed_failed",
-    "plugin_reconcile_incomplete",
-    "publish_incomplete",
-    "restore_incomplete",
-  ])("names the incomplete follow-up step for a 503 %s", (reason) => {
-    const key = backupRestoreErrorPresentation(503, reason);
+    [503, "seed_failed"],
+    [503, "plugin_reconcile_incomplete"],
+    [503, "publish_incomplete"],
+    [503, "restore_incomplete"],
+    [503, "bedrock_port_range_exhausted"],
+    [409, "bedrock_port_taken"],
+  ])("names the incomplete follow-up step for a %i %s", (status, reason) => {
+    const key = backupRestoreErrorPresentation(status, reason);
     expect(key).toBe("backups.error.restoreIncomplete");
     expect(en[key]).toMatch(/restored.*retry the restore/i);
     expect(ja[key]).toMatch(/復元.*もう一度/);

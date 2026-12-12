@@ -2779,7 +2779,9 @@ def get_restore_backup(
 
     ``public_base_url`` is what the re-applied ``resource-pack`` line points at
     after a restore (issue #2621) — the same value the assign route hands
-    :class:`AssignResourcePack`.
+    :class:`AssignResourcePack`. ``bedrock_port_range`` wires the same Bedrock
+    deployment gate as the install paths and import (issue #4823), so a Geyser
+    the restore brings back allocates the server's ``bedrock_port``.
     """
 
     session_factory = create_session_factory(get_engine(request))
@@ -2793,6 +2795,7 @@ def get_restore_backup(
         file_store=file_store,
         cache=cache,
         clock=ServersSystemClock(),
+        bedrock_port_range=_bedrock_port_range(request),
         public_base_url=get_settings(request).server.public_base_url or "",
     )
 
