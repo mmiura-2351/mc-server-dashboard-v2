@@ -506,6 +506,44 @@ def test_buffered_status_older_than_the_post_gap_snapshot_is_discarded() -> None
     assert _final_state(frames) == "unknown"
 
 
+def test_buffered_metrics_older_than_the_post_gap_snapshot_are_discarded() -> None:
+    """A retained sample must not follow the snapshot that put the server at rest.
+
+    The burst overflows, so its ``stopping`` is dropped and the post-gap
+    snapshot reads ``stopped``. The sample, taken while the server still ran,
+    was buffered before that read: delivered after the snapshot, it would
+    show the stopped server's last running numbers (#4808). The log line is
+    no state the snapshot sets, so it is still delivered.
+    """
+
+    bus = InProcessRealTimeEvents(max_queue=3)
+    community, server = uuid.uuid4(), uuid.uuid4()
+    read_server = _FakeReadServer(found=True, state=ObservedState.RUNNING)
+    app = _app(bus=bus, read_server=read_server)
+    client = _client(app)
+    with client.websocket_connect(_url(community, server)) as ws:
+        _skip_snapshot(ws)
+        read_server.state = ObservedState.STOPPED
+        read_server.desired = DesiredState.STOPPED
+        publish_burst_on_app_loop(
+            client,
+            bus,
+            server_id=str(server),
+            events=[
+                RealTimeEvent(stream=EventStream.STATUS, payload={"state": "stopping"}),
+                RealTimeEvent(
+                    stream=EventStream.METRICS,
+                    payload={"cpu_millis": 900, "memory_bytes": 1, "player_count": 5},
+                ),
+                RealTimeEvent(stream=EventStream.STATUS, payload={"state": "stopped"}),
+                RealTimeEvent(stream=EventStream.LOG, payload={"line": "end"}),
+            ],
+        )
+        frames = _drain_until_log(ws, "end")
+    assert [frame["stream"] for frame in frames] == ["gap", "snapshot", "log"]
+    assert frames[1]["payload"]["state"] == "stopped"  # type: ignore[index]
+
+
 def test_gap_that_dropped_no_status_reads_no_snapshot() -> None:
     """A log flood overflowing a slow client must not cost a DB read per gap.
 
