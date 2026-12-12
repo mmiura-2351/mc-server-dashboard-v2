@@ -19,9 +19,9 @@ Five finding kinds:
   Modrinth-sourced plugin (issue #1321) whose project is not present anywhere in
   the set. Catalog deps live in a different namespace from manifest deps: they
   are keyed by ``project_id`` and satisfied when some installed plugin has a
-  matching ``source_project_id``, or when a slug any plugin stored for the
-  project is a manifest id the set provides, as a jar uploaded by hand does
-  (issues #4742, #4915). Many mods (e.g.
+  matching ``source_project_id``, or when the project id, or a slug any plugin
+  stored for the project, is a manifest id the set provides, as a jar uploaded
+  by hand does (issues #4742, #4915). Many mods (e.g.
   Roughly Enough Items) declare deps only in their Modrinth metadata, not the
   jar manifest, so this surfaces what the manifest-driven ``missing_deps``
   cannot. Captured at ingest. As for ``missing_deps``, only an enabled plugin
@@ -61,9 +61,9 @@ from dataclasses import dataclass, field
 from mc_server_dashboard_api.servers.application.catalog_deps import (
     ProvidedSet,
     catalog_dep_slugs,
-    has_catalog_project,
     incompatible_catalog_deps,
     provided_set,
+    provides_dependency,
     required_catalog_deps,
 )
 from mc_server_dashboard_api.servers.application.version_range import version_satisfies
@@ -246,11 +246,12 @@ def _missing_catalog_deps(
     """Flag each required Modrinth catalog dep no installed project covers.
 
     Evaluated only for Modrinth-sourced plugins (a local upload has no catalog
-    deps). A dep is satisfied when :func:`has_catalog_project` finds its
-    project, by id or by any slug a plugin stored for it, as the resolver finds
-    it (issue #4915), on an enabled plugin when the requirer is enabled (issue
-    #4744); otherwise it is a missing-dependency finding carrying the dep
-    project's slug/title for display.
+    deps). A dep is satisfied when :func:`provides_dependency` finds its
+    project, by its id as a project or as a mod id, or by any slug a plugin
+    stored for it, as the resolver finds it (issue #4915), on an enabled plugin
+    when the requirer is enabled (issue #4744); otherwise it is a
+    missing-dependency finding carrying the dep project's slug/title for
+    display.
     """
 
     slugs = catalog_dep_slugs(plugins)
@@ -258,7 +259,7 @@ def _missing_catalog_deps(
     for plugin in plugins:
         for dep in required_catalog_deps(plugin):
             project_slugs = slugs.get(dep.project_id, ())
-            if has_catalog_project(
+            if provides_dependency(
                 provided, dep.project_id, project_slugs, enabled=plugin.enabled
             ):
                 continue
@@ -268,7 +269,7 @@ def _missing_catalog_deps(
                     project_id=dep.project_id,
                     slug=dep.slug,
                     title=dep.title,
-                    disabled=has_catalog_project(
+                    disabled=provides_dependency(
                         provided, dep.project_id, project_slugs, enabled=False
                     ),
                 )

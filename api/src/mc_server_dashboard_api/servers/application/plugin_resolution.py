@@ -78,6 +78,7 @@ from mc_server_dashboard_api.servers.application.catalog_deps import (
     has_catalog_project,
     incompatible_catalog_deps,
     provided_set,
+    provides_dependency,
     required_catalog_deps,
 )
 from mc_server_dashboard_api.servers.application.plugin_validation import (
@@ -579,12 +580,8 @@ def _enabled_requirements(plugins: list[ServerPlugin]) -> set[str]:
 def _only_disabled_provide(provided: ProvidedSet, dep: _FrontierDep) -> bool:
     """Whether ``dep`` is installed, but only on disabled plugins (issue #4744)."""
 
-    installed = dep.identifier in provided.versions or has_catalog_project(
-        provided, dep.identifier, dep.slugs, enabled=False
-    )
-    loaded = dep.identifier in provided.enabled_ids or has_catalog_project(
-        provided, dep.identifier, dep.slugs, enabled=True
-    )
+    installed = provides_dependency(provided, dep.identifier, dep.slugs, enabled=False)
+    loaded = provides_dependency(provided, dep.identifier, dep.slugs, enabled=True)
     return installed and not loaded
 
 
