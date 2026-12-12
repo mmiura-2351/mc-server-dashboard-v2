@@ -778,9 +778,10 @@ async def import_server(
     ``name_too_long`` and one with a path past 847 bytes ``path_too_long``,
     refused before the row is created. The characters the files-API writes refuse
     are not refused here: an export carries the names its working set held,
-    except that it leaves out a file whose own name carries a C0 control
-    character or DEL, and a name that is not UTF-8, and logs a ``WARNING``
-    naming each (issues #4814, #4586). A
+    except that it leaves out a file or directory whose own name carries a C0
+    control character or DEL, and a name that is not UTF-8 (a directory with
+    everything below it, either way), and logs a ``WARNING`` naming each
+    (issues #4814, #4991, #4586). A
     member whose name carries a C0 control character or DEL, which the write that
     publishes the member refuses (STORAGE.md Section 6), is 422
     ``invalid_archive``, refused before the row is created too (issue #4008),

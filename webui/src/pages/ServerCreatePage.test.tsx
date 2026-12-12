@@ -1179,11 +1179,38 @@ describe("import tab", () => {
       "100",
     );
     expect(cancel()).toBeNull();
+    // The store withholds it too, so no other surface offers it (#4996).
+    expect(
+      renderHook(() => useUploadProgress()).result.current.cancel,
+    ).toBeUndefined();
 
     respond({ id: "s-imported" });
     await waitFor(() => {
       expect(lastPath).toBe(`/communities/${CID}/servers/s-imported`);
     });
+  });
+
+  // The bar is one shared store, so another surface's upload shows here too.
+  // The form hides Cancel for any upload whose body is sent, as it did before
+  // the import's own rule moved into the store (#4996).
+  it("offers no Cancel on another upload's bar once its body is sent (#4996)", async () => {
+    resetUploadProgress();
+    const { result } = renderHook(() => useUploadProgress());
+    act(() => {
+      result.current.start(1000);
+      result.current.onProgress(1000, 1000);
+    });
+    renderPage(`/communities/${CID}/servers/new#import`);
+
+    expect(await screen.findByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(
+      screen.queryByRole("button", { name: t("common.cancel") }),
+    ).toBeNull();
+
+    act(() => result.current.reset());
   });
 });
 

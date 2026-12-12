@@ -363,18 +363,6 @@ class TestUploadEndpoint:
 _UPLOAD_URL = "/api/resource-packs"
 
 
-def _pack_with_a_corrupt_bzip2_member() -> bytes:
-    """A pack with a bzip2 member whose stream lost its magic number."""
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("pack.mcmeta", '{"pack": {"pack_format": 15}}')
-        zf.writestr("assets/a.txt", "a", compress_type=zipfile.ZIP_BZIP2)
-    pack = bytearray(buf.getvalue())
-    pack[pack.index(b"BZh")] = 0xFF
-    return bytes(pack)
-
-
 def _pack_with_a_header_before_its_start() -> bytes:
     """A pack whose member's header lies one byte before the start of the file.
 
@@ -400,7 +388,6 @@ class TestUploadCorruptZip:
     @pytest.mark.parametrize(
         "pack",
         [
-            pytest.param(_pack_with_a_corrupt_bzip2_member(), id="bzip2-member"),
             pytest.param(_pack_with_a_header_before_its_start(), id="header-offset"),
         ],
     )

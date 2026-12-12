@@ -16,14 +16,21 @@ an eighth of the cost, and the walk stops one record past the cap.
 :func:`file_faults_kept_apart` keeps a fault reading the file an archive is in,
 or writing the file its members are decompressed into, apart from the archive's
 own faults (issue #3365).
+
+:func:`open_member` opens a member so that a read inflates no more than it asks
+for, whatever the member's compression method (issue #4993).
 """
 
 from __future__ import annotations
 
+import bz2
 import contextlib
+import io
+import lzma
 import os
 import struct
 import zipfile
+import zlib
 from collections.abc import Iterator
 from typing import IO, BinaryIO, cast
 
@@ -38,6 +45,26 @@ _RECORD_SIGNATURE = b"PK\x01\x02"
 _ENTRIES_TOTAL = 4
 _DIRECTORY_SIZE = 5
 _RECORD_LOCATION = 9
+
+# The methods ``zipfile`` inflates with no limit on a read: it hands their
+# decompressors each block of compressed bytes it reads, and keeps all they
+# inflate to. One read of a bzip2 member of a few hundred bytes so held twice the
+# 64 MiB it inflates to (issue #4993). A deflate read it limits to the size asked
+# for. :func:`open_member` inflates these itself.
+_UNLIMITED_METHODS = frozenset({zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA})
+
+# A local file header: the lengths of the name and the extra field that follow
+# its 30 fixed bytes. The member's compressed data follows them.
+_LOCAL_HEADER = struct.Struct("<26xHH")
+
+# How many compressed bytes an inflating read takes from the archive at a time.
+_COMPRESSED_CHUNK = 64 * 1024
+
+# How zip frames LZMA data (PKWARE's APPNOTE, the LZMA method): a 2-byte version
+# and the 2-byte length of the properties that follow it. LZMA1's properties
+# are 5 bytes: one that packs lc, lp and pb, then the dictionary size.
+_LZMA_HEADER = struct.Struct("<2xH")
+_LZMA_PROPERTIES = 5
 
 
 class _FileReadFault(Exception):
@@ -144,3 +171,128 @@ def has_more_entries_than(archive: BinaryIO, cap: int) -> bool:
             return True
         walked += _RECORD_BYTES + name + extra + comment
     return False
+
+
+def open_member(
+    zf: zipfile.ZipFile, archive: BinaryIO, info: zipfile.ZipInfo
+) -> IO[bytes]:
+    """``info``'s bytes, each read inflating no more than it asks for (#4993).
+
+    ``archive`` is the file ``zf`` reads. A member in any method but bzip2 and
+    LZMA is ``zf.open(info)``. A bzip2 or LZMA member is opened with
+    ``zf.open`` too, which checks its local header, its name, its place and its
+    encryption and inflates nothing, and is then read from ``archive`` and
+    inflated as ``zipfile`` would: to no more than ``info.file_size`` bytes,
+    ending at the stream's end or at the end of its compressed bytes, a CRC-32
+    that does not match being :class:`zipfile.BadZipFile`. Damaged data raises
+    what ``zipfile`` raises for it: ``OSError`` for bzip2, ``lzma.LZMAError``
+    for LZMA, and ``EOFError`` for data that runs past the end of ``archive``.
+    """
+
+    if info.compress_type not in _UNLIMITED_METHODS:
+        return zf.open(info)
+    with zf.open(info):
+        pass
+    return cast(IO[bytes], _InflatingMember(archive, info))
+
+
+class _InflatingMember(io.BufferedIOBase):
+    """A bzip2 or LZMA member of ``archive``, inflated (:func:`open_member`)."""
+
+    def __init__(self, archive: BinaryIO, info: zipfile.ZipInfo) -> None:
+        super().__init__()
+        self._archive = archive
+        # ``zf.open`` has read the whole header, so it is there to read.
+        archive.seek(info.header_offset)
+        name, extra = _LOCAL_HEADER.unpack(archive.read(_LOCAL_HEADER.size))
+        self._position = info.header_offset + _LOCAL_HEADER.size + name + extra
+        self._compressed_left = info.compress_size
+        self._left = info.file_size
+        self._name = info.filename
+        self._method = info.compress_type
+        self._expected_crc = info.CRC
+        self._crc = 0
+        self._ended = False
+        self._decompressor: bz2.BZ2Decompressor | lzma.LZMADecompressor | None = None
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self._ended or size == 0:
+            return b""
+        wanted = self._left if size is None or size < 0 else min(size, self._left)
+        data = self._inflate(wanted) if wanted else b""
+        self._left -= len(data)
+        self._crc = zlib.crc32(data, self._crc)
+        if not data or not self._left:
+            self._ended = True
+            if self._crc != self._expected_crc:
+                raise zipfile.BadZipFile(f"Bad CRC-32 for file {self._name!r}")
+        return data
+
+    def _inflate(self, wanted: int) -> bytes:
+        """Up to ``wanted`` bytes, or ``b""`` once the stream has ended."""
+
+        # Made for the first byte wanted, so a member of no bytes reads as none
+        # with no LZMA framing read, as ``zipfile`` reads one.
+        if self._decompressor is None:
+            self._decompressor = (
+                bz2.BZ2Decompressor()
+                if self._method == zipfile.ZIP_BZIP2
+                else self._lzma_decompressor()
+            )
+        decompressor = self._decompressor
+        while not decompressor.eof:
+            compressed = (
+                self._compressed(_COMPRESSED_CHUNK) if decompressor.needs_input else b""
+            )
+            data = decompressor.decompress(compressed, wanted)
+            if data:
+                return data
+            # Every compressed byte is in, and no more comes out.
+            if decompressor.needs_input and not self._compressed_left:
+                break
+        return b""
+
+    def _compressed(self, size: int) -> bytes:
+        """Up to ``size`` of the member's compressed bytes not read yet."""
+
+        size = min(size, self._compressed_left)
+        if not size:
+            return b""
+        self._archive.seek(self._position)
+        data = self._archive.read(size)
+        if not data:
+            raise EOFError(f"the data of {self._name!r} runs past the archive's end")
+        self._position += len(data)
+        self._compressed_left -= len(data)
+        return data
+
+    def _lzma_decompressor(self) -> lzma.LZMADecompressor:
+        """A decompressor for the LZMA data past zip's framing, which it reads.
+
+        liblzma refuses properties it does not take, as ``lzma.LZMAError``.
+        """
+
+        header = self._compressed(_LZMA_HEADER.size)
+        if len(header) < _LZMA_HEADER.size:
+            raise lzma.LZMAError("the LZMA header is cut short")
+        (length,) = _LZMA_HEADER.unpack(header)
+        properties = self._compressed(length)
+        if length != _LZMA_PROPERTIES or len(properties) < length:
+            raise lzma.LZMAError("unsupported LZMA properties")
+        lp_pb, lc = divmod(properties[0], 9)
+        pb, lp = divmod(lp_pb, 5)
+        return lzma.LZMADecompressor(
+            lzma.FORMAT_RAW,
+            filters=[
+                {
+                    "id": lzma.FILTER_LZMA1,
+                    "lc": lc,
+                    "lp": lp,
+                    "pb": pb,
+                    "dict_size": int.from_bytes(properties[1:], "little"),
+                }
+            ],
+        )
