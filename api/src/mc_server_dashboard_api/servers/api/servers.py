@@ -1162,6 +1162,14 @@ async def export_server(
                 recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
             )
         raise _conflict("creation_incomplete") from exc
+    except ServerPartlyDeletedError as exc:
+        # Mapped here, not by the app-level handler, to keep the audit row
+        # (issue #5013).
+        if not probing:
+            await _record_denied(
+                recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+            )
+        raise _conflict("deletion_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         if not probing:
             await _record_denied(
@@ -1289,6 +1297,12 @@ async def issue_export_download_grant(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
         )
         raise _conflict("creation_incomplete") from exc
+    except ServerPartlyDeletedError as exc:
+        # The pre-flight answers what the export would (issue #5013).
+        await _record_denied(
+            recorder, ops.SERVER_EXPORT, authorized, community_id, server_id
+        )
+        raise _conflict("deletion_incomplete") from exc
     except ServerFilesUnsettledError as exc:
         await _record_denied(
             recorder, ops.SERVER_EXPORT, authorized, community_id, server_id

@@ -22,6 +22,7 @@ import { DownloadTooLargeError } from "../api/download.ts";
 import type { components } from "../api/schema";
 import { setAccessToken } from "../auth/tokenStore.ts";
 import { ToastProvider } from "../components/Toast.tsx";
+import { _resetForTesting as resetUploadProgress } from "../components/useUploadProgress.ts";
 import { humanizeBytes } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import type { Can } from "../permissions/useCan.ts";
@@ -2017,6 +2018,39 @@ describe("ServerPluginsTab upload progress (issue #1419)", () => {
     await waitFor(() => {
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     });
+  });
+
+  // Once its body is sent the API installs the jar even if the client goes,
+  // so an abort would only hide the plugin (#5009).
+  it("offers Cancel while the body uploads, not once it is all sent (#5009)", async () => {
+    resetUploadProgress();
+    mockGets({ plugins: [plugin()], validation: EMPTY_VALIDATION });
+    let onProgress: (loaded: number, total: number) => void = () => {};
+    mockPostFormWithProgress.mockImplementation((_path, _form, progress) => {
+      onProgress = progress;
+      return new Promise(() => {});
+    });
+    renderTab();
+    await screen.findByText("Sodium");
+    fireEvent.change(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      { target: { files: [new File(["x"], "test.jar")] } },
+    );
+    await waitFor(() => expect(mockPostFormWithProgress).toHaveBeenCalled());
+    const cancel = () =>
+      screen.queryByRole("button", { name: t("common.cancel") });
+
+    act(() => onProgress(999, 1000));
+    expect(cancel()).toBeInTheDocument();
+
+    act(() => onProgress(1000, 1000));
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "100",
+    );
+    expect(cancel()).toBeNull();
+
+    resetUploadProgress();
   });
 });
 
