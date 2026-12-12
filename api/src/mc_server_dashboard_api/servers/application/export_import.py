@@ -73,6 +73,7 @@ from mc_server_dashboard_api.servers.application.files import (
 )
 from mc_server_dashboard_api.servers.application.manage_server import CreateServer
 from mc_server_dashboard_api.servers.application.plugin_manifest import (
+    ParsedManifest,
     capped_dependencies,
     kept_mod_identifier,
 )
@@ -699,8 +700,9 @@ class ImportServer:
         title is, an explicit ``null`` taken as a missing one.
 
         The ``rel_path`` and each other field are stored as they are (only
-        ``dependencies`` is cut to its first entries, issue #4994, and a
-        ``mod_identifier`` past its cap is dropped, issue #5010), after the
+        ``dependencies`` is cut to its first entries, issue #4994, and an entry
+        whose ``mod_identifier`` is past its cap is stored without it or the
+        fields its manifest gave, issue #5010), after the
         row is created, so they are checked here, before (issue #4002):
         ``loader_type``, ``source`` and ``side`` must hold one of their values
         when present, each text field must be a string or ``null``, and no string
@@ -1119,13 +1121,25 @@ def _deserialize_plugin(
 
     ``raw`` is an entry :meth:`ImportServer._checked_plugin` returned. Its
     ``dependencies`` keep their first entries, as many as a parsed jar keeps
-    (issue #4994). A ``mod_identifier`` longer than a parsed jar keeps is
-    stored as ``None`` (issue #5010), so the export of a server whose row holds
-    one still imports, and the row's other fields are kept as exported.
+    (issue #4994). An entry whose ``mod_identifier`` is longer than a parsed jar
+    keeps is stored as an install of that jar is, identity-less (issue #5010):
+    with no id, ``provides``, ``provided_versions``, ``dependencies`` or
+    ``mc_versions``, as :meth:`ParsedManifest.empty` has them. Its other fields,
+    ``side`` and the catalog's among them, are kept as exported, so the export of
+    a server whose row holds such an id still imports.
     """
 
     filename = str(raw["filename"])
     mod_identifier = kept_mod_identifier(raw.get("mod_identifier"))  # type: ignore[arg-type]
+    if mod_identifier != raw.get("mod_identifier"):
+        empty = ParsedManifest.empty()
+        raw = {
+            **raw,
+            "provides": empty.provides,
+            "provided_versions": empty.provided_versions,
+            "dependencies": empty.dependencies,
+            "mc_versions": empty.mc_versions,
+        }
     return ServerPlugin(
         id=PluginId.new(),
         server_id=server_id,

@@ -1939,6 +1939,39 @@ async def test_an_imported_plugin_row_keeps_at_most_128_dependency_entries() -> 
     assert plugin.dependencies == dependencies[:128]
 
 
+async def test_an_imported_entry_with_a_mod_id_past_the_cap_has_no_manifest() -> None:
+    # An install of a jar whose id is past the cap stores no manifest field, so
+    # its row names no conflict and provides nothing; nor does the import of its
+    # entry (issue #5010). Its catalog fields are not the manifest's.
+    plugin = await _imported_plugin(
+        _plugin_entry(
+            mod_identifier="a" * 129,
+            provides=["lib"],
+            provided_versions={"a" * 129: ["1.0"], "lib": ["1.0"]},
+            dependencies=[
+                {
+                    "mod_identifier": "lithium",
+                    "version_range": "",
+                    "required": False,
+                    "conflict": True,
+                }
+            ],
+            mc_versions=["1.21.1"],
+            source_project_id="Pr0j0001",
+        )
+    )
+
+    manifest_fields = (
+        plugin.mod_identifier,
+        plugin.provides,
+        plugin.provided_versions,
+        plugin.dependencies,
+        plugin.mc_versions,
+    )
+    assert manifest_fields == (None, [], {}, [], [])
+    assert plugin.source_project_id == "Pr0j0001"
+
+
 async def test_a_plugin_imported_at_the_name_bound_can_be_disabled() -> None:
     # 246 bytes, the longest name the plugin rule admits, so the disabled file's
     # is 255 (issue #4232). The export of the disabled plugin, whose ``rel_path``
