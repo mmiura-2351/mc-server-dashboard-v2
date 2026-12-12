@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+import tracemalloc
 import zipfile
 from typing import NoReturn
 
@@ -17,6 +18,7 @@ from mc_server_dashboard_api.servers.application.resource_pack_zip import (
     validate_and_normalize,
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidResourcePackError
+from tests.servers.test_files import _INFLATING_METHODS, _zeros_zip
 
 _VALID_MCMETA = json.dumps({"pack": {"pack_format": 15, "description": "Test"}})
 
@@ -343,6 +345,51 @@ class TestZipBomb:
 
         with pytest.raises(InvalidResourcePackError, match="too many entries"):
             _normalized(pack)
+
+    @pytest.mark.parametrize("method", _INFLATING_METHODS)
+    def test_a_bzip2_or_lzma_member_is_refused_in_bounded_memory(
+        self, method: int
+    ) -> None:
+        # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB
+        # member peaked at 141 and 149 MiB (issue #4993). The game reads a pack
+        # with ``java.util.zip``, which reads neither method.
+        content = io.BytesIO(_zeros_zip("big.bin", method))
+
+        tracemalloc.start()
+        try:
+            with pytest.raises(
+                InvalidResourcePackError, match="unsupported compression method"
+            ):
+                validate_and_normalize(content)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert peak < 16 * 1024 * 1024
+
+    def test_a_pack_mcmeta_over_1_mib_is_refused_in_bounded_memory(self) -> None:
+        # ``pack.mcmeta`` was read whole: this 200 KB pack, whose deflated
+        # descriptor is valid JSON padded to 200 MiB, was accepted at a 600 MiB
+        # peak (issue #4993).
+        buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf,
+            zf.open("pack.mcmeta", "w") as out,
+        ):
+            out.write(_VALID_MCMETA.encode())
+            for _ in range(200):
+                out.write(b" " * (1024 * 1024))
+        buf.seek(0)
+
+        tracemalloc.start()
+        try:
+            with pytest.raises(InvalidResourcePackError, match="decompressed size"):
+                validate_and_normalize(buf)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert peak < 16 * 1024 * 1024
 
 
 class TestPathTraversal:

@@ -3899,6 +3899,50 @@ async def test_upload_extract_single_entry_bomb_aborts_mid_decompression() -> No
     assert store.files == {}  # nothing written before the guard tripped
 
 
+def _zeros_zip(name: str, method: int) -> bytes:
+    """A zip whose one member, ``name``, is 64 MiB of zeros compressed in ``method``.
+
+    Written 1 MiB at a time. The bzip2 zip is under 300 bytes, the LZMA zip about
+    10 KB (issue #4993).
+    """
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=method) as zf, zf.open(name, "w") as out:
+        for _ in range(64):
+            out.write(bytes(1024 * 1024))
+    return buf.getvalue()
+
+
+# The methods ``zipfile`` inflates with no limit on one read (issue #4993).
+_INFLATING_METHODS = [
+    pytest.param(zipfile.ZIP_BZIP2, id="bzip2"),
+    pytest.param(zipfile.ZIP_LZMA, id="lzma"),
+]
+
+
+@pytest.mark.parametrize("method", _INFLATING_METHODS)
+def test_validate_archive_reads_a_bzip2_or_lzma_member_in_bounded_memory(
+    method: int,
+) -> None:
+    # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB member
+    # peaked at 141 and 149 MiB (issue #4993).
+    content = io.BytesIO(_zeros_zip("big.bin", method))
+
+    tracemalloc.start()
+    try:
+        files._validate_archive(
+            "upload.zip",
+            content,
+            max_bytes=files.MAX_UPLOAD_BYTES,
+            max_entries=files.MAX_ARCHIVE_ENTRIES,
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 16 * 1024 * 1024
+
+
 async def test_upload_extract_tar_single_member_over_cap_is_too_large() -> None:
     # One tar member alone is over the cap: the cap applies while a member is
     # read, not only to the total of the members before it.
