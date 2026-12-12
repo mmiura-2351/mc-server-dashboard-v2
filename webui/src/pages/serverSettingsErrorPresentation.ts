@@ -28,6 +28,8 @@ const SETTINGS_ERROR_KEY: Record<string, TranslationKey> = {
   // behind another operation (#876, #3876): refused unapplied, so a retry is
   // the remedy.
   server_busy: "serverDetail.error.serverBusy",
+  // A save or export of a server whose delete did not finish (#4813).
+  deletion_incomplete: "common.deletionIncomplete",
   // A rename the server-name rule refuses (#3957). The save sends the name
   // only when it changed (#3988), so a server stored with such a name before
   // the rule still saves its other settings.

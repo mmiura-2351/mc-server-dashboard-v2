@@ -137,7 +137,9 @@ class ServerPlugin:
     ``mod_identifier`` is the manifest's declared id (``None`` when the jar
     carried no recognized manifest); ``provides`` are the other ids the jar
     satisfies: its aliases, the mods nested in a Fabric jar, and a
-    ``plugin.yml``'s ``provides`` (issue #4745); ``dependencies`` use the shape
+    ``plugin.yml``'s ``provides`` (issue #4745), or a Forge/NeoForge
+    descriptor's ``[[mods]]`` entries after the first (issue #4889), whose
+    dependencies are stored with the first's; ``dependencies`` use the shape
     ``[{"mod_identifier", "version_range", "required", "conflict"}]``;
     ``mc_versions`` are the declared compatible Minecraft versions. The phase-B
     validator reads these to surface missing required deps, conflicts, and
