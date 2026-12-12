@@ -284,9 +284,11 @@ class RunSnapshotCadenceTick:
                 server.config, floor=self.min_interval_seconds
             )
         except InvalidSnapshotIntervalError:
-            # A persisted override below the floor should be impossible (the update
-            # use case validates on write), but if one slips in, skip rather than
-            # crash the whole tick; log it for an operator to fix.
+            # A persisted override below the floor or above the maximum should be
+            # impossible (the create and update use cases validate on write), but
+            # if one slips in, skip rather than crash the whole tick; log it for an
+            # operator to fix. A row written before the maximum existed, or before
+            # create validated (issue #4940), is one.
             _LOG.warning(
                 "server %s has an invalid snapshot interval override; skipping",
                 server.id.value,

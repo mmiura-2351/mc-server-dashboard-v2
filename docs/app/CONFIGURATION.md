@@ -452,8 +452,8 @@ Worker's.
 
 | Key | Default | Secret | Meaning |
 |---|---|---|---|
-| `snapshot.default_interval_seconds` | `3600` | | Global default periodic snapshot interval applied to every running server. Must be positive. |
-| `snapshot.min_interval_seconds` | `300` | | Lower bound a per-server override may not go below (guards against snapshot thrash). Must be positive and **not exceed** `default_interval_seconds`; a floor above the default fails fast at load. |
+| `snapshot.default_interval_seconds` | `3600` | | Global default periodic snapshot interval applied to every running server. Must be positive and at most 31,536,000 (one year), the per-server override's maximum; a larger value fails fast at load. |
+| `snapshot.min_interval_seconds` | `300` | | Lower bound a per-server override may not go below (guards against snapshot thrash). Must be positive and **not exceed** `default_interval_seconds`; a floor above the default fails fast at load. A per-server override also has a fixed maximum of 31,536,000 seconds (one year); a larger one is refused (`422`). |
 
 ### 5.5 Backup cadence
 
@@ -515,8 +515,10 @@ without retrying, because the next install fails the same way, so a restart
 would only run it again. The server stays crashed, and its crash banner says it
 will not be restarted automatically: stop it, fix the cause (raise its memory
 limit, or fix the Java image mapping) and start it again. The skip holds only
-while the crash is newer than the server row's `updated_at`, and every write to
-the row bumps that. The writes are:
+while the crash is newer than the server row's `updated_at`. A narrow write
+leaves that as it is: an observed-state write, a backup-retention change, a pin
+change or a working-set condition. An intent commit or an edit of the row bumps
+it. The writes are:
 
 - an operator start. After the stop and start, the old reason stays recorded
   until the Worker reports the new launch, and a start whose answer was lost
@@ -1729,7 +1731,8 @@ behavioural, not configured.
 - **Per-server override** — each server may carry its own interval, stored on
   the `Server` entity (REQUIREMENTS.md Appendix B) and edited through the
   server-configuration API, **not** through this static configuration file. An
-  override is clamped to at least `snapshot.min_interval_seconds`.
+  override is clamped to at least `snapshot.min_interval_seconds`, and one
+  above 31,536,000 seconds (one year) is refused (`422`).
 - **Event-driven snapshots** — taken on graceful stop and on-demand backup
   (REQUIREMENTS.md FR-DATA-7 and REQUIREMENTS.md Section 6.11) regardless of the
   interval; they have no configuration key.

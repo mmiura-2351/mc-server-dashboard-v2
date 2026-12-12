@@ -330,6 +330,9 @@ class CreateServer:
     # the current behavior (no default / 1 TiB ceiling).
     default_memory_limit_mb: int | None = None
     max_memory_limit_mb: int | None = None
+    # The floor a snapshot-interval override on config is validated against, as
+    # on update (CONFIGURATION.md Section 5.4, issue #4940).
+    min_interval_seconds: int = 0
     lifecycle_lock: LifecycleLock = NullLifecycleLock()
     # The wait between attempts to end the creation (issue #4088), injectable
     # so tests do not really sleep.
@@ -367,6 +370,10 @@ class CreateServer:
         # System-managed JAR keys are silently stripped from client input (#1965):
         # a client-supplied value could pin an arbitrary pooled JAR.
         _strip_system_jar_keys(config)
+        # A snapshot-interval override carried on config is validated as update
+        # validates it (issue #4940): a bad shape or range 422s before the row is
+        # staged.
+        override_from_config(config, floor=self.min_interval_seconds)
         # Apply the operator-configurable default when the request omits the key
         # (issue #1069). The default is injected into the config so it persists on
         # the row and is visible in responses. An explicit value takes precedence.
@@ -773,9 +780,10 @@ class UpdateServer:
 
     A per-server snapshot-interval override carried on ``config`` is validated
     against ``min_interval_seconds`` (the thrash floor, CONFIGURATION.md Section
-    5.4): a below-floor or non-integer value is rejected (FR-DATA-7), surfaced as
-    422 at the edge. Validation runs **before** the state gate, so a below-floor
-    override on a running server is a 422, not a 409 (the precedence ruling).
+    5.4) and a one-year maximum (issue #4940): a below-floor, above-maximum or
+    non-integer value is rejected (FR-DATA-7), surfaced as 422 at the edge.
+    Validation runs **before** the state gate, so a below-floor override on a
+    running server is a 422, not a 409 (the precedence ruling).
 
     A **game port** change (issue #311) is at-rest only and validated like create:
     the new port must be in the configured range (422 out of range), free
