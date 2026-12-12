@@ -557,6 +557,18 @@ class ServerRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def lock_working_set_torn(self, server_id: ServerId) -> WorkerId | None:
+        """Hold the server's row until the transaction ends; return its mark.
+
+        The mark is the one :meth:`mark_working_set_torn` writes. A start reads
+        it again just before the write that places the server (issue #4809),
+        so a mark committed since the start first read the row refuses it, and
+        a mark written after this read waits for the start's commit and then
+        judges the row the start left. ``None`` for a missing id or an
+        unmarked row.
+        """
+
+    @abc.abstractmethod
     async def clear_working_set_torn(
         self, community_id: CommunityId, server_id: ServerId
     ) -> bool:

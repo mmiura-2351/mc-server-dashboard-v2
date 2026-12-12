@@ -170,7 +170,8 @@ async def persist_new_user(
 
     First-user bootstrap (#909): the very first user created on a fresh database
     becomes the platform admin, replacing the manual ``psql`` step (DEPLOYMENT.md
-    Section 5). The "no users yet?" check and the open-flag gate both run inside
+    Section 6, "First-run bootstrap (create the platform admin)").
+    The "no users yet?" check and the open-flag gate both run inside
     the transaction under :meth:`lock_for_bootstrap`'s advisory lock, so concurrent
     first registrations serialize and exactly one wins the grant, and there is no
     TOCTOU between the gate and the insert. The grant is on "zero users exist", not
