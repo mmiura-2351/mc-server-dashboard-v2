@@ -231,7 +231,7 @@ adapter on the other side of the wire may fulfil it (e.g. the API's
 | `VersionCatalog` / JAR source | List MC versions/types, resolve & fetch the JAR (FR-VER-1, FR-VER-2) | external-manifest client with retry + cache fallback |
 | `RealTimeEvents` | Relay status/log/metric events to subscribed clients (FR-MON-1, FR-MON-2, FR-MON-4) | WebSocket/SSE publisher |
 | `AuditWriter` | Fire-after-commit, must-not-raise audit recording (FR-AUD-1, FR-AUD-2) | DB-backed writer |
-| repositories (`<Entity>Repository`) + `UnitOfWork` | Persist core entities (Appendix B) transactionally | DB adapter. Model in DATABASE.md |
+| repositories (`<Entity>Repository`) + `UnitOfWork` | Persist core entities (REQUIREMENTS.md Appendix B) transactionally | DB adapter. Model in DATABASE.md |
 | `Clock` | Time, for tokens/schedules/snapshots | system-clock adapter |
 
 `Storage`, `RealTimeEvents`, the JAR source, persistence, and `ControlPlane`
@@ -316,9 +316,10 @@ requirements.
 **Decision.** Container is the only backend (FR-EXE-2) and it is **fixed for a
 server's lifetime** (FR-EXE-3). The backend is not a per-server attribute: it is
 not a create parameter (FR-SRV-1) and is not recorded on the `Server` entity
-(Appendix B). The API supplies the container driver as a constant when it places
-and commands a server. Changing backend means deleting and recreating the server
-(its world data can be carried over via backup/restore through `Storage`).
+(REQUIREMENTS.md Appendix B). The API supplies the container driver as a
+constant when it places and commands a server. Changing backend means deleting
+and recreating the server (its world data can be carried over via backup/restore
+through `Storage`).
 
 **Alternatives considered.**
 1. *Mutable backend via a config edit* — allow switching on a stopped server.
