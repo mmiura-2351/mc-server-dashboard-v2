@@ -696,7 +696,8 @@ class ImportServer:
         Its display name is made to fit the display-name rule, as a catalog
         title is, an explicit ``null`` taken as a missing one.
 
-        The ``rel_path`` and each other field are stored as they are, after the
+        The ``rel_path`` and each other field are stored as they are (only
+        ``dependencies`` is cut to its first entries, issue #4994), after the
         row is created, so they are checked here, before (issue #4002):
         ``loader_type``, ``source`` and ``side`` must hold one of their values
         when present, each text field must be a string or ``null``, and no string

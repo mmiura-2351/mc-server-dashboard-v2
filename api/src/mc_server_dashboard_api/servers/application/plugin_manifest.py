@@ -45,8 +45,9 @@ Robustness contract:
   in it: it never raises.
 * ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
   #4901). The ids past it have an unknown version, and stay in ``provides``.
-* ``dependencies`` keeps the first ``_MAX_DEPENDENCY_ENTRIES`` entries the
-  manifest lists (issue #4994). The rest are left out, with a warning.
+* ``dependencies`` keeps its first ``_MAX_DEPENDENCY_ENTRIES`` entries, in the
+  order its parser reads them (issue #4994). The rest are left out, with a
+  warning.
 """
 
 from __future__ import annotations
@@ -115,8 +116,8 @@ _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
 # with every version present of the id it names, so they bound what one jar
 # costs it. A crafted 6 KB Quilt jar declared 3,189 entries, which took 25.8 s to
 # validate with that id at 8 versions of 127 characters; 128 take about 1 s. The
-# most measured on real jars (2026-12) is Create's 40. The entries past it are
-# left out, in the order they are listed (``capped_dependencies``).
+# most measured on real jars (2026-12) is Create's 40. The entries past it, in
+# the order the parser reads them, are left out (``capped_dependencies``).
 _MAX_DEPENDENCY_ENTRIES = 128
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
