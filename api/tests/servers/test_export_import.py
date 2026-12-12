@@ -29,6 +29,7 @@ import json
 import logging
 import random
 import threading
+import tracemalloc
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
@@ -106,9 +107,11 @@ from tests.servers.fakes import (
 )
 from tests.servers.streamed_upload import FaultingSpool, ThreadRecordingSpool
 from tests.servers.test_files import (
+    _INFLATING_METHODS,
     _compressed_zip,
     _with_a_damaged_member,
     _with_its_last_member_encrypted,
+    _zeros_zip,
 )
 from tests.storage.fake_s3 import FakeS3Store, fake_s3_factory
 
@@ -823,6 +826,25 @@ async def test_import_reads_up_to_4000_plugin_entries(rows: int, refused: bool) 
             content=io.BytesIO(archive),
         )
         assert len(await dst_uow.plugins.list_for_server(server.id)) == rows
+
+
+@pytest.mark.parametrize("method", _INFLATING_METHODS)
+def test_metadata_read_refuses_a_bzip2_or_lzma_member_in_bounded_memory(
+    method: int,
+) -> None:
+    # One read of a bzip2 or LZMA member inflated all of it: this 64 MiB
+    # descriptor peaked at 141 and 149 MiB before the 2 MiB cap (issue #4993).
+    content = io.BytesIO(_zeros_zip(EXPORT_METADATA_FILENAME, method))
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(InvalidExportMetadataError, match="metadata too large"):
+            export_import._parse_metadata(content)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 16 * 1024 * 1024
 
 
 async def test_import_assigns_game_port() -> None:

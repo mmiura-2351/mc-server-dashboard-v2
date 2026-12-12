@@ -78,6 +78,7 @@ from mc_server_dashboard_api.servers.application.plugins import (
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
+    open_member,
 )
 from mc_server_dashboard_api.servers.domain.clock import Clock
 from mc_server_dashboard_api.servers.domain.display_name import fitted_display_name
@@ -969,9 +970,9 @@ def _parse_metadata(content: BinaryIO) -> _Metadata:
                 # Read the descriptor in bounded chunks rather than ``zf.read`` so
                 # a decompression-bomb metadata member cannot be fully materialized
                 # in memory before a size check (the same defence the working-set
-                # extraction applies).
+                # extraction applies), in whatever method (issue #4993).
                 raw = bytearray()
-                with zf.open(info) as reader:
+                with open_member(zf, archive, info) as reader:
                     while True:
                         chunk = reader.read(_METADATA_CHUNK_BYTES)
                         if not chunk:

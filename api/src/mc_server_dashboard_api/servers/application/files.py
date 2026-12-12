@@ -82,6 +82,7 @@ from mc_server_dashboard_api.servers.application.command_dispatch import (
 from mc_server_dashboard_api.servers.application.spooled_upload import size_of
 from mc_server_dashboard_api.servers.application.zip_entries import (
     file_faults_kept_apart,
+    open_member,
 )
 from mc_server_dashboard_api.servers.domain.control_plane import (
     CommandOutcome,
@@ -1447,7 +1448,9 @@ def _zip_entries(
             # whole member into memory before any size check, so one high-ratio
             # entry could OOM the process before the cap trips. Counting actual
             # decompressed bytes as they arrive bounds a single-entry bomb too.
-            with zf.open(info) as reader:
+            # ``open_member`` holds a bzip2 or LZMA read to the size asked for,
+            # as ``zipfile`` holds a deflate one (issue #4993).
+            with open_member(zf, content, info) as reader:
                 read = _read_capped(reader, total, max_bytes, out)
             size, total = read - total, read
             yield info.filename, size

@@ -31,6 +31,13 @@ _MAX_ENTRY_COUNT = 10_000
 _MAX_ZIP_IN_ZIP_DEPTH = 3
 _CHUNK_SIZE = 64 * 1024  # 64 KiB
 
+# The compression methods a member is read in. The game reads a pack with
+# ``java.util.zip``, which reads only these, so a pack with a member in another
+# never loaded. ``zipfile`` inflates a bzip2 or LZMA member with no limit on one
+# read, which can pass the size cap many times over before it is checked (issue
+# #4993), so a member in another method is refused before it is opened.
+_PACK_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
 
 def _read_entry_chunked(
     zf: zipfile.ZipFile,
@@ -41,10 +48,15 @@ def _read_entry_chunked(
     """Read a zip entry in chunks, enforcing the cumulative size cap.
 
     Each chunk is written to ``out`` when one is given, and dropped otherwise.
-    Returns the new cumulative. Raises :class:`InvalidResourcePackError` as soon
-    as ``_MAX_DECOMPRESSED_BYTES`` is exceeded.
+    Returns the new cumulative. Raises :class:`InvalidResourcePackError` for an
+    entry compressed in a method the game does not read, before it is opened, and
+    as soon as ``_MAX_DECOMPRESSED_BYTES`` is exceeded.
     """
-    with zf.open(name) as f:
+    # The entry ``zf.open`` reads: for a name, the last entry that carries it.
+    info = zf.getinfo(name)
+    if info.compress_type not in _PACK_METHODS:
+        raise InvalidResourcePackError("unsupported compression method")
+    with zf.open(info) as f:
         while True:
             chunk = f.read(_CHUNK_SIZE)
             if not chunk:
