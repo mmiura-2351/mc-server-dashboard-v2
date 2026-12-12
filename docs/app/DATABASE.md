@@ -615,9 +615,11 @@ connected. It skips the server while the Worker is disconnected, and it skips
 a crash whose `crash_reason` the Worker does not retry
 (`forge_install_out_of_memory`, `forge_install_java_incompatible`) when that
 crash is newer than the row's `updated_at` (`observed_at > updated_at`), since
-the next attempt fails the same way. `updated_at` is bumped by every write to
-the row, not only an intent commit, so any such write after the crash re-arms
-one restart ([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6 lists them).
+the next attempt fails the same way. An intent commit or an edit of the row
+bumps `updated_at`, so any such write after the crash re-arms one restart
+([`CONFIGURATION.md`](CONFIGURATION.md) Section 5.6 lists them). A narrow write
+leaves it as it is: an observed-state write, a backup-retention change, a pin
+change or a working-set condition.
 The server read and the status snapshot report the same rule as
 `crash_not_restarted`. A stop of a crashed
 server leaves `observed=crashed`. The Worker no
