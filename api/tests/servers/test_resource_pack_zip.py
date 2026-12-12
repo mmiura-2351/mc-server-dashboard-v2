@@ -181,6 +181,17 @@ class TestInvalidPackMcmeta:
         with pytest.raises(InvalidResourcePackError, match="invalid pack.mcmeta"):
             _normalized(content)
 
+    def test_missing_description(self) -> None:
+        """The game builds no pack from a ``pack`` object without
+        ``description`` (issue #4835)."""
+        content = _make_zip(
+            {
+                "pack.mcmeta": json.dumps({"pack": {"pack_format": 46}}),
+            }
+        )
+        with pytest.raises(InvalidResourcePackError, match="description"):
+            _normalized(content)
+
     def test_pack_format_not_int(self) -> None:
         content = _make_zip(
             {

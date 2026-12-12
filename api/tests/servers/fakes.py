@@ -1341,6 +1341,12 @@ class FakeServerRepository(ServerRepository):
         server.working_set_torn_worker_id = worker_id
         return True
 
+    async def lock_working_set_torn(self, server_id: ServerId) -> WorkerId | None:
+        # Nothing interleaves inside one fake unit of work, so the read alone is
+        # what the real adapter's locked read returns.
+        server = self.by_id.get(server_id)
+        return None if server is None else server.working_set_torn_worker_id
+
     async def clear_working_set_torn(
         self, community_id: CommunityId, server_id: ServerId
     ) -> bool:

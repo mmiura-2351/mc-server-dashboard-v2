@@ -1120,6 +1120,9 @@ func TestParsePlayerCount(t *testing.T) {
 		// Minecraft 1.12.2 and earlier (issue #4752).
 		{"There are 3/20 players online:Alex, Steve, Notch", 3},
 		{"There are 0/20 players online:", 0},
+		// Minecraft 1.2.5 and earlier (issue #4850).
+		{"Connected players: Alex, Steve", 2},
+		{"Connected players: ", 0},
 		{"", 0},
 		{"unexpected response", 0},
 		{"There are many players", 0},

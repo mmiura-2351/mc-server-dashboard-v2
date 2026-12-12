@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import {
+  createRoutesFromChildren,
   Navigate,
   Outlet,
   Route,
-  Routes,
   useLocation,
+  useRoutes,
   useSearchParams,
 } from "react-router";
 import { useSession } from "./auth/SessionProvider.tsx";
@@ -194,6 +195,14 @@ function Landing() {
   return <NoCommunityPage />;
 }
 
+// `<Routes>`, with NotFoundPage where it would render nothing. The `*` route
+// below misses a path that decodes to a line terminator (`/%0A/x`, #4912):
+// react-router compiles `*` to `^/(.*)$` without the dotAll flag, so `.` stops
+// at LF, CR, U+2028 and U+2029, and no route matches at all.
+function RoutesOrNotFound({ children }: { children: ReactNode }) {
+  return useRoutes(createRoutesFromChildren(children)) ?? <NotFoundPage />;
+}
+
 // Routing mirroring the screen map (WEBUI_SPEC.md Section 5). Auth pages render
 // outside the shell chrome; everything else nests under AppShell behind the
 // session guard (#410).
@@ -201,7 +210,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <Routes>
+        <RoutesOrNotFound>
           <Route
             path="/login"
             element={
@@ -257,7 +266,7 @@ export function App() {
           </Route>
 
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+        </RoutesOrNotFound>
       </ToastProvider>
     </ErrorBoundary>
   );
