@@ -1016,15 +1016,17 @@ use case writes the row back as it was and commits that too, still under the
 server's lifecycle lock, before the error reaches the route. A store outage
 says nothing about whether the step was applied: on the object backend the
 write's answer can be lost after it landed, the pointer rewrite after the
-change can fail, or a rename can stop after its copy and before its delete. So
-on an outage the use case first reads the working set back (#4231). Install,
+change can fail, or a rename can stop after its copy and before its delete.
+Nor does a 4xx the object store answers with, such as a 403 on that delete
+(#4817). So on an outage or a 4xx the use case first reads the working set back
+(#4231). Install,
 catalog install and update check that the jar's path holds the new jar's bytes,
 as an update can keep its file's name. Enable, disable and side change check
 the clean path, the name the server loads, or the `.disabled` path when the
 step leaves the clean one alone. A step that landed keeps its row, and the
 request succeeds. One that did not, or whose read-back fails too, is written
 back as above, so a repeat converges, and the route answers the outage `503
-storage_unavailable` (#3317). An update removes its old file after that step,
+storage_unavailable` (#3317), or the 4xx as a `500`. An update removes its old file after that step,
 in an undo of its own (#4472): a failure there puts the row back on the old
 version and leaves the new file beside the old one, and a repeat writes the new
 file again and removes the old one. A path the store
