@@ -1032,6 +1032,13 @@ class FakeServerRepository(ServerRepository):
         if server is not None:
             server.creation_incomplete = False
 
+    async def mark_deletion_incomplete(self, server_id: ServerId) -> None:
+        # Mirror the real adapter's narrow single-column write (issue #4813): a
+        # missing id matches no row.
+        server = self.by_id.get(server_id)
+        if server is not None:
+            server.deletion_incomplete = True
+
     async def lock(self, server_id: ServerId) -> None:
         # No concurrency in memory: the row lock is the real adapter's concern.
         return None

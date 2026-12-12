@@ -147,6 +147,29 @@ async def test_resolve_raises_when_checksums_missing_sha256() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("value", [None, "", 123])
+@pytest.mark.parametrize("field", ["url", "sha256"])
+async def test_resolve_raises_when_url_or_sha256_is_not_a_string(
+    field: str, value: object
+) -> None:
+    """A url or hash that is not a non-empty string is a malformed answer: it is
+    refused, not turned into the string ``None`` (#4992)."""
+    build = {
+        "downloads": {
+            "server:default": {
+                "name": "paper.jar",
+                "checksums": {"sha256": value if field == "sha256" else "b" * 64},
+                "url": value if field == "url" else _DOWNLOAD_URL,
+            }
+        }
+    }
+    fetcher = FakeJsonFetcher({f"{_BASE}/versions/1.21.4/builds/latest": build})
+    catalog = PaperCatalog(fetcher=fetcher)
+    with pytest.raises(UnknownVersionError, match="has no download"):
+        await catalog.resolve(ServerType.PAPER, "1.21.4")
+
+
+@pytest.mark.asyncio
 async def test_resolve_unknown_version_raises_on_upstream_404() -> None:
     """An upstream 404 for a nonexistent version is UnknownVersionError, not
     CatalogUnavailableError (#1539)."""

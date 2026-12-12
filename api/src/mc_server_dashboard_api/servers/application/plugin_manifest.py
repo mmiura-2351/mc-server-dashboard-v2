@@ -23,11 +23,12 @@ paper         ``paper-plugin.yml`` / ``plugin.yml``  YAML subset
 (A ``fabric`` server runs Fabric or Quilt mods; a ``forge`` server runs Forge or
 NeoForge mods, so each family tries both of its descriptors.)
 
-The ids a jar provides beyond its own (issue #4745) are read from two places:
+The ids a jar provides beyond its own (issue #4745) are read from three places:
 the mods nested in a Fabric jar, which its ``fabric.mod.json`` lists under
 ``jars`` and each of which carries a ``fabric.mod.json`` of its own, at every
-level; and a ``plugin.yml``'s ``provides``. A Forge or NeoForge jar's nested
-jars and its further ``[[mods]]`` entries are not read.
+level; a ``plugin.yml``'s ``provides``; and the ``[[mods]]`` entries of a Forge
+or NeoForge descriptor after the first (issue #4889). A Forge or NeoForge jar's
+nested jars are not read.
 
 Robustness contract:
 
@@ -44,12 +45,16 @@ Robustness contract:
   in it: it never raises.
 * ``provided_versions`` takes at most ``_MAX_PROVIDED_VERSIONS_BYTES`` (issue
   #4901). The ids past it have an unknown version, and stay in ``provides``.
+* ``dependencies`` keeps its first ``_MAX_DEPENDENCY_ENTRIES`` entries, in the
+  order its parser reads them (issue #4994). The rest are left out, with a
+  warning.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 import tomllib
 import zipfile
 import zlib
@@ -66,6 +71,8 @@ from mc_server_dashboard_api.servers.application.zip_entries import (
 )
 from mc_server_dashboard_api.servers.domain.errors import InvalidModJarError
 from mc_server_dashboard_api.servers.domain.plugin import PluginSide
+
+_LOG = logging.getLogger(__name__)
 
 # Safety limits (resource_pack_zip.py precedent, plugin upload hardening).
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024  # 2 MiB (manifests are typically a few KB)
@@ -103,6 +110,15 @@ _MAX_NESTED_TOTAL_BYTES = 64 * 1024 * 1024
 # ``_MAX_NESTED_JARS`` nested mods: an id and one version of 118 characters
 # together. The ids past it are left out whole (``_within_budget``).
 _MAX_PROVIDED_VERSIONS_BYTES = 64 * 1024
+
+# The most dependency entries a jar keeps, of every kind together: required,
+# optional, ``breaks`` and incompatible (issue #4994). Validation compares each
+# with every version present of the id it names, so they bound what one jar
+# costs it. A crafted 6 KB Quilt jar declared 3,189 entries, which took 25.8 s to
+# validate with that id at 8 versions of 127 characters; 128 take about 1 s. The
+# most measured on real jars (2026-12) is Create's 40. The entries past it, in
+# the order the parser reads them, are left out (``capped_dependencies``).
+_MAX_DEPENDENCY_ENTRIES = 128
 
 # What ``zipfile`` raises when a jar's own bytes do not read back (issue #3779),
 # each reproduced with a jar that still opens as a zip: ``BadZipFile``,
@@ -176,18 +192,20 @@ class ParsedManifest:
 
     ``provides`` are the ids the jar provides beyond its own: the aliases its
     descriptor declares (Fabric/Quilt and ``plugin.yml`` ``provides``), then the
-    id and the aliases of each mod nested in a Fabric jar (issue #4745).
+    id and the aliases of each mod nested in a Fabric jar (issue #4745), or the
+    id of each Forge/NeoForge ``[[mods]]`` entry after the first (issue #4889),
+    whose ``[[dependencies.<id>]]`` join the first's in ``dependencies``.
 
     ``provided_versions`` (issue #4743) maps the jar's own id and each id in
     ``provides`` to the versions declared for it: Fabric ``version``, Quilt
-    ``quilt_loader.version``, Forge/NeoForge ``mods[0].version``, whose
-    ``${file.jarVersion}`` is read from the jar's ``Implementation-Version``. A
-    nested mod's ids take the version that mod declares, and an id that the jar
-    and its nested mods provide more than once lists each copy's version once
-    (issue #4745). An id that is not in it has an unknown version: a copy
-    declared none, or left it to a manifest attribute the jar does not carry, or
-    declared one past the bounds :func:`add_copy` keeps. A Paper plugin's
-    dependencies carry no range, so its version is not read.
+    ``quilt_loader.version``, the Forge/NeoForge ``[[mods]]`` entry's
+    ``version``, whose ``${file.jarVersion}`` is read from the jar's
+    ``Implementation-Version``. A nested mod's ids take the version that mod
+    declares, and an id that the jar and its nested mods provide more than once
+    lists each copy's version once (issue #4745). An id that is not in it has an
+    unknown version: a copy declared none, or left it to a manifest attribute the
+    jar does not carry, or declared one past the bounds :func:`add_copy` keeps. A
+    Paper plugin's dependencies carry no range, so its version is not read.
     """
 
     mod_identifier: str
@@ -262,7 +280,10 @@ def parse_manifest(jar: bytes | BinaryIO, *, server_type: str) -> ParsedManifest
                 result = _with_jar_version(result, jar_manifest)
             elif manifest_name == _FABRIC_MANIFEST:
                 result = _with_nested(result, nested)
-            return _within_budget(result)
+            dependencies = capped_dependencies(
+                result.dependencies, mod_identifier=result.mod_identifier
+            )
+            return _within_budget(replace(result, dependencies=dependencies))
     return ParsedManifest.empty()
 
 
@@ -340,20 +361,22 @@ def _read_jar_manifest(zf: zipfile.ZipFile) -> str | None:
 def _with_jar_version(
     manifest: ParsedManifest, jar_manifest: str | None
 ) -> ParsedManifest:
-    """``manifest`` with a ``${file.jarVersion}`` version read from the jar.
+    """``manifest`` with each ``${file.jarVersion}`` version read from the jar.
 
-    FML gives a mod that version from the ``Implementation-Version`` of the jar's
-    ``MANIFEST.MF`` (``jar_manifest``). Without one the version is unknown and
-    left out, rather than kept as the placeholder, which no range accepts.
+    FML gives each mod of the jar that declares it the ``Implementation-Version``
+    of the jar's ``MANIFEST.MF`` (``jar_manifest``). Without one the version is
+    unknown and left out, rather than kept as the placeholder, which no range
+    accepts.
     """
 
-    mod_id = manifest.mod_identifier
-    if manifest.provided_versions.get(mod_id) != [_FORGE_JAR_VERSION]:
-        return manifest
-    return replace(
-        manifest,
-        provided_versions=_versions(_implementation_version(jar_manifest), mod_id, []),
-    )
+    jar_version = _implementation_version(jar_manifest)
+    versions: dict[str, list[str]] = {}
+    for pid, known in manifest.provided_versions.items():
+        if known == [_FORGE_JAR_VERSION]:
+            versions.update(_versions(jar_version, pid, []))
+        else:
+            versions[pid] = known
+    return replace(manifest, provided_versions=versions)
 
 
 def _implementation_version(jar_manifest: str | None) -> str | None:
@@ -628,11 +651,30 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
     if not isinstance(mod_id, str) or not mod_id:
         return None
 
+    # The first [[mods]] entry is the jar's own mod; each further one is a mod
+    # the jar provides beside it, at the version that entry declares (#4889).
+    provides: list[str] = []
+    listed = {mod_id}
+    provided_versions = _versions(first.get("version"), mod_id, [])
+    for further in mods[1:]:
+        pid = further.get("modId") if isinstance(further, dict) else None
+        if not isinstance(pid, str) or not pid or pid in listed:
+            continue
+        listed.add(pid)
+        provides.append(pid)
+        provided_versions.update(_versions(further.get("version"), pid, []))
+
+    # Each mod's [[dependencies.<modId>]] tables, the first mod's first. The
+    # Minecraft range is the first mod's, and a dependency declared alike more
+    # than once is listed once.
     mc_versions: list[str] = []
     dependencies: list[dict[str, object]] = []
+    seen: set[tuple[str, str, bool, bool]] = set()
     deps_section = data.get("dependencies")
-    entries = deps_section.get(mod_id) if isinstance(deps_section, dict) else None
-    if isinstance(entries, list):
+    for owner in (mod_id, *provides):
+        entries = deps_section.get(owner) if isinstance(deps_section, dict) else None
+        if not isinstance(entries, list):
+            continue
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
@@ -641,19 +683,22 @@ def _parse_forge_like(raw: str) -> ParsedManifest | None:
                 continue
             rng = _str_or_empty(entry.get("versionRange"))
             if dep_id == "minecraft":
-                mc_versions = [rng] if rng else []
+                if owner == mod_id:
+                    mc_versions = [rng] if rng else []
                 continue
             if dep_id in _FORGE_RUNTIME_IDS:
                 continue
-            if _forge_conflict(entry):
-                dependencies.append(_dep(dep_id, rng, required=False, conflict=True))
+            conflict = _forge_conflict(entry)
+            required = not conflict and _forge_required(entry)
+            if (dep_id, rng, required, conflict) in seen:
                 continue
-            dependencies.append(_dep(dep_id, rng, required=_forge_required(entry)))
+            seen.add((dep_id, rng, required, conflict))
+            dependencies.append(_dep(dep_id, rng, required=required, conflict=conflict))
 
     return ParsedManifest(
         mod_identifier=mod_id,
-        provides=[],
-        provided_versions=_versions(first.get("version"), mod_id, []),
+        provides=provides,
+        provided_versions=provided_versions,
         mc_versions=mc_versions,
         dependencies=dependencies,
     )
@@ -818,6 +863,27 @@ def _versions(
     if not isinstance(version, str) or not version or len(version) > MAX_VERSION_CHARS:
         return {}
     return {pid: [version] for pid in [mod_id, *provides]}
+
+
+def capped_dependencies(
+    dependencies: list[dict[str, object]], *, mod_identifier: str | None
+) -> list[dict[str, object]]:
+    """The first ``_MAX_DEPENDENCY_ENTRIES`` of a jar's ``dependencies`` (#4994).
+
+    The entries past them are left out, with a warning that names the jar by
+    ``mod_identifier`` and says how many.
+    """
+
+    dropped = len(dependencies) - _MAX_DEPENDENCY_ENTRIES
+    if dropped <= 0:
+        return dependencies
+    _LOG.warning(
+        "%s lists %d dependency entries past the first %d; they are not stored",
+        f"jar {mod_identifier!r}" if mod_identifier else "a jar without a mod id",
+        dropped,
+        _MAX_DEPENDENCY_ENTRIES,
+    )
+    return dependencies[:_MAX_DEPENDENCY_ENTRIES]
 
 
 def _within_budget(manifest: ParsedManifest) -> ParsedManifest:
