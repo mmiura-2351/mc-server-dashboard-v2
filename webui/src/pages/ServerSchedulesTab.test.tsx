@@ -594,44 +594,50 @@ describe("ServerSchedulesTab create/edit dialog", () => {
     ).toEqual([]);
   });
 
-  it("refuses a fractional warning offset before saving", async () => {
-    routeGet({ schedules: [] });
-    routePost({ create: schedule() });
-    renderTab(canFor(ALL_CODES));
+  // 1e21 is a whole number to JavaScript, but too large for the API's int
+  // (#4853).
+  it.each(["1.5", "1e21"])(
+    "refuses a warning offset of %s before saving",
+    async (offset) => {
+      routeGet({ schedules: [] });
+      routePost({ create: schedule() });
+      renderTab(canFor(ALL_CODES));
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: t("schedules.create") }),
-    );
-    fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
-      target: { value: "nightly stop" },
-    });
-    fireEvent.change(screen.getByLabelText(t("schedules.dialog.actionLabel")), {
-      target: { value: "stop" },
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: t("schedules.dialog.warning.add") }),
-    );
-    fireEvent.change(
-      screen.getByLabelText(t("schedules.dialog.warning.offset")),
-      { target: { value: "1.5" } },
-    );
-    fireEvent.change(
-      screen.getByLabelText(t("schedules.dialog.warning.message")),
-      { target: { value: "Stopping soon" } },
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: t("schedules.dialog.create") }),
-    );
+      fireEvent.click(
+        await screen.findByRole("button", { name: t("schedules.create") }),
+      );
+      fireEvent.change(screen.getByLabelText(t("schedules.dialog.nameLabel")), {
+        target: { value: "nightly stop" },
+      });
+      fireEvent.change(
+        screen.getByLabelText(t("schedules.dialog.actionLabel")),
+        { target: { value: "stop" } },
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: t("schedules.dialog.warning.add") }),
+      );
+      fireEvent.change(
+        screen.getByLabelText(t("schedules.dialog.warning.offset")),
+        { target: { value: offset } },
+      );
+      fireEvent.change(
+        screen.getByLabelText(t("schedules.dialog.warning.message")),
+        { target: { value: "Stopping soon" } },
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: t("schedules.dialog.create") }),
+      );
 
-    expect(
-      await screen.findByText(t("schedules.error.invalidWarnings")),
-    ).toBeInTheDocument();
-    expect(
-      mockApi.post.mock.calls.filter(
-        (call) => !(call[0] as string).includes("/preview"),
-      ),
-    ).toEqual([]);
-  });
+      expect(
+        await screen.findByText(t("schedules.error.invalidWarnings")),
+      ).toBeInTheDocument();
+      expect(
+        mockApi.post.mock.calls.filter(
+          (call) => !(call[0] as string).includes("/preview"),
+        ),
+      ).toEqual([]);
+    },
+  );
 
   it("creates a stop schedule carrying warning steps", async () => {
     routeGet({ schedules: [] });
