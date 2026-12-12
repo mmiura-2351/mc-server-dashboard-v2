@@ -927,7 +927,11 @@ function ImportForm({ communityId }: { communityId: string }) {
           total={progress.total}
           percent={progress.percent}
           elapsedMs={progress.elapsedMs}
-          onCancel={progress.cancel}
+          // The form hides Cancel for any upload whose body is sent, another
+          // surface's included, as it did before #4996.
+          onCancel={
+            progress.loaded < progress.total ? progress.cancel : undefined
+          }
         />
       )}
       <div className="wizard-foot">
