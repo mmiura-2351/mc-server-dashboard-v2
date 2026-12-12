@@ -37,7 +37,7 @@ export interface StartOptions {
   /**
    * Offer Cancel only until the whole body is sent: past that point the API
    * runs the request to its end, so an abort would only hide its outcome
-   * (a server import, #4827).
+   * (#4827, #5009).
    */
   cancelOnlyWhileSending?: boolean;
 }

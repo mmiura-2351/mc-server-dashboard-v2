@@ -669,7 +669,9 @@ export function ServerFilesTab({
     mutationFn: (file: File) => {
       const form = new FormData();
       form.append("file", file);
-      const signal = progress.start(file.size);
+      const signal = progress.start(file.size, {
+        cancelOnlyWhileSending: true,
+      });
       return postFormWithProgress(
         `${apiPath(
           "/api/communities/{community_id}/servers/{server_id}/files/upload",
@@ -1004,6 +1006,9 @@ export function ServerFilesTab({
         0,
       );
       setUploadPreparing(false);
+      // Not cancelOnlyWhileSending: Cancel here also stops the files not yet
+      // sent, and the batch's byte count can reach totalSize before the last
+      // one is, as each request's count includes its multipart envelope (#5009).
       const signal = progress.start(totalSize);
       // Yield to the renderer so React commits the progress-bar state before
       // the upload loop monopolises the main thread.
@@ -1501,7 +1506,9 @@ export function ServerFilesTab({
               onExtract={(file) => {
                 const form = new FormData();
                 form.append("file", file);
-                const signal = progress.start(file.size);
+                const signal = progress.start(file.size, {
+                  cancelOnlyWhileSending: true,
+                });
                 postFormWithProgress(
                   `${apiPath(
                     "/api/communities/{community_id}/servers/{server_id}/files/upload",

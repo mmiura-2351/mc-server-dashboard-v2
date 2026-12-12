@@ -271,7 +271,7 @@ function UploadDialog({
       const form = new FormData();
       form.append("display_name", name);
       form.append("file", f);
-      const signal = progress.start(f.size);
+      const signal = progress.start(f.size, { cancelOnlyWhileSending: true });
       return postFormWithProgress(
         "/api/resource-packs",
         form,
