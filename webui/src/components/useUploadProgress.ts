@@ -22,11 +22,24 @@ export interface UploadProgressState {
    * for the upload. Pass the returned signal to `postFormWithProgress` — it
    * belongs to the controller that {@link cancel} will abort.
    */
-  start: (total: number) => AbortSignal;
+  start: (total: number, options?: StartOptions) => AbortSignal;
   onProgress: UploadProgress;
   reset: () => void;
-  /** Abort the in-flight upload and reset the progress state (issue #1780). */
-  cancel: () => void;
+  /**
+   * Abort the in-flight upload and reset the progress state (issue #1780).
+   * `undefined` once an upload started with `cancelOnlyWhileSending` has sent
+   * its whole body, so no surface that shows its bar offers Cancel (#4996).
+   */
+  cancel: (() => void) | undefined;
+}
+
+export interface StartOptions {
+  /**
+   * Offer Cancel only until the whole body is sent: past that point the API
+   * runs the request to its end, so an abort would only hide its outcome
+   * (a server import, #4827).
+   */
+  cancelOnlyWhileSending?: boolean;
 }
 
 interface UploadState {
@@ -35,6 +48,7 @@ interface UploadState {
   total: number;
   startedAt: number;
   now: number;
+  cancelOnlyWhileSending: boolean;
 }
 
 const initialState: UploadState = {
@@ -43,6 +57,7 @@ const initialState: UploadState = {
   total: 0,
   startedAt: 0,
   now: 0,
+  cancelOnlyWhileSending: false,
 };
 
 // Module-level singleton — survives component mount/unmount cycles.
@@ -67,11 +82,18 @@ function getSnapshot(): UploadState {
   return state;
 }
 
-function startUpload(total: number): AbortSignal {
+function startUpload(total: number, options?: StartOptions): AbortSignal {
   // Each upload gets a fresh controller so a previous cancel does not affect it.
   abortController = new AbortController();
   const t = Date.now();
-  state = { active: true, loaded: 0, total, startedAt: t, now: t };
+  state = {
+    active: true,
+    loaded: 0,
+    total,
+    startedAt: t,
+    now: t,
+    cancelOnlyWhileSending: options?.cancelOnlyWhileSending ?? false,
+  };
   emitChange();
   return abortController.signal;
 }
@@ -113,6 +135,7 @@ export function useUploadProgress(): UploadProgressState {
       ? Math.min(100, Math.round((snapshot.loaded / snapshot.total) * 100))
       : 0;
   const elapsedMs = snapshot.active ? snapshot.now - snapshot.startedAt : 0;
+  const cancel = useCallback(cancelUpload, []);
 
   return {
     active: snapshot.active,
@@ -123,6 +146,9 @@ export function useUploadProgress(): UploadProgressState {
     start: useCallback(startUpload, []),
     onProgress: useCallback(onUploadProgress, []),
     reset: useCallback(resetUpload, []),
-    cancel: useCallback(cancelUpload, []),
+    cancel:
+      snapshot.cancelOnlyWhileSending && snapshot.loaded >= snapshot.total
+        ? undefined
+        : cancel,
   };
 }
