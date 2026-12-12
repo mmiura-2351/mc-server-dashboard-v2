@@ -284,9 +284,10 @@ export function useCommunityEvents(communityId: string): boolean {
     // a final-snapshot refusal (#4054), a retention policy written or cleared
     // (#4169), the end of a creation (#4068), or a backup schedule write
     // (#4167). Whether the reconciler leaves
-    // a crash alone is the API's rule, a crash newer than every write to the
-    // row with a reason that recurs, whose running-intent term
-    // `crashNotRestarted` checks (#3281): a crashed frame is the newest thing
+    // a crash alone is the API's rule, a crash newer than the row's last
+    // intent commit or edit (a narrow write, such as a backup-retention
+    // change, does not count) with a reason that recurs, whose running-intent
+    // term `crashNotRestarted` checks (#3281): a crashed frame is the newest thing
     // about the row, so its reason decides, and an intent frame is a newer
     // write, which clears it.
     const applyStatus = (event: StatusEvent) => {

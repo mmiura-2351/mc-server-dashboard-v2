@@ -515,8 +515,10 @@ without retrying, because the next install fails the same way, so a restart
 would only run it again. The server stays crashed, and its crash banner says it
 will not be restarted automatically: stop it, fix the cause (raise its memory
 limit, or fix the Java image mapping) and start it again. The skip holds only
-while the crash is newer than the server row's `updated_at`, and every write to
-the row bumps that. The writes are:
+while the crash is newer than the server row's `updated_at`. A narrow write
+leaves that as it is: an observed-state write, a backup-retention change, a pin
+change or a working-set condition. An intent commit or an edit of the row bumps
+it. The writes are:
 
 - an operator start. After the stop and start, the old reason stays recorded
   until the Worker reports the new launch, and a start whose answer was lost

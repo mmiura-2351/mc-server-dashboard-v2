@@ -1017,9 +1017,10 @@ bar, like an org switcher). Admin pages appear only for platform admins.
   own, so the line says the system will restart it automatically and that the
   operator can stop it instead; it names no delay. While the server reports
   `crash_not_restarted` (a `forge_install_out_of_memory` or
-  `forge_install_java_incompatible` crash newer than every write to the row,
-  which the reconciler does not restart because the next attempt fails the same
-  way, CONFIGURATION.md Section 5.6), the line says instead that the server will
+  `forge_install_java_incompatible` crash newer than the row's last intent
+  commit or edit, not its last narrow write, which the reconciler does not
+  restart because the next attempt fails the same way, CONFIGURATION.md
+  Section 5.6), the line says instead that the server will
   not be restarted automatically, and to stop it, fix the cause and start it
   again. After that start the line returns to the automatic restart until the
   Worker reports the new launch. Under a stopped intent the line points to the

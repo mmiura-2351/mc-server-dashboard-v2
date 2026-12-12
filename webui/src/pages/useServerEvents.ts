@@ -429,8 +429,9 @@ export function useServerEvents(
     };
 
     // Whether the reconciler leaves the crash alone (#3281): the API's rule,
-    // a crash newer than every write to the row with a reason that recurs,
-    // whose running-intent term `crashNotRestarted` checks. A crashed frame is
+    // a crash newer than the row's last intent commit or edit (a narrow write,
+    // such as a backup-retention change, does not count) with a reason that
+    // recurs, whose running-intent term `crashNotRestarted` checks. A crashed frame is
     // the newest thing about the row, so its reason decides; an intent frame
     // is a newer write, which clears it.
     const applyNotRestarted = (value: boolean) => {
